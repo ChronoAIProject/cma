@@ -2,17 +2,19 @@ use std::{error::Error as _, fmt, sync::Arc, time::Duration};
 
 use axum::{
     body::Body,
-    http::{HeaderValue, Method, StatusCode, Uri},
+    http::{Method, StatusCode, Uri},
     response::{IntoResponse as _, Response},
     Json,
 };
 use layer3_adapter::GithubCredentialRoute;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde_json::json;
+use tracing::Instrument as _;
 
-const APPROVAL_WAIT: &str = "x-nyxid-approval-wait-seconds";
-const DEFAULT_APPROVAL_SECONDS: u64 = 80;
-const RESPONSE_MARGIN_SECONDS: u64 = 20;
+#[path = "github_write_budget.rs"]
+mod budget;
+pub(super) use budget::WriteBudget;
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DNS_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
@@ -50,20 +52,56 @@ pub(super) fn client() -> reqwest::Client {
         .expect("GitHub write proxy HTTP client builds")
 }
 
-pub(super) fn set_deadline(request: &mut reqwest::Request) {
-    let value = request
-        .headers_mut()
-        .entry(APPROVAL_WAIT)
-        // Keep approvals inside the connected request so the caller receives
-        // the provider result or the approval refusal before the local deadline.
-        .or_insert(HeaderValue::from_static("80"));
-    let seconds = value
-        .to_str()
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .filter(|seconds| (10..=300).contains(seconds))
-        .unwrap_or(DEFAULT_APPROVAL_SECONDS);
-    *request.timeout_mut() = Some(Duration::from_secs(seconds + RESPONSE_MARGIN_SECONDS));
+pub(super) async fn execute(
+    client: &reqwest::Client,
+    mut outbound: reqwest::Request,
+    budget: WriteBudget,
+    credential: &[u8],
+    route: Option<&GithubCredentialRoute>,
+    generation: Option<u64>,
+) -> Response {
+    use sha2::{Digest, Sha256};
+
+    let connection =
+        route.map(|route| format!("{:x}", Sha256::digest(route.service_id.as_bytes())));
+    let span = tracing::debug_span!(
+        "github_write",
+        attempt = %uuid::Uuid::new_v4(),
+        connection_sha256 = connection.as_deref(),
+        credential_generation = generation,
+        caller_budget_known = false,
+        approval_seconds = budget.approval_seconds,
+    );
+    async {
+        let result = async {
+        if let Err(error) = budget.prepare(&mut outbound) {
+            return error.response(route, generation);
+        }
+        let response = match tokio::time::timeout_at(budget.deadline, client.execute(outbound)).await {
+            Ok(Ok(response)) => response,
+            Ok(Err(error)) => return transport_error(&error, route, generation),
+            Err(_) => return response_deadline(route, generation, None),
+        };
+        let status = response.status();
+        if super::encoded(response.headers()) || super::headers_contain(response.headers(), credential) {
+            return failure(
+                StatusCode::BAD_GATEWAY,
+                "github_proxy_response_refused",
+                "The GitHub write response was refused at the credential boundary. Read the remote state before retrying.",
+                false,
+                route,
+                generation,
+                Some(status),
+            );
+        }
+        match tokio::time::timeout_at(budget.deadline, complete_response(response, credential, route, generation)).await {
+            Ok(response) => response,
+            Err(_) => response_deadline(route, generation, Some(status)),
+        }
+        }.await;
+        tracing::debug!(elapsed_ms = budget.received_at.elapsed().as_millis() as u64, "GitHub write finished");
+        result
+    }.instrument(span).await
 }
 
 #[derive(Debug)]
@@ -125,15 +163,7 @@ pub(super) fn transport_error(
             None,
         )
     } else if error.is_timeout() {
-        failure(
-            StatusCode::GATEWAY_TIMEOUT,
-            "github_proxy_deadline",
-            "The GitHub write received no HTTP response before its deadline. Read the remote state before retrying.",
-            false,
-            route,
-            generation,
-            None,
-        )
+        response_deadline(route, generation, None)
     } else {
         failure(
             StatusCode::BAD_GATEWAY,
@@ -147,6 +177,27 @@ pub(super) fn transport_error(
     }
 }
 
+fn response_deadline(
+    route: Option<&GithubCredentialRoute>,
+    generation: Option<u64>,
+    status: Option<StatusCode>,
+) -> Response {
+    let (code, message) = if status.is_some() {
+        ("github_proxy_response_body_deadline", "The GitHub write response body did not finish before the deadline. Read the remote state before retrying.")
+    } else {
+        ("github_proxy_deadline", "The GitHub write received no HTTP response before its deadline. Read the remote state before retrying.")
+    };
+    failure(
+        StatusCode::GATEWAY_TIMEOUT,
+        code,
+        message,
+        false,
+        route,
+        generation,
+        status,
+    )
+}
+
 pub(super) fn failure(
     status: StatusCode,
     code: &str,
@@ -156,6 +207,23 @@ pub(super) fn failure(
     generation: Option<u64>,
     upstream_status: Option<StatusCode>,
 ) -> Response {
+    let (outcome, phase) = match code {
+        "github_proxy_dns" => ("pre_dispatch_failure", "dns"),
+        "github_proxy_connect" => ("pre_dispatch_failure", "connect"),
+        "github_proxy_deadline" | "github_proxy_response_lost" => {
+            ("outcome_unknown", "response_headers")
+        }
+        _ if upstream_status.is_some() => ("outcome_unknown", "response_body"),
+        _ => ("pre_dispatch_failure", "ingress"),
+    };
+    tracing::debug!(
+        outcome,
+        phase,
+        code,
+        retryable,
+        nyxid_http_status = upstream_status.map(|status| status.as_u16()),
+        "GitHub write refused"
+    );
     (
         status,
         Json(json!({
@@ -212,11 +280,7 @@ pub(super) async fn complete_response(
             }
             Ok(Some(_)) => return too_large(),
             Ok(None) => break,
-            Err(error) if error.is_timeout() => return problem(
-                StatusCode::GATEWAY_TIMEOUT,
-                "github_proxy_response_body_deadline",
-                "The GitHub write response body did not finish before the deadline. Read the remote state before retrying.",
-            ),
+            Err(error) if error.is_timeout() => return response_deadline(route, generation, Some(upstream_status)),
             Err(_) => return problem(
                 StatusCode::BAD_GATEWAY,
                 "github_proxy_response_body_lost",
@@ -236,6 +300,11 @@ pub(super) async fn complete_response(
     let mut response = Response::new(Body::from(body));
     *response.status_mut() = upstream_status;
     super::copy_response_headers(upstream.headers(), response.headers_mut());
+    tracing::debug!(
+        outcome = "complete_http_response",
+        nyxid_http_status = upstream_status.as_u16(),
+        "GitHub write response received"
+    );
     response
 }
 
