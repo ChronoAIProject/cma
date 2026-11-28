@@ -333,7 +333,7 @@ pub(super) fn assert_retained(error: Error) {
     );
 }
 
-async fn prepared_effect(
+pub(super) async fn prepared_effect(
     fixture: &Fixture,
     ticket: &wire::ExecutionTicketV1,
 ) -> wire::EffectObservationV1 {
@@ -362,7 +362,7 @@ async fn prepared_effect(
     }
 }
 
-async fn observe(fixture: &Fixture, observation: &wire::EffectObservationV1) {
+pub(super) async fn observe(fixture: &Fixture, observation: &wire::EffectObservationV1) {
     fixture
         .coordinator
         .observe_effect(&observation.execution.receiver, observation)
