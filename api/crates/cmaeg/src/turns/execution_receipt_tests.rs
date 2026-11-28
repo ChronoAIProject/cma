@@ -33,6 +33,75 @@ fn decode(value: &Value) -> ResponsesEvent {
 }
 
 #[test]
+fn nyxbot_execution_receipt_requires_enabled_registration_and_exact_terminal_binding() {
+    let scope = ExecutionScope {
+        provider: "nyxbot".into(),
+        channel_record_id: "fixture-record".into(),
+        event_id: "fixture-event".into(),
+        consumer_id: "default".into(),
+        response_id: "fixture-response".into(),
+    };
+    let frame = json!({
+        "type": "response.completed",
+        "response_id": scope.response_id,
+        "response": {
+            "id": scope.response_id,
+            "status": "completed",
+            "nyxbot_execution_receipt": {
+                "version": 1,
+                "response_id": scope.response_id,
+                "event_id": scope.event_id,
+                "executor_reference": "nyxexec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+        }
+    });
+    assert!(ExecutionVerifiers::configured(false)
+        .verifier("nyxbot")
+        .is_none());
+    let enabled = ExecutionVerifiers::configured(true);
+    assert!(enabled.verifier("cma_codex").is_none());
+    let verifier = enabled.verifier("nyxbot").unwrap();
+    let verify = |frame: &Value| verified_change(verifier, &scope, &decode(frame));
+    assert!(verify(&frame).is_some());
+
+    let mut absent = frame.clone();
+    absent["response"]
+        .as_object_mut()
+        .unwrap()
+        .remove("nyxbot_execution_receipt");
+    assert!(verify(&absent).is_none());
+
+    for (pointer, invalid) in [
+        ("/response/status", json!("in_progress")),
+        ("/response/id", json!("different-response")),
+        ("/response/nyxbot_execution_receipt/version", json!(2)),
+        (
+            "/response/nyxbot_execution_receipt/response_id",
+            json!("different-response"),
+        ),
+        (
+            "/response/nyxbot_execution_receipt/event_id",
+            json!("different-event"),
+        ),
+        (
+            "/response/nyxbot_execution_receipt/executor_reference",
+            json!("worker.example"),
+        ),
+        (
+            "/response/nyxbot_execution_receipt/executor_reference",
+            json!(format!("nyxexec_{}", "a".repeat(33))),
+        ),
+    ] {
+        let mut conflicting = frame.clone();
+        *conflicting.pointer_mut(pointer).unwrap() = invalid;
+        assert!(verify(&conflicting).is_none(), "accepted invalid {pointer}");
+    }
+    let mut unknown_field = frame.clone();
+    unknown_field["response"]["nyxbot_execution_receipt"]["host"] = json!("worker.example");
+    assert!(verify(&unknown_field).is_none());
+}
+
+#[test]
 fn only_terminal_handoff_with_matching_response_and_scope_qualifies() {
     let request = fixture::request(|_| {}, fixture::message("synthetic message"));
     let frame = json!({

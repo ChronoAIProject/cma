@@ -9,6 +9,8 @@ use crate::{
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc};
 
+mod nyxbot;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutionScope {
     pub provider: String,
@@ -39,6 +41,13 @@ pub struct ExecutionVerifiers {
 }
 
 impl ExecutionVerifiers {
+    pub(crate) fn configured(enabled: bool) -> Self {
+        Self::new(enabled).with_provider(
+            cmaeg_core::ids::ProviderSlug::new(nyxbot::PROVIDER).expect("valid provider slug"),
+            Arc::new(nyxbot::Verifier),
+        )
+    }
+
     pub fn new(enabled: bool) -> Self {
         Self {
             enabled,

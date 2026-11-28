@@ -104,10 +104,11 @@ impl ProviderClient {
             config.provider_max_inflight,
         )?;
         client.context_diagnostics_enabled = super::context_retry::diagnostics::config::enabled()?;
-        client.execution_verifiers =
-            Arc::new(crate::turns::execution_receipt::ExecutionVerifiers::new(
+        client.execution_verifiers = Arc::new(
+            crate::turns::execution_receipt::ExecutionVerifiers::configured(
                 config.turns.provider_execution_attribution_enabled,
-            ));
+            ),
+        );
         client.turn_trace_enabled =
             crate::telemetry::turn_trace::config::enabled().map_err(|_| {
                 ProviderError::InvalidRequest("invalid turn trace configuration".into())

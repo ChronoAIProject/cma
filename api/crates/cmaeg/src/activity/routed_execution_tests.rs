@@ -14,6 +14,8 @@ use crate::{
 };
 use serde_json::{json, Value};
 
+const EXECUTOR_REFERENCE: &str = "nyxexec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
 #[path = "routed_execution_restart_tests.rs"]
 mod restart;
 
@@ -30,9 +32,15 @@ impl ExecutionReceiptVerifier for SyntheticProvider {
     }
 }
 
-fn terminal_frame(receipt: &str) -> RecoveryEvent {
+fn terminal_frame(event_id: &str, reference: &str) -> RecoveryEvent {
     let mut frame = recovery_frame("resp_1", 0, true);
-    frame.raw["response"]["receipt"] = json!(receipt);
+    frame.raw["response"]["status"] = json!("completed");
+    frame.raw["response"]["nyxbot_execution_receipt"] = json!({
+        "version": 1,
+        "response_id": "resp_1",
+        "event_id": event_id,
+        "executor_reference": reference
+    });
     frame.event = parse_event(&SseFrame {
         event: None,
         id: Some("0".into()),
@@ -54,7 +62,16 @@ async fn routed_execution_receipt_persists_on_initial_terminal_delivery() {
 }
 
 async fn routed_execution_receipt(initially_enabled: bool) {
-    let (server, mut state, mut request, mut creator) = fixture_app().await;
+    let mut event = fixture::message("synthetic Lark message");
+    event.source = cmaeg_core::activity::SourceKind::NyxidRelay {
+        platform: cmaeg_core::channel::Platform::Lark,
+        route_id: fixture::ROUTE.into(),
+    };
+    let (server, mut state, mut request, mut creator) = fixture_app_for(
+        |value| value["routing"]["default_targets"] = json!([fixture::NYX]),
+        event,
+    )
+    .await;
     let channel_id = request.channel.id.clone();
     fixture::rewrite_ref(&mut request, |event| event.channel_id = channel_id);
     let _authorization = live_auth(&mut state, &mut creator).await;
@@ -62,7 +79,7 @@ async fn routed_execution_receipt(initially_enabled: bool) {
     let plan = &setup.plan;
     let identity = &plan.identity;
     let target = setup.target();
-    let provider = &target.launch.provider.slug;
+    assert_eq!(target.launch.provider.slug.as_str(), "nyxbot");
     let consumer = target.launch.consumer.as_str();
     let cold_store = || {
         Arc::new(
@@ -73,7 +90,7 @@ async fn routed_execution_receipt(initially_enabled: bool) {
     let activity = cold_store();
     activity.received(&request).await.unwrap();
     let mut accepted = Change::state(consumer, ConsumerState::Accepted, Some("resp_1".into()));
-    accepted.provider = Some(provider.to_string());
+    accepted.provider = Some(target.launch.provider.slug.to_string());
     accepted.agent_id = Some("native-provider-agent".into());
     activity
         .change(
@@ -99,18 +116,9 @@ async fn routed_execution_receipt(initially_enabled: bool) {
             DeliveryCoordinator::new(Arc::new(ShardedScheduler::new(delivery.clone()))),
         )
     };
-    let receipt = terminal_frame("fixture-terminal-handoff");
-    let verifier = Arc::new(SyntheticProvider(ExecutionScope {
-        provider: provider.to_string(),
-        channel_record_id: identity.record_id.to_string(),
-        event_id: identity.event_id.to_string(),
-        consumer_id: consumer.into(),
-        response_id: "resp_1".into(),
-    }));
-    let initial = lane(
-        ExecutionVerifiers::new(initially_enabled)
-            .with_provider(provider.clone(), verifier.clone()),
-    );
+    let event_id = identity.event_id.as_str();
+    let receipt = terminal_frame(event_id, EXECUTOR_REFERENCE);
+    let initial = lane(ExecutionVerifiers::configured(initially_enabled));
     assert!(matches!(
         initial
             .deliver_frame(
@@ -131,15 +139,15 @@ async fn routed_execution_receipt(initially_enabled: bool) {
     assert_eq!(previous.state, ConsumerState::Completed);
     assert_eq!(
         previous.execution_reference.as_deref(),
-        initially_enabled.then_some("executor-after-handoff"),
+        initially_enabled.then_some(EXECUTOR_REFERENCE),
     );
-    let on = lane(ExecutionVerifiers::new(true).with_provider(provider.clone(), verifier));
+    let on = lane(ExecutionVerifiers::configured(true));
     assert!(on
         .deliver_frame(
             identity,
             &target.id,
             &mut lease,
-            &terminal_frame("other-receipt"),
+            &terminal_frame(event_id, "nyxexec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
             ReplayEffect::NoEffect
         )
         .await
@@ -162,7 +170,7 @@ async fn routed_execution_receipt(initially_enabled: bool) {
     state.activity = cold_store();
     let page = read_visible_activity(state, creator, request.channel.id.to_string()).await;
     let consumer = &page["items"][0]["consumers"][0];
-    assert_eq!(consumer["execution_reference"], "executor-after-handoff");
+    assert_eq!(consumer["execution_reference"], EXECUTOR_REFERENCE);
     assert_eq!(consumer["agent_id"], "native-provider-agent");
     assert_eq!(consumer["response_id"], "resp_1");
 }
