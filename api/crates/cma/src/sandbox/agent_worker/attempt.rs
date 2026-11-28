@@ -3,7 +3,7 @@
 #[cfg(test)]
 use super::super::lifecycle_failure::Phase;
 use super::super::lifecycle_failure::{LifecycleAttempt, LifecycleTaskFailure, Origin};
-use super::attempt_timing::{elapsed_ms, AttemptTiming};
+use super::attempt_timing::{elapsed_ms, AttemptTiming, ScheduledTiming};
 use super::startup_holds::{Admission, ProbePermit};
 use super::*;
 
@@ -135,28 +135,34 @@ impl AgentWorker {
                     )),
                 ))
                 .await;
-            if let Some(inspection) =
-                inspection.filter(|_| outcome.is_err() && authority.receiver_cancelled())
-            {
-                if self
-                    .park_failed_inspection(attempt, &authority.token, &inspection)
-                    .await?
+            let finishing = tokio::time::Instant::now();
+            let result = async {
+                if let Some(inspection) =
+                    inspection.filter(|_| outcome.is_err() && authority.receiver_cancelled())
                 {
-                    return Ok(None);
+                    if self
+                        .park_failed_inspection(attempt, &authority.token, &inspection)
+                        .await?
+                    {
+                        return Ok(None);
+                    }
                 }
+                if let (Some(observed), Some(failure)) = (
+                    captured.get(),
+                    evidence.and_then(|evidence| evidence.first_failure()),
+                ) {
+                    let _ = observed.record(&failure).await;
+                }
+                let result =
+                    outcome.map_err(|error| attempt.ownership(Origin::AuthorityScope, error))?;
+                if result.is_ok() {
+                    self.finish_ownership_attempt(id, coordinator, &authority, attempt)
+                        .await?;
+                }
+                result
             }
-            if let (Some(observed), Some(failure)) = (
-                captured.get(),
-                evidence.and_then(|evidence| evidence.first_failure()),
-            ) {
-                let _ = observed.record(&failure).await;
-            }
-            let result =
-                outcome.map_err(|error| attempt.ownership(Origin::AuthorityScope, error))?;
-            if result.is_ok() {
-                self.finish_ownership_attempt(id, coordinator, &authority, attempt)
-                    .await?;
-            }
+            .await;
+            timing.ownership_finish_ms = Some(elapsed_ms(finishing));
             return result;
         }
         Box::pin(self.run_claimed(id, now, attempt, None, startup_probe.as_ref(), timing)).await
@@ -255,23 +261,38 @@ impl AgentWorker {
         now: SystemTime,
         attempt: &LifecycleAttempt,
     ) -> Result<ScheduleOutcome, LifecycleTaskFailure> {
-        // A queue may predate the latest receiver failure. Deferral confers no
-        // claim and leaves the durable intent for the next periodic discovery.
-        if self.defer_ownership_retry(id).await {
-            return Ok(ScheduleOutcome::Idle);
-        }
+        let mut timing = ScheduledTiming::new();
+        // A queue may predate the latest receiver failure. A hold leaves durable
+        // intent for the next periodic discovery without claiming it.
+        let hold = self.defer_ownership_retry(id).await;
+        timing.record_pacing(hold);
+        let result = if hold {
+            Ok(ScheduleOutcome::Idle)
+        } else {
+            self.run_unpaced(id, now, attempt, &mut timing).await
+        };
+        timing.emit(attempt, result.as_ref().ok().copied());
+        result
+    }
+
+    async fn run_unpaced(
+        &self,
+        id: &AgentId,
+        now: SystemTime,
+        attempt: &LifecycleAttempt,
+        timing: &mut ScheduledTiming,
+    ) -> Result<ScheduleOutcome, LifecycleTaskFailure> {
         let started = tokio::time::Instant::now();
         let Some(mut execution) = Box::pin(self.run_one_observed(id, now, attempt)).await? else {
             return Ok(ScheduleOutcome::Idle);
         };
         for index in 1..=6 {
             attempt.continuation(index);
-            let Some(agent) = self
-                .dependencies
-                .store
-                .get_agent(id)
-                .await
-                .map_err(|error| attempt.store(Origin::ContinuationRead, error))?
+            let read_started = tokio::time::Instant::now();
+            let current = self.dependencies.store.get_agent(id).await;
+            timing.record_continuation(attempt, read_started, &current);
+            let Some(agent) =
+                current.map_err(|error| attempt.store(Origin::ContinuationRead, error))?
             else {
                 break;
             };

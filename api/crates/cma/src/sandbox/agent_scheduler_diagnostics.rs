@@ -1,6 +1,7 @@
 //! Emit only the bounded projection, isolated from private caller span fields.
 use super::super::lifecycle_failure::{FailureObservation, LifecycleAttempt};
 use std::time::Duration;
+use uuid::Uuid;
 
 pub(super) fn failed(value: &FailureObservation) {
     // Keep a field-free root for subscriber filtering. A per-layer filter can
@@ -34,17 +35,41 @@ pub(super) fn failed(value: &FailureObservation) {
     );
 }
 
-pub(super) fn discovered(attempt: &LifecycleAttempt, elapsed: Duration, candidates: Option<usize>) {
+pub(super) fn discovered(
+    attempt: &LifecycleAttempt,
+    elapsed: Duration,
+    candidates: Option<usize>,
+    rediscovery_hint: Option<(Uuid, Duration)>,
+) {
     let (attempt_id, _, _) = attempt.correlation();
+    let rediscovery_hint_id = rediscovery_hint.map(|(id, _)| tracing::field::display(id));
+    let rediscovery_wait_ms = rediscovery_hint.map(|(_, elapsed)| elapsed.as_millis() as u64);
     tracing::debug!(target: "agent_scheduler_failure", parent: None,
-        %attempt_id, discovery_ms = elapsed.as_millis() as u64,
-        candidates, "Agent work discovery completed"
+        %attempt_id, discovery_id = %attempt_id, discovery_ms = elapsed.as_millis() as u64,
+        candidates, rediscovery_hint_id, rediscovery_wait_ms, "Agent work discovery completed"
     );
 }
 
-pub(super) fn slot_started(attempt: &LifecycleAttempt, queued: Duration) {
+pub(super) fn slot_started(
+    attempt: &LifecycleAttempt,
+    queued: Duration,
+    discovery_id: Option<Uuid>,
+) {
     let (attempt_id, agent_hash, _) = attempt.correlation();
     tracing::debug!(target: "agent_scheduler_failure", parent: None,
-        %attempt_id, agent_hash, queue_ms = queued.as_millis() as u64, "Agent execution slot started"
+        %attempt_id, agent_hash, discovery_id = discovery_id.map(tracing::field::display), queue_ms = queued.as_millis() as u64, "Agent execution slot started"
+    );
+}
+
+pub(super) fn slot_released(
+    attempt: &LifecycleAttempt,
+    outcome: &'static str,
+    wake: &'static str,
+    rediscovery_hint_id: Option<Uuid>,
+) {
+    let (attempt_id, agent_hash, _) = attempt.correlation();
+    tracing::debug!(target: "agent_scheduler_failure", parent: None,
+        %attempt_id, agent_hash, slot_ms = attempt.elapsed_ms(), outcome, wake,
+        rediscovery_hint_id = rediscovery_hint_id.map(tracing::field::display), "Agent execution slot released"
     );
 }
