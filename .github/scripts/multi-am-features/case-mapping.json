@@ -1337,8 +1337,8 @@
     ]
   },
   "ADM-027": {
-    "cases": [],
-    "blocked": "browser interaction and complete feature assertions not yet ported",
+    "cases": ["admin.allocated_usage_reconciliation"],
+    "routing": "both",
     "minimum_runs": 3,
     "phases": [
       "before_restart",
