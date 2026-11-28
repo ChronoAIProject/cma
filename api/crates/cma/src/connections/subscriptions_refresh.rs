@@ -19,15 +19,8 @@ mod legacy;
 mod records;
 pub(super) struct Legacy<'a>(pub(super) &'a CodexSubscriptions);
 
-#[derive(Debug)]
-pub(in crate::connections) enum RefreshOutcome<T> {
-    Ready(T),
-    RecoveryRequired(T),
-}
-
 pub(in crate::connections) enum CacheUpdate<'a, T> {
     Replace(&'a T),
-    RecoveryRequired(&'a T),
     Clear,
     Keep,
 }
@@ -66,7 +59,7 @@ pub(super) trait RefreshPort: Sync {
     fn refresh(
         &self,
         record: &Self::Record,
-    ) -> impl Future<Output = Result<RefreshOutcome<Self::Cache>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Self::Cache, Self::Error>> + Send;
 }
 
 pub(super) fn cache(record: &SubscriptionRecord) -> Result<&SecretValue, SubscriptionError> {
@@ -119,17 +112,14 @@ pub(super) async fn tokens_within<P: RefreshPort>(
         if !port.replace(&current, claimed.clone()).await? {
             continue;
         }
-        let refreshed = port.refresh(&current).await.and_then(|outcome| {
-            let cache = match &outcome {
-                RefreshOutcome::Ready(cache) | RefreshOutcome::RecoveryRequired(cache) => cache,
-            };
-            let renewed = port.decode_cache(cache)?;
+        let refreshed = port.refresh(&current).await.and_then(|cache| {
+            let renewed = port.decode_cache(&cache)?;
             if renewed.borrow().account_id != tokens.borrow().account_id
                 || !renewed.borrow().usable_at(SystemTime::now())
             {
                 return Err(SubscriptionError::InvalidAccount.into());
             }
-            Ok(outcome)
+            Ok(cache)
         });
         // New sign-in and lease replacement both invalidate a stale refresher.
         for _ in 0..CAS_ATTEMPTS {
@@ -145,22 +135,16 @@ pub(super) async fn tokens_within<P: RefreshPort>(
                 return Err(SubscriptionError::Changed.into());
             }
             let change = match &refreshed {
-                Ok(RefreshOutcome::Ready(cache)) => {
+                Ok(cache) => {
                     port.decode_cache(cache)?;
                     CacheUpdate::Replace(cache)
                 }
-                Ok(RefreshOutcome::RecoveryRequired(cache)) => CacheUpdate::RecoveryRequired(cache),
                 Err(error) if P::is_sign_in_required(error) => CacheUpdate::Clear,
                 Err(_) => CacheUpdate::Keep,
             };
             let next = port.finish(&latest, change)?;
             if port.replace(&latest, next).await? {
-                return match refreshed? {
-                    RefreshOutcome::Ready(cache) => port.decode_cache(&cache),
-                    RefreshOutcome::RecoveryRequired(_) => {
-                        Err(SubscriptionError::Unavailable.into())
-                    }
-                };
+                return port.decode_cache(&refreshed?);
             }
         }
         return Err(SubscriptionError::Changed.into());

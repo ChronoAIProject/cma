@@ -128,18 +128,15 @@ fn completion_keeps_clears_or_replaces_cache_without_changing_other_authority() 
         let baseline = root.available_bytes();
         let source = own(&record(options), &policy);
         let cache = secret(&policy);
-        let recovery = SecretValue::new(format!("{RECOVERY_PREFIX}{}", cache.expose()));
         for action in [
             CacheUpdate::Keep,
             CacheUpdate::Clear,
             CacheUpdate::Replace(&cache),
-            CacheUpdate::RecoveryRequired(&cache),
         ] {
             let (expected, extra) = match &action {
                 CacheUpdate::Keep => (source.cache.as_ref(), 0),
                 CacheUpdate::Clear => (None, 0),
                 CacheUpdate::Replace(cache) => (Some(&***cache), cache.expose().len()),
-                CacheUpdate::RecoveryRequired(_) => (Some(&recovery), recovery.expose().len()),
             };
             let next = SubscriptionRecord::finish_admitted(&source, action, &policy).unwrap();
             assert_preserved(&source, &next);

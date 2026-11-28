@@ -23,33 +23,6 @@ mod domains;
 mod lifetime;
 
 #[tokio::test]
-async fn recovery_required_cache_is_retained_without_issuing_credentials() {
-    use crate::connections::subscription_tokens::RECOVERY_PREFIX;
-    let f = Fixture::new(1);
-    f.native.needs_recovery.store(true, SeqCst);
-    let renewed = f.native.renewed.lock().unwrap().clone();
-    for _ in 0..2 {
-        assert_eq!(
-            f.tokens(false, None).await.unwrap().unwrap_err(),
-            SubscriptionError::Unavailable
-        );
-    }
-    let record = f.store.record().unwrap();
-    assert!(record.refresh_lease.is_none());
-    assert_eq!(
-        record
-            .cache
-            .as_ref()
-            .unwrap()
-            .expose()
-            .strip_prefix(RECOVERY_PREFIX),
-        Some(renewed.expose())
-    );
-    assert_eq!(f.native.calls(), 1);
-    assert_eq!(f.store.finish.calls(), 1);
-}
-
-#[tokio::test]
 async fn usable_cache_and_owned_previous_account_preserve_decisions() {
     let f = Fixture::new(3600);
     let tokens = f.tokens(false, None).await.unwrap().unwrap();
@@ -94,10 +67,7 @@ async fn real_source_defaults_refuse_without_legacy_fallback() {
         async fn start(&self) -> Result<NativeLogin, SubscriptionError> {
             panic!("legacy start")
         }
-        async fn refresh(
-            &self,
-            _: &SecretValue,
-        ) -> Result<RefreshOutcome<SecretValue>, SubscriptionError> {
+        async fn refresh(&self, _: &SecretValue) -> Result<SecretValue, SubscriptionError> {
             panic!("legacy refresh")
         }
     }

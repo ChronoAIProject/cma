@@ -56,10 +56,7 @@ impl RefreshPort for Legacy<'_> {
         self.0.store.replace(expected, next).await
     }
 
-    async fn refresh(
-        &self,
-        record: &Self::Record,
-    ) -> Result<RefreshOutcome<Self::Cache>, Self::Error> {
+    async fn refresh(&self, record: &Self::Record) -> Result<Self::Cache, Self::Error> {
         self.0.native.refresh(cache(record)?).await
     }
 }

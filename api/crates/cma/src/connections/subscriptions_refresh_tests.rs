@@ -81,56 +81,6 @@ async fn refreshed_codex_0172_cache_is_committed_without_losing_metadata() {
 }
 
 #[tokio::test]
-async fn recovery_required_cache_after_rpc_error_retains_without_issuing_credentials() {
-    use crate::connections::subscription_tokens::RECOVERY_PREFIX;
-    use std::io::Write as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
-
-    struct FixtureFile(std::path::PathBuf);
-    impl Drop for FixtureFile {
-        fn drop(&mut self) {
-            std::fs::remove_file(&self.0).unwrap();
-        }
-    }
-    let renewed = cache("account", 7200);
-    let script = FixtureFile(
-        std::env::temp_dir().join(format!("cma-refresh-test-{}", uuid::Uuid::new_v4())),
-    );
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o700)
-        .open(&script.0)
-        .unwrap();
-    writeln!(file, "#!/bin/sh\nset -eu\nread -r line\nprintf '%s\\n' '{{\"id\":1,\"result\":{{}}}}'\nread -r line\nread -r line\numask 077\ncat > auth.next <<'FIXTURE'\n{}\nFIXTURE\nmv auth.next auth.json\nprintf '%s\\n' '{{\"id\":2,\"error\":{{\"code\":-32603}}}}'", renewed.expose()).unwrap();
-    drop(file);
-
-    let (_, store, _, owner) = fixture(cache("account", 7200)).await;
-    let manager = CodexSubscriptions {
-        store: store.clone(),
-        native: Arc::new(PinnedNativeAuth {
-            binary: script.0.clone(),
-        }),
-        worker: "synthetic-worker".into(),
-        login_capacity: Arc::new(Semaphore::new(1)),
-    };
-    for _ in 0..2 {
-        assert_eq!(
-            manager.tokens(&owner, false, None).await.unwrap_err(),
-            SubscriptionError::Unavailable
-        );
-    }
-    let record = store.get(&owner).await.unwrap().unwrap();
-    assert_eq!(record.revision, 3);
-    assert!(record.refresh_lease.is_none());
-    let retained = record.cache.unwrap();
-    assert_eq!(
-        retained.expose().strip_prefix(RECOVERY_PREFIX),
-        Some(format!("{}\n", renewed.expose()).as_str())
-    );
-}
-
-#[tokio::test]
 async fn changed_incarnation_or_lease_holder_defeats_refresh_completion() {
     for incarnation in [true, false] {
         let (manager, store, native, owner) = fixture(cache("account", 3600)).await;
@@ -167,10 +117,7 @@ impl NativeSubscriptionAuth for FailingNative {
     async fn start(&self) -> Result<NativeLogin, SubscriptionError> {
         panic!("refresh must not start device login")
     }
-    async fn refresh(
-        &self,
-        _: &SecretValue,
-    ) -> Result<RefreshOutcome<SecretValue>, SubscriptionError> {
+    async fn refresh(&self, _: &SecretValue) -> Result<SecretValue, SubscriptionError> {
         Err(self.0)
     }
 }

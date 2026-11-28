@@ -17,10 +17,7 @@ use zeroize::Zeroizing;
 
 use crate::auth::persistence::SecretValue;
 
-use super::{
-    subscription_tokens::SubscriptionTokens, subscriptions::refresh::RefreshOutcome,
-    SubscriptionError,
-};
+use super::{subscription_tokens::SubscriptionTokens, SubscriptionError};
 
 #[path = "native_codex_ingress_cache.rs"]
 mod ingress_cache;
@@ -195,41 +192,14 @@ impl NativeCodex {
         .map_err(|_| SubscriptionError::Expired)?
     }
 
-    pub(super) async fn refresh(
-        &mut self,
-        original: &SecretValue,
-    ) -> Result<RefreshOutcome<SecretValue>, SubscriptionError> {
+    pub(crate) async fn refresh(&mut self) -> Result<SecretValue, SubscriptionError> {
         let result = self
             .call("account/read", json!({"refreshToken":true}))
-            .await
-            .and_then(|result| {
-                if result.pointer("/account/type").and_then(Value::as_str) != Some("chatgpt") {
-                    return Err(SubscriptionError::SignInRequired);
-                }
-                if result
-                    .get("workspaceRouting")
-                    .is_some_and(|routing| !routing.is_null())
-                {
-                    return Err(SubscriptionError::Unavailable);
-                }
-                Ok(())
-            });
-        match result {
-            Ok(()) => Ok(RefreshOutcome::Ready(self.cache().await?)),
-            Err(error) => match self.cache().await {
-                Ok(cache) if &cache != original => {
-                    tracing::warn!(
-                        "Codex refresh requires account reconciliation after cache replacement"
-                    );
-                    Ok(RefreshOutcome::RecoveryRequired(cache))
-                }
-                Ok(_) => Err(error),
-                Err(_) => {
-                    tracing::warn!("Codex refresh cache could not be read after account error");
-                    Err(SubscriptionError::Unavailable)
-                }
-            },
+            .await?;
+        if result.pointer("/account/type").and_then(Value::as_str) != Some("chatgpt") {
+            return Err(SubscriptionError::SignInRequired);
         }
+        self.cache().await
     }
 
     pub(crate) async fn cancel(&mut self, id: &str) -> Result<(), SubscriptionError> {
@@ -239,38 +209,12 @@ impl NativeCodex {
     }
 
     async fn cache(&self) -> Result<SecretValue, SubscriptionError> {
-        use std::os::unix::fs::MetadataExt as _;
         let path = self
             .home
             .as_ref()
             .ok_or(SubscriptionError::Unavailable)?
             .join("auth.json");
-        let mut file = tokio::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&path)
-            .await
-            .map_err(|_| SubscriptionError::InvalidAccount)?;
-        let metadata = file
-            .metadata()
-            .await
-            .map_err(|_| SubscriptionError::InvalidAccount)?;
-        if !metadata.is_file()
-            || metadata.len() > 128 * 1024
-            || metadata.nlink() != 1
-            || metadata.mode() & 0o077 != 0
-        {
-            return Err(SubscriptionError::InvalidAccount);
-        }
-        let mut text = Zeroizing::new(String::new());
-        (&mut file)
-            .take(128 * 1024 + 1)
-            .read_to_string(&mut text)
-            .await
-            .map_err(|_| SubscriptionError::Unavailable)?;
-        let cache = SecretValue::new(std::mem::take(&mut *text));
-        SubscriptionTokens::from_native_cache(&cache)?;
-        Ok(cache)
+        read_native_cache(&path).await
     }
 
     async fn call(&mut self, method: &str, params: Value) -> Result<Value, SubscriptionError> {
@@ -334,6 +278,43 @@ impl NativeCodex {
         }
     }
 }
+
+async fn read_native_cache(path: &Path) -> Result<SecretValue, SubscriptionError> {
+    use std::os::unix::fs::MetadataExt as _;
+    const MAX_BYTES: u64 = 128 * 1024;
+
+    // A native atomic replacement must be read through the descriptor we check.
+    let mut file = tokio::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .await
+        .map_err(|_| SubscriptionError::InvalidAccount)?;
+    let metadata = file
+        .metadata()
+        .await
+        .map_err(|_| SubscriptionError::InvalidAccount)?;
+    if !metadata.is_file()
+        || metadata.len() > MAX_BYTES
+        || metadata.nlink() != 1
+        || metadata.mode() & 0o077 != 0
+    {
+        return Err(SubscriptionError::InvalidAccount);
+    }
+    let mut text = Zeroizing::new(String::new());
+    (&mut file)
+        .take(MAX_BYTES + 1)
+        .read_to_string(&mut text)
+        .await
+        .map_err(|_| SubscriptionError::Unavailable)?;
+    let cache = SecretValue::new(std::mem::take(&mut *text));
+    SubscriptionTokens::from_native_cache(&cache)?;
+    Ok(cache)
+}
+
+#[cfg(test)]
+#[path = "native_codex_cache_tests.rs"]
+mod cache_tests;
 
 impl Drop for NativeCodex {
     fn drop(&mut self) {

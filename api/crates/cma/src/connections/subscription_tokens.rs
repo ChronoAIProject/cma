@@ -12,9 +12,6 @@ use super::SubscriptionError;
 mod ingress;
 
 const MAX_CACHE_BYTES: usize = 128 * 1024;
-// Keep recovery custody in the existing encrypted cache field. Older readers
-// reject this format, and newer readers withhold credentials until reconciliation.
-pub(super) const RECOVERY_PREFIX: &str = "cma-subscription-recovery-v1\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CacheDecodeError {
@@ -69,13 +66,6 @@ struct AccountClaims {
 
 impl SubscriptionTokens {
     pub(crate) fn from_native_cache(cache: &SecretValue) -> Result<Self, SubscriptionError> {
-        if let Some(recovery) = cache.expose().strip_prefix(RECOVERY_PREFIX) {
-            return Err(if recovery.len() <= MAX_CACHE_BYTES {
-                SubscriptionError::Unavailable
-            } else {
-                SubscriptionError::InvalidAccount
-            });
-        }
         if cache.expose().len() > MAX_CACHE_BYTES {
             return Err(SubscriptionError::InvalidAccount);
         }

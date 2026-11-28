@@ -2,7 +2,7 @@ use super::*;
 use crate::connections::{
     native_codex::DeviceLogin,
     subscription_store::{PendingLogin, RefreshLease, SubscriptionStore},
-    subscriptions::{refresh::RefreshOutcome, NativeLogin, NativeSubscriptionAuth},
+    subscriptions::{NativeLogin, NativeSubscriptionAuth},
     SubscriptionError,
 };
 use layer2_core::{trigger_domain::BrokerHandoffState, SubjectId};
@@ -281,10 +281,7 @@ impl NativeSubscriptionAuth for LegacyOnly {
     async fn start(&self) -> Result<NativeLogin, SubscriptionError> {
         panic!("admitted refresh started device login")
     }
-    async fn refresh(
-        &self,
-        _: &SecretValue,
-    ) -> Result<RefreshOutcome<SecretValue>, SubscriptionError> {
+    async fn refresh(&self, _: &SecretValue) -> Result<SecretValue, SubscriptionError> {
         panic!("admitted refresh invoked legacy native process")
     }
 }
