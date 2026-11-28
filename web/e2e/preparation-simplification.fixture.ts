@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import type { AgentLifecycleOperationEvent } from '../src/api/client';
 import { redesignHomeFixture } from './redesign-home.fixture';
 
 export const acceptedAt = '2026-11-22T05:58:00Z';
@@ -10,6 +11,15 @@ export async function preparationFixture(page: Page, baseURL: string) {
   let readError = false;
   let stalled = false;
   let completed = false;
+  const events: AgentLifecycleOperationEvent[] = [
+    {
+      sequence: 1,
+      phase: 'sandbox_ready',
+      status: 'running',
+      message: 'Recorded progress',
+      occurred_at: progressAt,
+    },
+  ];
   const writes: { body: string; key?: string }[] = [];
   local.boundary.agent = {
     ...local.boundary.agent,
@@ -31,25 +41,26 @@ export async function preparationFixture(page: Page, baseURL: string) {
           json: {
             id: 'preparation-operation',
             status: completed ? 'succeeded' : failed ? 'failed' : 'running',
-            phase: stalled ? 'recoverable_pending' : 'sandbox_ready',
+            phase: stalled ? 'recoverable_pending' : events.at(-1)!.phase,
             accepted_at: acceptedAt,
             ...(bound ? { agent_id: local.boundary.agent.id } : {}),
             ...(failed ? { error: 'Synthetic current setup failure' } : {}),
-            events: [
-              {
-                sequence: 1,
-                phase: 'sandbox_ready',
-                status: 'running',
-                message: 'Recorded progress',
-                occurred_at: progressAt,
-              },
-            ],
+            events,
           },
         }),
   );
   return {
     ...local,
     creates: writes,
+    report: (phase: string, status: 'running' | 'ready', occurredAt: string) => {
+      events.push({
+        sequence: events.length + 1,
+        phase,
+        status,
+        message: 'Recorded progress',
+        occurred_at: occurredAt,
+      });
+    },
     bind: () => {
       bound = true;
     },

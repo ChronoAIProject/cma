@@ -97,6 +97,7 @@ it('creates an exact separate app without submitting hidden relay credentials', 
   fireEvent.click(screen.getByRole('checkbox', { name: /This is a separate app/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Add Allowed sender IDs' }));
   enter('Allowed sender IDs 1', 'ou_allowed_human');
+  enter('Model', 'gpt-fixture');
   enterBundle();
   fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
   await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());

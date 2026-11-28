@@ -33,6 +33,7 @@ function fill(label: string, value: string) {
 
 function fillNewChannel() {
   fill('Channel name', channelName);
+  fill('Model', 'gpt-6.2-sol');
   fill('NyxID issuer', 'https://example.test');
   fill('Signing key ID', 'fixture-signing-key');
   fill('Route IDs 1', 'fixture-route');
