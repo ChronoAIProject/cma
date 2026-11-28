@@ -1,5 +1,6 @@
 //! Runtime-writer claims serialized with the owning Sandbox capture marker.
 
+use crate::sandbox::sweep_failure::Reason;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::store::{
     AgentWorkClaimDetail as ClaimDetail, AgentWorkClaimError, SandboxStoreError,
@@ -88,7 +89,7 @@ pub(super) async fn persist(
 ) -> Result<bool, SandboxStoreError> {
     persist_observed(store, expected_revision, claim)
         .await
-        .map_err(|error| error.store_error)
+        .map_err(diagnostics::workspace_error)
 }
 
 pub(super) async fn persist_observed(
@@ -153,6 +154,7 @@ pub(super) async fn persist_observed(
             CommitOutcome::Retry(error) => last_transient = Some(diagnostics.transient(&error)),
             CommitOutcome::Unknown(error) => {
                 let snapshot_time = session.operation_time().ok_or_else(|| {
+                    diagnostics.note_workspace(Reason::CommitUnknown);
                     unavailable(
                         format!("writer claim commit has no operation time: {error}"),
                         ClaimDetail::Driver,
@@ -170,13 +172,17 @@ pub(super) async fn persist_observed(
                     }
                 })
                 .await
-                .map_err(|error| unavailable(error, ClaimDetail::Driver))?;
+                .map_err(|error| {
+                    diagnostics.note_workspace(Reason::CommitUnknown);
+                    unavailable(error, ClaimDetail::Driver)
+                })?;
             }
             CommitOutcome::Failed(error) => {
                 return Err(unavailable(error, ClaimDetail::Driver));
             }
         }
     }
+    diagnostics.note_workspace(Reason::RetryExhausted);
     Err(unavailable(
         format!(
             "writer claim exhausted its retry budget: {}",
@@ -242,7 +248,7 @@ async fn apply(
     }
     let parent_revision = signed(parent.revision, "writer claim parent revision")
         .map_err(|_| ClaimError::domain(SandboxStoreError::Conflict))?;
-    diagnostics.phase = "parent_fence";
+    diagnostics.phase = diagnostics::PARENT_FENCE;
     let locked = store
         .sandboxes
         .update_one(

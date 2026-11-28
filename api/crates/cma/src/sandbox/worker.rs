@@ -14,6 +14,7 @@ use layer3_adapter::{RuntimeHandle, SandboxAdapter};
 use super::credential::SandboxCredentialController;
 use super::funding::SandboxFundingAdapter;
 use super::live_agents::LiveAgentRegistry;
+use super::sweep_failure::{note, Phase, Reason};
 
 #[cfg(test)]
 use layer2_core::sandbox::SandboxPolicy;
@@ -34,6 +35,7 @@ mod retry;
 mod scheduling;
 mod startup_hold;
 mod support;
+mod sweep;
 mod teardown;
 mod teardown_timing;
 
@@ -41,7 +43,6 @@ pub(crate) const CREDENTIAL_ROTATION_AGE: Duration = Duration::from_secs(12 * 60
 pub(crate) const CREDENTIAL_EXPIRY_MARGIN: Duration = Duration::from_secs(5 * 60);
 const DEFAULT_LEASE: Duration = Duration::from_secs(15 * 60);
 const DEFAULT_RETRY: Duration = Duration::from_secs(30);
-const WORK_BATCH_SIZE: u16 = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum SandboxDependencyError {
@@ -278,85 +279,6 @@ impl SandboxWorker {
         assert!(self.reopen_relay.set(Arc::downgrade(relay)).is_ok());
     }
 
-    pub async fn run_due(&self, now: SystemTime) -> Result<usize, SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        let stamp = rfc3339_at(now);
-        let due = self
-            .dependencies
-            .store
-            .due_sandbox_work(&stamp, WORK_BATCH_SIZE)
-            .await?;
-        let mut completed = 0;
-        let mut first_error = None;
-        for id in due {
-            let at = if self.config.renewable_work {
-                now + started.elapsed()
-            } else {
-                now
-            };
-            match self.run_scheduled(&id, at).await {
-                Ok(true) => completed += 1,
-                Ok(false) => {}
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                }
-            }
-        }
-        first_error.map_or(Ok(completed), Err)
-    }
-
-    /// Run one claimed item behind a boxed boundary so callers do not inherit
-    /// the full execution and renewal state-machine stack frame.
-    pub fn run_one(
-        &self,
-        id: &SandboxId,
-        now: SystemTime,
-    ) -> Pin<Box<dyn Future<Output = Result<bool, SandboxStoreError>> + Send + '_>> {
-        let id = id.clone();
-        Box::pin(async move { self.run_one_inner(&id, now).await })
-    }
-
-    async fn run_one_inner(
-        &self,
-        id: &SandboxId,
-        now: SystemTime,
-    ) -> Result<bool, SandboxStoreError> {
-        let claiming = tokio::time::Instant::now();
-        let now_stamp = rfc3339_at(now);
-        let lease_expires = rfc3339_at(now + self.config.lease_duration);
-        let claiming_work = self.dependencies.store.claim_sandbox_work(
-            id,
-            &self.config.holder,
-            now_stamp,
-            lease_expires,
-        );
-        let granted = if self.config.renewable_work {
-            tokio::time::timeout(
-                Duration::from_secs(layer2_core::sandbox::store::WORK_RENEW_SECONDS),
-                claiming_work,
-            )
-            .await
-            .map_err(|_| {
-                SandboxStoreError::Unavailable("work acquisition acknowledgement timed out".into())
-            })??
-        } else {
-            claiming_work.await?
-        };
-        let Some(sandbox) = granted else {
-            return Ok(false);
-        };
-        #[cfg(test)]
-        diagnostics::executing();
-        if self.config.renewable_work || sandbox.work.authority_protocol.is_some() {
-            return Box::pin(self.run_renewable(sandbox, now, claiming)).await;
-        }
-        let claim_ms = claiming.elapsed().as_millis() as u64;
-        layer2_core::agent_ownership::transport_observation_scope(Box::pin(
-            self.run_claimed(sandbox, now, claim_ms),
-        ))
-        .await
-    }
-
     async fn run_claimed(
         &self,
         sandbox: Sandbox,
@@ -378,7 +300,8 @@ impl SandboxWorker {
             if error != SandboxStoreError::Conflict
                 || !self
                     .retry_conflicted_lifecycle(&sandbox, now + started.elapsed())
-                    .await?
+                    .await
+                    .inspect_err(|_| note(Phase::Settlement, Reason::Other))?
             {
                 return Err(error);
             }
@@ -444,35 +367,6 @@ impl SandboxWorker {
             }
         }
         Err(SandboxStoreError::Conflict)
-    }
-
-    async fn run_scheduled(
-        &self,
-        id: &SandboxId,
-        now: SystemTime,
-    ) -> Result<bool, SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        let progressed = self.run_one(id, now).await?;
-        if !progressed {
-            return Ok(false);
-        }
-        // Follow committed local progress without waiting for another sweep.
-        // Every effect still requires a fresh store-issued lease and fence.
-        for _ in 0..16 {
-            let Some(sandbox) = self.dependencies.store.get_sandbox(id).await? else {
-                break;
-            };
-            if !scheduling::can_follow(&sandbox)
-                || sandbox.work.attempts != 0
-                || !sandbox.work.is_due(&rfc3339_at(now + started.elapsed()))
-            {
-                break;
-            }
-            if !self.run_one(id, now + started.elapsed()).await? {
-                break;
-            }
-        }
-        Ok(true)
     }
 
     #[cfg(test)]

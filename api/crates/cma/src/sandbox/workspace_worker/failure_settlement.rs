@@ -1,5 +1,6 @@
 //! Publish failed Workspace preparation under the original work fence.
 use super::*;
+use crate::sandbox::sweep_failure::note;
 use layer2_core::sandbox::store::RepositoryPreparationRuntime;
 
 impl WorkspaceWorker {
@@ -9,7 +10,9 @@ impl WorkspaceWorker {
         failure: WorkerFailure,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
-        self.settle_failure(workspace, failure, now, None).await
+        self.settle_failure(workspace, failure, now, None)
+            .await
+            .inspect_err(|_| note(Phase::Settlement, Reason::Other))
     }
 
     pub(super) async fn handle_prepare_failure(
@@ -50,6 +53,7 @@ impl WorkspaceWorker {
             });
         self.settle_failure(workspace, failure, now, repository_runtime)
             .await
+            .inspect_err(|_| note(Phase::Settlement, Reason::Other))
     }
 
     async fn settle_failure(

@@ -7,6 +7,7 @@ use layer2_core::AgentId;
 use tokio::sync::Semaphore;
 
 use super::*;
+use crate::sandbox::sweep_failure::{CauseClass, Reason};
 
 struct Probe {
     requests: Vec<RecoveryRequest>,
@@ -150,7 +151,11 @@ async fn oversized_discovery_refuses_before_executing_any_candidate() {
     let probe = Probe::new(33);
     assert!(matches!(
         probe.sweep().run_due(SystemTime::now()).await,
-        Err(RecoveryError::InvalidEvidence)
+        Err(SweepFailure {
+            phase: Phase::CandidateValidation,
+            reason: Reason::InvalidEvidence,
+            cause_class: CauseClass::InvalidEvidence
+        })
     ));
     assert!(probe.attempts.lock().unwrap().is_empty());
 }
@@ -162,7 +167,11 @@ async fn failed_discovery_does_not_starve_the_other_lane() {
     let sweep = probe.sweep();
     assert!(matches!(
         sweep.run_due(SystemTime::now()).await,
-        Err(RecoveryError::Unavailable)
+        Err(SweepFailure {
+            phase: Phase::Discovery,
+            reason: Reason::Other,
+            cause_class: CauseClass::Unavailable
+        })
     ));
     assert_eq!(sweep.run_due(SystemTime::now()).await.unwrap(), 1);
     assert_eq!(

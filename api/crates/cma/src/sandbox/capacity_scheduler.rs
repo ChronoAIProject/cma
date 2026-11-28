@@ -9,6 +9,7 @@ use layer2_core::sandbox::agent_capacity_recovery::{
 use tokio::sync::Mutex;
 
 use super::agent_worker::AgentWorker;
+use super::sweep_failure::{Phase, SweepFailure};
 use crate::store::agent_capacity_recovery::{
     RecoveryCursor, RecoveryPage, RecoveryService, RecoveryStream,
 };
@@ -89,7 +90,7 @@ impl CapacityRecoverySweep {
 
     /// Local queue/cursors are disposable hints. Restart begins both durable
     /// sweeps again; only the exact accepted publication can grant a claim.
-    pub(super) async fn run_due(&self, now: SystemTime) -> Result<usize, RecoveryError> {
+    pub(super) async fn run_due(&self, now: SystemTime) -> Result<usize, SweepFailure> {
         // Also enforce the global bound if a caller overlaps scheduler sweeps.
         let Ok(mut state) = self.state.try_lock() else {
             return Ok(0);
@@ -98,7 +99,11 @@ impl CapacityRecoverySweep {
         // startup DDL. A positive existence hint grants no execution authority;
         // all record/schema/receipt checks remain in discovery and claim.
         if !state.installed {
-            state.installed = self.work.installed().await?;
+            state.installed = self
+                .work
+                .installed()
+                .await
+                .map_err(|error| SweepFailure::recovery(Phase::Presence, error))?;
             if !state.installed {
                 return Ok(0);
             }
@@ -114,12 +119,18 @@ impl CapacityRecoverySweep {
                     state.cursors[lane].as_ref(),
                     &layer2_core::rfc3339_at(now),
                 )
-                .await?;
+                .await
+                .map_err(|error| SweepFailure::recovery(Phase::Discovery, error))?;
             if page.requests.len() > PAGE_SIZE {
-                return Err(RecoveryError::InvalidEvidence);
+                return Err(SweepFailure::recovery(
+                    Phase::CandidateValidation,
+                    RecoveryError::InvalidEvidence,
+                ));
             }
             for request in &page.requests {
-                request.validate()?;
+                request
+                    .validate()
+                    .map_err(|error| SweepFailure::recovery(Phase::CandidateValidation, error))?;
             }
             state.cursors[lane] = page.next;
             state.queued = page.requests.into();

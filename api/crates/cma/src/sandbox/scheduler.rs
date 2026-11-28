@@ -1,12 +1,12 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use layer2_core::sandbox::store::SandboxStoreError;
 use tokio::sync::{watch, Notify};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::MissedTickBehavior;
 
 use super::capacity_scheduler::CapacityRecoverySweep;
+use super::sweep_failure::{SweepFailure, SweepWorker};
 use super::worker::SandboxWorker;
 use super::workspace_worker::WorkspaceWorker;
 
@@ -17,6 +17,7 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(25);
 /// Periodically offers due durable steps; the store grants per-resource authority.
 pub(crate) struct SandboxScheduler {
     worker: Arc<dyn SandboxSweep>,
+    kind: SweepWorker,
     sweep_interval: Duration,
     concurrent_sweeps: usize,
     admitted: Arc<Notify>,
@@ -24,35 +25,33 @@ pub(crate) struct SandboxScheduler {
 
 #[async_trait::async_trait]
 trait SandboxSweep: Send + Sync {
-    async fn run_due(&self, now: SystemTime) -> Result<usize, SandboxStoreError>;
+    async fn run_due(&self, now: SystemTime) -> Result<usize, SweepFailure>;
 }
 
 #[async_trait::async_trait]
 impl SandboxSweep for CapacityRecoverySweep {
-    async fn run_due(&self, now: SystemTime) -> Result<usize, SandboxStoreError> {
-        CapacityRecoverySweep::run_due(self, now)
-            .await
-            .map_err(|_| {
-                SandboxStoreError::Unavailable(
-                    "accepted capacity recovery discovery unavailable".into(),
-                )
-            })
+    async fn run_due(&self, now: SystemTime) -> Result<usize, SweepFailure> {
+        CapacityRecoverySweep::run_due(self, now).await
     }
 }
 
 #[async_trait::async_trait]
 impl SandboxSweep for SandboxWorker {
-    async fn run_due(&self, now: SystemTime) -> Result<usize, SandboxStoreError> {
+    async fn run_due(&self, now: SystemTime) -> Result<usize, SweepFailure> {
         let _priority = crate::background::shared().foreground();
-        SandboxWorker::run_due(self, now).await
+        self.run_due_observed(now)
+            .await
+            .map_err(|error| error.failure)
     }
 }
 
 #[async_trait::async_trait]
 impl SandboxSweep for WorkspaceWorker {
-    async fn run_due(&self, now: SystemTime) -> Result<usize, SandboxStoreError> {
+    async fn run_due(&self, now: SystemTime) -> Result<usize, SweepFailure> {
         let _priority = crate::background::shared().foreground();
-        WorkspaceWorker::run_due(self, now).await
+        self.run_due_observed(now)
+            .await
+            .map_err(|error| error.failure)
     }
 }
 
@@ -60,6 +59,7 @@ impl SandboxScheduler {
     pub(crate) fn for_capacity_recovery(worker: Arc<CapacityRecoverySweep>) -> Self {
         Self {
             worker,
+            kind: SweepWorker::CapacityRecovery,
             sweep_interval: Duration::from_secs(5),
             concurrent_sweeps: 1,
             admitted: Arc::new(Notify::new()),
@@ -69,6 +69,7 @@ impl SandboxScheduler {
     pub(crate) fn new(worker: Arc<SandboxWorker>) -> Self {
         Self {
             worker,
+            kind: SweepWorker::Sandboxes,
             sweep_interval: DEFAULT_SWEEP_INTERVAL,
             concurrent_sweeps: SANDBOX_CONCURRENT_SWEEPS,
             admitted: Arc::new(Notify::new()),
@@ -78,6 +79,7 @@ impl SandboxScheduler {
     pub(crate) fn for_workspaces(worker: Arc<WorkspaceWorker>) -> Self {
         Self {
             worker,
+            kind: SweepWorker::Workspaces,
             sweep_interval: DEFAULT_SWEEP_INTERVAL,
             concurrent_sweeps: 1,
             admitted: Arc::new(Notify::new()),
@@ -97,6 +99,7 @@ impl SandboxScheduler {
         assert!(!sweep_interval.is_zero());
         Self {
             worker,
+            kind: SweepWorker::Sandboxes,
             sweep_interval,
             concurrent_sweeps: 1,
             admitted: Arc::new(Notify::new()),
@@ -163,7 +166,7 @@ impl SandboxScheduler {
                                     }
                                     Some(Ok(Ok(_))) | None => {}
                                     Some(Ok(Err(error))) => {
-                                        tracing::error!(error = %error, "sandbox lifecycle sweep failed");
+                                        log_sweep_failure(scheduler.kind, error, "sandbox lifecycle sweep failed");
                                     }
                                     Some(Err(error)) => {
                                         tracing::error!(error = %error, "sandbox lifecycle sweep terminated unexpectedly");
@@ -193,12 +196,16 @@ impl SandboxScheduler {
                     }
                 })
             },
-            |(_, sweeps)| {
+            |(scheduler, sweeps)| {
                 Box::pin(async move {
                     let drain = async {
                         while let Some(result) = sweeps.join_next().await {
                             if let Ok(Err(error)) = result {
-                                tracing::error!(%error, "sandbox lifecycle sweep failed during drain");
+                                log_sweep_failure(
+                                    scheduler.kind,
+                                    error,
+                                    "sandbox lifecycle sweep failed during drain",
+                                );
                             }
                         }
                     };
@@ -210,6 +217,17 @@ impl SandboxScheduler {
             },
         )
     }
+}
+
+fn log_sweep_failure(worker: SweepWorker, failure: SweepFailure, message: &'static str) {
+    tracing::error!(
+        parent: None,
+        worker = worker.as_str(),
+        phase = failure.phase.as_str(),
+        reason = failure.reason.as_str(),
+        cause_class = failure.cause_class.as_str(),
+        "{message}"
+    );
 }
 
 #[cfg(test)]

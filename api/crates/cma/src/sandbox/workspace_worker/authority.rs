@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::sweep_failure::{authority_error, authority_reason, note};
 use layer2_core::sandbox::store::{
     ClaimedWork, WorkAuthority, WorkAuthorityFailure, WORK_LEASE_SECONDS,
 };
@@ -16,14 +17,24 @@ impl WorkspaceWorker {
             self.dependencies.store.get_sandbox(&workspace.sandbox_id),
         )
         .await
-        .map_err(|_| SandboxStoreError::Conflict)??
-        .ok_or(SandboxStoreError::NotFound)?;
+        .map_err(|_| {
+            note(Phase::ParentRead, Reason::ParentReadTimeout);
+            SandboxStoreError::Conflict
+        })?
+        .inspect_err(|_| note(Phase::ParentRead, Reason::Other))?
+        .ok_or_else(|| {
+            note(Phase::ParentRead, Reason::ParentMissing);
+            SandboxStoreError::NotFound
+        })?;
         let parent_fence = parent.work.lease.as_ref().map(|lease| lease.fence);
         let authority = WorkAuthority::new(
             ClaimedWork::Workspace(Box::new(workspace.clone())),
             claiming,
         )
-        .with_parent(parent)?;
+        .with_parent(parent)
+        .inspect_err(|_| {
+            note(Phase::ParentRead, Reason::Other);
+        })?;
         // Keep the authority scope's stack frame bounded: workspace execution
         // is a large state machine and must not be embedded in the renewal loop.
         let executing = AtomicBool::new(false);
@@ -69,15 +80,12 @@ impl WorkspaceWorker {
                     })
                     .await;
                 result.map(|()| true).map_err(|failure| {
-                    let outcome = match &failure {
-                        WorkAuthorityFailure::Authority(_) => "authority_closed",
-                        WorkAuthorityFailure::RenewalTimeout => "renewal_timeout",
-                        WorkAuthorityFailure::RenewalRefused => "renewal_refused",
-                        WorkAuthorityFailure::Renewal(_) => "renewal_error",
-                        WorkAuthorityFailure::InvalidGrant(_) => "invalid_grant",
-                        WorkAuthorityFailure::Execution(_) => "execution_error",
+                    let outcome = if matches!(failure, WorkAuthorityFailure::Execution(_)) {
+                        "execution_error"
+                    } else {
+                        authority_reason(&failure).as_str()
                     };
-                    let error = failure.into_store_error();
+                    let error = authority_error(failure);
                     let store_result = workspace_store_result(Some(&error));
                     tracing::warn!(
                         workspace_id = %workspace.id,
