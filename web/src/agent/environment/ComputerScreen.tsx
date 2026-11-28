@@ -6,6 +6,7 @@ import { Button } from '../../ui/Button';
 import { DesktopPanel } from '../DesktopPanel';
 import { desktopRuntimeReady } from '../DesktopWorkspace';
 import { BrowserPanel, EnableBrowser } from './BrowserPanel';
+import { ComputerRecoveryActions, type PrepareComputerReview } from './ComputerRecoveryActions';
 import {
   EnvironmentAvailability,
   FeatureAvailability,
@@ -30,8 +31,12 @@ export function ComputerScreen({
   onStopForControl,
   onClose,
   onReturnToConversation,
+  onPrepareComputerReview,
+  authEpoch,
 }: {
   readonly onReturnToConversation?: () => void;
+  readonly onPrepareComputerReview?: PrepareComputerReview;
+  readonly authEpoch?: number;
   readonly agentId: string;
   readonly detail?: AgentDetail;
   readonly shared: boolean;
@@ -52,6 +57,7 @@ export function ComputerScreen({
   const client = useCmaClient();
   const policy = useTaskExperience(client, subject);
   const features = environment.state.status === 'ready' ? environment.state.value : undefined;
+  const recovery = features?.recovery?.agent_id === agentId ? features.recovery : undefined;
   const machineAvailable = !shared && detail?.desktop === true;
   const agentBrowserActive =
     lastScreen === 'Browser' &&
@@ -93,7 +99,10 @@ export function ComputerScreen({
             client={client.browser}
             controlAccountId={subject}
             controlClient={
-              !shared && features.control.state === 'available' && features.control.writable
+              !shared &&
+              features.control.state === 'available' &&
+              features.control.writable &&
+              (!recovery || recovery.actions.some((action) => action.kind === 'take_control'))
                 ? client.browserControl
                 : undefined
             }
@@ -104,7 +113,7 @@ export function ComputerScreen({
             controlAdmission={policy.browser_takeover}
             onReload={environment.reload}
           />
-        ) : features ? (
+        ) : recovery ? null : features ? (
           <FeatureAvailability
             name="Browser"
             feature={features.browser}
@@ -119,12 +128,25 @@ export function ComputerScreen({
         )}
       </>
 
+      {active && !shared && !lifecycleHeld && recovery && (
+        <ComputerRecoveryActions
+          key={`${authEpoch}:${recovery.binding}`}
+          plan={recovery}
+          files={client.files}
+          refreshing={environment.refreshing}
+          onCheckAgain={environment.reload}
+          onPrepare={onPrepareComputerReview}
+          onReturn={onReturnToConversation}
+        />
+      )}
       {!lifecycleHeld &&
       !shared &&
       !machineAvailable &&
       policy.desktop_enable &&
-      features?.browser.state === 'not_enabled' &&
-      features.runtime_incarnation &&
+      (recovery
+        ? recovery.actions.some((action) => action.kind === 'enable_browser')
+        : features?.browser.state === 'not_enabled') &&
+      features?.runtime_incarnation &&
       client.browser ? (
         <EnableBrowser
           key={`${agentId}:${features.runtime_incarnation}`}

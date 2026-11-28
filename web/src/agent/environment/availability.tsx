@@ -12,19 +12,22 @@ export function useAgentEnvironment(
   active: boolean,
   subject?: string,
   runtimeVersion?: string,
+  recovery = false,
 ) {
   const scope = useMemo(
     () => ({ client, agentId, subject, runtimeVersion }),
     [client, agentId, subject, runtimeVersion],
   );
-  const observationScope = useMemo(() => ({ scope, active }), [scope, active]);
+  const observationScope = useMemo(() => ({ scope, active, recovery }), [scope, active, recovery]);
   const observed = useRef<{ scope: typeof observationScope; value: AgentEnvironment }>(undefined);
   const read = useMemo(() => {
     const { scope: current, active: enabled } = observationScope;
     if (!enabled || !current.client?.environment) return undefined;
     return async (signal: AbortSignal) => {
       try {
-        const response = await current.client!.environment!(current.agentId, { signal });
+        const response = observationScope.recovery
+          ? await current.client!.environment!(current.agentId, { signal }, true)
+          : await current.client!.environment!(current.agentId, { signal });
         signal.throwIfAborted();
         if (response.agent_id !== current.agentId)
           throw new Error('Agent environment identity changed.');
@@ -36,7 +39,8 @@ export function useAgentEnvironment(
         return {
           value,
           revalidateAt: accessDeadline === undefined ? value.revalidate_at : accessDeadline,
-          refreshAt: accessDeadline === undefined ? undefined : value.revalidate_at,
+          refreshAt:
+            accessDeadline === undefined || value.recovery ? undefined : value.revalidate_at,
         };
       } catch (error) {
         signal.throwIfAborted();

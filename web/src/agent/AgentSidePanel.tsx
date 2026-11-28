@@ -1,4 +1,5 @@
 import type { SandboxResourceAvailability } from './sandboxInput';
+import type { PrepareComputerReview } from './environment/ComputerRecoveryActions';
 import { ComputerScreen } from './environment/ComputerScreen';
 import { ComputerLifecycleNotice } from './environment/ComputerLifecycleNotice';
 import { screenApplication } from './screenOperations';
@@ -60,6 +61,7 @@ export function AgentSidePanel({
   resourceAvailability,
   canManageSandbox = false,
   fullscreenFallback,
+  onPrepareComputerReview,
 }: {
   readonly canManageSandbox?: boolean;
   readonly onStopForControl?: () => Promise<void>;
@@ -81,6 +83,7 @@ export function AgentSidePanel({
   readonly observation?: AgentComputerObservation;
   readonly viewerId?: string;
   readonly fullscreenFallback?: ComputerFullscreenFallback;
+  readonly onPrepareComputerReview?: PrepareComputerReview;
 }) {
   const client = useCmaClient();
   const filesOpen = panel === 'files';
@@ -109,6 +112,7 @@ export function AgentSidePanel({
     computerOpen && !lifecycleHeld,
     subject,
     runtimeVersion,
+    !shared && onPrepareComputerReview !== undefined,
   );
   const lifecycleNotice = lifecycleHeld ? (
     <ComputerLifecycleNotice
@@ -463,6 +467,8 @@ export function AgentSidePanel({
         >
           {lifecycleNotice}
           <ComputerScreen
+            onPrepareComputerReview={onPrepareComputerReview}
+            authEpoch={currentObservation?.scope.authEpoch}
             onReturnToConversation={onReturnToConversation}
             agentId={agentId}
             detail={detail}
