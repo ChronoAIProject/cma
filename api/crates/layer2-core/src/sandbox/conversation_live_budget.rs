@@ -71,7 +71,8 @@ pub(super) fn copy_fragment(source: LiveFragmentRef<'_>, chunk: &str) -> AgentLi
     }
 }
 
-fn budgeted_bytes(source: LiveFragmentRef<'_>, chunk: &str) -> Option<usize> {
+fn budgeted_bytes<'a>(source: impl Into<LiveFragmentRef<'a>>, chunk: &str) -> Option<usize> {
+    let source = source.into();
     let bytes = component_shared_owner_bytes::<AgentLiveFragment>()
         .ok()?
         .checked_add(source.agent_id.0.len())?

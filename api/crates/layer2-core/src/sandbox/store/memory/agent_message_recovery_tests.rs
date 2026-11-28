@@ -312,6 +312,10 @@ struct LostCommitReply {
     publish_on_commit: AtomicBool,
 }
 
+thread_local! {
+    static COMMIT_ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[async_trait::async_trait]
 impl AgentLogStore for LostCommitReply {
     async fn append_agent_log(
@@ -457,16 +461,21 @@ async fn semantic_write_after_message_snapshot_retries_without_losing_prefix() {
     let replacement = DurableAgentUpdateRecorder::new(interleaved);
     let mut live = replacement.subscribe_live(&working.id).unwrap();
     let mut fresh = AgentMessageAssembly::default();
-    replacement
-        .record_update(
+    {
+        let mut recording = std::pin::pin!(replacement.record_update(
             &working.id,
             1,
             &mut fresh,
             message_chunk("reply", "suffix"),
             NOW.into(),
-        )
-        .await
-        .unwrap();
+        ));
+        for attempt in 1..=2 {
+            assert!(futures_util::poll!(&mut recording).is_pending());
+            assert_eq!(COMMIT_ATTEMPTS.get(), attempt);
+            assert_eq!(live.try_recv(), Err(TryRecvError::Empty));
+        }
+        recording.await.unwrap();
+    }
     assert_eq!(live.try_recv().unwrap().delta, "suffix");
     assert_eq!(live.try_recv(), Err(TryRecvError::Empty));
     replacement

@@ -51,7 +51,7 @@ fn requested_bytes<T>(run: impl FnOnce() -> T) -> (usize, T) {
 #[test]
 fn live_fragments_compete_with_adapter_storage_and_keep_the_last_owner_charged() {
     let source = fragment("one", "retained");
-    let bytes = budgeted_bytes((&source).into(), &source.delta).unwrap();
+    let bytes = budgeted_bytes(&source, &source.delta).unwrap();
     let aggregate = IngressBudget::new(bytes);
     let local = Arc::new(Semaphore::new(bytes));
     let budget = LiveBudget(local, Some(aggregate.clone()));
@@ -76,7 +76,7 @@ fn production_live_pool_uses_the_same_process_coordinator_as_the_adapter() {
     let before = root.available_bytes();
     let live = LiveBudget::process_coordinated();
     let source = fragment("one", "source");
-    let weight = budgeted_bytes((&source).into(), &source.delta).unwrap();
+    let weight = budgeted_bytes(&source, &source.delta).unwrap();
     let held = live.copy_chunk((&source).into(), &source.delta).unwrap();
     assert_eq!(root.available_bytes(), before - weight);
     drop(held);
@@ -90,7 +90,7 @@ fn budgeted_copy_accounts_for_requested_allocations_before_copying() {
     source.message_id.reserve(512);
     source.delta.reserve(1024);
     let chunk = "é😀";
-    let bytes = budgeted_bytes((&source).into(), chunk).unwrap();
+    let bytes = budgeted_bytes(&source, chunk).unwrap();
     for (local, root) in [
         (bytes - 1, None),
         (bytes, None),
@@ -155,7 +155,6 @@ fn publication_only_allocates_admitted_chunks() {
     use crate::sandbox::conversation_recorder::live::accepted_fragment;
     use crate::sandbox::{tests::agent, AgentMessageAssembly};
     use layer3_adapter::{ContentChunk, ConversationUpdate, SessionUpdate};
-
     let mut agent = agent();
     agent.conversation.runtime_generation = Some(1);
     agent.conversation.active_turn = Some(1);
@@ -222,7 +221,7 @@ fn publication_only_allocates_admitted_chunks() {
 fn budgeted_delivery_releases_capacity_when_the_last_receiver_exits_before_send() {
     for coordinated in [false, true] {
         let source = fragment("one", "last receiver");
-        let bytes = budgeted_bytes((&source).into(), &source.delta).unwrap();
+        let bytes = budgeted_bytes(&source, &source.delta).unwrap();
         let (budget, hub) = if coordinated {
             coordinated_setup(bytes)
         } else {
@@ -259,7 +258,7 @@ fn retained_clone_holds_exact_copy_capacity_until_last_drop() {
     let mut source = fragment("one", "private text and source suffix");
     source.delta.reserve(1024);
     let chunk = "private text";
-    let bytes = budgeted_bytes((&source).into(), chunk).unwrap();
+    let bytes = budgeted_bytes(&source, chunk).unwrap();
     let budget = LiveBudget::new(bytes);
     let first = budget.copy_chunk((&source).into(), chunk).unwrap();
     let (requested, clone) = requested_bytes(|| first.clone());
@@ -279,7 +278,7 @@ fn retained_clone_holds_exact_copy_capacity_until_last_drop() {
 #[tokio::test]
 async fn lanes_share_capacity_and_return_ordered_gaps_without_blocking() {
     let source = fragment("one", "first");
-    let bytes = budgeted_bytes((&source).into(), &source.delta).unwrap();
+    let bytes = budgeted_bytes(&source, &source.delta).unwrap();
     let (budget, hub) = setup(bytes);
     let mut first = hub.subscribe(&source.agent_id);
     let mut second = hub.subscribe(&AgentId("two".into()));
@@ -300,7 +299,7 @@ async fn lanes_share_capacity_and_return_ordered_gaps_without_blocking() {
 fn subscriber_deferred_copy_retains_reservation_after_every_lane_closes() {
     for coordinated in [false, true] {
         let source = fragment("one", "first");
-        let bytes = budgeted_bytes((&source).into(), &source.delta).unwrap();
+        let bytes = budgeted_bytes(&source, &source.delta).unwrap();
         let (budget, hub) = if coordinated {
             coordinated_setup(bytes)
         } else {
@@ -327,7 +326,7 @@ fn subscriber_deferred_copy_retains_reservation_after_every_lane_closes() {
 fn gap_is_after_the_accepted_frame_and_before_later_recovered_delivery() {
     for coordinated in [false, true] {
         let source = fragment("one", "first");
-        let bytes = budgeted_bytes((&source).into(), &source.delta).unwrap();
+        let bytes = budgeted_bytes(&source, &source.delta).unwrap();
         let (budget, hub) = if coordinated {
             coordinated_setup(bytes)
         } else {
@@ -409,7 +408,7 @@ async fn cancelling_a_waiting_subscription_does_not_retain_a_reservation() {
 
 #[test]
 fn concurrent_lanes_cannot_overshoot_a_shared_reservation() {
-    let bytes = budgeted_bytes((&fragment("one", "payload")).into(), "payload").unwrap();
+    let bytes = budgeted_bytes(&fragment("one", "payload"), "payload").unwrap();
     let (budget, hub) = setup(bytes * 2);
     let hub = Arc::new(hub);
     let watchers: Vec<_> = (0..16)
