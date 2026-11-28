@@ -5,7 +5,16 @@ fn failure_retains_last_good_batch_but_never_reports_it_as_fresh_success() {
     let cache = Cache::default();
     assert!(cache.render().is_empty());
     cache.initialize();
-    assert!(!cache.render().contains("cma_task_cohort_accepted_tasks{"));
+    let initial = cache.render();
+    assert!(!initial.contains("cma_task_cohort_accepted_tasks{"));
+    for name in [
+        "unverified_tasks",
+        "anomalous_tasks",
+        "classification_gap_tasks",
+    ] {
+        assert!(initial.contains(&format!("# TYPE cma_task_cohort_{name} gauge\n")));
+        assert!(!initial.contains(&format!("cma_task_cohort_{name}{{")));
+    }
     cache.update(Ok(
         "cma_task_cohort_accepted_tasks{window=\"release\"} 7\n".into()
     ));

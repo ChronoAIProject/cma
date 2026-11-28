@@ -3,7 +3,7 @@ use layer2_core::sandbox::agent_io::AdmittedAgentCommand;
 use serde::Serialize;
 use std::{collections::BTreeMap, fmt::Write};
 
-pub(super) const RESULTS: [&str; 10] = [
+const RESULTS: [&str; 11] = [
     "unfinished",
     "verified_terminal",
     "receipt_terminal",
@@ -14,7 +14,16 @@ pub(super) const RESULTS: [&str; 10] = [
     "evidence_invalid",
     "evidence_unavailable",
     "evidence_deferred",
+    "invalid_record",
 ];
+
+fn is_anomaly(result: &str) -> bool {
+    !matches!(
+        result,
+        "unfinished" | "verified_terminal" | "receipt_terminal"
+    )
+}
+
 #[derive(Serialize)]
 pub(super) struct Entry {
     pub command_id: String,
@@ -115,17 +124,28 @@ impl Report {
                 .oldest_unfinished_age
                 .max(entry.age_seconds.unwrap_or(0));
         }
-        if entry.overdue
-            || !matches!(
-                entry.result,
-                "unfinished" | "verified_terminal" | "receipt_terminal"
-            )
-        {
+        if entry.overdue || is_anomaly(entry.result) {
             self.exceptions.push(entry);
         }
     }
     pub(in crate::store) fn metrics(&self) -> String {
         let mut text = String::new();
+        let count = |result| self.classes.get(result).copied().unwrap_or(0);
+        let terminal = count("verified_terminal") + count("receipt_terminal");
+        let anomalous: u64 = self
+            .classes
+            .iter()
+            .filter(|(result, _)| is_anomaly(result))
+            .map(|(_, count)| count)
+            .sum();
+        // Compare the independent census with the same classes exposed on the scrape.
+        let classified: u64 = RESULTS.into_iter().map(count).sum();
+        let gap = i128::from(self.accepted) - i128::from(classified);
+        writeln!(
+            text,
+            "cma_task_cohort_classification_gap_tasks{{window=\"release\"}} {gap}"
+        )
+        .unwrap();
         for (name, value) in [
             ("from_timestamp_seconds", self.from),
             ("to_timestamp_seconds", self.to),
@@ -134,24 +154,17 @@ impl Report {
             ("unfinished_oldest_age_seconds", self.oldest_unfinished_age),
             ("overdue_threshold_seconds", self.selection.overdue_seconds),
             ("overdue_tasks", self.overdue),
-            (
-                "classification_complete",
-                u64::from(!self.classes.iter().any(|(key, count)| {
-                    *count > 0
-                        && !matches!(
-                            *key,
-                            "unfinished" | "verified_terminal" | "receipt_terminal"
-                        )
-                })),
-            ),
+            ("unverified_tasks", self.accepted.saturating_sub(terminal)),
+            ("anomalous_tasks", anomalous),
+            ("classification_complete", u64::from(anomalous == 0)),
         ] {
             writeln!(text, "cma_task_cohort_{name}{{window=\"release\"}} {value}").unwrap();
         }
-        for result in RESULTS.into_iter().chain(["invalid_record"]) {
+        for result in RESULTS {
             writeln!(
                 text,
                 "cma_task_cohort_audit_tasks{{window=\"release\",result=\"{result}\"}} {}",
-                self.classes.get(result).unwrap_or(&0)
+                count(result)
             )
             .unwrap();
         }
