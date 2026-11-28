@@ -7,13 +7,16 @@ use std::time::{Duration, SystemTime};
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_PAGE_SIZE};
 use layer2_core::AgentId;
 use tokio::sync::{watch, Mutex as AsyncMutex, Notify};
-use tokio::task::{Id, JoinError, JoinHandle, JoinSet};
+use tokio::task::{Id, JoinHandle, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior};
+use uuid::Uuid;
 
-use super::agent_worker::{AgentWorker, ConnectionSweep};
+use super::agent_worker::{AgentWorker, ConnectionSweep, ScheduleOutcome};
 use super::lifecycle_failure::{
-    LifecycleAttempt, LifecycleTaskFailure, Origin, Phase, DISCOVERY_DEADLINE,
+    LifecycleAttempt, LifecycleTaskFailure, Origin, Phase, DISCOVERY_BATCH, DISCOVERY_DEADLINE,
 };
+#[path = "agent_scheduler_completion.rs"]
+mod completion;
 #[path = "agent_scheduler_diagnostics.rs"]
 mod diagnostics;
 
@@ -52,7 +55,7 @@ trait AgentScheduleWork: Send + Sync {
         id: &AgentId,
         now: SystemTime,
         attempt: &LifecycleAttempt,
-    ) -> Result<bool, LifecycleTaskFailure>;
+    ) -> Result<ScheduleOutcome, LifecycleTaskFailure>;
 }
 
 #[async_trait::async_trait]
@@ -84,9 +87,9 @@ impl AgentScheduleWork for AgentWorker {
         id: &AgentId,
         now: SystemTime,
         attempt: &LifecycleAttempt,
-    ) -> Result<bool, LifecycleTaskFailure> {
+    ) -> Result<ScheduleOutcome, LifecycleTaskFailure> {
         layer2_core::diagnostic_context::DiagnosticContext::background("agent_worker")
-            .scope(AgentWorker::run_scheduled_observed(self, id, now, attempt))
+            .scope(AgentWorker::run_scheduled_outcome(self, id, now, attempt))
             .await
     }
 }
@@ -183,7 +186,7 @@ impl AgentScheduler {
                             }
                             result = work.tasks.join_next_with_id(), if !work.tasks.is_empty() => {
                                 if let Some(result) = result {
-                                    work.completed(result);
+                                    work.completed(result, (!*shutdown.borrow()).then_some(admitted.as_ref()));
                                 }
                             }
                             _ = ticker.tick() => work.poll(!event_driven_reconciliation),
@@ -213,7 +216,7 @@ impl AgentScheduler {
                 Box::pin(async move {
                     if tokio::time::timeout(drain_timeout, async {
                         while let Some(result) = work.tasks.join_next_with_id().await {
-                            work.completed(result);
+                            work.completed(result, None);
                         }
                     })
                     .await
@@ -246,6 +249,7 @@ enum TaskKind {
 enum TaskOutput {
     Due(Vec<AgentId>),
     Completed(usize),
+    Agent(ScheduleOutcome),
     Reconciled(bool),
 }
 
@@ -270,6 +274,12 @@ impl TaskMetadata {
     }
 }
 
+#[derive(Clone, Copy)]
+struct RediscoveryHint {
+    id: Uuid,
+    submitted: Instant,
+}
+
 struct ScheduledWork {
     activity: Option<crate::worker_supervision::Activity>,
     reconciliation: crate::background::BackgroundWork,
@@ -281,6 +291,9 @@ struct ScheduledWork {
     kinds: HashMap<Id, TaskMetadata>,
     in_flight: BTreeSet<AgentId>,
     queued: VecDeque<AgentId>,
+    enqueued_at: Instant,
+    queued_discovery_id: Option<Uuid>,
+    pending_rediscovery: Option<RediscoveryHint>,
     polling: bool,
     reconciling: bool,
 }
@@ -307,6 +320,9 @@ impl ScheduledWork {
             kinds: HashMap::new(),
             in_flight: BTreeSet::new(),
             queued: VecDeque::new(),
+            enqueued_at: Instant::now(),
+            queued_discovery_id: None,
+            pending_rediscovery: None,
             polling: false,
             reconciling: false,
         }
@@ -364,16 +380,28 @@ impl ScheduledWork {
             let activity = self.activity.clone();
             let metadata = TaskMetadata::new(TaskKind::Due);
             let attempt = metadata.attempt.clone();
-            let task = self.tasks.spawn(async move {
-                crate::worker_supervision::discover(
-                    activity,
-                    worker.due(SystemTime::now(), MAX_PAGE_SIZE),
-                    SandboxStoreError::Unavailable(DISCOVERY_DEADLINE.into()),
-                )
-                .await
-                .map(TaskOutput::Due)
-                .map_err(|error| attempt.store(Origin::Discovery, error))
-            });
+            let rediscovery_hint = self.pending_rediscovery.take();
+            let task = self
+                .tasks
+                .spawn(DISCOVERY_BATCH.scope(attempt.id(), async move {
+                    let started = Instant::now();
+                    let result = crate::worker_supervision::discover(
+                        activity,
+                        worker.due(SystemTime::now(), MAX_PAGE_SIZE),
+                        SandboxStoreError::Unavailable(DISCOVERY_DEADLINE.into()),
+                    )
+                    .await;
+                    diagnostics::discovered(
+                        &attempt,
+                        started.elapsed(),
+                        result.as_ref().ok().map(Vec::len),
+                        rediscovery_hint
+                            .map(|hint| (hint.id, started.duration_since(hint.submitted))),
+                    );
+                    result
+                        .map(TaskOutput::Due)
+                        .map_err(|error| attempt.store(Origin::Discovery, error))
+                }));
             self.kinds.insert(task.id(), metadata);
             self.polling = true;
         }
@@ -392,71 +420,18 @@ impl ScheduledWork {
             let work_id = id.clone();
             let metadata = TaskMetadata::new(TaskKind::Agent(id));
             let attempt = metadata.attempt.clone();
+            let enqueued_at = self.enqueued_at;
+            let discovery_id = self.queued_discovery_id;
             let task = self.tasks.spawn(async move {
+                diagnostics::slot_started(&attempt, enqueued_at.elapsed(), discovery_id);
                 let _priority = priority.foreground();
                 // The query and local queue confer no authority; claim using fresh time.
                 worker
                     .run_one(&work_id, SystemTime::now(), &attempt)
                     .await
-                    .map(|completed| TaskOutput::Completed(usize::from(completed)))
+                    .map(TaskOutput::Agent)
             });
             self.kinds.insert(task.id(), metadata);
-        }
-    }
-
-    fn completed(&mut self, result: Result<(Id, TaskResult), JoinError>) {
-        let task_id = match &result {
-            Ok((id, _)) => *id,
-            Err(error) => error.id(),
-        };
-        let metadata = self.kinds.remove(&task_id);
-        let phase = metadata
-            .as_ref()
-            .map_or("execution", |task| task.attempt.phase());
-        let outcome = match &result {
-            Ok((_, Ok(_))) => "ok",
-            Ok((_, Err(_))) => "error",
-            Err(_) => "terminated",
-        };
-        crate::telemetry::worker::completed("agents", phase, outcome);
-        match metadata.as_ref().map(|task| &task.kind) {
-            Some(TaskKind::Due) => self.polling = false,
-            Some(TaskKind::Reconcile) => self.reconciling = false,
-            Some(TaskKind::Agent(id)) => {
-                self.in_flight.remove(id);
-            }
-            None => {}
-        }
-        match result {
-            Ok((_, Ok(TaskOutput::Reconciled(complete)))) => {
-                self.reconciliation_pending = !complete;
-            }
-            Ok((_, Ok(TaskOutput::Due(ids)))) => {
-                self.queued = ids
-                    .into_iter()
-                    .take(usize::from(MAX_PAGE_SIZE))
-                    .filter(|id| !self.in_flight.contains(id))
-                    .collect();
-            }
-            Ok((_, Ok(TaskOutput::Completed(completed)))) if completed > 0 => {
-                tracing::debug!(completed, "agent lifecycle work completed");
-            }
-            Ok((_, Ok(_))) => {}
-            Ok((_, Err(error))) => {
-                diagnostics::failed(&error.observation);
-                drop(error.into_compatibility());
-            }
-            Err(error) => {
-                let fallback;
-                let attempt = match &metadata {
-                    Some(task) => &task.attempt,
-                    None => {
-                        fallback = LifecycleAttempt::new(Phase::Execution, None);
-                        &fallback
-                    }
-                };
-                diagnostics::failed(&attempt.terminated(error.is_panic()));
-            }
         }
     }
 }
@@ -468,3 +443,5 @@ mod tests;
 #[cfg(test)]
 #[path = "agent_scheduler_diagnostics_tests.rs"]
 mod diagnostic_tests;
+#[cfg(test)]
+pub(super) use diagnostic_tests::Output as DiagnosticOutput;

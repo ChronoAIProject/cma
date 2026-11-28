@@ -127,6 +127,10 @@ impl FeatureFlags {
             )?,
             retained_reopen_enabled: flag(lookup, "CHRONO_RETAINED_REOPEN_ENABLED")?,
             runtime_image_origin_enabled: flag(lookup, "CHRONO_RUNTIME_IMAGE_ORIGIN_ENABLED")?,
+            fresh_machine_image_origin_enabled: flag(
+                lookup,
+                "CHRONO_FRESH_MACHINE_IMAGE_ORIGIN_ENABLED",
+            )?,
             managed_machine_updates: ManagedMachineUpdates::read(lookup)?,
             retained_suspended_reopen_enabled: flag(
                 lookup,
@@ -264,7 +268,6 @@ impl FeatureFlags {
             incremental_text: tail.incremental_text,
             v2_ui_transport: tail.v2_ui_transport,
             trigger_command_admission: tail.trigger_command_admission,
-            onboarding_command_admission: tail.onboarding_command_admission,
             github_repository_preflight: tail.github_repository_preflight,
             github_connection_approval: tail.github_connection_approval,
             github_connection_recovery: tail.github_connection_recovery,

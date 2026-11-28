@@ -99,8 +99,8 @@ export function spendEditors({
               key={key}
               label={
                 key === 'period_start'
-                  ? 'Period start (inclusive, RFC3339)'
-                  : 'Period end (exclusive, RFC3339)'
+                  ? 'Period start (inclusive, UTC)'
+                  : 'Period end (exclusive, UTC)'
               }
               value={budget.platform![key]}
               disabled={disabled}

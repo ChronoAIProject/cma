@@ -13,6 +13,7 @@ mod adoption_tests;
 mod agent_replay_schema_tests;
 pub(in crate::store) mod agent_replay_tests;
 mod claim_race_tests;
+mod fresh_machine_origin_tests;
 mod guidance_revision_tests;
 mod installation_transfer_tests;
 mod machine_origin_tests;
@@ -264,8 +265,19 @@ async fn sandbox_admission(
     key: &str,
     operation_id: String,
 ) -> SandboxAdmission {
+    sandbox_admission_with_profiles(store, plan, owner, key, operation_id, actual_profiles(plan))
+        .await
+}
+
+async fn sandbox_admission_with_profiles(
+    store: &MongoSandboxStore,
+    plan: &NativePreparedPlan,
+    owner: &str,
+    key: &str,
+    operation_id: String,
+    (profile, workspace): (SandboxProfileSnapshot, WorkspaceProfileSnapshot),
+) -> SandboxAdmission {
     let database = store.client.database(&store.sandboxes.namespace().db);
-    let (profile, workspace) = actual_profiles(plan);
     let revision = WorkspaceProfileRevision {
         profile_id: workspace.id.clone(),
         revision: workspace.revision,

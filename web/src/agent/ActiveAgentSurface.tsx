@@ -361,6 +361,7 @@ export function ActiveAgentSurface({
             />
             <AgentStatusPanel
               detail={detail}
+              parentSandbox={parentSandbox}
               events={state.sandboxEvents}
               observation={observed}
               running={running && state.activityStatus !== 'waiting_approval'}

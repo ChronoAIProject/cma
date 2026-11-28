@@ -3,17 +3,28 @@ import type { V2AgentStreamFrame, ExternalApprovalProjection } from '@cma/client
 import { transientReadFailure } from '../loadAgent';
 import type { AgentV2Session } from './client';
 import { ReadinessWake } from '../readinessWait';
+import { backgrounded, type StopObservation } from './stopObservation';
 
-function delay(ms: number, signal: AbortSignal): Promise<void> {
+type StopReplayWake = Pick<StopObservation, 'subscribe' | 'takeIfCurrent'>;
+
+function delay(ms: number, signal: AbortSignal, stop?: StopReplayWake): Promise<void> {
   return new Promise((resolve) => {
+    const wake = () => {
+      if (stop?.takeIfCurrent() !== undefined) finish();
+    };
     const finish = () => {
       clearTimeout(timer);
+      unsubscribe?.();
+      document.removeEventListener('visibilitychange', wake);
       signal.removeEventListener('abort', finish);
       resolve();
     };
     const timer = setTimeout(finish, ms);
+    const unsubscribe = stop?.subscribe(wake);
+    if (stop) document.addEventListener('visibilitychange', wake);
     signal.addEventListener('abort', finish, { once: true });
     if (signal.aborted) finish();
+    else wake();
   });
 }
 
@@ -25,6 +36,7 @@ export async function followV2Agent(
   onEvent: (frame: V2AgentStreamFrame) => void,
   onFailure: (message?: string) => void,
   onExternalApprovalProjection?: (projection: ExternalApprovalProjection) => void,
+  stop?: StopReplayWake,
 ): Promise<void> {
   let cursor = afterCursor;
   let retry = 250;
@@ -33,7 +45,7 @@ export async function followV2Agent(
   const visibility = new ReadinessWake();
   let attempt: AbortController | undefined;
   const onVisibility = () => {
-    if (document.hidden || document.visibilityState === 'hidden') attempt?.abort();
+    if (backgrounded()) attempt?.abort();
   };
   document.addEventListener('visibilitychange', onVisibility);
   const reconnecting = () => {
@@ -46,6 +58,7 @@ export async function followV2Agent(
     while (!signal.aborted) {
       let progressed = false;
       let failure: unknown;
+      let graceful = false;
       try {
         if (document.hidden) await visibility.wait(0, signal);
         signal.throwIfAborted();
@@ -74,6 +87,7 @@ export async function followV2Agent(
             cursor = next;
           },
         });
+        graceful = !observing.aborted;
         reconnecting();
       } catch (error) {
         if (signal.aborted) return;
@@ -83,7 +97,12 @@ export async function followV2Agent(
       }
       failures = progressed ? 1 : failures + 1;
       retry = progressed ? 250 : Math.min(retry * 2, 10000);
-      await delay(rateLimitDelay(failure, retry * (0.5 + Math.random() * 0.5), failures), signal);
+      // Only a clean EOF leaves a delay that a Stop hint can shorten.
+      await delay(
+        rateLimitDelay(failure, retry * (0.5 + Math.random() * 0.5), failures),
+        signal,
+        graceful ? stop : undefined,
+      );
     }
   } finally {
     clearTimeout(notice);

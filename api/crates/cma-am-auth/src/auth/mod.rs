@@ -329,6 +329,16 @@ impl AuthState {
                     }
                 }
                 if self.agent_key_service_id.is_none() {
+                    use verification_diagnostics::{record, Endpoint, Reason, Stage};
+                    record(
+                        Endpoint::AgentKey,
+                        Stage::Configuration,
+                        Reason::MissingConfiguration,
+                        None,
+                        &verification_error::ProviderVerificationError::Rejected(
+                            "agent key service verification is not configured".into(),
+                        ),
+                    );
                     return Ok(None);
                 }
                 return identity::request_for_bearer(self, token).await;
