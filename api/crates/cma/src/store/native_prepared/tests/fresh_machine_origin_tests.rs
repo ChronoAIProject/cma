@@ -1,12 +1,34 @@
 use super::*;
 use layer3_adapter::{PinnedReleasedRuntime, ReleasedRuntimeSource};
+use mongodb::options::ClientOptions;
 use std::sync::Arc;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn first_machine_activation_records_origin_without_authorizing_updates() {
-    let (client, name, mut store) = database().await;
-    let database = client.database(&name);
+    let (client, name, store) = database().await;
+    first_machine_activations(client, &name, store, false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
+async fn first_machine_activation_reconciles_a_lost_commit_acknowledgement() {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
+    let name = format!("cma_machine_activation_{}", uuid::Uuid::new_v4().simple());
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    options.app_name = Some(name.clone());
+    let client = mongodb::Client::with_options(options).unwrap();
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    first_machine_activations(client, &name, store, true).await;
+}
+
+async fn first_machine_activations(
+    client: mongodb::Client,
+    name: &str,
+    mut store: MongoSandboxStore,
+    ambiguous_commit: bool,
+) {
+    let database = client.database(name);
     let machine = machine_tests::machine_plan();
     let agent_image = plan().warm.runtime_version;
     store = store
@@ -144,54 +166,53 @@ async fn first_machine_activation_records_origin_without_authorizing_updates() {
             })
             .await
             .unwrap();
-        let mut next = sandbox.clone();
-        let lease = sandbox.work.lease.as_ref().unwrap();
-        let step = if next.credential.source.is_managed() {
-            SandboxWorkStep::WaitForCredentialRotation
-        } else {
-            SandboxWorkStep::None
-        };
-        next.work
-            .advance(&lease.holder, lease.fence, step, NOW.into())
-            .unwrap();
-        next.transition(SandboxStatus::Active, NOW.into(), None)
-            .unwrap();
+        let mut transaction = activation(&sandbox, NOW);
         if enabled {
-            let mut expired = next.clone();
-            expired.updated_at = LATER.into();
             assert!(matches!(
-                store
-                    .commit(SandboxTransaction::SaveSandboxAndAppend {
-                        command_revival: None,
-                        released_runtime: None,
-                        expected_revision: sandbox.revision,
-                        sandbox: Box::new(expired),
-                        event_at: LATER.into(),
-                        event: SandboxEventKind::StatusChanged {
-                            from: SandboxStatus::Installing,
-                            to: SandboxStatus::Active,
-                        },
-                    })
-                    .await,
+                store.commit(activation(&sandbox, LATER)).await,
                 Err(SandboxStoreError::Conflict)
             ));
+            let at = layer2_core::now_rfc3339();
+            let claimed = store
+                .claim_sandbox_work(
+                    &sandbox.id,
+                    "replacement-worker",
+                    at.clone(),
+                    lease_deadline(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(
+                store.commit(transaction).await,
+                Err(SandboxStoreError::Conflict)
+            ));
+            transaction = activation(&claimed, &at);
         }
-        let transaction = SandboxTransaction::SaveSandboxAndAppend {
-            command_revival: None,
-            released_runtime: None,
-            expected_revision: sandbox.revision,
-            sandbox: Box::new(next),
-            event_at: NOW.into(),
-            event: SandboxEventKind::StatusChanged {
-                from: SandboxStatus::Installing,
-                to: SandboxStatus::Active,
-            },
+        let result = if enabled && ambiguous_commit {
+            commit_without_ack(&client, name, &store, transaction.clone()).await
+        } else {
+            store.commit(transaction.clone()).await
         };
-        store.commit(transaction.clone()).await.unwrap();
+        result.unwrap();
         assert!(matches!(
             store.commit(transaction).await,
             Err(SandboxStoreError::Conflict)
         ));
+        let events = store.sandbox_events(&sandbox.id, 0, 10).await.unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(
+                    event.kind,
+                    SandboxEventKind::StatusChanged {
+                        from: SandboxStatus::Installing,
+                        to: SandboxStatus::Active
+                    }
+                ))
+                .count(),
+            1
+        );
         let activated = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
         assert_eq!(activated.profile.content.runtime_image, original_image);
         assert_eq!(activated.lifecycle.home, original_home);
@@ -227,5 +248,70 @@ async fn first_machine_activation_records_origin_without_authorizing_updates() {
         assert!(activated.runtime_update_request().is_none());
     }
 
-    client.database(&name).drop().await.unwrap();
+    database.drop().await.unwrap();
+}
+
+fn activation(sandbox: &Sandbox, at: &str) -> SandboxTransaction {
+    let mut next = sandbox.clone();
+    let lease = sandbox.work.lease.as_ref().unwrap();
+    let step = if next.credential.source.is_managed() {
+        SandboxWorkStep::WaitForCredentialRotation
+    } else {
+        SandboxWorkStep::None
+    };
+    next.work
+        .advance(&lease.holder, lease.fence, step, at.into())
+        .unwrap();
+    next.transition(SandboxStatus::Active, at.into(), None)
+        .unwrap();
+    SandboxTransaction::SaveSandboxAndAppend {
+        command_revival: None,
+        released_runtime: None,
+        expected_revision: sandbox.revision,
+        sandbox: Box::new(next),
+        event_at: at.into(),
+        event: SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Installing,
+            to: SandboxStatus::Active,
+        },
+    }
+}
+
+async fn commit_without_ack(
+    client: &mongodb::Client,
+    app_name: &str,
+    store: &MongoSandboxStore,
+    transaction: SandboxTransaction,
+) -> Result<(), SandboxStoreError> {
+    let admin = client.database("admin");
+    admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand",
+            "mode": { "times": 5_i32 },
+            "data": {
+                "failCommands": ["commitTransaction"],
+                "appName": app_name,
+                "writeConcernError": {
+                    "code": 50_i32,
+                    "codeName": "MaxTimeMSExpired",
+                    "errmsg": "injected ambiguous first activation",
+                },
+            },
+        })
+        .await
+        .unwrap();
+    let result = store.commit(transaction).await;
+    let disabled = admin
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+        .await
+        .unwrap();
+    assert!(
+        disabled
+            .get_i64("count")
+            .or_else(|_| disabled.get_i32("count").map(i64::from))
+            .unwrap()
+            >= 5,
+        "commit fault must be exercised"
+    );
+    result
 }
