@@ -38,6 +38,9 @@ use crate::store::{
     CreateResult, LifecycleBehavior, LifecycleInput, LifecycleLease, MongoAgentLifecycleStore,
 };
 
+#[path = "agent_lifecycle/repository_recovery.rs"]
+mod repository_recovery;
+
 #[path = "agent_lifecycle_guidance.rs"]
 pub(crate) mod guidance;
 #[path = "agent_lifecycle_profiles.rs"]
@@ -102,6 +105,7 @@ pub(crate) struct InlineAgentLifecycle {
     failure_metadata_enabled: OnceLock<bool>,
     repository_preflight: OnceLock<Arc<dyn repository_preflight::RepositoryReadiness>>,
     managed_repository_preflight: OnceLock<bool>,
+    repository_connection_recovery: OnceLock<bool>,
     managed_repository_broker: OnceLock<Arc<crate::trigger::CmaServiceConnectionBroker>>,
     managed_repository_runtime_images: OnceLock<(String, Vec<String>)>,
     public_repository_images: OnceLock<std::collections::BTreeSet<String>>,
@@ -169,6 +173,7 @@ impl InlineAgentLifecycle {
             failure_metadata_enabled: OnceLock::new(),
             repository_preflight: OnceLock::new(),
             managed_repository_preflight: OnceLock::new(),
+            repository_connection_recovery: OnceLock::new(),
             managed_repository_broker: OnceLock::new(),
             managed_repository_runtime_images: OnceLock::new(),
             public_repository_images: OnceLock::new(),

@@ -24,6 +24,8 @@ use serde::{Deserialize, Serialize};
 use super::{durability::majority_collection, schema, schema::DOCUMENT_SCHEMA_VERSION};
 
 mod admission;
+mod repository_recovery;
+pub(crate) use repository_recovery::RepositoryWait;
 pub(crate) mod canary_admission;
 pub(crate) mod canary_key;
 pub(crate) use canary_admission::CanaryProfiles;
@@ -415,6 +417,7 @@ impl LifecycleRecord {
 
     pub(crate) fn view(&self) -> AgentLifecycleOperationView {
         AgentLifecycleOperationView {
+            repository_wait_token: None,
             callback_url: None,
             id: self.id.clone(),
             accepted_at: self.created_at.try_to_rfc3339_string().ok(),

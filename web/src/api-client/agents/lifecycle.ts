@@ -112,6 +112,7 @@ export const repositoryScopeRepair = object({
 export type RepositoryScopeRepair = Output<typeof repositoryScopeRepair>;
 
 export const agentLifecycleOperation = object({
+  repository_wait_token: optional(text),
   callback_url: optional(nullable(text)),
   id: text,
   accepted_at: optional((value) => {
@@ -181,4 +182,27 @@ export function recoverAgentWorktree(config: ResolvedConfig, id: string, options
     method: 'POST',
     expectedStatus: 202,
   });
+}
+
+export const repositoryRecoverySelection = object({
+  connection_id: text,
+  wait_token: text,
+});
+
+export function verifyAgentLifecycleRepository(
+  config: ResolvedConfig,
+  id: string,
+  selection: Output<typeof repositoryRecoverySelection>,
+  options: OperationOptions,
+) {
+  return read(
+    config,
+    `/api/v1/agent-lifecycle/${segment(id)}/verify-repository`,
+    identity(agentLifecycleOperation, id),
+    {
+      ...options,
+      method: 'POST',
+      body: input(repositoryRecoverySelection, selection),
+    },
+  );
 }

@@ -76,6 +76,25 @@ impl AgentLifecycleProvisioner for Lifecycle {
 }
 #[async_trait::async_trait]
 impl AgentLifecycleOperationReader for Lifecycle {
+    async fn verify_repository_connection(
+        &self,
+        caller: &Caller,
+        _: &CallerContext,
+        id: &str,
+        selection: AgentLifecycleRepositoryRecovery,
+    ) -> Result<AgentLifecycleOperationView, AgentLifecycleProvisioningError> {
+        if self.0 == "foreign" {
+            return Err(AgentLifecycleProvisioningError::Forbidden);
+        }
+        assert_eq!(id, "operation-contract");
+        assert_eq!(selection.connection_id, "selected");
+        assert_eq!(selection.wait_token, "a".repeat(64));
+        let mut view = self.read(caller, id).await.unwrap();
+        view.status = "queued".into();
+        view.connection = None;
+        Ok(view)
+    }
+
     async fn cancel_unallocated(
         &self,
         caller: &Caller,
@@ -107,6 +126,7 @@ impl AgentLifecycleOperationReader for Lifecycle {
             _ => {}
         }
         Ok(AgentLifecycleOperationView {
+            repository_wait_token: None,
             accepted_at: None,
             failure: None,
             callback_url: None,
@@ -135,19 +155,42 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
     let mode = name.strip_prefix("lifecycle_contract_")?;
     let fixture = super::super::agents_tests::fixture().await;
     let port = Arc::new(Lifecycle(mode.into()));
+    let router = agent_router(
+        fixture
+            .state
+            .with_lifecycle(port.clone())
+            .with_lifecycle_operations(port),
+    );
+    let authorization = if mode == "forbidden" {
+        Authorization::none()
+    } else {
+        Authorization::new([Capability::UseOwnSandboxes, Capability::CreateSandbox])
+    };
+    let subject = (mode != "anonymous").then_some("owner-a");
+    let router = if let Some(subject) = subject {
+        use layer2_core::{
+            resource_access::{CredentialContext, CredentialSource, ResourceActor},
+            SubjectId,
+        };
+        let subject = SubjectId::new(subject);
+        router.layer(axum::Extension(CallerContext {
+            caller: Caller::new(subject.clone(), authorization.clone()),
+            credential: CredentialContext {
+                issuer: "fixture".into(),
+                subject: subject.clone(),
+                credential_id: "repository-contract".into(),
+            },
+            credential_source: CredentialSource::Independent { expires_at: None },
+            actor: ResourceActor::Human { subject },
+            memberships: vec![],
+        }))
+    } else {
+        router
+    };
     Some(Scenario {
-        router: agent_router(
-            fixture
-                .state
-                .with_lifecycle(port.clone())
-                .with_lifecycle_operations(port),
-        ),
-        subject: (mode != "anonymous").then_some("owner-a"),
-        authorization: if mode == "forbidden" {
-            Authorization::none()
-        } else {
-            Authorization::new([Capability::UseOwnSandboxes, Capability::CreateSandbox])
-        },
+        router,
+        subject,
+        authorization,
         symbols: Default::default(),
     })
 }

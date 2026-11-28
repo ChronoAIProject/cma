@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "openapi_operations": 340,
+  "openapi_operations": 341,
   "operations": {
     "POST /api/v1/admin/sandboxes/{id}/runtime-migration": {
       "classification": "openapi",
@@ -2827,6 +2827,14 @@
         "temporarily_unavailable",
         "permission_denied",
         "creation_cancellation_unavailable"
+      ]
+    },
+    "POST /api/v1/agent-lifecycle/{id}/verify-repository": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/agents/repository_recovery.rs# Owner-scoped repository recovery with a durable wait version.",
+      "required_problems": [
+        "not_authenticated",
+        "permission_denied"
       ]
     },
     "GET /api/v1/bots/connections": {

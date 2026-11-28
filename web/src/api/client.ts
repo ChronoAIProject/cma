@@ -137,7 +137,13 @@ export interface AgentLifecycleOperationEvent {
   readonly occurred_at: string;
 }
 
+export interface RepositoryRecoverySelection {
+  readonly connection_id: string;
+  readonly wait_token: string;
+}
+
 export interface AgentLifecycleOperationView {
+  readonly repository_wait_token?: string;
   readonly id: string;
   readonly accepted_at?: string;
   readonly status: string;
@@ -254,6 +260,11 @@ export interface CmaWebClient {
     input: AgentLifecycleCreateInput,
     options: CommandOptions,
   ) => Promise<AgentLifecycleCreateReceipt>;
+  readonly verifyAgentLifecycleRepository?: (
+    operationId: string,
+    selection: RepositoryRecoverySelection,
+    options?: ReadOptions,
+  ) => Promise<AgentLifecycleOperationView>;
   readonly readAgentLifecycle?: (
     operationId: string,
     options?: ReadOptions,

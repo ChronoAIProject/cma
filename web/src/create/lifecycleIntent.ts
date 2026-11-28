@@ -1,6 +1,6 @@
 import { refreshSandboxCapacity } from '../sandbox/useSandboxCapacity';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ProtocolError } from '@cma/client';
+import { ApiError, ProtocolError } from '@cma/client';
 import { readGate, retryLifecycleRead } from '../api/readRetry';
 import { AgentLifecycleCreateError } from '../api/client';
 import { discardSubmittedTaskDraft } from './taskDraft';
@@ -105,7 +105,7 @@ export function useLifecycleIntent(
         const value = await gate.run(abort.signal, (signal) =>
           client.readAgentLifecycle!(receipt.id, { signal }),
         );
-        if (!currentRequest()) return;
+        if (!currentRequest() || version !== submitVersion.current) return;
         if (
           value.id !== receipt.id ||
           (current.current?.agentId && value.agent_id !== current.current.agentId)
@@ -136,7 +136,7 @@ export function useLifecycleIntent(
           timer = setTimeout(() => void poll(), Math.max(0, interval - elapsed));
         }
       } catch (error: unknown) {
-        if (!currentRequest()) return;
+        if (!currentRequest() || version !== submitVersion.current) return;
         observedWait.current = undefined;
         setFailure(
           lifecycleFailure(error, 'status', current.current?.body.initial_message !== undefined),
@@ -217,6 +217,54 @@ export function useLifecycleIntent(
       if (!abort.signal.aborted) setPending(false);
     }
   };
+  const verifyRepository = async (id: string, waitToken: string, connectionId: string) => {
+    const command = client.verifyAgentLifecycleRepository;
+    if (
+      live.current !== generation ||
+      active.current ||
+      saved.error ||
+      !command ||
+      current.current?.receipt?.id !== id ||
+      observedWait.current?.id !== id ||
+      observedWait.current.repository_wait_token !== waitToken
+    )
+      return 'changed';
+
+    const abort = new AbortController();
+    active.current = abort;
+    submitVersion.current += 1;
+    observedWait.current = undefined;
+    setPending(true);
+    try {
+      const value = await command(
+        id,
+        { connection_id: connectionId, wait_token: waitToken },
+        {
+          signal: abort.signal,
+        },
+      );
+      if (abort.signal.aborted || live.current !== generation) return 'changed';
+      if (value.id !== id) throw new ProtocolError('Agent setup identity could not be verified.');
+      setOperation(value);
+      setConnection(value.status === 'waiting_for_connection' ? value.connection : undefined);
+      return 'accepted';
+    } catch (error: unknown) {
+      if (abort.signal.aborted || live.current !== generation) return 'changed';
+      if (
+        error instanceof ApiError &&
+        ((error.status >= 400 && error.status < 500) ||
+          (error.status === 503 && error.code === 'repository_verification_unavailable'))
+      )
+        return 'refused';
+      return 'unknown';
+    } finally {
+      if (active.current === abort) active.current = undefined;
+      if (!abort.signal.aborted && live.current === generation) {
+        setPending(false);
+        setPollVersion((value) => value + 1);
+      }
+    }
+  };
   const waitingIntent =
     owner &&
     !pending &&
@@ -241,6 +289,10 @@ export function useLifecycleIntent(
         setConnection(value);
     },
     submit,
+    repositoryRecovery:
+      client.verifyAgentLifecycleRepository && operation?.repository_wait_token
+        ? { id: operation.id, waitToken: operation.repository_wait_token, verify: verifyRepository }
+        : undefined,
     retryStatus: () => {
       observedWait.current = undefined;
       setPollVersion((value) => value + 1);

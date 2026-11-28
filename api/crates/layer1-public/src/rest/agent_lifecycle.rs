@@ -228,65 +228,16 @@ pub struct AgentLifecycleOperationView {
     pub events: Vec<AgentLifecycleEventView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<AgentLifecycleConnectionRequired>,
+    /// Present while the original operation can verify a selected GitHub connection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repository_wait_token: Option<String>,
 }
 
-#[derive(Debug, Error)]
-pub enum AgentLifecycleOperationReadError {
-    #[error("the Agent lifecycle operation does not exist")]
-    NotFound,
-    #[error("the authenticated caller cannot read this Agent lifecycle operation")]
-    Forbidden,
-    #[error("the Agent lifecycle operation store is unavailable")]
-    Unavailable,
-    #[error("{0}")]
-    Conflict(String),
-}
-
-impl IntoResponse for AgentLifecycleOperationReadError {
-    fn into_response(self) -> Response {
-        let (status, slug, code) = match self {
-            Self::NotFound => (
-                StatusCode::NOT_FOUND,
-                "agent-lifecycle-operation-not-found",
-                "not_found",
-            ),
-            Self::Forbidden => (
-                StatusCode::FORBIDDEN,
-                "agent-lifecycle-operation-forbidden",
-                "permission_denied",
-            ),
-            Self::Unavailable => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "agent-lifecycle-operation-unavailable",
-                "temporarily_unavailable",
-            ),
-            Self::Conflict(_) => (
-                StatusCode::CONFLICT,
-                "agent-lifecycle-operation-conflict",
-                "creation_cancellation_unavailable",
-            ),
-        };
-        let body = super::problem_document(status, slug, &self.to_string(), code);
-        super::problem_response(status, body)
-    }
-}
-
-/// Owner-scoped operation status, phase events and cancellation before allocation.
-#[async_trait]
-pub trait AgentLifecycleOperationReader: Send + Sync {
-    async fn cancel_unallocated(
-        &self,
-        _caller: &Caller,
-        _operation_id: &str,
-    ) -> Result<AgentLifecycleOperationView, AgentLifecycleOperationReadError> {
-        Err(AgentLifecycleOperationReadError::Unavailable)
-    }
-    async fn read(
-        &self,
-        caller: &Caller,
-        operation_id: &str,
-    ) -> Result<AgentLifecycleOperationView, AgentLifecycleOperationReadError>;
-}
+mod operation_reader;
+pub use operation_reader::{
+    AgentLifecycleOperationReadError, AgentLifecycleOperationReader,
+    AgentLifecycleRepositoryRecovery,
+};
 
 #[derive(Debug, Error)]
 pub enum AgentLifecycleProvisioningError {

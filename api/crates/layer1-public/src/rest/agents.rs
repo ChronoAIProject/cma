@@ -21,6 +21,7 @@ pub(super) use command_execution::{
 mod agent_state;
 mod inventory;
 pub(super) mod lifecycle_creation;
+pub(super) mod repository_recovery;
 use super::agent_lifecycle::AgentLifecycleProvisioningError;
 use super::agent_openapi_shapes::{AgentView, CreateAgentRequest};
 use super::agent_shared_shapes::{
@@ -56,6 +57,10 @@ pub(super) fn routes() -> Router<AgentRoutesState> {
         .route(
             "/api/v1/agent-lifecycle/{id}/cancel",
             post(cancel_lifecycle_operation),
+        )
+        .route(
+            "/api/v1/agent-lifecycle/{id}/verify-repository",
+            post(repository_recovery::verify),
         )
         .route("/api/v1/agents/{id}", get(read).delete(delete_agent))
         .route(

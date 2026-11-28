@@ -213,8 +213,9 @@ pub use agent_lifecycle::{
     AgentLifecycleEventView, AgentLifecycleFailure, AgentLifecycleImageReference,
     AgentLifecycleOperationReadError, AgentLifecycleOperationReader, AgentLifecycleOperationView,
     AgentLifecyclePermissions, AgentLifecycleProfile, AgentLifecycleProvisioner,
-    AgentLifecycleProvisioningError, AgentLifecycleRepository, AgentLifecycleSkill,
-    AgentLifecycleTitleMode, GitHubRepositoryNeed, RepositoryAccessRefusal, RepositoryScopeRepair,
+    AgentLifecycleProvisioningError, AgentLifecycleRepository, AgentLifecycleRepositoryRecovery,
+    AgentLifecycleSkill, AgentLifecycleTitleMode, GitHubRepositoryNeed, RepositoryAccessRefusal,
+    RepositoryScopeRepair,
 };
 pub use agent_source::agent_source_router;
 pub use agents::{

@@ -30,7 +30,7 @@ import { useTaskTemplateDraftSwitch } from './TaskTemplateDraftSwitch';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import { usePreparationDraft } from '../preparation/usePreparationDraft';
 import { PreparationDraft } from '../preparation/PreparationDraft';
-import { RepositoryConnectionRepair } from '../connections/ConnectionWizard';
+import { TaskRepositoryRecovery } from './RepositoryLifecycleRecovery';
 import '../ui/Input.css';
 import './AgentLifecycleCard.css';
 import './TaskHome.css';
@@ -413,7 +413,9 @@ function TaskHomeContent({
                 {recoverTask.label}
               </Button>
             ) : null}
-            {lifecycle.connection && !lifecycle.connection.repository_access ? (
+            {lifecycle.connection &&
+            !lifecycle.repositoryRecovery &&
+            !lifecycle.connection.repository_access ? (
               <Button
                 variant="outline"
                 placement="task-home__action"
@@ -443,14 +445,7 @@ function TaskHomeContent({
         }
       />
       {connections.dialog}
-      {viewerId && lifecycle.connection?.repository_access ? (
-        <RepositoryConnectionRepair
-          owner={viewerId}
-          {...lifecycle.connection}
-          pending={lifecycle.pending || lifecycle.blocked}
-          onRecheck={() => void lifecycle.submit()}
-        />
-      ) : null}
+      <TaskRepositoryRecovery owner={viewerId} lifecycle={lifecycle} />
       {quotaFailed ? <TaskQuotaNotice quotaUsage={quotaFailure?.quota_usage} /> : null}
       <RepositoryPreparationHelp
         client={client}

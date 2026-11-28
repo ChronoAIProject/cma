@@ -305,6 +305,106 @@
       "captures": {}
     },
     {
+      "id": "lifecycle-repository-owner",
+      "operation": "POST /api/v1/agent-lifecycle/{id}/verify-repository",
+      "scenario": "lifecycle_contract_owner",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/agent-lifecycle/operation-contract/verify-repository",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "connection_id": "selected",
+          "wait_token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "id": "operation-contract",
+          "status": "queued",
+          "phase": "sandbox_ready",
+          "events": [
+            {
+              "sequence": 2,
+              "phase": "sandbox_ready",
+              "status": "ready",
+              "message": "Sandbox ready",
+              "occurred_at": "2026-10-13T00:00:00Z"
+            }
+          ]
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "lifecycle-repository-anonymous",
+      "operation": "POST /api/v1/agent-lifecycle/{id}/verify-repository",
+      "scenario": "lifecycle_contract_anonymous",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/agent-lifecycle/operation-contract/verify-repository",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "connection_id": "selected",
+          "wait_token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "lifecycle-repository-foreign",
+      "operation": "POST /api/v1/agent-lifecycle/{id}/verify-repository",
+      "scenario": "lifecycle_contract_foreign",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/agent-lifecycle/operation-contract/verify-repository",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "connection_id": "selected",
+          "wait_token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/agent-manager-forbidden",
+          "title": "agent manager forbidden",
+          "status": 403,
+          "detail": "the authenticated caller cannot create an Agent",
+          "code": "permission_denied"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
       "id": "lifecycle-cancel-owner",
       "operation": "POST /api/v1/agent-lifecycle/{id}/cancel",
       "scenario": "lifecycle_contract_owner",
