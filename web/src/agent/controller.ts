@@ -31,7 +31,7 @@ import { followV2Agent } from './transport/replay';
 import { useAgentActions } from './actions';
 import { lifecycleCommands, sameStopResponse } from './lifecycleCommands';
 import { useAgentActionError, useAgentIdentityChange } from './actionError';
-import { useControlStatus } from './transport/controlStatus';
+import { useStopObservation } from './transport/useStopObservation';
 import { useFirstReplyStop } from './transport/firstReplyStop';
 import { useQueuedInputs } from './transport/queuedInputsStatus';
 import { usePresentedAgent, usePresentedRetainedInputs } from './presentation';
@@ -263,6 +263,12 @@ export function useAgentController(
   const controlReady = controlReadiness.controlBaselineReady(state, agentId, suspended);
   const v2 =
     !suspended && state.status === 'ready' && state.detail.id === agentId ? state.v2 : undefined;
+  const { controlStatus, stop } = useStopObservation(
+    v2,
+    responseTarget,
+    stateRef,
+    onIdentityChange,
+  );
   useHistoryRetry({
     agentId,
     client,
@@ -352,6 +358,7 @@ export function useAgentController(
             },
             setStreamError,
             observeApprovalProjection(v2, agentId, controller.signal, stateRef, setState),
+            stop,
           );
     void replay.catch((error: unknown) => {
       if (controller.signal.aborted || onIdentityChange(error)) return;
@@ -372,6 +379,7 @@ export function useAgentController(
     stateRef,
     onIdentityChange,
     readinessWake,
+    stop,
   ]);
 
   useLayoutEffect(() => {
@@ -421,7 +429,6 @@ export function useAgentController(
     onIdentityChange,
     recoverInputError,
   );
-  const controlStatus = useControlStatus(v2, responseTarget, onIdentityChange);
   const responseControls = useFirstReplyStop(
     state,
     controlReadiness.responseControlAvailability(state, agentId, suspended),
