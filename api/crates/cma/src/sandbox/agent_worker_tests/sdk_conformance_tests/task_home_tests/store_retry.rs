@@ -166,5 +166,6 @@ fn error_class(error: &SandboxStoreError) -> &'static str {
         InvalidTransaction(_) => "InvalidTransaction",
         Unavailable(_) => "Unavailable",
         Corrupt(_) => "Corrupt",
+        FirstMessageAttributionInvalid => "FirstMessageAttributionInvalid",
     }
 }

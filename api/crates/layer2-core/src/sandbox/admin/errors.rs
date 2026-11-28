@@ -8,7 +8,9 @@ impl OperatorError {
             | SandboxStoreError::SessionCapacityUnavailable => Self::Unavailable(error.to_string()),
             SandboxStoreError::GlobalCapacityReached => Self::Unavailable(error.to_string()),
             SandboxStoreError::NotFound => Self::NotFound,
-            SandboxStoreError::InvalidPage => Self::InvalidRequest(error.to_string()),
+            SandboxStoreError::InvalidPage | SandboxStoreError::FirstMessageAttributionInvalid => {
+                Self::InvalidRequest(error.to_string())
+            }
             SandboxStoreError::AccountDeletionInProgress
             | SandboxStoreError::Conflict
             | SandboxStoreError::CheckpointInProgress
