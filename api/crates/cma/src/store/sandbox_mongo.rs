@@ -174,6 +174,7 @@ pub struct MongoSandboxStore {
     pub(super) managed_runtime_version: Option<String>,
     pub(crate) default_pool_holds: std::sync::Arc<crate::warm_pools::DefaultPoolHolds>,
     pub(crate) runtime_image_origin_enabled: bool,
+    pub(crate) fresh_machine_image_origin_enabled: bool,
     pub(crate) managed_machine_updates: crate::config::ManagedMachineUpdates,
     pub(crate) desktop_verified_runtime_image: Option<String>,
     pub(super) managed_machine_runtime_version: Option<String>,

@@ -26,6 +26,7 @@ pub struct SandboxRuntimeUpdateService {
     store: Arc<dyn SandboxStore>,
     released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
     recovery: Option<Arc<dyn SandboxUnpublishedRecoveryVerifier>>,
+    automatic_policy: Option<Arc<dyn super::SandboxPolicySource>>,
 }
 
 impl SandboxRuntimeUpdateService {
@@ -49,6 +50,7 @@ impl SandboxRuntimeUpdateService {
             store,
             released,
             recovery: None,
+            automatic_policy: None,
         }
     }
 
@@ -58,6 +60,47 @@ impl SandboxRuntimeUpdateService {
     ) -> Self {
         self.recovery = Some(verifier);
         self
+    }
+
+    pub fn with_automatic_policy(mut self, policy: Arc<dyn super::SandboxPolicySource>) -> Self {
+        self.automatic_policy = Some(policy);
+        self
+    }
+
+    pub fn machine_scope_blocks(&self, sandbox: &Sandbox) -> bool {
+        sandbox.managed_runtime_lane() == Some(ReleasedLane::Machine)
+            && !self.store.machine_runtime_update_scope_allows(&sandbox.id)
+    }
+
+    pub async fn automatic_eligibility(
+        &self,
+        sandbox: &Sandbox,
+        target: &str,
+    ) -> Option<Result<(), &'static str>> {
+        let policy = self.automatic_policy.as_ref()?;
+        let reason = if !sandbox.has_managed_runtime_image() {
+            "Automatic updates require a confirmed managed image origin."
+        } else if self.machine_scope_blocks(sandbox) {
+            "Managed Machine runtime updates are disabled for this Sandbox."
+        } else if !sandbox.supports_retained_runtime_update() {
+            "Automatic updates require a retained managed home."
+        } else if sandbox.requires_retained_runtime_transition() {
+            "Runtime updates for this retained startup policy require a deployment operator grant."
+        } else if !self.target_is_qualified(sandbox, target) {
+            "An eligible runtime release is unavailable."
+        } else {
+            match policy
+                .automatic_pause_allowed(&crate::rfc3339_at(std::time::SystemTime::now()))
+                .await
+            {
+                Ok(true) => return Some(Ok(())),
+                Ok(false) => {
+                    "Daily runtime updates are disabled or in their enablement grace period."
+                }
+                Err(_) => return None,
+            }
+        };
+        Some(Err(reason))
     }
 
     pub fn latest_version(&self) -> String {

@@ -169,16 +169,10 @@ export function SandboxRuntimeUpdate({
       {technicalDetails === 'disclosure' ? (
         <details className="sandbox-runtime-details">
           <summary>Technical details</summary>
-          <SandboxRuntimeFacts
-            sandboxId={sandboxId}
-            update={current}
-            target={target}
-            sandboxStatus={sandboxStatus}
-            copyable
-          />
+          <SandboxRuntimeFacts sandboxId={sandboxId} update={current} target={target} copyable />
         </details>
       ) : (
-        <SandboxRuntimeFacts update={current} target={target} sandboxStatus={sandboxStatus} />
+        <SandboxRuntimeFacts update={current} target={target} />
       )}
       {unresolved ? (
         <Button disabled={unavailable} onClick={command.retry}>

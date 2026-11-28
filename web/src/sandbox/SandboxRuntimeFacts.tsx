@@ -71,14 +71,12 @@ export function SandboxRuntimeFacts({
   update,
   target = update?.targetVersion,
   copyable = false,
-  sandboxStatus,
 }: {
   readonly sandboxId?: string;
   readonly runtimeVersion?: string;
   readonly update?: SandboxRuntimeUpdate;
   readonly target?: string;
   readonly copyable?: boolean;
-  readonly sandboxStatus?: SandboxDetail['status'];
 }) {
   const current = update === undefined ? runtimeVersion : update.currentVersion;
   const rows = [
@@ -100,11 +98,12 @@ export function SandboxRuntimeFacts({
       : [
           [
             'Automatic updates',
-            !update.preservesHome
-              ? 'Not available for this Sandbox'
-              : sandboxStatus === 'failed' && !update.canUpdate
-                ? 'Unavailable while the Sandbox needs attention'
-                : `Daily at ${update.schedule.localTime} SGT (${update.schedule.timezone}), when idle`,
+            update.automaticUpdateEligible
+              ? `Daily at ${update.schedule.localTime} SGT (${update.schedule.timezone}), when idle`
+              : (update.automaticUpdateBlockedReason ??
+                (update.automaticUpdateEligible === false
+                  ? 'Not available for this Sandbox'
+                  : 'Eligibility not confirmed')),
           ],
         ]),
   ];

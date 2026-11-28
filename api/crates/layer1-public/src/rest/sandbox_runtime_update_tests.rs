@@ -140,8 +140,8 @@ async fn owner_managed_runtime_update_refuses_an_explicit_image_on_a_retained_ho
     }
 }
 
-#[test]
-fn owner_runtime_view_distinguishes_desktop_image_selection_at_the_same_digest() {
+#[tokio::test]
+async fn owner_runtime_view_distinguishes_desktop_image_selection_at_the_same_digest() {
     use crate::rest::sandbox_runtime_update::SandboxRuntimeUpdateView;
     use layer2_core::sandbox::SandboxRuntimeImageOrigin::{ManagedDesktop, UserSelected};
 
@@ -162,7 +162,8 @@ fn owner_runtime_view_distinguishes_desktop_image_selection_at_the_same_digest()
         let mut sandbox = original.clone();
         sandbox.lifecycle.runtime_image_origin = Some(origin);
         sandbox.validate().unwrap();
-        let view = serde_json::to_value(SandboxRuntimeUpdateView::new(&sandbox, &service)).unwrap();
+        let view =
+            serde_json::to_value(SandboxRuntimeUpdateView::new(&sandbox, &service).await).unwrap();
         assert_eq!(view["image_origin"], expected);
         assert_eq!(view["current_version"], image);
         assert_eq!(view["preserves_home"], preserves_home);
@@ -486,3 +487,6 @@ async fn parked_update_guidance_matches_available_retry_and_keeps_the_pinned_req
         );
     }
 }
+
+#[path = "sandbox_runtime_update_eligibility_tests.rs"]
+mod eligibility;

@@ -12,6 +12,7 @@ const update: Update = {
   updateAvailable: false,
   canUpdate: false,
   preservesHome: false,
+  automaticUpdateEligible: false,
   blockedReason:
     'This Sandbox uses a custom image. Automatic CMA runtime updates do not replace custom images.',
   schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
@@ -65,7 +66,13 @@ it('does not invent a custom image when the retained managed home is unavailable
 });
 
 it('keeps current managed runtimes eligible for their ordinary comparison and schedule', () => {
-  view({ ...update, currentVersion: latestVersion, preservesHome: true, blockedReason: undefined });
+  view({
+    ...update,
+    currentVersion: latestVersion,
+    preservesHome: true,
+    automaticUpdateEligible: true,
+    blockedReason: undefined,
+  });
   expect(screen.getByText('Runtime up to date')).toBeVisible();
   expect(screen.getByText('Latest runtime')).toBeVisible();
   expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
@@ -139,5 +146,27 @@ it.each([null, 'registry.example/runtime:last-seen'])(
     expect(screen.getByText('Runtime version unconfirmed')).toBeVisible();
     expect(screen.getByText(currentVersion ?? 'Not reported')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Update runtime' })).not.toBeInTheDocument();
+  },
+);
+
+it.each([false, undefined])(
+  'shows the Machine lane without assuming a daily schedule (%s)',
+  (eligible) => {
+    view({
+      ...update,
+      imageOrigin: 'managed_machine',
+      currentVersion: latestVersion,
+      currentVersionConfirmed: true,
+      preservesHome: true,
+      automaticUpdateEligible: eligible,
+      automaticUpdateBlockedReason:
+        eligible === false ? 'Updates are outside this rollout.' : undefined,
+      blockedReason: undefined,
+    });
+    expect(screen.getByText('Managed Machine')).toBeVisible();
+    expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
+      eligible === false ? 'Updates are outside this rollout.' : 'Eligibility not confirmed',
+    );
+    expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
   },
 );
