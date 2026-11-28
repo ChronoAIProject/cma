@@ -18,6 +18,7 @@ use super::{
     subscription_tokens::SubscriptionTokens,
     SubscriptionError,
 };
+use refresh::RefreshOutcome;
 
 #[path = "subscriptions_refresh.rs"]
 pub(super) mod refresh;
@@ -43,14 +44,18 @@ pub(super) trait NativeSubscriptionAuth: Send + Sync {
         &'a self,
         _cache: &'a SharedOwned<SecretValue>,
         _policy: &IngressOwnershipPolicy,
-    ) -> Result<SubscriptionOperation<'a, SharedOwned<SecretValue>>, AdmittedError> {
+    ) -> Result<SubscriptionOperation<'a, RefreshOutcome<SharedOwned<SecretValue>>>, AdmittedError>
+    {
         Err(AdmittedError::Unsupported(
             "admitted native subscription refresh",
         ))
     }
 
     async fn start(&self) -> Result<NativeLogin, SubscriptionError>;
-    async fn refresh(&self, cache: &SecretValue) -> Result<SecretValue, SubscriptionError>;
+    async fn refresh(
+        &self,
+        cache: &SecretValue,
+    ) -> Result<RefreshOutcome<SecretValue>, SubscriptionError>;
 }
 
 struct PinnedNativeAuth {
@@ -82,9 +87,12 @@ impl NativeSubscriptionAuth for PinnedNativeAuth {
         })
     }
 
-    async fn refresh(&self, cache: &SecretValue) -> Result<SecretValue, SubscriptionError> {
+    async fn refresh(
+        &self,
+        cache: &SecretValue,
+    ) -> Result<RefreshOutcome<SecretValue>, SubscriptionError> {
         let mut native = NativeCodex::open(&self.binary, Some(cache)).await?;
-        native.refresh().await
+        native.refresh(cache).await
     }
 }
 

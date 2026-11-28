@@ -1,5 +1,6 @@
 use super::{
     CacheDecodeError, SecretValue, SubscriptionError, SubscriptionTokens, MAX_CACHE_BYTES,
+    RECOVERY_PREFIX,
 };
 use layer3_adapter::ingress_budget::{
     sizing, AdmissionRefusal, AllocationPlan, IngressClass, IngressOwnershipPolicy, SharedOwned,
@@ -25,6 +26,15 @@ impl SubscriptionTokens {
             .into());
         }
         let bytes = cache.expose().len();
+        if let Some(recovery) = cache.expose().strip_prefix(RECOVERY_PREFIX) {
+            return Err(CacheDecodeError::Account(
+                if recovery.len() <= MAX_CACHE_BYTES {
+                    SubscriptionError::Unavailable
+                } else {
+                    SubscriptionError::InvalidAccount
+                },
+            ));
+        }
         if bytes > MAX_CACHE_BYTES {
             return Err(CacheDecodeError::Account(SubscriptionError::InvalidAccount));
         }

@@ -6,6 +6,7 @@ use layer3_adapter::ingress_budget::{
 
 use super::{CacheUpdate, Duration, SecretValue, SubscriptionRecord, SystemTime};
 use crate::connections::subscription_store::RefreshLease;
+use crate::connections::subscription_tokens::RECOVERY_PREFIX;
 
 pub(super) enum RecordChange<'a> {
     Claim {
@@ -33,6 +34,13 @@ impl RecordChange<'_> {
                 next.refresh_lease = None;
                 match cache {
                     CacheUpdate::Replace(cache) => next.cache = Some(cache.clone()),
+                    CacheUpdate::RecoveryRequired(cache) => {
+                        let mut quarantined =
+                            String::with_capacity(RECOVERY_PREFIX.len() + cache.expose().len());
+                        quarantined.push_str(RECOVERY_PREFIX);
+                        quarantined.push_str(cache.expose());
+                        next.cache = Some(SecretValue::new(quarantined));
+                    }
                     CacheUpdate::Clear => next.cache = None,
                     CacheUpdate::Keep => {}
                 }
@@ -48,6 +56,9 @@ impl RecordChange<'_> {
         let replacement = match self {
             Self::Claim { holder, .. } => holder.len(),
             Self::Finish(CacheUpdate::Replace(cache)) => cache.expose().len(),
+            Self::Finish(CacheUpdate::RecoveryRequired(cache)) => {
+                RECOVERY_PREFIX.len() + cache.expose().len()
+            }
             Self::Finish(CacheUpdate::Clear | CacheUpdate::Keep) => 0,
         };
         AllocationPlan::checked(
@@ -87,6 +98,10 @@ impl SubscriptionRecord {
             CacheUpdate::Replace(cache) => {
                 require_owner(cache, policy)?;
                 CacheUpdate::Replace(&**cache)
+            }
+            CacheUpdate::RecoveryRequired(cache) => {
+                require_owner(cache, policy)?;
+                CacheUpdate::RecoveryRequired(&**cache)
             }
             CacheUpdate::Clear => CacheUpdate::Clear,
             CacheUpdate::Keep => CacheUpdate::Keep,

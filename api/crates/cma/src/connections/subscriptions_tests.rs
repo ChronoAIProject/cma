@@ -88,12 +88,15 @@ impl NativeSubscriptionAuth for Native {
             cancel: Some(cancel),
         })
     }
-    async fn refresh(&self, _cache: &SecretValue) -> Result<SecretValue, SubscriptionError> {
+    async fn refresh(
+        &self,
+        _cache: &SecretValue,
+    ) -> Result<RefreshOutcome<SecretValue>, SubscriptionError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.entered.notify_one();
         let permit = self.release.acquire().await.unwrap();
         permit.forget();
-        Ok(self.renewed.clone())
+        Ok(RefreshOutcome::Ready(self.renewed.clone()))
     }
 }
 

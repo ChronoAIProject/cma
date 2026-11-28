@@ -206,6 +206,7 @@ impl SubscriptionStore for Store {
 pub(super) struct Native {
     pub boundary: Boundary,
     pub renewed: Mutex<SharedOwned<SecretValue>>,
+    pub needs_recovery: std::sync::atomic::AtomicBool,
 }
 impl Native {
     pub fn calls(&self) -> usize {
@@ -218,14 +219,24 @@ impl NativeSubscriptionAuth for Native {
         &'a self,
         _: &'a SharedOwned<SecretValue>,
         policy: &IngressOwnershipPolicy,
-    ) -> Result<SubscriptionOperation<'a, SharedOwned<SecretValue>>, AdmittedError> {
-        self.boundary
-            .operation(policy, || Ok(self.renewed.lock().unwrap().clone()))
+    ) -> Result<SubscriptionOperation<'a, RefreshOutcome<SharedOwned<SecretValue>>>, AdmittedError>
+    {
+        self.boundary.operation(policy, || {
+            let renewed = self.renewed.lock().unwrap().clone();
+            Ok(if self.needs_recovery.load(SeqCst) {
+                RefreshOutcome::RecoveryRequired(renewed)
+            } else {
+                RefreshOutcome::Ready(renewed)
+            })
+        })
     }
     async fn start(&self) -> Result<NativeLogin, SubscriptionError> {
         panic!("legacy start")
     }
-    async fn refresh(&self, _: &SecretValue) -> Result<SecretValue, SubscriptionError> {
+    async fn refresh(
+        &self,
+        _: &SecretValue,
+    ) -> Result<RefreshOutcome<SecretValue>, SubscriptionError> {
         panic!("legacy refresh")
     }
 }
@@ -263,6 +274,7 @@ impl Fixture {
         let native = Arc::new(Native {
             boundary: Boundary::default(),
             renewed: Mutex::new(own_cache(&policy, "account", 7200)),
+            needs_recovery: std::sync::atomic::AtomicBool::new(false),
         });
         let manager = CodexSubscriptions {
             store: store.clone(),

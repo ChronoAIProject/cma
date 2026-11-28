@@ -4,7 +4,7 @@ use layer3_adapter::ingress_budget::{
 };
 
 use super::{
-    CacheUpdate, CodexSubscriptions, Duration, RefreshPort, SecretValue, SubjectId,
+    CacheUpdate, CodexSubscriptions, Duration, RefreshOutcome, RefreshPort, SecretValue, SubjectId,
     SubscriptionError, SubscriptionRecord, SubscriptionTokens,
 };
 use crate::connections::{
@@ -172,6 +172,7 @@ impl RefreshPort for Admitted<'_> {
     ) -> Result<Self::Record, Error> {
         let cache = match cache {
             CacheUpdate::Replace(value) => CacheUpdate::Replace(&value.0),
+            CacheUpdate::RecoveryRequired(value) => CacheUpdate::RecoveryRequired(&value.0),
             CacheUpdate::Clear => CacheUpdate::Clear,
             CacheUpdate::Keep => CacheUpdate::Keep,
         };
@@ -195,7 +196,7 @@ impl RefreshPort for Admitted<'_> {
         (*result).map_err(Into::into)
     }
 
-    async fn refresh(&self, record: &Self::Record) -> Result<Self::Cache, Error> {
+    async fn refresh(&self, record: &Self::Record) -> Result<RefreshOutcome<Self::Cache>, Error> {
         let cache = self.retain_cache(record)?;
         let result = source(
             self.manager.native.refresh_admitted(&cache.0, &self.policy),
@@ -203,9 +204,13 @@ impl RefreshPort for Admitted<'_> {
         )
         .await?;
         match &*result {
-            Ok(cache) => {
+            Ok(RefreshOutcome::Ready(cache)) => {
                 check(cache, &self.policy)?;
-                Ok(Retained(cache.clone()))
+                Ok(RefreshOutcome::Ready(Retained(cache.clone())))
+            }
+            Ok(RefreshOutcome::RecoveryRequired(cache)) => {
+                check(cache, &self.policy)?;
+                Ok(RefreshOutcome::RecoveryRequired(Retained(cache.clone())))
             }
             Err(error) => Err((*error).into()),
         }

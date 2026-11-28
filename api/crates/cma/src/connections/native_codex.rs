@@ -17,7 +17,10 @@ use zeroize::Zeroizing;
 
 use crate::auth::persistence::SecretValue;
 
-use super::{subscription_tokens::SubscriptionTokens, SubscriptionError};
+use super::{
+    subscription_tokens::SubscriptionTokens, subscriptions::refresh::RefreshOutcome,
+    SubscriptionError,
+};
 
 #[path = "native_codex_ingress_cache.rs"]
 mod ingress_cache;
@@ -192,14 +195,41 @@ impl NativeCodex {
         .map_err(|_| SubscriptionError::Expired)?
     }
 
-    pub(crate) async fn refresh(&mut self) -> Result<SecretValue, SubscriptionError> {
+    pub(super) async fn refresh(
+        &mut self,
+        original: &SecretValue,
+    ) -> Result<RefreshOutcome<SecretValue>, SubscriptionError> {
         let result = self
             .call("account/read", json!({"refreshToken":true}))
-            .await?;
-        if result.pointer("/account/type").and_then(Value::as_str) != Some("chatgpt") {
-            return Err(SubscriptionError::SignInRequired);
+            .await
+            .and_then(|result| {
+                if result.pointer("/account/type").and_then(Value::as_str) != Some("chatgpt") {
+                    return Err(SubscriptionError::SignInRequired);
+                }
+                if result
+                    .get("workspaceRouting")
+                    .is_some_and(|routing| !routing.is_null())
+                {
+                    return Err(SubscriptionError::Unavailable);
+                }
+                Ok(())
+            });
+        match result {
+            Ok(()) => Ok(RefreshOutcome::Ready(self.cache().await?)),
+            Err(error) => match self.cache().await {
+                Ok(cache) if &cache != original => {
+                    tracing::warn!(
+                        "Codex refresh requires account reconciliation after cache replacement"
+                    );
+                    Ok(RefreshOutcome::RecoveryRequired(cache))
+                }
+                Ok(_) => Err(error),
+                Err(_) => {
+                    tracing::warn!("Codex refresh cache could not be read after account error");
+                    Err(SubscriptionError::Unavailable)
+                }
+            },
         }
-        self.cache().await
     }
 
     pub(crate) async fn cancel(&mut self, id: &str) -> Result<(), SubscriptionError> {
@@ -209,22 +239,36 @@ impl NativeCodex {
     }
 
     async fn cache(&self) -> Result<SecretValue, SubscriptionError> {
+        use std::os::unix::fs::MetadataExt as _;
         let path = self
             .home
             .as_ref()
             .ok_or(SubscriptionError::Unavailable)?
             .join("auth.json");
-        let metadata = tokio::fs::symlink_metadata(&path)
+        let mut file = tokio::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&path)
             .await
             .map_err(|_| SubscriptionError::InvalidAccount)?;
-        if !metadata.is_file() || metadata.len() > 128 * 1024 {
+        let metadata = file
+            .metadata()
+            .await
+            .map_err(|_| SubscriptionError::InvalidAccount)?;
+        if !metadata.is_file()
+            || metadata.len() > 128 * 1024
+            || metadata.nlink() != 1
+            || metadata.mode() & 0o077 != 0
+        {
             return Err(SubscriptionError::InvalidAccount);
         }
-        let cache = SecretValue::new(
-            tokio::fs::read_to_string(&path)
-                .await
-                .map_err(|_| SubscriptionError::Unavailable)?,
-        );
+        let mut text = Zeroizing::new(String::new());
+        (&mut file)
+            .take(128 * 1024 + 1)
+            .read_to_string(&mut text)
+            .await
+            .map_err(|_| SubscriptionError::Unavailable)?;
+        let cache = SecretValue::new(std::mem::take(&mut *text));
         SubscriptionTokens::from_native_cache(&cache)?;
         Ok(cache)
     }
