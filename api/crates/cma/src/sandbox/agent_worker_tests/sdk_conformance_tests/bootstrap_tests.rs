@@ -17,6 +17,7 @@ mod claims;
 mod execution;
 mod lifecycle_publication;
 mod retry_hint_capture;
+mod scheduled_wait;
 
 struct BootstrapHarness<S = InMemorySandboxStore> {
     harness: Harness<S>,

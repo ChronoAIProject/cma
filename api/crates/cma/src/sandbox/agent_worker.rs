@@ -15,6 +15,7 @@ use super::live_agents::{DurableAgentConnectionLossHandler, LiveAgentRegistry};
 
 mod acquisition_backoff;
 mod attempt;
+pub(super) use attempt::ScheduleOutcome;
 mod attempt_timing;
 mod capacity;
 #[cfg(test)]
@@ -54,6 +55,7 @@ mod startup_publication;
 mod startup_support;
 mod startup_timing;
 mod startup_wait;
+use startup_wait::WorkspaceWaitOutcome;
 mod support;
 #[cfg(test)]
 pub(super) use support::WorkerFailure;
@@ -200,6 +202,24 @@ impl AgentWorkerConfig {
     }
 }
 
+#[derive(Clone, Copy)]
+enum WorkExecution {
+    Completed,
+    WorkspaceWait(WorkspaceWaitOutcome),
+}
+
+impl From<()> for WorkExecution {
+    fn from((): ()) -> Self {
+        Self::Completed
+    }
+}
+
+impl From<WorkspaceWaitOutcome> for WorkExecution {
+    fn from(outcome: WorkspaceWaitOutcome) -> Self {
+        Self::WorkspaceWait(outcome)
+    }
+}
+
 pub(crate) struct AgentWorker {
     dependencies: AgentWorkerDependencies,
     config: AgentWorkerConfig,
@@ -289,6 +309,14 @@ impl AgentWorker {
     }
 
     async fn execute(&self, agent: Agent, now: SystemTime) -> Result<(), SandboxStoreError> {
+        self.execute_observed(agent, now).await.map(drop)
+    }
+
+    async fn execute_observed(
+        &self,
+        agent: Agent,
+        now: SystemTime,
+    ) -> Result<WorkExecution, SandboxStoreError> {
         let started = tokio::time::Instant::now();
         if matches!(
             agent.work.step,
@@ -296,11 +324,18 @@ impl AgentWorker {
                 | AgentWorkStep::RemoveWorktree
                 | AgentWorkStep::EnsureProcessClosed
         ) {
-            return self.execute_with_retired_cleanup(agent, now, started).await;
+            return self
+                .execute_with_retired_cleanup(agent, now, started)
+                .await
+                .map(WorkExecution::from);
         }
         let claimed = agent.clone();
         let result = self.execute_step(agent, now).await;
-        self.finish_execution(&claimed, result, now, started).await
+        let mut execution = WorkExecution::Completed;
+        let result = result.map(|outcome| execution = outcome);
+        self.finish_execution(&claimed, result, now, started)
+            .await?;
+        Ok(execution)
     }
 
     // Keep the cleanup path's parent records and publication futures out of
@@ -317,7 +352,7 @@ impl AgentWorker {
             let at = now + started.elapsed();
             let result = match preflight {
                 Ok(Some(parents)) => self.complete_retired_cleanup(&agent, parents, at).await,
-                Ok(None) => self.execute_step(agent, at).await,
+                Ok(None) => self.execute_step(agent, at).await.map(drop),
                 Err(error) => return self.finish_cleanup_preflight(&agent, error, at).await,
             };
             self.finish_execution(&claimed, result, now, started).await
@@ -353,7 +388,7 @@ impl AgentWorker {
         &self,
         agent: Agent,
         now: SystemTime,
-    ) -> Pin<Box<dyn Future<Output = Result<(), SandboxStoreError>> + Send + '_>> {
+    ) -> Pin<Box<dyn Future<Output = Result<WorkExecution, SandboxStoreError>> + Send + '_>> {
         match agent.work.step {
             AgentWorkStep::InstallSkill => self.box_step(agent, now, Self::install_skill),
             AgentWorkStep::WaitForWorkspace => self.box_step(agent, now, Self::wait_for_workspace),
@@ -385,16 +420,18 @@ impl AgentWorker {
     // An unoptimized dispatcher that builds every future inline reserves
     // stack space for all of them even though it polls only the selected step.
     #[inline(never)]
-    fn box_step<'a, F>(
+    fn box_step<'a, F, T>(
         &'a self,
         agent: Agent,
         now: SystemTime,
         step: impl FnOnce(&'a Self, Agent, SystemTime) -> F,
-    ) -> Pin<Box<dyn Future<Output = Result<(), SandboxStoreError>> + Send + 'a>>
+    ) -> Pin<Box<dyn Future<Output = Result<WorkExecution, SandboxStoreError>> + Send + 'a>>
     where
-        F: Future<Output = Result<(), SandboxStoreError>> + Send + 'a,
+        F: Future<Output = Result<T, SandboxStoreError>> + Send + 'a,
+        T: Into<WorkExecution>,
     {
-        Box::pin(step(self, agent, now))
+        let future = step(self, agent, now);
+        Box::pin(async move { future.await.map(Into::into) })
     }
 }
 
