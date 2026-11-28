@@ -4,6 +4,7 @@ import { performance } from 'node:perf_hooks';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {errorCode, withRestoration} from '../failure.mjs';
+import {settingsContracts} from './settings_contracts.mjs';
 
 export const ADMIN_PERMISSIONS = ['sandboxes','events','activity','users','control','settings'].map(x=>`cma:admin:${x}`);
 const P = '/api/v1/admin';
@@ -165,6 +166,7 @@ export class AdminMatrix {
     await this.settingsRoundtrip(iteration,'usage_reporting',v=>({...v,measured_visible:!v.measured_visible}));
     await this.settingsRoundtrip(iteration,'marketplace',v=>({...v,enabled:!v.enabled}));
     await this.settingsRoundtrip(iteration,'triggers',v=>({...v,enabled:!v.enabled}));
+    await settingsContracts(this, iteration);
   }
   async triggerPause(iteration) {
     const am=iteration%2?'a':'b',peer=other(am),path=`${P}/settings`;
