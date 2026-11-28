@@ -80,3 +80,24 @@ test('a cleanup failure preserves the original uncertain-write error', async () 
   assert.equal(fixture.failures[1].error.message, 'cleanup_failed');
   assert.equal(fixture.requests.filter(row => row.method === 'POST').length, 1);
 });
+
+for (const [browserFails, databaseFails] of [[true, false], [false, false], [true, true], [false, true]]) {
+  test(`route cleanup preserves primary and database failures: browser=${browserFails}, database=${databaseFails}`, async () => {
+    const fixture = commentReadFixture({cleanup: databaseFails});
+    const browser = commentPage(fixture, browserFails ? {status: 503} : {});
+    const unroute = browser.page.unroute;
+    const routeError = new Error('route_cleanup_failed');
+    browser.page.unroute = async (...args) => { await unroute(...args); throw routeError; };
+    await assert.rejects(documentCommentsRead({page: browser.page, ...fixture.context}), error =>
+      browserFails ? error.message === 'comments_read_page_failed' : error === routeError);
+    assert.equal(browser.installed, false);
+    assert.ok(fixture.failures.some(row => row.stage === 'restoration' && row.error === routeError));
+    assert.ok(fixture.failures.some(row => row.stage === 'primary'
+      && (browserFails ? row.error.message === 'comments_read_page_failed' : row.error === routeError)));
+    assert.equal(fixture.failures.filter(row => row.stage === 'primary').length, 1);
+    assert.equal(fixture.failures.some(row => row.stage === 'restoration' && row.error.message === 'cleanup_failed'),
+      databaseFails);
+    assert.equal(fixture.requests.some(row => row.method === 'DELETE'), true);
+    if (!databaseFails) assert.deepEqual(fixture.comments, []);
+  });
+}
