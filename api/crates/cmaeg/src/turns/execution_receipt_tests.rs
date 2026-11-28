@@ -40,21 +40,19 @@ fn nyxbot_execution_receipt_requires_enabled_registration_and_exact_terminal_bin
         event_id: "fixture-event".into(),
         consumer_id: "default".into(),
         response_id: "fixture-response".into(),
+        command_id: Some("fixture-command".into()),
     };
-    let frame = json!({
-        "type": "response.completed",
-        "response_id": scope.response_id,
-        "response": {
-            "id": scope.response_id,
-            "status": "completed",
-            "nyxbot_execution_receipt": {
-                "version": 1,
-                "response_id": scope.response_id,
-                "event_id": scope.event_id,
-                "executor_reference": "nyxexec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-            }
-        }
-    });
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/nyxbot-execution-receipt-v1.json"
+    ))
+    .unwrap();
+    let frame = fixture["terminal"].clone();
+    let request: ExecutionCommandBinding =
+        ExecutionCommandBinding::deserialize(&fixture["execution_binding"]).unwrap();
+    assert_eq!(
+        json!(request),
+        frame["response"]["nyxbot_execution_receipt"]["command_binding"]
+    );
     assert!(ExecutionVerifiers::configured(false)
         .verifier("nyxbot")
         .is_none());
@@ -63,6 +61,23 @@ fn nyxbot_execution_receipt_requires_enabled_registration_and_exact_terminal_bin
     let verifier = enabled.verifier("nyxbot").unwrap();
     let verify = |frame: &Value| verified_change(verifier, &scope, &decode(frame));
     assert!(verify(&frame).is_some());
+    for mutate in [
+        (|scope: &mut ExecutionScope| scope.provider = "cma_codex".into())
+            as fn(&mut ExecutionScope),
+        |scope| scope.channel_record_id = "other-record".into(),
+        |scope| scope.event_id = "other-event".into(),
+        |scope| scope.consumer_id = "other-consumer".into(),
+        |scope| scope.response_id = "other-response".into(),
+        |scope| scope.command_id = Some("other-command".into()),
+        |scope| scope.command_id = None,
+    ] {
+        let mut different = scope.clone();
+        mutate(&mut different);
+        assert!(
+            verifier.verify(&different, &frame["response"]).is_none(),
+            "{different:?}"
+        );
+    }
 
     let mut absent = frame.clone();
     absent["response"]
@@ -73,15 +88,24 @@ fn nyxbot_execution_receipt_requires_enabled_registration_and_exact_terminal_bin
 
     for (pointer, invalid) in [
         ("/response/status", json!("in_progress")),
+        ("/response/status", json!("failed")),
+        ("/response/status", json!("cancelled")),
         ("/response/id", json!("different-response")),
-        ("/response/nyxbot_execution_receipt/version", json!(2)),
+        (
+            "/response/nyxbot_execution_receipt/command_binding/version",
+            json!(2),
+        ),
         (
             "/response/nyxbot_execution_receipt/response_id",
             json!("different-response"),
         ),
         (
-            "/response/nyxbot_execution_receipt/event_id",
+            "/response/nyxbot_execution_receipt/command_binding/event_id",
             json!("different-event"),
+        ),
+        (
+            "/response/nyxbot_execution_receipt/command_binding/command_id",
+            json!("different-command"),
         ),
         (
             "/response/nyxbot_execution_receipt/executor_reference",

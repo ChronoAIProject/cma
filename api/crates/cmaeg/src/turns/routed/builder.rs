@@ -156,6 +156,7 @@ impl ProductionFrozenTurnBuilder {
                 input: rendered.input,
                 metadata: rendered.metadata,
                 event_context: rendered.event_context,
+                execution_binding: None,
                 delivery: FrozenDelivery {
                     consumer: target.launch.consumer.clone(),
                     label: consumer.label.to_owned(),

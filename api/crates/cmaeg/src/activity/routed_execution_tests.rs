@@ -4,11 +4,12 @@ use crate::{
     providers::{parse_event, RecoveryEvent, SseFrame},
     turns::{
         execution_receipt::{
-            ExecutionReceipt, ExecutionReceiptVerifier, ExecutionScope, ExecutionVerifiers,
+            ExecutionCommandBinding, ExecutionReceipt, ExecutionReceiptVerifier, ExecutionScope,
+            ExecutionVerifiers,
         },
         routed::{
             test_support::{recovery_frame, supported, Setup},
-            DispatchOutcome, FrameDelivery, ReplayEffect, RoutedDelivery,
+            DispatchOutcome, Dispatcher, FrameDelivery, ReplayEffect, RoutedDelivery, StartResult,
         },
     },
 };
@@ -32,13 +33,12 @@ impl ExecutionReceiptVerifier for SyntheticProvider {
     }
 }
 
-fn terminal_frame(event_id: &str, reference: &str) -> RecoveryEvent {
+fn terminal_frame(binding: &ExecutionCommandBinding, reference: &str) -> RecoveryEvent {
     let mut frame = recovery_frame("resp_1", 0, true);
     frame.raw["response"]["status"] = json!("completed");
     frame.raw["response"]["nyxbot_execution_receipt"] = json!({
-        "version": 1,
+        "command_binding": binding,
         "response_id": "resp_1",
-        "event_id": event_id,
         "executor_reference": reference
     });
     frame.event = parse_event(&SseFrame {
@@ -53,15 +53,29 @@ fn terminal_frame(event_id: &str, reference: &str) -> RecoveryEvent {
 
 #[tokio::test]
 async fn routed_execution_receipt_repairs_exact_replay_and_survives_restart_in_get_and_sse() {
-    routed_execution_receipt(false).await;
+    routed_execution_receipt(true, false, false).await;
 }
 
 #[tokio::test]
 async fn routed_execution_receipt_persists_on_initial_terminal_delivery() {
-    routed_execution_receipt(true).await;
+    routed_execution_receipt(true, true, false).await;
 }
 
-async fn routed_execution_receipt(initially_enabled: bool) {
+#[tokio::test]
+async fn routed_execution_receipt_for_legacy_command_stays_unknown_after_exact_replay() {
+    routed_execution_receipt(false, true, false).await;
+}
+
+#[tokio::test]
+async fn routed_execution_receipt_for_another_command_leaves_delivery_settled() {
+    routed_execution_receipt(true, true, true).await;
+}
+
+async fn routed_execution_receipt(
+    bound_at_dispatch: bool,
+    initially_enabled: bool,
+    cross_command: bool,
+) {
     let mut event = fixture::message("synthetic Lark message");
     event.source = cmaeg_core::activity::SourceKind::NyxidRelay {
         platform: cmaeg_core::channel::Platform::Lark,
@@ -75,7 +89,27 @@ async fn routed_execution_receipt(initially_enabled: bool) {
     let channel_id = request.channel.id.clone();
     fixture::rewrite_ref(&mut request, |event| event.channel_id = channel_id);
     let _authorization = live_auth(&mut state, &mut creator).await;
-    let setup = Setup::with_request(supported(), request.clone()).await;
+    let mut setup = Setup::with_request(supported(), request.clone()).await;
+    let dispatcher = |setup: &Setup, enabled| {
+        Dispatcher::new(
+            setup.server.store(),
+            setup
+                .journal()
+                .clone()
+                .with_execution_verifiers(Arc::new(ExecutionVerifiers::configured(enabled))),
+            setup.current.clone(),
+            setup.port.clone(),
+        )
+    };
+    setup.dispatcher = dispatcher(&setup, bound_at_dispatch);
+    // Lose the first response before acceptance is known. A fresh dispatcher
+    // must submit the saved body even if the local switch changed.
+    *setup.port.next.lock().unwrap() = Some(StartResult::Unknown);
+    assert!(matches!(
+        setup.dispatch().await.unwrap(),
+        DispatchOutcome::Unknown
+    ));
+    setup.dispatcher = dispatcher(&setup, !bound_at_dispatch);
     let plan = &setup.plan;
     let identity = &plan.identity;
     let target = setup.target();
@@ -100,9 +134,24 @@ async fn routed_execution_receipt(initially_enabled: bool) {
         )
         .await
         .unwrap();
-    let DispatchOutcome::Replay { mut lease, .. } = setup.dispatch().await.unwrap() else {
+    let DispatchOutcome::Replay {
+        mut lease, body, ..
+    } = setup.dispatch().await.unwrap()
+    else {
         panic!("routed response must be accepted");
     };
+    let mut binding = ExecutionCommandBinding::for_target(plan, target);
+    let wire: Value = serde_json::from_slice(&body.provider_body()).unwrap();
+    if bound_at_dispatch {
+        assert_eq!(wire["execution_binding"], json!(binding));
+    } else {
+        assert!(wire.get("execution_binding").is_none());
+    }
+    {
+        let starts = setup.port.starts.lock().unwrap();
+        assert_eq!(starts.len(), 2);
+        assert!(starts[0].0 == starts[1].0, "retry changed frozen bytes");
+    }
     let (delivery, mut sends) = tokio::sync::mpsc::channel(1);
     let lane = |verifiers| {
         RoutedDelivery::new(
@@ -116,8 +165,11 @@ async fn routed_execution_receipt(initially_enabled: bool) {
             DeliveryCoordinator::new(Arc::new(ShardedScheduler::new(delivery.clone()))),
         )
     };
-    let event_id = identity.event_id.as_str();
-    let receipt = terminal_frame(event_id, EXECUTOR_REFERENCE);
+    if cross_command {
+        binding.command_id = "other-fixture-command".into();
+    }
+    let receipt = terminal_frame(&binding, EXECUTOR_REFERENCE);
+    let expects_attribution = bound_at_dispatch && !cross_command;
     let initial = lane(ExecutionVerifiers::configured(initially_enabled));
     assert!(matches!(
         initial
@@ -139,7 +191,7 @@ async fn routed_execution_receipt(initially_enabled: bool) {
     assert_eq!(previous.state, ConsumerState::Completed);
     assert_eq!(
         previous.execution_reference.as_deref(),
-        initially_enabled.then_some(EXECUTOR_REFERENCE),
+        (expects_attribution && initially_enabled).then_some(EXECUTOR_REFERENCE),
     );
     let on = lane(ExecutionVerifiers::configured(true));
     assert!(on
@@ -147,7 +199,7 @@ async fn routed_execution_receipt(initially_enabled: bool) {
             identity,
             &target.id,
             &mut lease,
-            &terminal_frame(event_id, "nyxexec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+            &terminal_frame(&binding, "nyxexec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
             ReplayEffect::NoEffect
         )
         .await
@@ -170,7 +222,10 @@ async fn routed_execution_receipt(initially_enabled: bool) {
     state.activity = cold_store();
     let page = read_visible_activity(state, creator, request.channel.id.to_string()).await;
     let consumer = &page["items"][0]["consumers"][0];
-    assert_eq!(consumer["execution_reference"], EXECUTOR_REFERENCE);
+    assert_eq!(
+        consumer["execution_reference"].as_str(),
+        expects_attribution.then_some(EXECUTOR_REFERENCE)
+    );
     assert_eq!(consumer["agent_id"], "native-provider-agent");
     assert_eq!(consumer["response_id"], "resp_1");
 }

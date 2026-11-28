@@ -6,6 +6,7 @@ use crate::{
     ingress::launch::LaunchRequest,
     providers::ResponsesEvent,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -18,6 +19,34 @@ pub struct ExecutionScope {
     pub event_id: String,
     pub consumer_id: String,
     pub response_id: String,
+    pub command_id: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionCommandBinding {
+    pub version: u8,
+    pub provider: String,
+    pub channel_record_id: String,
+    pub event_id: String,
+    pub consumer_id: String,
+    pub command_id: String,
+}
+
+impl ExecutionCommandBinding {
+    pub(crate) fn for_target(
+        plan: &crate::ingress::routing_store::AdmittedPlan,
+        target: &crate::ingress::routing_store::StoredTarget,
+    ) -> Self {
+        Self {
+            version: 1,
+            provider: target.launch.provider.slug.to_string(),
+            channel_record_id: plan.identity.record_id.to_string(),
+            event_id: plan.identity.event_id.to_string(),
+            consumer_id: target.launch.consumer.to_string(),
+            command_id: target.launch.idempotency_key.as_str().to_owned(),
+        }
+    }
 }
 
 /// The adapter certifies that the terminal receipt resolves to the executor
@@ -69,6 +98,10 @@ impl ExecutionVerifiers {
     pub(crate) fn verifier(&self, provider: &str) -> Option<&dyn ExecutionReceiptVerifier> {
         self.providers.get(provider).map(Arc::as_ref)
     }
+
+    pub(super) fn bind_nyxbot_command(&self, provider: &str) -> bool {
+        provider == nyxbot::PROVIDER && self.verifier(provider).is_some()
+    }
 }
 
 pub(super) fn observe(
@@ -90,6 +123,7 @@ pub(super) fn observe(
             .map_or("default", |id| id.as_str())
             .into(),
         response_id: admitted_response.into(),
+        command_id: None,
     };
     verified_change(verifier, &scope, event)
 }

@@ -1,4 +1,4 @@
-use super::{ExecutionReceipt, ExecutionReceiptVerifier, ExecutionScope};
+use super::{ExecutionCommandBinding, ExecutionReceipt, ExecutionReceiptVerifier, ExecutionScope};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -9,9 +9,8 @@ pub(super) struct Verifier;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Receipt {
-    version: u8,
+    command_binding: ExecutionCommandBinding,
     response_id: String,
-    event_id: String,
     executor_reference: String,
 }
 
@@ -23,18 +22,29 @@ impl ExecutionReceiptVerifier for Verifier {
         let receipt = Receipt::deserialize(value)
             .map_err(|_| tracing::debug!("Ignoring malformed NyxBot execution receipt"))
             .ok()?;
-        if scope.provider != PROVIDER
-            || terminal["status"] != "completed"
-            || receipt.version != 1
-            || receipt.response_id != scope.response_id
-            || receipt.event_id != scope.event_id
+        if terminal["status"] != "completed"
+            || receipt.command_binding.version != 1
+            || receipt.command_binding.provider != PROVIDER
             || !valid_executor_reference(&receipt.executor_reference)
         {
             tracing::debug!("Ignoring unverified NyxBot execution receipt");
             return None;
         }
+        let binding = receipt.command_binding;
+        let proven = ExecutionScope {
+            provider: binding.provider,
+            channel_record_id: binding.channel_record_id,
+            event_id: binding.event_id,
+            consumer_id: binding.consumer_id,
+            response_id: receipt.response_id,
+            command_id: Some(binding.command_id),
+        };
+        if proven != *scope {
+            tracing::debug!("Ignoring NyxBot execution receipt for a different command");
+            return None;
+        }
         Some(ExecutionReceipt {
-            scope: scope.clone(),
+            scope: proven,
             reference: receipt.executor_reference,
         })
     }
