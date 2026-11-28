@@ -231,8 +231,12 @@ async fn explain_unknown_target(
     let Ok(opened) = reference.open(&state.master_keys, now) else {
         return;
     };
+    let Ok(permit) = state.inflight.clone().try_acquire_owned() else {
+        return;
+    };
     super::telegram_refusal_notice::send(
         state,
+        &permit,
         channel,
         event,
         occurred_at,

@@ -126,6 +126,10 @@ impl FeatureFlags {
             )?,
             retained_reopen_enabled: flag(lookup, "CHRONO_RETAINED_REOPEN_ENABLED")?,
             runtime_image_origin_enabled: flag(lookup, "CHRONO_RUNTIME_IMAGE_ORIGIN_ENABLED")?,
+            fresh_machine_image_origin_enabled: flag(
+                lookup,
+                "CHRONO_FRESH_MACHINE_IMAGE_ORIGIN_ENABLED",
+            )?,
             managed_machine_updates: ManagedMachineUpdates::read(lookup)?,
             retained_suspended_reopen_enabled: flag(
                 lookup,

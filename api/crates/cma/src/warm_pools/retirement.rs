@@ -1,6 +1,6 @@
 //! Fence admission, recheck durable users, then drain only unused pool capacity.
 use super::*;
-use layer3_adapter::agent_sandbox::{NativePoolControl, NativePoolDrain};
+use layer3_adapter::agent_sandbox::{NativePoolControl, NativePoolDrain, NativePoolDrainStatus};
 
 pub(crate) enum RetirementScan {
     Ready(NativePoolDrain),
@@ -147,11 +147,17 @@ pub(super) async fn retire_claimed(
         // allocation sources have been rechecked after the provider marker.
         // Both lanes use the UID-bound request. A provider that does not
         // implement guarded member deletion leaves the drain pending.
-        provider
+        match provider
             .request_spare_drain(binding, &drain)
             .await
-            .map_err(|_| PoolFailure::retirement("spare_drain", "The provider could not drain the spare members. Check the controller and the original member and Claim identities."))?;
-        Ok(RetirementOutcome::Drained)
+            .map_err(|_| PoolFailure::retirement("spare_drain", "The provider could not drain the spare members. Check the controller and the original member and Claim identities."))?
+        {
+            NativePoolDrainStatus::Confirmed => Ok(RetirementOutcome::Drained),
+            NativePoolDrainStatus::Pending => {
+                tracing::debug!(pool = %target.id, revision = target.revision, "waiting for native spare drain confirmation");
+                Err(failure::SPARE_DRAIN_PENDING)
+            }
+        }
     })
     .await;
     match result {

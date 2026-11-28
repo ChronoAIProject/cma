@@ -1,7 +1,7 @@
 //! Drain only spare capacity; retained runtime upgrades govern later deletion.
 use super::{
     api_error, cleanup_inventory::complete, management, rejected, retirement::RETIRING,
-    unavailable, AgentSandboxPools, NativePoolBinding, NativePoolClaim, Result,
+    AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolDrainStatus, Result,
 };
 use crate::HomeVolumeAttachment;
 use kube::{
@@ -45,20 +45,20 @@ impl AgentSandboxPools {
         binding: &NativePoolBinding,
         homes: &[HomeVolumeAttachment],
         adopted_claims: &[NativePoolClaim],
-    ) -> Result<()> {
+    ) -> Result<NativePoolDrainStatus> {
         let Some(pool) = self
             .checked_drain_pool(binding, homes, adopted_claims)
             .await?
         else {
-            return Ok(());
+            // Final retirement verifies that the original definitions and
+            // spare graph are absent before settling the durable target.
+            return Ok(NativePoolDrainStatus::Pending);
         };
         if let Some(request) = pool.annotations().get(SPARE_DRAIN) {
             if request != &binding.uid {
                 return Err(rejected("native spare drain request has another pool UID"));
             }
-        } else if management::target(&pool)? == 0 {
-            return Ok(());
-        } else {
+        } else if management::target(&pool)? != 0 {
             let version = pool
                 .resource_version()
                 .filter(|value| !value.is_empty())
@@ -77,14 +77,13 @@ impl AgentSandboxPools {
                 result.map_err(api_error)?;
                 return Err(rejected("native spare drain request was not retained"));
             }
+            return Ok(NativePoolDrainStatus::Pending);
         }
         let state = management::status(binding.clone(), &pool)?;
         if state.desired_replicas != 0 || !state.observed || state.ready_replicas != 0 {
-            return Err(unavailable(
-                "native spare drain is pending provider completion",
-            ));
+            return Ok(NativePoolDrainStatus::Pending);
         }
-        Ok(())
+        Ok(NativePoolDrainStatus::Confirmed)
     }
 
     async fn checked_drain_pool(

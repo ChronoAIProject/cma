@@ -107,7 +107,8 @@ impl ControlPlaneComposition {
             Some(stores.sandbox_model.clone()),
             Some(adapter::desktop_creation(config, adapter.clone(), &stores)?),
         );
-        let inline_lifecycle = runtime::configure_inline_lifecycle(config, &stores, inline_lifecycle, broker.clone());
+        let inline_lifecycle =
+            runtime::configure_inline_lifecycle(config, &stores, inline_lifecycle, broker.clone());
         let lifecycle_drain = inline_lifecycle.drain_handle();
         if let Some(manager) = &agent_manager {
             manager.register_lifecycle(lifecycle_drain.clone())?;
@@ -129,7 +130,8 @@ impl ControlPlaneComposition {
         let hierarchy = HierarchyReadService::new(stores.sandbox_model.clone())
             .with_detail_timings(config.features.sandbox_detail_timings)
             .with_resource_access(resource_access.clone());
-        let runtime = runtime::RuntimeServices::new(config, &stores, adapter.clone());
+        let runtime =
+            runtime::RuntimeServices::new(config, &stores, adapter.clone(), sandbox_policy.clone());
         let native_warm_pools = runtime.warm_pools;
         let admin = runtime_inventory::admin_state(
             config.features,
