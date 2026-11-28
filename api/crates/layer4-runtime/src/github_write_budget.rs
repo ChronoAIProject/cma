@@ -1,11 +1,11 @@
 use std::time::Duration;
 
+use super::{Phase, WriteObservation};
 use axum::{
     body::{to_bytes, Body, Bytes},
     http::{HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse as _, Response},
 };
-use layer3_adapter::GithubCredentialRoute;
 use tokio::time::Instant;
 
 pub(super) const APPROVAL_WAIT: &str = "x-nyxid-approval-wait-seconds";
@@ -15,15 +15,11 @@ const RESPONSE_MARGIN_SECONDS: u64 = 20;
 #[derive(Clone, Copy, Debug)]
 pub(in crate::upstream) struct WriteBudget {
     pub(super) deadline: Instant,
-    pub(super) received_at: Instant,
     pub(super) approval_seconds: u64,
 }
 
 impl WriteBudget {
-    pub(in crate::upstream) fn plan(
-        headers: &HeaderMap,
-        received_at: Instant,
-    ) -> Result<Self, BudgetError> {
+    pub(super) fn plan(headers: &HeaderMap, received_at: Instant) -> Result<Self, BudgetError> {
         let mut values = headers.get_all(APPROVAL_WAIT).iter();
         let approval_seconds = match values.next() {
             None => DEFAULT_APPROVAL_SECONDS,
@@ -37,7 +33,6 @@ impl WriteBudget {
         };
         Ok(Self {
             approval_seconds,
-            received_at,
             deadline: received_at + Duration::from_secs(approval_seconds + RESPONSE_MARGIN_SECONDS),
         })
     }
@@ -58,43 +53,35 @@ impl WriteBudget {
         Ok(())
     }
 
-    pub(in crate::upstream) async fn read_body(
-        budget: Option<Self>,
+    pub(super) async fn read_body(
+        self,
         body: Body,
         limit: usize,
-        route: Option<&GithubCredentialRoute>,
-        generation: Option<u64>,
+        observation: &WriteObservation<'_>,
     ) -> Result<Bytes, Response> {
-        let read = to_bytes(body, limit);
-        let bytes = match budget {
-            // Preserve the requested NyxID approval window inside the absolute Runtime deadline.
-            Some(budget) => tokio::time::timeout_at(budget.dispatch_by(), read)
-                .await
-                .map_err(|_| BudgetError::Exhausted.response(route, generation))?,
-            None => read.await,
-        };
-        bytes.map_err(|_| {
-            (
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "proxy request body is too large",
-            )
-                .into_response()
-        })
+        // Preserve the requested NyxID approval window inside the absolute Runtime deadline.
+        tokio::time::timeout_at(self.dispatch_by(), to_bytes(body, limit))
+            .await
+            .map_err(|_| BudgetError::Exhausted.response(observation, Phase::RequestBody))?
+            .map_err(|_| {
+                observation.pre_dispatch_refusal(Phase::RequestBody, "payload_too_large");
+                (
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "proxy request body is too large",
+                )
+                    .into_response()
+            })
     }
 }
 
 #[derive(Debug)]
-pub(in crate::upstream) enum BudgetError {
+pub(super) enum BudgetError {
     Invalid,
     Exhausted,
 }
 
 impl BudgetError {
-    pub(in crate::upstream) fn response(
-        self,
-        route: Option<&GithubCredentialRoute>,
-        generation: Option<u64>,
-    ) -> Response {
+    pub(super) fn response(self, observation: &WriteObservation<'_>, phase: Phase) -> Response {
         let (status, code, message) = match self {
             Self::Invalid => (
                 StatusCode::BAD_REQUEST,
@@ -107,13 +94,7 @@ impl BudgetError {
                 "The request used too much of its write budget before dispatch.",
             ),
         };
-        tracing::debug!(
-            code,
-            credential_generation = generation,
-            outcome = "pre_dispatch_failure",
-            "GitHub write budget refused"
-        );
-        super::failure(status, code, message, false, route, generation, None)
+        observation.failure(phase, status, code, message, false, None)
     }
 }
 
