@@ -85,12 +85,9 @@ main.sign-in-landing {
   background: var(--dsw-alias-interactive-bg-hover-danger);
   color: var(--dsw-alias-label-primary);
 }
-.sign-in-landing .sign-in-landing__brand {
-  position: relative;
-  isolation: isolate;
-  width: 100%;
-  margin: 0;
-  padding: 0;
+.sign-in-landing__brand {
+  display: grid;
+  place-items: center;
 }
 .sign-in-landing__section {
   display: flex;
@@ -173,12 +170,6 @@ main.sign-in-landing {
     grid-template-columns: 1fr;
     min-height: 0;
     gap: 24px;
-  }
-  .sign-in-landing .sign-in-landing__brand {
-    position: relative;
-    isolation: isolate;
-    align-items: flex-start;
-    max-width: 280px;
   }
 }
 @media (max-width: 760px) {
