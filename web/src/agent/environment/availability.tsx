@@ -13,13 +13,18 @@ export function useAgentEnvironment(
   subject?: string,
   runtimeVersion?: string,
   recovery = false,
+  authEpoch?: number,
 ) {
   const scope = useMemo(
-    () => ({ client, agentId, subject, runtimeVersion }),
-    [client, agentId, subject, runtimeVersion],
+    () => ({ client, agentId, subject, runtimeVersion, authEpoch }),
+    [client, agentId, subject, runtimeVersion, authEpoch],
   );
   const observationScope = useMemo(() => ({ scope, active, recovery }), [scope, active, recovery]);
-  const observed = useRef<{ scope: typeof observationScope; value: AgentEnvironment }>(undefined);
+  const observed = useRef<{
+    scope: typeof observationScope;
+    value: AgentEnvironment;
+    scheduledPendingRefresh: boolean;
+  }>(undefined);
   const read = useMemo(() => {
     const { scope: current, active: enabled } = observationScope;
     if (!enabled || !current.client?.environment) return undefined;
@@ -32,15 +37,31 @@ export function useAgentEnvironment(
         if (response.agent_id !== current.agentId)
           throw new Error('Agent environment identity changed.');
         const previous =
-          observed.current?.scope === observationScope ? observed.current.value : undefined;
-        const value = retainBrowserObservation(response, previous);
-        observed.current = { scope: observationScope, value };
+          observed.current?.scope === observationScope ? observed.current : undefined;
+        const value = retainBrowserObservation(response, previous?.value);
         const accessDeadline = value.access_revalidate_at;
+        const pending =
+          response.browser.reason === 'observation_pending' ||
+          response.control.reason === 'observation_pending';
+        const alreadyScheduled =
+          previous?.scheduledPendingRefresh &&
+          previous.value.runtime_incarnation === response.runtime_incarnation &&
+          previous.value.policy_revision === response.policy_revision;
+        // A recovery probe can succeed while the separate Screen cache is cold.
+        // Use its original refresh hint once while the observation is pending.
+        const refreshAt =
+          accessDeadline !== undefined && (!value.recovery || (pending && !alreadyScheduled))
+            ? value.revalidate_at
+            : undefined;
+        observed.current = {
+          scope: observationScope,
+          value,
+          scheduledPendingRefresh: pending && Boolean(alreadyScheduled || refreshAt),
+        };
         return {
           value,
           revalidateAt: accessDeadline === undefined ? value.revalidate_at : accessDeadline,
-          refreshAt:
-            accessDeadline === undefined || value.recovery ? undefined : value.revalidate_at,
+          refreshAt,
         };
       } catch (error) {
         signal.throwIfAborted();

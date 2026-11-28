@@ -190,6 +190,7 @@ async fn scenario_with_runtime_store(
         "owner",
         "policy_off",
         "recovery_owner",
+        "recovery_async",
         "recovery_viewer",
         "viewer",
         "writer",
@@ -299,7 +300,7 @@ async fn scenario_with_runtime_store(
     }
     let caller = context(subject);
     let service = AgentFileService::new(access, adapter).with_task_experience(Arc::new(
-        if kind.starts_with("recovery_") {
+        if matches!(kind, "recovery_owner" | "recovery_viewer") {
             serde_json::from_value(serde_json::json!({"mode":"all","accounts":[],
                 "capabilities":["desktop_enable"]}))
             .unwrap()
@@ -311,7 +312,9 @@ async fn scenario_with_runtime_store(
             .unwrap()
         },
     ));
-    let service = service.with_computer_recovery(kind.starts_with("recovery_"), false);
+    let service = service
+        .with_background_environment(kind == "recovery_async")
+        .with_computer_recovery(kind.starts_with("recovery_"), false);
     let mut router = super::super::agent_filesystem_router(service);
     if kind != "anonymous" {
         router = router.layer(Extension(caller.clone())).layer(Extension(

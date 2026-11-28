@@ -9,6 +9,56 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 #[tokio::test(start_paused = true)]
+async fn computer_recovery_cold_cache_keeps_pending_observation_and_refresh_hint() {
+    let runtime = Arc::new(runtime::Files::new("browser_control"));
+    let mut ready = BrowserObservation::idle(BrowserState::Ready);
+    ready.context_id = Some("e9ed9ab9-02a9-4c1e-91f5-7e13ca191b24".into());
+    *runtime.browser_reply.lock().unwrap() = ready;
+    let fixture = scenario_with_runtime("filesystem_recovery_async", runtime)
+        .await
+        .unwrap();
+    let read = || async {
+        let response = fixture
+            .router
+            .clone()
+            .oneshot(request(
+                Method::GET,
+                "/api/v1/agents/agt_shared_read/environment?computer_recovery=true",
+                fixture.subject.unwrap(),
+                None,
+                None,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 65536).await.unwrap())
+            .unwrap()
+    };
+    let cold = read().await;
+    assert_eq!(cold["browser"]["reason"], "observation_pending");
+    assert!(!cold["control"]["writable"].as_bool().unwrap());
+    assert!(cold["revalidate_at"].is_string());
+    assert!(cold["access_revalidate_at"].is_null());
+    assert_eq!(cold["recovery"]["screen"], "agent_browser");
+    assert_eq!(cold["recovery"]["control"], "available");
+    assert_eq!(
+        cold["recovery"]["permission_revision"],
+        cold["policy_revision"]
+    );
+    assert_eq!(
+        cold["recovery"]["runtime_incarnation"],
+        cold["runtime_incarnation"]
+    );
+
+    tokio::task::yield_now().await;
+    let warm = read().await;
+    assert_eq!(warm["browser"]["state"], "available");
+    assert_eq!(warm["control"]["writable"], true);
+    assert_eq!(warm["recovery"]["screen"], "agent_browser");
+    assert!(warm["revalidate_at"].is_null());
+}
+
+#[tokio::test(start_paused = true)]
 async fn computer_recovery_rest_reports_only_the_current_owner_actions() {
     let path = "/api/v1/agents/agt_shared_read/environment?computer_recovery=true";
     for (fixture_name, enabled, owner) in [

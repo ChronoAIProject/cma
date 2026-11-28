@@ -34,6 +34,8 @@ function setup(overrides: Partial<ComponentProps<typeof ComputerRecoveryActions>
   const check = vi.fn();
   const props = {
     plan,
+    browserMounted: false,
+    controlAvailable: false,
     files: {
       environment,
       read: vi.fn(),

@@ -113,6 +113,7 @@ export function AgentSidePanel({
     subject,
     runtimeVersion,
     !shared && onPrepareComputerReview !== undefined,
+    observation?.scope.authEpoch,
   );
   const lifecycleNotice = lifecycleHeld ? (
     <ComputerLifecycleNotice

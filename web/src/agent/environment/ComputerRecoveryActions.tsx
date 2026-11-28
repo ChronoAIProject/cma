@@ -24,6 +24,8 @@ function allowsManualReview(plan: Plan) {
 
 export function ComputerRecoveryActions({
   plan,
+  browserMounted,
+  controlAvailable,
   files,
   refreshing,
   onCheckAgain,
@@ -31,6 +33,8 @@ export function ComputerRecoveryActions({
   onReturn,
 }: {
   readonly plan: Plan;
+  readonly browserMounted: boolean;
+  readonly controlAvailable: boolean;
   readonly files?: AgentFilesClient;
   readonly refreshing: boolean;
   readonly onCheckAgain: () => void;
@@ -85,18 +89,18 @@ export function ComputerRecoveryActions({
     }
   }
 
-  const unavailable = plan.screen === 'none' || plan.screen === 'unknown';
-  const canRecheck = plan.actions.some((action) => action.kind === 'recheck');
-  if (!unavailable && (plan.screen !== 'agent_browser' || plan.control === 'available'))
-    return null;
+  const canRecheck =
+    plan.actions.some((action) => action.kind === 'recheck') ||
+    (plan.screen === 'agent_browser' && (!browserMounted || !controlAvailable));
+  if (browserMounted && controlAvailable) return null;
   return (
     <section className="computer-recovery-panel" aria-label="Browser recovery">
       <p role="status">
-        {unavailable
+        {!browserMounted
           ? checked && !refreshing
             ? 'The latest check could not confirm an available CMA Screen.'
             : 'CMA Screen availability has not been confirmed.'
-          : 'You can view the Browser Screen. Control is currently unavailable.'}
+          : 'Browser control is currently unavailable.'}
       </p>
       <div className="computer-recovery-panel__actions">
         {canRecheck && (
