@@ -224,19 +224,15 @@ impl super::Bridge {
         let admission = typed::TypedAdmission::with_alternative_work::<crate::ConversationUpdate>(
             frame, policy, 512, working,
         )?;
-        let prompt_id = frame
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .and_then(crate::PromptIdentity::parse);
-        let agent_correlation_digest = &self.agent_correlation_digest;
         let update = admission.initialize(|| {
-            let outcome = crate::hosted::acp_turn::turn_outcome_with_policy(frame, true);
-            crate::hosted::acp_credit_diagnostic::trace_credit_refusal(
-                &outcome,
-                agent_correlation_digest,
-                prompt_id.as_ref(),
-            );
-            crate::hosted::acp_turn::scoped_turn_outcome(outcome, true, prompt_id)
+            crate::hosted::acp_turn::scoped_turn_outcome(
+                crate::hosted::acp_turn::turn_outcome_with_policy(frame, true),
+                true,
+                frame
+                    .get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(crate::PromptIdentity::parse),
+            )
         });
         Ok(Some(crate::RuntimeOutputUpdate::from_admitted(
             update.into_shared()?,
@@ -247,28 +243,26 @@ impl super::Bridge {
         &self,
         frame: &crate::hosted::retained_json::JsonFrame,
     ) -> crate::Result<crate::ConversationUpdate> {
+        use crate::hosted::acp_credit_diagnostic::trace_credit_refusal;
+
         if self.ingress.is_some() {
-            return frame
-                .prepared_terminal()
-                .map(crate::ConversationUpdate::RetainedEffect)
-                .ok_or_else(|| {
-                    crate::AdapterError::Rejected(text("terminal has no admitted owner"))
-                });
+            let terminal = frame.prepared_terminal().ok_or_else(|| {
+                crate::AdapterError::Rejected(text("terminal has no admitted owner"))
+            })?;
+            trace_credit_refusal(&terminal, &self.agent_correlation_digest);
+            return Ok(crate::ConversationUpdate::RetainedEffect(terminal));
         }
-        let prompt_id = frame
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .and_then(crate::PromptIdentity::parse);
-        let outcome =
-            crate::hosted::acp_turn::turn_outcome_with_policy(&**frame, self.json_pools.is_some());
-        crate::hosted::acp_credit_diagnostic::trace_credit_refusal(
-            &outcome,
-            &self.agent_correlation_digest,
-            prompt_id.as_ref(),
+
+        let terminal = crate::hosted::acp_turn::scoped_turn_outcome(
+            crate::hosted::acp_turn::turn_outcome_with_policy(&**frame, self.json_pools.is_some()),
+            true,
+            frame
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .and_then(crate::PromptIdentity::parse),
         );
-        Ok(crate::hosted::acp_turn::scoped_turn_outcome(
-            outcome, true, prompt_id,
-        ))
+        trace_credit_refusal(&terminal, &self.agent_correlation_digest);
+        Ok(terminal)
     }
 
     pub(in crate::hosted) fn prepare_update(
