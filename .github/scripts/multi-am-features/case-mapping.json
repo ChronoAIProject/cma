@@ -1504,9 +1504,9 @@
   },
   "ADM-044": {
     "cases": [
-      "admin.settings_retention_cross_am_cas"
+      "admin.settings_retention_browser"
     ],
-    "blocked": "API assertions implemented; remaining inventory UI/negative/fixture steps are not yet complete",
+    "browser": true,
     "minimum_runs": 3,
     "routing": "both",
     "phases": [

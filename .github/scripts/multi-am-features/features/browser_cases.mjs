@@ -1,3 +1,4 @@
+import {retentionBrowser} from './retention_browser.mjs';
 import {createDocumentAfterLostReply} from './document_creation_browser.mjs';
 import {documentEditAndConflict} from './document_edit_browser.mjs';
 import {documentFormat} from './document_format_browser.mjs';
@@ -28,7 +29,7 @@ export function createBrowserCases({config, user, admin, record, currentPhase}) 
     const row = {case: name, phase: currentPhase(), iteration, ams: [am], real_browser: true, verdict: 'RUNNING'};
     const observation = {am};
     activeBrowserCase = observation;
-    try { await run(); row.verdict = 'PASS'; }
+    try { await run(row); row.verdict = 'PASS'; }
     catch (error) {
       row.verdict = 'FAIL';
       row.browser_failure = error?.name === 'TimeoutError' ? 'timeout' : 'assertion_or_transport_error';
@@ -66,6 +67,12 @@ export function createBrowserCases({config, user, admin, record, currentPhase}) 
             for (const [name, run] of cases) {
               await browserCase(am, iteration, name, () => run(page));
             }
+            await browserCase(am, iteration, 'admin.settings_retention_browser', row => retentionBrowser({
+              page, admin, ingress: am, observation: row.retention = {}, ownerId: config.owner_id, adminId: 'native-am-fixture-admin',
+              adminCookie: config.recipient_browser_session_cookie,
+              recordFailure: (stage, error) => retainFailure(config.matrix_output, stage, error,
+                {case: 'admin.settings_retention_browser', phase: currentPhase(), iteration}),
+            }));
             let document;
             await browserCase(am, iteration, 'user.documents_browser_create_after_lost_reply', async () => {
               document = await createDocumentAfterLostReply({page, ingress: am, user, ownerId: config.owner_id});
