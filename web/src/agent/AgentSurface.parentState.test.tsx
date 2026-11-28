@@ -80,6 +80,11 @@ it.each([
     const header = within(screen.getByRole('banner'));
     expect(await header.findByText(label, { exact: true })).toBeVisible();
     expect(Boolean(container.querySelector('.turn-activity .agent-mascot'))).toBe(showArtwork);
+    const thinking = screen.getByRole('region', { name: 'What the agent is working through' });
+    expect(thinking.querySelector('.agent-mascot')).toBeNull();
+    expect(within(thinking).getByText(/Still waiting for this turn to finish/)).toBeVisible();
+    expect(thinking.querySelector('.thinking__elapsed')).toBeVisible();
+    if (!showArtwork) expect(within(thinking).getByText('Thinking')).toBeVisible();
   },
 );
 
@@ -122,6 +127,10 @@ it('keeps a paused Agent consistent while the first parent read is pending', asy
   const expectPaused = () => {
     expect(within(screen.getByRole('banner')).getByText('Paused', { exact: true })).toBeVisible();
     expect(container.querySelector('.turn-activity')).toBeNull();
+    const thinking = screen.getByRole('region', { name: 'What the agent is working through' });
+    expect(thinking.querySelector('.agent-mascot')).toBeNull();
+    expect(within(thinking).getByText(/Still waiting for this turn to finish/)).toBeVisible();
+    expect(thinking.querySelector('.thinking__elapsed')).toBeVisible();
   };
   expectPaused();
   expect(model?.inputAvailability.allowed).toBe(false);
