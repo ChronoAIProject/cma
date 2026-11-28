@@ -35,6 +35,9 @@ pub(super) mod live;
 
 #[path = "conversation_live_budget.rs"]
 mod live_budget;
+
+#[path = "conversation_live_fragment.rs"]
+mod live_fragment;
 pub use live::AgentHeadSubscription;
 pub use live::{
     AgentLiveError, AgentLiveEvent, AgentLiveFragment, AgentLiveFragmentKind,

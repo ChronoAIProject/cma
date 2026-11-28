@@ -3,6 +3,7 @@ use crate::sandbox::store::{AgentMessageCheckpoint, Page, PageRequest, SandboxSt
 use crate::sandbox::{Agent, AgentUpdateOutcome, MAX_DURABLE_AGENT_MESSAGE_BYTES};
 use crate::{AgentId, SubjectId};
 use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::broadcast::error::TryRecvError;
 
 #[path = "agent_message_anchor_tests.rs"]
 mod anchor_tests;
@@ -399,6 +400,7 @@ async fn uncertain_checkpoint_and_terminal_retries_recover_exact_original_outcom
         .record_update(&working.id, 1, &mut assembly, chunk, NOW.into())
         .await
         .unwrap();
+    assert_eq!(live.try_recv(), Err(TryRecvError::Empty));
     assert_eq!(assembly.content, "exact answer");
     assert_eq!(
         store
@@ -453,6 +455,7 @@ async fn semantic_write_after_message_snapshot_retries_without_losing_prefix() {
         publish_on_commit: AtomicBool::new(false),
     });
     let replacement = DurableAgentUpdateRecorder::new(interleaved);
+    let mut live = replacement.subscribe_live(&working.id).unwrap();
     let mut fresh = AgentMessageAssembly::default();
     replacement
         .record_update(
@@ -464,6 +467,8 @@ async fn semantic_write_after_message_snapshot_retries_without_losing_prefix() {
         )
         .await
         .unwrap();
+    assert_eq!(live.try_recv().unwrap().delta, "suffix");
+    assert_eq!(live.try_recv(), Err(TryRecvError::Empty));
     replacement
         .record_update(&working.id, 1, &mut fresh, turn_ended(), NOW.into())
         .await
