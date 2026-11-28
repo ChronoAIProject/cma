@@ -12,13 +12,13 @@ const source = {
   mappings,
   browse: await read('./document_browse_browser.mjs'),
   helper: await read('./document_comments_read.mjs'),
-  suite: await read('../suite.mjs'),
+  suite: await read('../suite.mjs'), browser: await read('./browser_cases.mjs'),
   journey: await read('../cma/journey.mjs'),
 };
 
 // These requirements come from the inventory's original acceptance steps, not
 // from case-mapping.json. A changed declaration cannot change the test oracle.
-function sourceClaims({mappings, browse, helper, suite, journey}) {
+function sourceClaims({mappings, browse, helper, suite, browser, journey}) {
   assert.deepEqual(mappings[featureId], {
     cases: ['user.documents_browser_browse'], browser: true, minimum_runs: 3,
     phases: ['before_restart', 'after_restart'], routing: 'both',
@@ -27,11 +27,13 @@ function sourceClaims({mappings, browse, helper, suite, journey}) {
   assert.match(browse, /await documentCommentsRead\(\{page, owner: admin, reader: user, ingress, documentId: shared\.id, recordFailure\}\)/);
   assert.match(browse, /foreign\.id\}\/comments`, \{allowed: \[404\]\}/);
   assert.match(browse, /GET', path \+ '\/comments', \{allowed: \[404\]\}/);
-  assert.match(suite, /for \(let iteration = 1; iteration <= 3; iteration\+\+\)/);
-  assert.match(suite, /for \(const am of \['a', 'b'\]\)/);
-  assert.match(suite, /await browserCase\(am, iteration, 'user\.documents_browser_browse', \(\) => documentBrowse\(/);
+  assert.match(browser, /for \(let iteration = 1; iteration <= 3; iteration\+\+\)/);
+  assert.match(browser, /for \(const am of \['a', 'b'\]\)/);
+  assert.match(browser, /await browserCase\(am, iteration, 'user\.documents_browser_browse', \(\) => documentBrowse\(/);
+  assert.match(suite, /createBrowserCases\(\{\s*config, user, admin, record, currentPhase: \(\) => phase/);
+  assert.match(browser, /phase: currentPhase\(\)/);
   assert.match(suite, /phase = context\.phase/);
-  assert.match(suite, /await accountBrowserCases\(context\.config\.ams, context\.record\)/);
+  assert.match(suite, /await sharedBrowserCases\(context\.config\.ams, context\.record\)/);
   assert.match(journey, /step\('features_before_restart', \(\) => featureHook\(/);
   assert.match(journey, /step\('features_after_restart', \(\) => featureHook\(/);
   for (const assertion of [
