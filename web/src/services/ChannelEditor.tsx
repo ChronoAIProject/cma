@@ -1,4 +1,5 @@
 import { channelResponseMatches } from './channelEvidence';
+import { useDefaultModel } from './channelForm/defaultModel';
 import { useChannelWriteGuard } from './useChannelWriteGuard';
 import { HmacCredentialsScope } from './channelForm/HmacCredentialsScope';
 import { ValidationMessageScope } from './channelForm/ValidationPath';
@@ -33,10 +34,12 @@ import {
   channelCredentials,
   channelRequest,
   confirmedDraft,
+  newChannelDraft,
   object,
   records,
   selectedDraft,
   text,
+  validChannelModel,
   type EditorSection,
   type Fields,
 } from './channelForm/model';
@@ -80,7 +83,7 @@ export function ChannelEditor({
   const discovery = useRelayCapabilities();
   const [baseline, setBaseline] = useState(channel);
   const [draft, setDraft] = useState(
-    () => initialDraft?.fields ?? channelDraft(channel, ownerSubject),
+    () => initialDraft?.fields ?? (channel ? channelDraft(channel) : newChannelDraft(ownerSubject)),
   );
   const [routing, setRouting] = useState(() =>
     channel?.definition.routing ? object(channel.definition.routing) : initialRouting(),
@@ -93,6 +96,32 @@ export function ChannelEditor({
   const [edited, setEdited] = useState(false);
   const create = !baseline;
   const canWrite = useChannelWriteGuard(create || writable);
+  const profile = object(draft.profile);
+  const model = object(profile.model);
+  const provider = object(draft.provider);
+  const target = object(provider.target).type;
+  const defaultModel = useDefaultModel(
+    active &&
+      create &&
+      !initialDraft &&
+      !pending &&
+      provider.slug === 'cma_codex' &&
+      (target === undefined || target === 'profile') &&
+      model.access === 'managed' &&
+      model.model === undefined,
+    ownerSubject,
+    (value) => {
+      if (model.model !== undefined) return;
+      const next = { ...draft, profile: { ...profile, model: { ...model, model: value } } };
+      setDraft(next);
+      if (recoverDraft && edited)
+        writeNewChannelDraft(
+          ownerSubject,
+          next,
+          initialDraft?.privateFields === true || Object.keys(credentials).length > 0,
+        );
+    },
+  );
   useDraftReloadWarning((create && edited) || pending !== undefined);
   function editDraft(next: Fields) {
     if (!canWrite() || pending || busy) return;
@@ -202,6 +231,8 @@ export function ChannelEditor({
         if (!name) throw new Error(`/name: ${channelNameRequired}`);
         projected = { ...projected, name };
       }
+      if (create && kind === 'channel' && !validChannelModel(model.model))
+        throw new Error('/profile/model/model: Enter a model (up to 512 bytes).');
       const selectedCredentials = baseline
         ? nodeCredentials(credentials, section, projected)
         : channelCredentials(credentials, projected, true);
@@ -329,6 +360,21 @@ export function ChannelEditor({
               </HmacCredentialsScope>
             </ValidationMessageScope>
           </fieldset>
+          {defaultModel.status === 'loading' ? (
+            <p role="status">Loading deployment default…</p>
+          ) : null}
+          {defaultModel.status === 'missing' || defaultModel.status === 'unavailable' ? (
+            <div>
+              <p role="status">
+                {defaultModel.status === 'missing'
+                  ? 'No deployment default model is configured. Enter a model.'
+                  : 'The deployment default model is unavailable. Enter a model or retry.'}
+              </p>
+              <Button type="button" onClick={defaultModel.retry}>
+                Retry default model
+              </Button>
+            </div>
+          ) : null}
           {!pending ? (
             <Button
               type="submit"

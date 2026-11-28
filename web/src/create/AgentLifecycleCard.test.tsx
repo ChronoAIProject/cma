@@ -378,7 +378,7 @@ it('uses server defaults without image or profile selectors and allows an empty 
     expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
   expect(screen.queryByText('Detailed settings')).not.toBeInTheDocument();
   const settings = screen.getByRole('region', { name: 'Agent settings' });
-  expect(settings).toHaveTextContent('gpt-6 · High reasoning · Autonomous');
+  expect(settings).toHaveTextContent('Uses deployment defaults');
   expect(within(settings).queryByRole('button')).not.toBeInTheDocument();
   expect(
     screen.getByText('Includes access to ChronoAI models and the Ornn skill library.'),

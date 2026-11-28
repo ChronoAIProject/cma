@@ -57,7 +57,7 @@ export function ActiveThinking({
           <div className="active-thinking__content">
             <Thinking
               key={runId}
-              branded={brand !== undefined}
+              showTitle={brand === undefined}
               progressKey={progressKey}
               waitingForResponse={!hasVisibleTurnProgress(conversation)}
               startedAt={conversation.activeRunStartedAt}
