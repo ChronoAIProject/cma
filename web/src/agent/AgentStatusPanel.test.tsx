@@ -14,6 +14,7 @@ const preparing = { ...AGENT_DETAIL, status: 'starting' as const, readyAt: undef
 
 it('shows preparing until a real ready snapshot arrives, with recorded details collapsed', () => {
   const props = {
+    parentSandbox: AGENT_DETAIL.sandbox,
     running: false,
     historyIncomplete: false,
     observation: { sandbox: sandboxFixture(), stale: false },
@@ -37,6 +38,7 @@ it('labels stale preparation honestly and uses only the actual environment obser
   };
   const { container, rerender } = render(
     <AgentStatusPanel
+      parentSandbox={AGENT_DETAIL.sandbox}
       detail={preparing}
       observation={observation}
       running={false}
@@ -48,6 +50,7 @@ it('labels stale preparation honestly and uses only the actual environment obser
   expect(container.querySelector('time')).toHaveAttribute('datetime', observation.observedAt);
   rerender(
     <AgentStatusPanel
+      parentSandbox={AGENT_DETAIL.sandbox}
       detail={preparing}
       observation={{ ...observation, observedAt: undefined }}
       running={false}
@@ -59,7 +62,12 @@ it('labels stale preparation honestly and uses only the actual environment obser
 });
 
 it('ignores timestamps from another environment and invalid timestamps', () => {
-  const props = { detail: preparing, running: false, historyIncomplete: false };
+  const props = {
+    detail: preparing,
+    parentSandbox: AGENT_DETAIL.sandbox,
+    running: false,
+    historyIncomplete: false,
+  };
   const { container, rerender } = render(
     <AgentStatusPanel
       {...props}
@@ -82,6 +90,7 @@ it('ignores timestamps from another environment and invalid timestamps', () => {
 
 it('keeps working presentation free of invented steps and distinguishes incomplete history', () => {
   const props = {
+    parentSandbox: AGENT_DETAIL.sandbox,
     detail: AGENT_DETAIL,
     observation: { sandbox: sandboxFixture(), stale: false },
     running: true,
@@ -104,9 +113,48 @@ it('keeps working presentation free of invented steps and distinguishes incomple
   expect(container.querySelector('.character-avatar')).toHaveAttribute('data-pose', 'thinking');
 });
 
+it('withdraws the working card when the selected parent pauses and restores it on resume', () => {
+  const props = { detail: AGENT_DETAIL, running: true, historyIncomplete: false };
+  const active = sandboxFixture('active');
+  const paused = sandboxFixture('paused');
+  const { container, rerender } = render(
+    <AgentStatusPanel
+      {...props}
+      parentSandbox={active}
+      observation={{ sandbox: active, stale: false }}
+    />,
+  );
+  expect(container.querySelector('.character-avatar')).toHaveAttribute('data-pose', 'working');
+  rerender(
+    <AgentStatusPanel
+      {...props}
+      parentSandbox={paused}
+      observation={{ sandbox: paused, stale: false }}
+    />,
+  );
+  expect(screen.queryByRole('region', { name: 'Agent activity' })).not.toBeInTheDocument();
+  rerender(
+    <AgentStatusPanel
+      {...props}
+      parentSandbox={paused}
+      observation={{ sandbox: active, stale: true }}
+    />,
+  );
+  expect(container.querySelector('.character-avatar')).toBeNull();
+  rerender(
+    <AgentStatusPanel
+      {...props}
+      parentSandbox={active}
+      observation={{ sandbox: active, stale: false }}
+    />,
+  );
+  expect(container.querySelector('.character-avatar')).toHaveAttribute('data-pose', 'working');
+});
+
 it('preserves the real setup failure and remediation behind details', () => {
   render(
     <AgentStatusPanel
+      parentSandbox={AGENT_DETAIL.sandbox}
       detail={{
         ...preparing,
         failure: {
@@ -128,6 +176,7 @@ it('preserves the real setup failure and remediation behind details', () => {
 it('keeps uncertainty when a failed observation has been cleared during a longer outage', () => {
   render(
     <AgentStatusPanel
+      parentSandbox={AGENT_DETAIL.sandbox}
       detail={preparing}
       observation={undefined}
       running={false}
@@ -145,6 +194,7 @@ it.each(['waiting_approval', 'paused', 'stopped'] as const)(
   (status) => {
     render(
       <AgentStatusPanel
+        parentSandbox={AGENT_DETAIL.sandbox}
         detail={{ ...AGENT_DETAIL, status }}
         observation={{ sandbox: sandboxFixture(), stale: false }}
         running
