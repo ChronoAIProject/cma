@@ -83,7 +83,7 @@ async fn unknown_telegram_targets_are_refused_and_explained_only_when_enabled() 
 
         let mut expected_notices: Vec<(String, Vec<u8>, Value)> = Vec::new();
         for (number, text) in [
-            (1, "/to missing-one hello"),
+            (1, "/to missing-one"),
             (2, "/to missing-two hello"),
             (3, "/to default hello"),
             (4, "ordinary recovery"),
@@ -92,7 +92,11 @@ async fn unknown_telegram_targets_are_refused_and_explained_only_when_enabled() 
             let mut envelope = Envelope::new();
             envelope.payload["message_id"] = json!(message_id);
             envelope.payload["content"]["text"] = json!(text);
-            envelope.payload["raw_platform_data"]["message"]["text"] = json!(text);
+            let message = &mut envelope.payload["raw_platform_data"]["message"];
+            message["text"] = json!(text);
+            if text.starts_with("/to ") {
+                message["entities"] = json!([{"type": "bot_command", "offset": 0, "length": 3}]);
+            }
             envelope.callback["message_id"] = json!(message_id);
             envelope.reply["inbound_message_id"] = json!(message_id);
             let (body, token) = envelope.signed();
