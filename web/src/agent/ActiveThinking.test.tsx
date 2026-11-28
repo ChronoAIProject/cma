@@ -77,6 +77,8 @@ it('keeps one current-turn picture through tools and approval until normal compl
   expect(progress().getByText('Thinking')).toBeVisible();
   rerender(branded({ ...working, approvals: [oldApproval] }, acceptance));
   expect(progress().getByText('Running a tool')).toBeVisible();
+  expect(container.querySelectorAll('.turn-activity .agent-mascot__artwork')).toHaveLength(1);
+  expect(container.querySelector('.active-thinking .agent-mascot')).toBeNull();
   rerender(branded(waiting, acceptance));
   expect(progress().getByText('Waiting for approval')).toBeVisible();
   act(() => vi.advanceTimersByTime(1000));
@@ -110,9 +112,11 @@ it('keeps Thinking below new text and moves concurrent tools into separate compl
   expect(toggle).toHaveTextContent('View activity');
   expect(toggle).not.toHaveTextContent('Turn input unavailable');
   expect(toggle).not.toHaveTextContent('Inspecting dependencies');
-  // Pending tools put the turn's character to work (§28).
-  const logo = () => document.querySelector('.thinking__logo');
-  expect(logo()).toHaveAttribute('aria-hidden', 'true');
+  // The transcript alone supplies text, but does not authorize a mascot pose.
+  expect(
+    screen.getByRole('region', { name: 'What the agent is working through' }),
+  ).toHaveTextContent('Thinking');
+  expect(document.querySelector('.active-thinking .agent-mascot')).toBeNull();
   fireEvent.click(toggle);
   const dock = screen.getByRole('region', { name: 'What the agent is working through' });
   expect(within(dock).getByText('Inspecting dependencies')).toBeInTheDocument();
@@ -149,8 +153,7 @@ it('keeps Thinking below new text and moves concurrent tools into separate compl
     result: 'One assertion failed',
   });
   rerender(draw(state));
-  // With no tool left pending and reply text streaming, the character replies.
-  expect(logo()).toHaveAttribute('aria-hidden', 'true');
+  expect(document.querySelector('.active-thinking .agent-mascot')).toBeNull();
   const cards = screen.getAllByRole('article', { name: /^Tool call:/ });
   expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual([
     'Tool call: Read package',
@@ -189,8 +192,8 @@ it('shows exactly one transient row before the first reply and before queued fol
   expect(thinking.closest('.message-stream')).not.toBeNull();
   expect(thinking.closest('article')).toBeNull();
   expect(container.querySelectorAll('.active-thinking')).toHaveLength(1);
-  // Before any tool or reply, the character thinks.
-  expect(thinking.querySelector('.thinking__logo')).toHaveAttribute('aria-hidden', 'true');
+  expect(within(thinking).getByText('Waiting for a response')).toBeVisible();
+  expect(thinking.querySelector('.agent-mascot')).toBeNull();
   expect(
     thinking.compareDocumentPosition(screen.getByText('Next question')) &
       Node.DOCUMENT_POSITION_FOLLOWING,

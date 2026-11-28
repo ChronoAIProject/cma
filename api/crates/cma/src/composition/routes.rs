@@ -38,16 +38,27 @@ pub(super) fn stream_budget(resources: Router, limit: usize) -> Router {
     ))
 }
 
-pub(super) fn health(
+pub(super) async fn health(
     stores: &Arc<MongoStores>,
     workers: &crate::worker_supervision::Workers,
     config: &crate::config::Config,
 ) -> Result<Router, String> {
+    let release = crate::health::pointer_release_source(stores, config)?;
     Ok(crate::health::router_with_workers(
-        stores.clone(),
+        mongo_readiness(config).await?,
         workers.clone(),
-        crate::health::pointer_release_source(stores, config)?,
+        release,
     ))
+}
+
+pub(super) async fn mongo_readiness(
+    config: &crate::config::Config,
+) -> Result<Arc<dyn crate::health::ReadinessProbe>, String> {
+    let probe =
+        crate::store::mongo::MongoReadiness::connect(&config.mongodb_uri, &config.mongodb_database)
+            .await
+            .map_err(|error| error.to_string())?;
+    Ok(Arc::new(probe))
 }
 
 pub(super) fn compose(
@@ -284,3 +295,6 @@ pub(super) fn retained_runtime_transitions(
         Arc::new(service),
     ))
 }
+
+#[cfg(test)]
+mod readiness_tests;

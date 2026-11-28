@@ -2,6 +2,8 @@ import { useContext } from 'react';
 import type { AgentDetail, SandboxEvent } from '../api/types';
 import { CharacterAvatar } from '../character/CharacterAvatar';
 import { ProvisioningProgress } from '../sandbox/ProvisioningProgress';
+import { sandboxChildStatus } from '../sandbox/lifecycle';
+import type { SandboxStatusObservation } from '../sandbox/presentation';
 import { agentProgress } from '../sandbox/progress';
 import { StateDot } from '../ui/StateDot';
 import type { AgentController } from './controller';
@@ -10,12 +12,14 @@ import './AgentStatusPanel.css';
 
 export function AgentStatusPanel({
   detail,
+  parentSandbox,
   events = [],
   observation,
   running,
   historyIncomplete,
 }: {
   readonly detail: AgentDetail;
+  readonly parentSandbox: SandboxStatusObservation;
   readonly events?: readonly SandboxEvent[];
   readonly observation: AgentController['progressObservation'];
   readonly running: boolean;
@@ -25,7 +29,8 @@ export function AgentStatusPanel({
   const steps = agentProgress(detail, events);
   const preparing = detail.status === 'starting' || steps.some((step) => step.status !== 'Done');
   const failed = detail.failure !== undefined || (preparing && detail.status === 'failed');
-  const working = running && ['ready', 'working'].includes(detail.status);
+  const working =
+    running && ['ready', 'working'].includes(sandboxChildStatus(parentSandbox, detail.status));
   if (!preparing && !failed && !working) return null;
   const observed = observation?.sandbox.id === detail.sandbox.id ? observation : undefined;
   const uncertain = observed === undefined || observed.stale || (running && historyIncomplete);

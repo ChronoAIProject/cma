@@ -35,6 +35,7 @@ use cmaeg_core::{
 };
 use serde::Serialize;
 use std::time::Duration;
+use tokio::sync::OwnedSemaphorePermit;
 use tracing::Instrument;
 use utoipa::ToSchema;
 
@@ -92,7 +93,7 @@ pub async fn callback(
     };
     // The request is consumed by admission so its body is released before
     // the acceptance wait; the launcher decides how long the permit is held.
-    match admit_callback(&state, &channel_id, request, &timing).await {
+    match admit_callback(&state, &channel_id, request, &timing, &permit).await {
         Ok(admitted) => super::chat_dispatch::dispatch(state, admitted, timing, permit).await,
         Err(response) => response,
     }
@@ -108,6 +109,7 @@ async fn admit_callback(
     channel_id: &str,
     request: Request,
     timing: &IngressTiming,
+    permit: &OwnedSemaphorePermit,
 ) -> Result<AdmittedChat, Response> {
     let (parts, body) = request.into_parts();
     let media = verify::single(&parts.headers, "content-type", false);
@@ -270,6 +272,7 @@ async fn admit_callback(
                     };
                     super::telegram_refusal_notice::send(
                         state,
+                        permit,
                         &channel,
                         event,
                         &verified.payload.timestamp,
