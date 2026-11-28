@@ -1328,8 +1328,8 @@
     ]
   },
   "ADM-026": {
-    "cases": [],
-    "blocked": "browser interaction and complete feature assertions not yet ported",
+    "cases": ["admin.report_owner_pages"],
+    "routing": "both",
     "minimum_runs": 3,
     "phases": [
       "before_restart",
