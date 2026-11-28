@@ -338,12 +338,12 @@ for (const { combined, uncertain } of [
       await expect.poll(() => deletes.length).toBe(2);
       expect(deletes[1]).toBe(deletes[0]);
     }
-    if (combined && uncertain) {
-      await expect(progress).toHaveCount(0);
-      await expect(page.getByText('Deleting 1 Agent')).toHaveCount(0);
-    } else {
-      await expect(page.getByText('Deleting 1 Agent')).toBeVisible();
-    }
+    if (combined && uncertain) await expect(progress).toHaveCount(0);
+    const agentDeletion = page.getByRole('region', { name: 'Agent deletion', exact: true });
+    await expect(agentDeletion.getByRole('status')).toHaveText('Deleting Agent');
+    await expect(
+      agentDeletion.getByRole('button', { name: 'View status', exact: true }),
+    ).toBeEnabled();
     expect(deletes).toHaveLength(combined && uncertain ? 2 : 1);
     expect(deletes[0]).not.toBe(stops[0]!.key);
     const detailFirst = !combined && !uncertain;
@@ -353,7 +353,9 @@ for (const { combined, uncertain } of [
     await page.goto('/agent-manager');
     await page.reload();
     await page.getByRole('button', { name: 'View deletion status', exact: true }).click();
-    const reopen = page.getByRole('button', { name: /View Agent deletion status/ });
+    const reopen = page
+      .getByRole('dialog', { name: 'Deletion progress', exact: true })
+      .getByRole('button', { name: 'View Agent deletion status (1)', exact: true });
     await expect(reopen).toBeEnabled();
     if (detailFirst) await page.clock.pauseAt(new Date(Date.now() + 500));
     await reopen.press('Enter');
@@ -383,7 +385,7 @@ for (const { combined, uncertain } of [
         status: 'deleted',
         worktree: { status: 'removed' },
       });
-      await expect(page.locator('.deletion-notice')).toHaveCount(0);
+      await expect(agentDeletion).toHaveCount(0);
       await page.clock.resume();
     }
     await expect(deleted).toBeVisible();
