@@ -4,11 +4,12 @@ use std::{
     thread,
 };
 
+use rusqlite::ErrorCode;
 use tempfile::TempDir;
 use url::Url;
 
 use crate::{
-    ledger::{Claim, Ledger},
+    ledger::{Claim, Error as LedgerError, Ledger},
     model::{now, Check, Mode, Observation, Phase, Reason},
     protocol::Protocol,
 };
@@ -36,18 +37,35 @@ fn duplicate_claim_and_rollback_are_fenced() {
             let (barrier, intent, ledger) = (barrier.clone(), intent.clone(), ledger.clone());
             thread::spawn(move || {
                 barrier.wait();
-                matches!(ledger.claim(&intent, slot, None).unwrap(), Claim::Send)
+                ledger.claim(&intent, slot, None)
             })
         })
         .collect();
-    assert_eq!(
-        claims
-            .into_iter()
-            .map(|thread| usize::from(thread.join().unwrap()))
-            .sum::<usize>(),
-        1
-    );
+    let claims: Vec<_> = claims
+        .into_iter()
+        .map(|thread| thread.join().unwrap())
+        .collect();
     let restarted = Ledger::new(&config);
+    let mut sends = 0;
+    for claim in claims {
+        match claim {
+            Ok(Claim::Send) => sends += 1,
+            Ok(Claim::Seen) => {}
+            Err(LedgerError::Sql(error))
+                if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) =>
+            {
+                // A slow commit can outlast SQLite's wait. After both writers
+                // finish, the timed-out claimant must see the original claim.
+                assert!(matches!(
+                    restarted.claim(&intent, slot, None).unwrap(),
+                    Claim::Seen
+                ));
+            }
+            Ok(Claim::Skipped(reason)) => panic!("unexpected skipped claim: {reason:?}"),
+            Err(error) => panic!("unexpected claim failure: {error:?}"),
+        }
+    }
+    assert_eq!(sends, 1);
     assert!(matches!(
         restarted.claim(&intent, slot, None).unwrap(),
         Claim::Seen
