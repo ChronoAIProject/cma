@@ -3,6 +3,38 @@ import { test, expect } from '@playwright/test';
 import { publisherFixture } from './public-journeys.fixture';
 import { publishCurrentTrigger } from './publisher-current';
 
+test('LOCAL Trigger title error is exposed as an alert and clears after correction', async ({
+  page,
+  baseURL,
+}) => {
+  const { harness, boundary } = await publisherFixture(page, baseURL!, 'secondOwner');
+  await page.goto('/triggers/manage');
+  await page.getByLabel('Model', { exact: true }).fill('fixture-model');
+  const next = page.getByRole('button', { name: 'Next', exact: true });
+  await next.click();
+  await next.click();
+
+  const title = page.getByRole('textbox', { name: 'title', exact: true });
+  await expect(title).toHaveValue('');
+  await next.click();
+
+  const message = 'Enter a title of 1 to 120 bytes.';
+  const error = page.getByRole('alert').filter({ hasText: message });
+  await expect(title).toBeFocused();
+  await expect(title).toHaveAttribute('aria-invalid', 'true');
+  await expect(title).toHaveAccessibleDescription(message);
+  await expect(error).toMatchAriaSnapshot(`- alert: ${message}`);
+
+  await page.keyboard.type('Project notes');
+  await expect(title).toHaveValue('Project notes');
+  await expect(title).toHaveAttribute('aria-invalid', 'false');
+  await expect(title).toHaveAccessibleDescription('');
+  await expect(error).toHaveCount(0);
+  expect(harness.commands).toEqual([]);
+  expect(boundary.unexpected).toEqual([]);
+  expect(boundary.errors).toEqual([]);
+});
+
 for (const role of ['owner', 'secondOwner'] as const) {
   test(`LOCAL current publisher driver publishes pinned inline configuration for ${role}`, async ({
     page,

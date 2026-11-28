@@ -73,7 +73,7 @@ export function failureMessage(category: unknown): FailureMessage {
     case 'insufficient_credits':
       return {
         detail:
-          'The Agent run failed because the model billing account has insufficient credits (402). Ask the Sandbox owner to top up the account used for model requests, then review the conversation before sending another message.',
+          'The Agent turn ended because the model billing account has insufficient credits (402). Earlier work may have produced results. Review the conversation and ask the Sandbox owner to confirm and top up the account used for model requests. Then send a new message to continue.',
         nextStep,
         technicalDetails: { category, httpStatus: 402 },
       };
