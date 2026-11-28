@@ -6,6 +6,9 @@ use crate::sandbox::{
 use layer3_adapter::{PinnedReleasedRuntime, ReleasedRuntimeSource};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[path = "unpublished_recovery_legacy_rotation_tests.rs"]
+mod legacy_rotation;
+
 fn parked(origin: Option<SandboxRuntimeImageOrigin>) -> (Arc<InMemorySandboxStore>, SandboxId) {
     let (mut store, id) = fixture();
     if origin == Some(SandboxRuntimeImageOrigin::ManagedMachine) {
