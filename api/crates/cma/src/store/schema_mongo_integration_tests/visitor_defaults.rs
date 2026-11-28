@@ -20,6 +20,7 @@ async fn seed(client: &Client, name: &str, initial: InitialSettings, source: &st
                 crate::store::checkpoint_storage::test_storage(name),
                 &mut crate::store::schema::StartupObserver::new(Default::default()),
                 initial,
+                false,
             )
             .await
             .unwrap();
