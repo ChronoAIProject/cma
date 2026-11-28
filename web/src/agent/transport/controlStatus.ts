@@ -110,11 +110,12 @@ export function useControlStatus(
             started = true;
             if (target) fastUntil = stop?.reserveFast(target, Date.now());
           }
-          if (earlyRead !== undefined) {
+          const fastAttempt = earlyRead;
+          if (fastAttempt !== undefined) {
             // A stale fast timer still owes the ordinary wait if its target changed.
             const now = Date.now();
-            const delay = earlyRead.ordinaryAt - now;
-            const expired = now > earlyRead.expiresAt;
+            const delay = fastAttempt.ordinaryAt - now;
+            const expired = now > fastAttempt.expiresAt;
             earlyRead = undefined;
             if (delay > 0 && (!active || expired)) return { next: delay, cooldown: delay };
           }
@@ -157,6 +158,9 @@ export function useControlStatus(
             stop?.completed(target);
           if (commandIsTerminal(command)) return;
           failures = 0;
+          // An extra probe leaves the ordinary deadline and progress baseline intact.
+          const remaining = fastAttempt ? fastAttempt.ordinaryAt - Date.now() : 0;
+          if (remaining > 0) return { next: remaining, cooldown: remaining };
           const progress = JSON.stringify([
             command.status,
             command.delivery,
