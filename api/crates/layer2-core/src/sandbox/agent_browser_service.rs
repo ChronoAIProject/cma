@@ -125,11 +125,16 @@ impl AgentFileService {
                 "view_history_required",
             ));
         }
-        let feature = self
-            .observe_browser_feature(&authorized.snapshot.lineage.sandbox, agent_id)
-            .await;
-        self.finish(authorized, agent_id, ResourceCapability::ViewDetails)
-            .await?;
+        let sandbox = &authorized.snapshot.lineage.sandbox;
+        let observes_runtime =
+            self.adapter.browser().is_some() && sandbox.status == SandboxStatus::Active;
+        let feature = self.observe_browser_feature(sandbox, agent_id).await;
+        // The release fence for runtime I/O requires an active Sandbox. The
+        // paused and unsupported branches report the authorized snapshot alone.
+        if observes_runtime {
+            self.finish(authorized, agent_id, ResourceCapability::ViewDetails)
+                .await?;
+        }
         Ok(feature)
     }
 
