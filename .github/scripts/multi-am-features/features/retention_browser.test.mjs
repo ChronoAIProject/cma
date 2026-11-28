@@ -58,7 +58,9 @@ for (const commitOnFailure of [false, true]) {
     assert.equal(fixture.businessWrites, 1);
     assert.equal(fixture.requests.filter(row => row.method === 'PUT').length, commitOnFailure ? 1 : 0);
     assert.deepEqual(fixture.state.settings, fixture.original.settings);
-    assert.deepEqual(fixture.failures.map(row => row.stage), ['primary']);
+    assert.deepEqual(fixture.failures.map(row => row.stage), commitOnFailure ? ['primary'] : ['primary', 'restoration']);
+    assert.equal(fixture.context.observation.settings_restored, commitOnFailure);
+    assert.equal(fixture.context.observation.settings_restoration, commitOnFailure ? 'RESTORED' : 'UNKNOWN');
     assert.equal(fixture.installed, false);
   });
 }

@@ -55,7 +55,8 @@ export async function retentionRoundtrip({page, admin, ingress, recordFailure, o
   check(Number.isSafeInteger(before?.revision) && before.revision >= 0 && Number.isInteger(days)
     && days >= 0 && days <= 4294967295, 'retention_browser_initial_state_invalid');
   Object.assign(observation, {ingress, peer, initial_revision: before.revision,
-    initial_settings_sha256: hash(JSON.stringify(before.settings)), invalid_inputs_checked: 0});
+    initial_settings_sha256: hash(JSON.stringify(before.settings)), invalid_inputs_checked: 0,
+    save_outcome: 'not_submitted', settings_restored: false, settings_restoration: 'UNKNOWN'});
   const desired = structuredClone(before.settings);
   desired.retention.agent_log_days = days === 30 ? 31 : 30;
   const section = page.getByRole('region', {name: 'Platform settings', exact: true});
@@ -63,13 +64,18 @@ export async function retentionRoundtrip({page, admin, ingress, recordFailure, o
   const save = section.getByRole('button', {name: 'Save settings', exact: true});
   const origin = new URL(page.url()).origin;
   const matches = url => url.origin === origin && url.pathname === endpoint;
-  let invalid = true, attempts = 0;
+  let invalid = true, attempts = 0, submitting = false;
+  const submissions = [];
   const guard = async route => {
     if (!['PUT', 'PATCH', 'POST', 'DELETE'].includes(route.request().method())) return route.fallback();
     attempts++;
     observation.browser_write_attempts = attempts;
     // A broken validation path must fail without changing even the disposable policy.
     if (invalid) return route.abort('blockedbyclient');
+    const request = route.request(), intent = request.postDataJSON();
+    submissions.push({request, intent});
+    Object.assign(observation, {save_outcome: 'unknown',
+      submitted_intent_sha256: hash(JSON.stringify(intent))});
     return route.fallback();
   };
   const open = async expected => {
@@ -103,6 +109,8 @@ export async function retentionRoundtrip({page, admin, ingress, recordFailure, o
       check(await field.getAttribute('aria-invalid') === 'false'
         && await field.evaluate(node => node.validity.valid), 'retention_browser_valid_input_rejected');
       invalid = false;
+      submitting = true;
+      observation.save_outcome = 'unknown';
       const [response] = await Promise.all([
         page.waitForResponse(response => matches(new URL(response.url())) && response.request().method() === 'PUT', {timeout}),
         save.click({timeout}),
@@ -113,10 +121,13 @@ export async function retentionRoundtrip({page, admin, ingress, recordFailure, o
         'retention_browser_request_id_missing');
       check(response.status() === 200 && await response.finished() === null, 'retention_browser_save_failed');
       const submitted = response.request().postDataJSON();
+      check(submissions.length === 1 && response.request() === submissions[0].request,
+        'retention_browser_submitted_intent_changed');
       check(attempts === 1 && submitted.expected_revision === before.revision && equal(submitted.settings, desired),
         'retention_browser_submitted_intent_changed');
       const updated = await response.json();
       check(updated.revision === before.revision + 1 && equal(updated.settings, desired), 'retention_browser_receipt_changed');
+      observation.save_outcome = 'committed';
       await section.getByText(`Settings saved at revision ${updated.revision}.`, {exact: true}).waitFor({timeout});
       const seen = await read(peer);
       check(seen.revision === updated.revision && equal(seen.settings, desired), 'retention_browser_peer_mismatch');
@@ -128,17 +139,32 @@ export async function retentionRoundtrip({page, admin, ingress, recordFailure, o
       // Never retry the original PUT. Only a fresh read identifying this exact
       // fixture value authorizes restoration; a third-party edit is left intact.
       const current = await read(peer);
+      observation.restore_checked_revision = current.revision;
+      // A response error or an old-value read cannot rule out a late commit.
+      // A newer durable revision fences the exact original CAS, even if its
+      // transport remains unsettled. Otherwise leave cleanup explicitly unknown
+      // for the enclosing disposable fixture; do not issue a speculative write.
+      if (submitting || submissions.length) {
+        check(submissions.length > 0 && submissions.every(({request, intent}) => request.method() === 'PUT'
+          && intent.expected_revision === before.revision && equal(intent.settings, desired))
+          && Number.isSafeInteger(current.revision) && current.revision > before.revision,
+        'retention_browser_restore_unconfirmed');
+      }
+      let restoredRevision = current.revision;
       if (!equal(current.settings, before.settings)) {
         check(equal(current.settings, desired), 'retention_browser_restore_foreign_value');
         const {body: restored} = await admin.request(peer, 'PUT', endpoint,
           {body: {expected_revision: current.revision, settings: before.settings}});
         check(restored.revision === current.revision + 1 && equal(restored.settings, before.settings),
           'retention_browser_restore_receipt_changed');
+        restoredRevision = restored.revision;
       }
-      observation.restore_checked_revision = current.revision;
       for (const am of [ingress, peer]) {
-        check(equal((await read(am)).settings, before.settings), 'retention_browser_restore_not_visible');
+        const seen = await read(am);
+        check(Number.isSafeInteger(seen.revision) && seen.revision >= restoredRevision
+          && equal(seen.settings, before.settings), 'retention_browser_restore_not_visible');
       }
+      observation.settings_restoration = 'RESTORED';
       observation.settings_restored = true;
     }, recordFailure);
   }, () => page.unroute(matches, guard), recordFailure);
