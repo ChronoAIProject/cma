@@ -164,6 +164,8 @@ contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~replicas::unresolved::)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~replicas::mongo_tests::)'
+contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
+  -E 'package(=cmaeg) and kind(lib) and test(=channels::profile_assignment::tests::profile_baseline_fences_legacy_roots_and_pins_prebaseline_admissions)'
 
 contract_nextest am run -E 'package(=cma) and test(~gateway::tests::)' \
   --run-ignored only --test-threads 1
