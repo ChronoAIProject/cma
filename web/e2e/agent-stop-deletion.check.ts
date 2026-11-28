@@ -207,14 +207,13 @@ for (const { combined, uncertain, sharedDesktop } of [
       };
     }
     const siblingPath = `/api/v1/agents/${sibling.id}`;
-    const ownerAccess = {
-      capabilities: ['view_details', 'view_history', 'manage_sharing'],
-      owner: { kind: 'person', is_current_person: true },
-      revalidate_at: null,
-      policy_revision: 1,
-    };
     const siblingReads = {
-      [`/api/v1/resource-access/workspace/${boundary.workspace.id}`]: ownerAccess,
+      [`/api/v1/resource-access/workspace/${boundary.workspace.id}`]: {
+        capabilities: ['view_details', 'view_history', 'manage_sharing'],
+        owner: { kind: 'person', is_current_person: true },
+        revalidate_at: null,
+        policy_revision: 1,
+      },
       [siblingPath]: {
         ...boundary.agent,
         id: sibling.id,
@@ -375,19 +374,18 @@ for (const { combined, uncertain, sharedDesktop } of [
       await expect.poll(() => deletes.length).toBe(2);
       expect(deletes[1]).toBe(deletes[0]);
     }
-    const notice = page.getByRole('region', { name: 'Agent deletion', exact: true });
-    if (combined && uncertain) {
-      await expect(progress).toHaveCount(0);
-      await expect(page.getByText('Deleting 1 Agent')).toHaveCount(0);
-    } else {
-      await expect(notice.getByRole('status')).toHaveText('Deleting Agent');
-    }
+    if (combined && uncertain) await expect(progress).toHaveCount(0);
+    const agentDeletion = page.getByRole('region', { name: 'Agent deletion', exact: true });
+    await expect(agentDeletion.getByRole('status')).toHaveText('Deleting Agent');
+    await expect(
+      agentDeletion.getByRole('button', { name: 'View status', exact: true }),
+    ).toBeEnabled();
     if (sharedDesktop) {
-      const elapsed = notice.getByText(/^Elapsed /);
+      const elapsed = agentDeletion.getByText(/^Elapsed /);
       const before = await elapsed.textContent();
       await page.clock.runFor(6_000);
       await expect(elapsed).not.toHaveText(before!);
-      await expect(notice.getByRole('status')).toHaveText('Deleting Agent');
+      await expect(agentDeletion.getByRole('status')).toHaveText('Deleting Agent');
       await page.screenshot({ path: info.outputPath('shared-desktop-deletion-pending.png') });
     }
     expect(deletes).toHaveLength(combined && uncertain ? 2 : 1);
@@ -399,7 +397,9 @@ for (const { combined, uncertain, sharedDesktop } of [
     await page.goto('/agent-manager');
     await page.reload();
     await page.getByRole('button', { name: 'View deletion status', exact: true }).click();
-    const reopen = page.getByRole('button', { name: /View Agent deletion status/ });
+    const reopen = page
+      .getByRole('dialog', { name: 'Deletion progress', exact: true })
+      .getByRole('button', { name: 'View Agent deletion status (1)', exact: true });
     await expect(reopen).toBeEnabled();
     if (detailFirst) {
       const browserNow = await page.evaluate(() => Date.now());
@@ -441,7 +441,7 @@ for (const { combined, uncertain, sharedDesktop } of [
         status: 'deleted',
         worktree: { status: 'removed' },
       });
-      await expect(notice).toHaveCount(0);
+      await expect(agentDeletion).toHaveCount(0);
       await page.clock.resume();
     }
     await expect(deleted).toBeVisible();
