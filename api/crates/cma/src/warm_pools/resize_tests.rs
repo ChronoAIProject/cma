@@ -1,4 +1,5 @@
 use super::*;
+use layer3_adapter::agent_sandbox::NativePoolDrainStatus;
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 use layer3_adapter::hosted::{HostedAgentOpenSettings, HostedBackend};
 use layer3_adapter::provider::ProviderSandboxRequest;
@@ -434,6 +435,8 @@ pub(super) struct Planner {
     pub(super) bound_drift: Arc<AtomicBool>,
     pub(super) superseded_target: Arc<AtomicBool>,
     pub(super) retirement_absent: Arc<AtomicBool>,
+    pub(super) definitions_removed: Arc<AtomicBool>,
+    pub(super) drain_pending: Arc<AtomicBool>,
     pub(super) retirement_calls: Arc<Mutex<Vec<RetirementCall>>>,
 }
 
@@ -492,13 +495,13 @@ impl NativePoolControl for Planner {
             .lock()
             .unwrap()
             .push(RetirementCall::CheckDefinitions(homes.to_vec()));
-        Ok(false)
+        Ok(self.definitions_removed.load(Ordering::SeqCst))
     }
     async fn request_spare_drain(
         &self,
         binding: &NativePoolBinding,
         drain: &NativePoolDrain,
-    ) -> layer3_adapter::Result<()> {
+    ) -> layer3_adapter::Result<NativePoolDrainStatus> {
         self.retirement_calls
             .lock()
             .unwrap()
@@ -509,7 +512,11 @@ impl NativePoolControl for Planner {
                     claims: drain.claims.clone(),
                 },
             ));
-        Ok(())
+        Ok(if self.drain_pending.load(Ordering::SeqCst) {
+            NativePoolDrainStatus::Pending
+        } else {
+            NativePoolDrainStatus::Confirmed
+        })
     }
 
     fn plan(&self, spec: &NativePoolSpec) -> layer3_adapter::Result<NativePoolConfiguration> {
