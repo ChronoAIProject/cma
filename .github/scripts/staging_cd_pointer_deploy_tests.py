@@ -76,6 +76,32 @@ class PointerDeployTests(unittest.TestCase):
         runner.assert_not_called()
         mask.assert_called_once_with("fixture-package-key")
 
+    def test_runtime_only_deploy_plan_rejects_changed_am_deployment_spec(self):
+        receipt = fixture_runtime_receipt()
+        receipts = {"runtime": receipt}
+        request = private_document(release_set(receipts))
+        env = {"CD_RUNTIME_POINTER_PUBLICATION_ENABLED": "true", "CD_RUNTIME_POINTER_TOKEN": "fixture"}
+        baseline = observed(receipt)
+        changed = dict(baseline, configuration="c" * 64)
+        runner = Mock()
+
+        def publish(candidates, _publications, _history, registry, read, *, fence, **_kwargs):
+            fence(candidates)
+            registry.write_runtime_pointer()
+            return read(10)["runtime_release"]
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "release.json"
+            with patch.object(deploy, "GitHub"), patch.object(deploy, "Registry") as registry, \
+                    patch.object(deploy, "cohort", side_effect=[baseline, changed, changed]), \
+                    patch.object(deploy, "promote", side_effect=publish):
+                with self.assertRaisesRegex(Refusal, "Agent Manager cohort changed"):
+                    deploy.run(runner, Path("controller.py"), path, request, receipts, timestamp(),
+                               "release", "staging", env, {}, 990, Mock())
+                registry.return_value.write_runtime_pointer.assert_not_called()
+            self.assertFalse(path.with_name("component-result.json").exists())
+        runner.assert_not_called()
+
     def test_superseded_idempotent_observation_cannot_write_receipt(self):
         receipt = fixture_runtime_receipt()
         receipts = {"runtime": receipt}
