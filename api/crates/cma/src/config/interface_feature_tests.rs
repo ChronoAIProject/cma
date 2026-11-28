@@ -11,7 +11,6 @@ fn interface_feature_flags_are_strict_independent_booleans() {
     // Graduated: unset enables the V2 transport.
     assert!(config.features.v2_ui_transport);
     assert!(!config.features.trigger_command_admission);
-    assert!(!config.features.onboarding_command_admission);
     assert!(!config.features.github_repository_preflight);
     assert!(!config.features.nyxid_resource_request);
     assert!(!config.features.document_revocation_reserve);
@@ -25,7 +24,6 @@ fn interface_feature_flags_are_strict_independent_booleans() {
         "CHRONO_PLATFORM_COUNTER_SHARDS_ENABLED",
         "CHRONO_V2_UI_TRANSPORT_ENABLED",
         "CHRONO_TRIGGER_COMMAND_ADMISSION_ENABLED",
-        "CHRONO_ONBOARDING_COMMAND_ADMISSION_ENABLED",
         "CHRONO_GITHUB_REPOSITORY_PREFLIGHT_ENABLED",
         "CHRONO_NYXID_RESOURCE_REQUEST_ENABLED",
         "CHRONO_DOCUMENT_REVOCATION_RESERVE_ENABLED",
@@ -90,10 +88,6 @@ fn interface_feature_flags_are_strict_independent_booleans() {
             key == "CHRONO_TRIGGER_COMMAND_ADMISSION_ENABLED"
         );
         assert_eq!(
-            config.features.onboarding_command_admission,
-            key == "CHRONO_ONBOARDING_COMMAND_ADMISSION_ENABLED"
-        );
-        assert_eq!(
             config.features.github_repository_preflight,
             key == "CHRONO_GITHUB_REPOSITORY_PREFLIGHT_ENABLED"
         );
@@ -124,4 +118,17 @@ fn interface_feature_flags_are_strict_independent_booleans() {
             format!("{key} must be true or false")
         );
     }
+}
+
+#[test]
+fn retired_onboarding_flag_remains_startup_compatible() {
+    let key = "CHRONO_ONBOARDING_COMMAND_ADMISSION_ENABLED";
+    configured(&[]).expect("retired flag can be absent");
+    for value in ["true", "false"] {
+        configured(&[(key, value)]).expect("retired flag can keep its configured value");
+    }
+    assert_eq!(
+        configured(&[(key, "enabled")]).unwrap_err(),
+        format!("{key} must be true or false")
+    );
 }
