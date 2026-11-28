@@ -414,7 +414,7 @@ impl ControlPlaneComposition {
             recorder,
             (limits, config),
             (
-                routes::health(&stores, &workers, config)?,
+                routes::health(&stores, &workers, config).await?,
                 tool_routes.merge(service_portal::router(
                     auth.clone(),
                     config.gateway.as_ref(),

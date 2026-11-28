@@ -66,7 +66,7 @@ impl Drop for TemporaryEntry {
     }
 }
 
-fn configured(overrides: &[(&str, &str)]) -> Result<Config, String> {
+pub(crate) fn configured(overrides: &[(&str, &str)]) -> Result<Config, String> {
     configured_with_removed_key(overrides, None)
 }
 
