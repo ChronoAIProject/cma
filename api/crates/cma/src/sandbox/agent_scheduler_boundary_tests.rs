@@ -35,7 +35,7 @@ impl AgentScheduleWork for BoundaryWork {
         id: &AgentId,
         _: SystemTime,
         attempt: &LifecycleAttempt,
-    ) -> Result<bool, LifecycleTaskFailure> {
+    ) -> Result<ScheduleOutcome, LifecycleTaskFailure> {
         self.admitted
             .lock()
             .unwrap()
@@ -49,7 +49,11 @@ impl AgentScheduleWork for BoundaryWork {
             attempt.continuation(if id.as_str() == "private-a" { 6 } else { 2 });
             return Err(attempt.store(Origin::ContinuationRead, SandboxStoreError::Conflict));
         }
-        Ok(id.as_str() == "private-a")
+        Ok(if id.as_str() == "private-a" {
+            ScheduleOutcome::Completed
+        } else {
+            ScheduleOutcome::Idle
+        })
     }
 }
 
