@@ -90,4 +90,14 @@ fn startup_document_containment_is_independent_and_defaults_off() {
         assert_eq!(flags.startup_document_containment, expected);
         assert!(!flags.am_failure_containment_enabled);
     }
+
+    let mut lookup = super::super::feature_switches::with_bundle(|key| {
+        Ok((key == "CHRONO_FEATURE_SWITCHES").then(|| format!("{SWITCH}=true")))
+    })
+    .unwrap();
+    assert!(
+        FeatureFlags::from_lookup(&mut lookup)
+            .unwrap()
+            .startup_document_containment
+    );
 }
