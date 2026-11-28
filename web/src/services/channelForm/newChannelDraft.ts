@@ -1,4 +1,4 @@
-import { channelDraft, object, without, type Fields } from './model';
+import { newChannelDraft, object, without, type Fields } from './model';
 
 const storageKey = 'cma:event-gateway:new-channel:v1';
 const recordId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -45,8 +45,21 @@ export function readNewChannelDraft(owner: string): NewChannelDraft | undefined 
     const fields = object(saved.fields);
     if (saved.owner !== owner || typeof fields.name !== 'string' || !Array.isArray(fields.sources))
       return;
+    const initial = newChannelDraft(owner);
+    const restored = draftSettings(fields);
+    const profile = object(initial.profile);
+    const savedProfile = object(restored.profile);
     return {
-      fields: { ...channelDraft(undefined, owner), ...draftSettings(fields) },
+      fields: {
+        ...initial,
+        ...restored,
+        profile: {
+          ...profile,
+          ...savedProfile,
+          model: { ...object(profile.model), ...object(savedProfile.model) },
+          context: { ...object(profile.context), ...object(savedProfile.context) },
+        },
+      },
       open: saved.open === true,
       privateFields: saved.privateFields === true,
       record:
