@@ -178,13 +178,46 @@ async fn authenticated_cancel_receipt_fences_a_regular_create_across_gateways() 
         .is_none());
 
     let live = fixture.body();
-    let response = request(&gateway_b, "POST", "/v1/channels", Some(&live)).await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let created = read(response).await;
     let live_id = live["record_id"].as_str().unwrap();
     let live_path = format!("/v1/channel-records/{live_id}/cancel-create");
     let channels = db.collection::<mongodb::bson::Document>(mongo::RECORDS);
     let live_query = mongodb::bson::doc! {"_id": live_id};
+
+    // The provider has applied the bind, but the creating Gateway has no reply.
+    let creating = router(fixture.state().await, db.clone(), &issuer, &service, true);
+    fixture.peer.hold_bind_reply.store(true, Ordering::SeqCst);
+    let create_body = live.clone();
+    let create = tokio::spawn(async move {
+        request(&creating, "POST", "/v1/channels", Some(&create_body)).await
+    });
+    wait(&fixture.peer.started).await;
+    assert!(!create.is_finished());
+    let bound = fixture.peer.bound.lock().unwrap().clone();
+    assert_eq!(bound.len(), 1);
+    let pending = channels
+        .find_one(live_query.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let response = request(&gateway_b, "POST", &live_path, None).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(read(response).await["detail"], "record_present");
+    assert!(!create.is_finished());
+    assert_eq!(
+        channels.find_one(live_query.clone()).await.unwrap(),
+        Some(pending)
+    );
+    assert_eq!(*fixture.peer.bound.lock().unwrap(), bound);
+    assert_eq!(fixture.peer.calls.lock().unwrap().as_slice(), ["PUT"]);
+    fixture.peer.resume.notify_one();
+    let response = create.await.unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let created = read(response).await;
+    assert_eq!(created["record_id"], live_id);
+    let binding_id = created["provider"]["binding_id"].as_str().unwrap();
+    assert!(bound.contains_key(binding_id));
+
     let before = channels
         .find_one(live_query.clone())
         .await
@@ -235,10 +268,11 @@ async fn authenticated_cancel_receipt_fences_a_regular_create_across_gateways() 
         .lines()
         .filter(|line| line.contains("Channel create cancellation decided"))
         .collect();
-    assert_eq!(events.len(), 4);
+    assert_eq!(events.len(), 5);
     for (line, (id, outcome)) in events.iter().zip([
         (id, "creation_fenced_absent"),
         (id, "creation_fenced_absent"),
+        (live_id, "record_present"),
         (live_id, "record_present"),
         (id, "channel_create_cancellation_unavailable"),
     ]) {
