@@ -322,15 +322,12 @@ async fn exact_claim_authority(
     store: &MongoSandboxStore,
     request: &NativePoolClaimRequest,
 ) -> bool {
-    store
+    use layer2_core::sandbox::store::ReconciliationHomeReservation;
+    let reservation = store
         .unowned_home_reservation(&SandboxId(request.home.sandbox_id.clone()))
         .await
-        .unwrap()
-        .is_some_and(|home| {
-            !home.released
-                && home
-                    .native_pool
-                    .as_ref()
-                    .is_some_and(|native| !native.cleaned && native.request == *request)
-        })
+        .unwrap();
+    matches!(reservation, ReconciliationHomeReservation::Present(home) if
+        !home.released && home.native_pool.as_ref().is_some_and(|native|
+            !native.cleaned && native.request == *request))
 }

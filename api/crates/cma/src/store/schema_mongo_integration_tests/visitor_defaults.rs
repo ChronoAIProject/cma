@@ -176,6 +176,7 @@ async fn production_startup_injects_the_same_default_into_admin_and_sandbox_poli
                         initial_settings: InitialSettings::new(enabled),
                         released: None,
                         runtime_pointer_required: false,
+                        startup_document_containment: false,
                     },
                 )
                 .await

@@ -31,6 +31,7 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
             ),
             released: Some(released.clone()),
             runtime_pointer_required: config.runtime.runtime_pointer.is_some(),
+            startup_document_containment: config.features.startup_document_containment,
         },
     )
     .await

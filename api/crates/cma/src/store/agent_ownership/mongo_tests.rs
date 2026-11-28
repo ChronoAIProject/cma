@@ -228,3 +228,48 @@ async fn capacity_is_bounded_and_expired_members_cannot_resurrect() {
 
 #[path = "fence_mongo_tests.rs"]
 mod transaction_fence;
+
+#[tokio::test]
+#[ignore = "requires disposable CHRONO_TEST_MONGODB_URI"]
+async fn startup_document_containment_keeps_healthy_members_and_the_protocol_fence() {
+    let mut store = fixture().await;
+    store.register(member("healthy")).await.unwrap();
+    store.register(member("corrupt")).await.unwrap();
+    let key = doc! {"_id":"corrupt"};
+    store
+        .members
+        .update_one(key.clone(), doc! {"$set":{"relay_address":false}})
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.membership().await,
+        Err(OwnershipError::Invalid(_))
+    ));
+    store.startup_document_containment = true;
+    let members = store.membership().await.unwrap().members;
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0].instance_id, "healthy");
+    assert_eq!(
+        store
+            .members
+            .find_one(key.clone())
+            .await
+            .unwrap()
+            .unwrap()
+            .get_bool("relay_address"),
+        Ok(false)
+    );
+    store
+        .members
+        .update_one(
+            key,
+            doc! {"$set":{"protocol":i64::from(PROTOCOL_VERSION) + 1}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.membership().await,
+        Err(OwnershipError::IncompatibleProtocol)
+    );
+    store.database.drop().await.unwrap();
+}

@@ -72,6 +72,7 @@ pub(crate) struct FeatureFlags {
     pub agent_control_write_coordination: bool,
     pub bounded_inactivity_legacy_log: bool,
     pub strict_inactivity_session_evidence: bool,
+    pub startup_document_containment: bool,
     pub bounded_title_reads: bool,
     pub access_snapshot_session: bool,
     pub resource_list_batch_reads: bool,

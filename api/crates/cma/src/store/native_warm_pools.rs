@@ -20,6 +20,8 @@ mod retirement;
 #[cfg(test)]
 pub(crate) use retirement::eligibility_tests::quarantined_retirement_fixture;
 mod schema;
+#[cfg(test)]
+mod startup_containment_tests;
 
 const MAX_TARGETS: i64 = 1000;
 
@@ -27,6 +29,7 @@ pub(crate) struct MongoNativeWarmPools {
     targets: Collection<PoolTarget>,
     deployment: String,
     database: Database,
+    pub(super) startup_document_containment: bool,
     pub(super) released_lanes: Option<super::released_runtimes::MongoReleasedRuntimes>,
 }
 
@@ -46,12 +49,32 @@ impl MongoNativeWarmPools {
             targets,
             deployment: deployment.into(),
             database: database.clone(),
+            startup_document_containment: false,
             released_lanes: None,
         })
     }
 
     fn scope(&self) -> Document {
         doc! {"plan.deployment":&self.deployment, "document_schema_version":{"$in":[1_i64,2_i64]}}
+    }
+
+    async fn held_plan(&self, filter: Document) -> Result<bool, WarmPoolError> {
+        if !self.startup_document_containment {
+            return Ok(false);
+        }
+        let row = self
+            .targets
+            .clone_with_type::<Document>()
+            .find_one(filter)
+            .await
+            .map_err(|_| WarmPoolError::Unavailable)?;
+        Ok(row.as_ref().is_some_and(|row| {
+            if decode_target(row).is_ok() {
+                return false;
+            }
+            super::schema::log_held_document(COLLECTION, row.get("_id"));
+            true
+        }))
     }
 
     async fn check_fenced_write(
@@ -71,6 +94,12 @@ fn fence(target: &PoolTarget) -> Document {
     doc! {"_id":&target.id,"revision":target.revision,"lease":target.lease.clone(),
     "lease_until":{"$gt":DateTime::now()},"plan.deployment":&target.plan.deployment,
     "document_schema_version":target.document_schema_version,"retired":{"$ne":true}}
+}
+
+fn decode_target(row: &Document) -> Result<PoolTarget, WarmPoolError> {
+    mongodb::bson::deserialize_from_document(row.clone())
+        .map_err(|_| WarmPoolError::Unavailable)
+        .and_then(validate)
 }
 
 fn validate(target: PoolTarget) -> Result<PoolTarget, WarmPoolError> {
@@ -137,6 +166,15 @@ impl PoolTargetStore for MongoNativeWarmPools {
     async fn activate(&self, id: &str) -> Result<(), WarmPoolError> {
         retirement::activate(self, id).await
     }
+    async fn corrupt_default_target(
+        &self,
+        plan: &NativePoolConfiguration,
+    ) -> Result<bool, WarmPoolError> {
+        let mut filter = self.scope();
+        filter.insert("plan.config_sha256", &plan.config_sha256);
+        self.held_plan(filter).await
+    }
+
     async fn default_pin_conflicts(
         &self,
         plan: &NativePoolConfiguration,
@@ -144,6 +182,9 @@ impl PoolTargetStore for MongoNativeWarmPools {
     ) -> Result<bool, WarmPoolError> {
         let mut scope = self.scope();
         scope.insert("plan.config_sha256", &plan.config_sha256);
+        if self.held_plan(scope.clone()).await? {
+            return Ok(true);
+        }
         let exact = self
             .targets
             .find_one(scope)
@@ -210,13 +251,37 @@ impl PoolTargetStore for MongoNativeWarmPools {
         retirement::remove(self, target).await
     }
     async fn list(&self) -> Result<Vec<PoolTarget>, WarmPoolError> {
+        let mut filter = self.scope();
+        filter.insert("retired", doc! {"$ne":true});
+        if self.startup_document_containment {
+            let rows: Vec<_> = self
+                .targets
+                .clone_with_type::<Document>()
+                .find(filter)
+                .sort(doc! {"_id":1})
+                .limit(MAX_TARGETS + 1)
+                .await
+                .map_err(|_| WarmPoolError::Unavailable)?
+                .try_collect()
+                .await
+                .map_err(|_| WarmPoolError::Unavailable)?;
+            if rows.len() > MAX_TARGETS as usize {
+                return Err(WarmPoolError::Unavailable);
+            }
+            return Ok(rows
+                .iter()
+                .filter_map(|row| match decode_target(row) {
+                    Ok(target) => Some(target),
+                    Err(_) => {
+                        super::schema::log_held_document(COLLECTION, row.get("_id"));
+                        None
+                    }
+                })
+                .collect());
+        }
         let rows: Vec<_> = self
             .targets
-            .find({
-                let mut scope = self.scope();
-                scope.insert("retired", doc! {"$ne":true});
-                scope
-            })
+            .find(filter)
             .sort(doc! {"_id":1})
             .limit(MAX_TARGETS + 1)
             .await
@@ -246,11 +311,14 @@ impl PoolTargetStore for MongoNativeWarmPools {
             Ok(_) => Ok(target),
             Err(_) => {
                 // Includes a lost acknowledgement: the key remains authoritative.
+                let mut filter = self.scope();
+                filter.insert("plan.config_sha256", &target.plan.config_sha256);
+                if self.held_plan(filter.clone()).await? {
+                    return Err(WarmPoolError::Conflict);
+                }
                 if let Some(existing) = self.find(&target.id).await? {
                     return Ok(existing);
                 }
-                let mut filter = self.scope();
-                filter.insert("plan.config_sha256", &target.plan.config_sha256);
                 if self
                     .targets
                     .find_one(filter)

@@ -73,3 +73,21 @@ fn startup_health_and_failure_containment_are_rejected_before_composition() {
         format!("{STARTUP} cannot be combined with {KEY}")
     );
 }
+
+#[test]
+fn startup_document_containment_is_independent_and_defaults_off() {
+    const SWITCH: &str = "CHRONO_STARTUP_DOCUMENT_CONTAINMENT_ENABLED";
+    assert!(!GRADUATED.contains(&SWITCH));
+    for (input, expected) in [(None, false), (Some("false"), false), (Some("true"), true)] {
+        let flags = FeatureFlags::from_lookup(&mut |key| {
+            Ok(if key == SWITCH {
+                input.map(str::to_owned)
+            } else {
+                None
+            })
+        })
+        .unwrap();
+        assert_eq!(flags.startup_document_containment, expected);
+        assert!(!flags.am_failure_containment_enabled);
+    }
+}
