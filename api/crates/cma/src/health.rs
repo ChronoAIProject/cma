@@ -28,19 +28,9 @@ pub(crate) use build_info::print_build_info;
 
 #[async_trait::async_trait]
 pub trait ReadinessProbe: Send + Sync {
-    /// Must release its resources when dropped. This is a read-only ping, not
-    /// an arbitrary Mongo transaction: cancellation of a write is ambiguous.
+    /// The read-only check must release its resources when dropped. Cancelling
+    /// a write would leave an ambiguous outcome.
     async fn ping(&self) -> Result<(), StoreError>;
-}
-
-#[async_trait::async_trait]
-impl ReadinessProbe for MongoStores {
-    async fn ping(&self) -> Result<(), StoreError> {
-        // The locked driver's PooledConnection::drop returns the connection;
-        // PoolWorker::check_in closes it if a command was interrupted. Keep
-        // the real-driver checkout/command cancellation regressions with this.
-        MongoStores::ping(self).await
-    }
 }
 
 #[derive(Clone)]
