@@ -47,7 +47,7 @@
   align-items: center;
   gap: var(--space-4);
 }
-.sandbox-page__status-notice > .alert-stack > p {
+.sandbox-page__status-text {
   margin: 0;
 }
 /* Why a header action is unavailable, under the header it belongs to (§17). */

@@ -44,7 +44,7 @@ export function SandboxAlerts({
           ) : null}
         </Presence>
         {visual.action === 'ready' && notice === undefined ? (
-          <p>This Sandbox is ready for your Agents.</p>
+          <p className="sandbox-page__status-text">This Sandbox is ready for your Agents.</p>
         ) : null}
         {notice === undefined ? null : (
           <Alert
