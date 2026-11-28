@@ -480,7 +480,13 @@ use validation::{
 };
 
 #[cfg(test)]
+mod interface_feature_tests;
+#[cfg(test)]
+mod test_fixture;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use test_fixture::configured as configured_fixture;
 #[cfg(test)]
 pub(crate) use tests::{desktop_canary_config, retained_runtime_config};
 

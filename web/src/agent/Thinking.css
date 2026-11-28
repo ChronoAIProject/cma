@@ -235,12 +235,6 @@
   }
 }
 
-.thinking__logo {
-  flex: none;
-  width: 24px;
-  height: 24px;
-  color: var(--dsw-alias-workspace-link);
-}
 .thinking__title {
   background: linear-gradient(
     90deg,

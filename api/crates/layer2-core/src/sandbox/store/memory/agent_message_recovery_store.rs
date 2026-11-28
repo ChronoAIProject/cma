@@ -43,6 +43,9 @@ impl AgentConversationStore for LostCommitReply {
         next: AgentMessageCheckpoint,
         mutation: Option<AgentConversationMutation>,
     ) -> Result<AgentUpdateOutcome, SandboxStoreError> {
+        // Let tests inspect live delivery before the durable attempt resolves.
+        COMMIT_ATTEMPTS.set(COMMIT_ATTEMPTS.get() + 1);
+        tokio::task::yield_now().await;
         if self.publish_on_commit.swap(false, Ordering::SeqCst) {
             anchor_tests::publish_connection(&self.store, &current.id).await;
         }
