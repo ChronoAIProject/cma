@@ -249,16 +249,14 @@ async fn startup_document_containment_keeps_healthy_members_and_the_protocol_fen
     let members = store.membership().await.unwrap().members;
     assert_eq!(members.len(), 1);
     assert_eq!(members[0].instance_id, "healthy");
-    assert_eq!(
-        store
-            .members
-            .find_one(key.clone())
-            .await
-            .unwrap()
-            .unwrap()
-            .get_bool("relay_address"),
-        Ok(false)
-    );
+    assert!(!store
+        .members
+        .find_one(key.clone())
+        .await
+        .unwrap()
+        .unwrap()
+        .get_bool("relay_address")
+        .unwrap());
     store
         .members
         .update_one(
