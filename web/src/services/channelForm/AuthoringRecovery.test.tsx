@@ -34,6 +34,7 @@ it('retains separate producer drafts and secrets across type switches without se
   expect(screen.getByLabelText('Bot ID')).toHaveValue('123456');
   expect(screen.getByLabelText('Telegram bot token')).toHaveValue('synthetic-bot-value');
   change('Channel name', 'Recovery channel');
+  change('Model', 'gpt-fixture');
   change('Provider agent key', 'synthetic-provider-value');
   fireEvent.submit(screen.getByRole('button', { name: 'Create channel' }).closest('form')!);
   await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
@@ -65,6 +66,7 @@ it('clears a rejected editable error when the producer type changes', async () =
   render(<ChannelEditor onDone={vi.fn()} denied={vi.fn()} />);
   choose('Producer 1 connection type', 'Direct Telegram bot');
   change('Channel name', 'Recovery channel');
+  change('Model', 'gpt-fixture');
   change('Bot ID', '123');
   change('Provider agent key', 'synthetic-provider-value');
   fireEvent.submit(screen.getByRole('button', { name: 'Create channel' }).closest('form')!);
@@ -83,6 +85,7 @@ it('keeps unknown-write errors and the original request through edits and retry,
   render(<ChannelEditor onDone={vi.fn()} denied={vi.fn()} />);
   choose('Producer 1 connection type', 'Direct Telegram bot');
   change('Channel name', 'Recovery channel');
+  change('Model', 'gpt-fixture');
   change('Bot ID', '123');
   change('Provider agent key', 'synthetic-provider-value');
   fireEvent.submit(screen.getByRole('button', { name: 'Create channel' }).closest('form')!);
@@ -107,6 +110,7 @@ it('clears the rejected field validity and description after correction', async 
   render(<ChannelEditor onDone={vi.fn()} denied={vi.fn()} />);
   choose('Producer 1 connection type', 'Direct Telegram bot');
   change('Channel name', 'Recovery channel');
+  change('Model', 'gpt-fixture');
   change('Bot ID', '123');
   change('Provider agent key', 'synthetic-provider-value');
   fireEvent.submit(screen.getByRole('button', { name: 'Create channel' }).closest('form')!);
