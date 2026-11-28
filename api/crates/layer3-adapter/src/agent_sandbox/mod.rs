@@ -83,6 +83,15 @@ pub(crate) const OWNER_LABEL: &str = "cma/control-plane";
 const RUNTIME_LABEL: &str = "cma/runtime-name";
 const SPEC_ANNOTATION: &str = "cma/agent-sandbox-spec";
 
+pub(crate) enum WaitReadyOutcome {
+    Ready(PodBinding),
+    WaitingBlocked {
+        reason: &'static str,
+        boot: Option<String>,
+        termination: Option<crate::runtime_startup::StartupTermination>,
+    },
+}
+
 #[derive(Clone)]
 pub struct AgentSandboxClient {
     pools: std::sync::Arc<AgentSandboxPools>,
@@ -243,6 +252,57 @@ impl AgentSandboxClient {
     pub async fn pod_binding(&self, runtime: &RuntimeHandle) -> Result<PodBinding> {
         let (object, pod) = self.ready_runtime_pod(runtime).await?;
         model::pod_binding(&object, &pod)
+    }
+
+    pub(super) async fn poll_ready_binding(
+        &self,
+        runtime: &RuntimeHandle,
+    ) -> Result<Option<WaitReadyOutcome>> {
+        let (name, _) = parse_handle(runtime)?;
+        let parameters = ListParams::default().labels(&pods::selector(name)).limit(3);
+        let (object, page) = tokio::join!(self.get(runtime), self.pods.list(&parameters));
+        let Some(object) = object? else {
+            return Ok(None);
+        };
+        if object.metadata.deletion_timestamp.is_some() {
+            return Ok(None);
+        }
+        let page = if object.name_any() == name {
+            page
+        } else {
+            self.pods
+                .list(
+                    &ListParams::default()
+                        .labels(&pods::selector(&object.name_any()))
+                        .limit(3),
+                )
+                .await
+        };
+        let owned_pod = page
+            .map_err(api_error)
+            .and_then(|page| self.owned_pod_from_page(&object, page));
+        if let Ok(pod) = &owned_pod {
+            if let Some(reason) = claim_guard::terminal_waiting_reason(pod) {
+                return Ok(Some(WaitReadyOutcome::WaitingBlocked {
+                    reason,
+                    boot: pod.uid().filter(|uid| !uid.is_empty()),
+                    termination: startup_termination::termination(pod),
+                }));
+            }
+        }
+        if !model::ready(&object) {
+            return Ok(None);
+        }
+        let pod = match owned_pod {
+            Ok(pod) => pod,
+            Err(AdapterError::Unavailable(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        match model::pod_binding(&object, &pod) {
+            Ok(binding) => Ok(Some(WaitReadyOutcome::Ready(binding))),
+            Err(AdapterError::Unavailable(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     async fn ready_runtime_pod(&self, runtime: &RuntimeHandle) -> Result<(DynamicObject, Pod)> {
