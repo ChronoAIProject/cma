@@ -1,5 +1,7 @@
 use super::*;
 
+mod default_profile_versions;
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn home_restore_reader_preserves_nested_shapes_and_refuses_unknown_fields() {

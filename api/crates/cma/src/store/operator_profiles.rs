@@ -9,6 +9,7 @@ use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::ReturnDocument;
 use mongodb::Collection;
 
+use super::default_profiles::DefaultProfileVersion;
 use super::profiles::MAX_PROFILE_PAGE;
 use super::sandbox_mongo::{require_version, MongoProfileStore, DOCUMENT_SCHEMA_VERSION};
 
@@ -179,14 +180,7 @@ impl ProfileAdminStore for MongoProfileStore {
         locator: &ProfileLocator,
         retired_at: String,
     ) -> Result<ProfileAdminSummary, ProfileStoreError> {
-        let protected = match locator {
-            ProfileLocator::Agent(id) => id.as_str() == layer2_core::DEFAULT_AGENT_PROFILE_ID,
-            ProfileLocator::Workspace(id) => {
-                id.as_str() == layer2_core::DEFAULT_WORKSPACE_PROFILE_ID
-            }
-            ProfileLocator::Sandbox(id) => id.as_str() == layer2_core::DEFAULT_SANDBOX_PROFILE_ID,
-        };
-        if protected {
+        if DefaultProfileVersion::V2.owns(locator) || DefaultProfileVersion::V3.owns(locator) {
             return Err(ProfileStoreError::Protected);
         }
         let (collection, decode): (

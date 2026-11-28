@@ -33,16 +33,10 @@ pub(super) async fn seed_profiles(
     else {
         return Ok(());
     };
-    let defaults = stored.settings.defaults;
-    if defaults.agent_profile.id.as_str() != layer2_core::DEFAULT_AGENT_PROFILE_ID
-        && defaults.workspace_profile.id.as_str() != layer2_core::DEFAULT_WORKSPACE_PROFILE_ID
-        && defaults.sandbox_profile.id.as_str() != layer2_core::DEFAULT_SANDBOX_PROFILE_ID
-    {
-        return Ok(());
-    }
     stores
         .sandbox_profiles
-        .seed_default_profiles(
+        .prepare_default_profiles(
+            &stored.settings.defaults,
             &DefaultProfileSpec {
                 cpu_millis: config.default_profiles.cpu_millis,
                 memory_mib: config.default_profiles.memory_mib,

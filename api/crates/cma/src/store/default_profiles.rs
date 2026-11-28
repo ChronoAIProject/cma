@@ -1,17 +1,12 @@
-//! Deterministic deployment-owned profiles created on a fresh database.
+//! Deterministic deployment-owned Profile sets and startup verification.
 
 use layer2_core::profiles::{
-    AgentProfile, AgentProfileContent, AgentProfileRef, AgentProfileRevision, AgentProvider,
-    ModelAccess, PermissionLevel, ProfileCapacityBounds, ProfileStoreError, ProfileVisibility,
-    SandboxProfile, SandboxProfileContent, SandboxProfileRevision, ThinkingEffort,
-    WorkspaceLocation, WorkspaceProfile, WorkspaceProfileContent, WorkspaceProfileRef,
-    WorkspaceProfileRevision,
+    AgentProfile, AgentProfileContent, AgentProfileRevision, AgentProvider, ModelAccess,
+    PermissionLevel, ProfileCapacityBounds, ProfileStoreError, ProfileVisibility, SandboxProfile,
+    SandboxProfileContent, SandboxProfileRevision, ThinkingEffort, WorkspaceLocation,
+    WorkspaceProfile, WorkspaceProfileContent, WorkspaceProfileRevision,
 };
-use layer2_core::{
-    AgentProfileId, SandboxProfileId, StoreError, SubjectId, WorkspaceProfileId,
-    DEFAULT_AGENT_PROFILE_ID, DEFAULT_PROFILE_REVISION, DEFAULT_SANDBOX_PROFILE_ID,
-    DEFAULT_WORKSPACE_PROFILE_ID,
-};
+use layer2_core::{PlatformDefaults, StoreError, SubjectId, DEFAULT_PROFILE_REVISION};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::Collection;
 use serde::de::DeserializeOwned;
@@ -24,6 +19,9 @@ pub(super) const SYSTEM_OWNER: &str = "system";
 const SEEDED_AT: &str = "2026-09-05T00:00:00Z";
 const DEFAULT_MAX_WORKSPACES: u8 = 4;
 const DEFAULT_MAX_AGENTS_PER_WORKSPACE: u8 = 4;
+
+mod version;
+pub(super) use version::DefaultProfileVersion;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DefaultProfileSpec {
@@ -45,13 +43,19 @@ struct DefaultProfileRecords {
 impl DefaultProfileSpec {
     async fn records(
         &self,
+        version: DefaultProfileVersion,
         bounds: ProfileCapacityBounds,
         scanner: &dyn layer2_core::profiles::PublicValueScanner,
     ) -> Result<DefaultProfileRecords, StoreError> {
         let owner = SubjectId::new(SYSTEM_OWNER);
+        let defaults = version.defaults();
+        let (model, effort) = match version {
+            DefaultProfileVersion::V2 => (self.agent_model.as_str(), self.agent_effort),
+            DefaultProfileVersion::V3 => ("gpt-6.2-sol", ThinkingEffort::High),
+        };
         let agent = AgentProfile {
             internal: false,
-            id: AgentProfileId(DEFAULT_AGENT_PROFILE_ID.into()),
+            id: defaults.agent_profile.id.clone(),
             owner: owner.clone(),
             name: "Default agent".into(),
             description: "Deployment-owned default agent profile.".into(),
@@ -60,8 +64,8 @@ impl DefaultProfileSpec {
             uses_count: 0,
             draft: AgentProfileContent {
                 isolated_agent: false,
-                model: Some(self.agent_model.clone()),
-                thinking_effort: self.agent_effort,
+                model: Some(model.into()),
+                thinking_effort: effort,
                 permission_level: PermissionLevel::Autonomous,
                 skills: Vec::new(),
                 system_prompt: String::new(),
@@ -76,7 +80,7 @@ impl DefaultProfileSpec {
             .map_err(profile_invalid)?;
         let workspace = WorkspaceProfile {
             internal: false,
-            id: WorkspaceProfileId(DEFAULT_WORKSPACE_PROFILE_ID.into()),
+            id: defaults.workspace_profile.id.clone(),
             owner: owner.clone(),
             name: "Default workspace".into(),
             description: "Deployment-owned default workspace profile.".into(),
@@ -89,10 +93,7 @@ impl DefaultProfileSpec {
                 },
                 name: "workspace".into(),
                 setup_commands: Vec::new(),
-                agent_profiles: vec![AgentProfileRef::new(
-                    agent.id.clone(),
-                    DEFAULT_PROFILE_REVISION,
-                )],
+                agent_profiles: vec![defaults.agent_profile],
             },
             draft_version: 1,
             created_at: SEEDED_AT.into(),
@@ -105,7 +106,7 @@ impl DefaultProfileSpec {
         let sandbox = SandboxProfile {
             internal: false,
             availability: Default::default(),
-            id: SandboxProfileId(DEFAULT_SANDBOX_PROFILE_ID.into()),
+            id: defaults.sandbox_profile.id,
             owner,
             name: "Default sandbox".into(),
             description: "Deployment-owned default sandbox profile.".into(),
@@ -124,10 +125,7 @@ impl DefaultProfileSpec {
                 model_access: ModelAccess::ChronoaiManaged,
                 max_workspaces: DEFAULT_MAX_WORKSPACES,
                 max_agents_per_workspace: DEFAULT_MAX_AGENTS_PER_WORKSPACE,
-                workspace_profiles: vec![WorkspaceProfileRef::new(
-                    workspace.id.clone(),
-                    DEFAULT_PROFILE_REVISION,
-                )],
+                workspace_profiles: vec![defaults.workspace_profile],
                 software_install_commands: Vec::new(),
                 environment_variables: Vec::new(),
             },
@@ -152,13 +150,46 @@ impl DefaultProfileSpec {
 }
 
 impl MongoProfileStore {
-    pub(crate) async fn seed_default_profiles(
+    pub(crate) async fn prepare_default_profiles(
+        &self,
+        defaults: &PlatformDefaults,
+        spec: &DefaultProfileSpec,
+        bounds: ProfileCapacityBounds,
+        scanner: &dyn layer2_core::profiles::PublicValueScanner,
+    ) -> Result<(), StoreError> {
+        if DefaultProfileVersion::selects_candidate(defaults)? {
+            let candidate = spec
+                .records(DefaultProfileVersion::V3, bounds, scanner)
+                .await?;
+            if !self.verify_default_profiles(&candidate).await? {
+                return Err(StoreError::Malformed(
+                    "active candidate default Profiles could not be verified".into(),
+                ));
+            }
+        } else if DefaultProfileVersion::V2.referenced_by(defaults) {
+            self.seed_default_profiles(spec, bounds, scanner).await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn seed_default_profiles(
         &self,
         spec: &DefaultProfileSpec,
         bounds: ProfileCapacityBounds,
         scanner: &dyn layer2_core::profiles::PublicValueScanner,
     ) -> Result<(), StoreError> {
-        let records = spec.records(bounds, scanner).await?;
+        self.publish_default_profiles(DefaultProfileVersion::V2, spec, bounds, scanner)
+            .await
+    }
+
+    pub(super) async fn publish_default_profiles(
+        &self,
+        version: DefaultProfileVersion,
+        spec: &DefaultProfileSpec,
+        bounds: ProfileCapacityBounds,
+        scanner: &dyn layer2_core::profiles::PublicValueScanner,
+    ) -> Result<(), StoreError> {
+        let records = spec.records(version, bounds, scanner).await?;
         let documents = [
             (
                 &self.agent_profiles,
@@ -212,6 +243,10 @@ impl MongoProfileStore {
         }
         if self.verify_default_profiles(&records).await? {
             tracing::info!("deployment-owned default profiles are ready");
+        } else if matches!(version, DefaultProfileVersion::V3) {
+            return Err(StoreError::Malformed(
+                "published candidate default Profiles could not be verified".into(),
+            ));
         }
         Ok(())
     }
