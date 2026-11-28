@@ -222,6 +222,7 @@ export function ActiveAgentSurface({
   );
   const reviewEnvironment = setupRoute ? () => onNavigate(setupRoute) : undefined;
   const currentSandbox = observed?.sandbox.id === detail.sandbox.id ? observed.sandbox : undefined;
+  const parentSandbox = (observed?.stale === false ? currentSandbox : undefined) ?? detail.sandbox;
   const headerMenu = agentHeaderMenu(status, readOnly ? undefined : permissions, {
     sandbox: currentSandbox,
     viewerId,
@@ -243,7 +244,7 @@ export function ActiveAgentSurface({
           onViewDeletionStatus={onViewDeletionStatus}
           onTitleUpdated={controller.applyAgentTitle}
           detail={detail}
-          parentSandbox={observed?.stale === false ? currentSandbox : undefined}
+          parentSandbox={parentSandbox}
           readOnly={readOnly}
           actionsBusy={commandPending || !controlReady}
           busy={status !== 'ready' || commandPending || state.historyLoading === true}
@@ -290,7 +291,6 @@ export function ActiveAgentSurface({
             currentSandbox?.id,
           )}
         />
-
         <div className="agent-surface__alerts">
           <AgentAccessRequests
             key={`access:${agentId}`}
@@ -318,7 +318,6 @@ export function ActiveAgentSurface({
 
           {lifecycleFeedback}
         </div>
-
         <div className="agent-surface__conversation">
           <OwnerMessageStream
             taskAcceptance={accessUncertain ? undefined : detail.taskAcceptance}
@@ -335,7 +334,7 @@ export function ActiveAgentSurface({
             turnPresentation={
               historyIncomplete || starting || firstSendContext === undefined
                 ? undefined
-                : { status, authEpoch: firstSendContext.authEpoch, sandbox: currentSandbox }
+                : { status, authEpoch: firstSendContext.authEpoch, sandbox: parentSandbox }
             }
             agentStatus={status}
             optimisticMessages={messageQueue.messages}
