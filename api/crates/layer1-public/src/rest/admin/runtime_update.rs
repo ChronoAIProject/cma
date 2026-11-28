@@ -77,6 +77,6 @@ pub(crate) async fn update(
         .await
         .map_err(|_| HierarchyProblem::Unavailable)?;
     let mut view = SandboxView::from(&sandbox);
-    view.runtime_update = Some(SandboxRuntimeUpdateView::new(&sandbox, service));
+    view.runtime_update = Some(SandboxRuntimeUpdateView::new(&sandbox, service).await);
     Ok((StatusCode::ACCEPTED, Json(view)))
 }
