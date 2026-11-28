@@ -233,3 +233,86 @@ async fn observation_reselection_does_not_expose_authority_after_an_unconfirmed_
     }
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires the disposable Mongo replica-set runner"]
+async fn observation_reselection_reaches_max_epoch_and_rolls_back_on_the_next_attempt() {
+    let (db, observer, agent) = setup().await;
+    let original = initial_token(&observer, &agent).await;
+    let agent_filter = doc! {"_id": agent.id.as_str()};
+    let changed = observer
+        .leases
+        .update_one(
+            lease::filter(&original).unwrap(),
+            doc! {"$set": {"epoch": i64::MAX - 1}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(changed.modified_count, 1);
+    observer.coordinator.begin_drain().await;
+    let candidate = register_observer(&db, "max-epoch-candidate").await;
+    let successor = MongoAgentObservation::open(observer.source.clone(), candidate.clone())
+        .await
+        .unwrap();
+    let max = initial_token(&successor, &agent).await;
+    assert_eq!(max.epoch, i64::MAX as u64);
+    assert_eq!(max.instance_id, candidate.instance_id);
+
+    candidate.begin_drain().await;
+    let replacement = register_observer(&db, "max-epoch-replacement").await;
+    let attempt = MongoAgentObservation::open(observer.source.clone(), replacement.clone())
+        .await
+        .unwrap();
+    let retained = attempt
+        .leases
+        .find_one(doc! {
+            "_id": agent.id.as_str(), "epoch": i64::MAX,
+            "$expr": {"$gt": ["$expires_at", "$$NOW"]}
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let source = observer
+        .source
+        .agents
+        .find_one(agent_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let member_filter = doc! {"_id": {"$in": [&candidate.instance_id, &replacement.instance_id]}};
+    let members = async || {
+        attempt
+            .members
+            .find(member_filter.clone())
+            .sort(doc! {"_id": 1})
+            .await
+            .unwrap()
+            .try_collect::<Vec<_>>()
+            .await
+            .unwrap()
+    };
+    let before_members = members().await;
+    assert_eq!(before_members.len(), 2);
+    assert!(matches!(
+        attempt.destination(&agent.id, &agent.created_at).await,
+        Err(ObservationDestinationError::Dependency(AgentReadError::Unavailable(message)))
+            if message.contains("read custody incarnation or epoch changed")
+    ));
+    assert_eq!(
+        attempt.leases.find_one(agent_filter.clone()).await.unwrap(),
+        Some(retained)
+    );
+    assert_eq!(
+        observer.source.agents.find_one(agent_filter).await.unwrap(),
+        Some(source)
+    );
+    assert_eq!(members().await, before_members);
+    assert_eq!(
+        db.collection::<Document>(crate::store::agent_ownership::OWNERS)
+            .count_documents(doc! {})
+            .await
+            .unwrap(),
+        0
+    );
+    db.drop().await.unwrap();
+}
