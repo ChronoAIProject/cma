@@ -304,7 +304,7 @@ impl DurableAgentUpdateRecorder {
                     && next_assembly.retain_quiet(assembly, source, runtime_generation, policy)
                 {
                     *assembly = next_assembly;
-                    self.live.publish(fragment);
+                    self.live.publish_accepted(fragment, &current.id, assembly);
                     return Ok(AgentOutputCommit {
                         outcome: AgentUpdateOutcome::quiet(),
                         committed: None,
@@ -314,7 +314,7 @@ impl DurableAgentUpdateRecorder {
             if source.is_none() && logs.is_empty() && !durable_assembly_changed && !recovered_anchor
             {
                 *assembly = next_assembly;
-                self.live.publish(fragment);
+                self.live.publish_accepted(fragment, &current.id, assembly);
                 return Ok(AgentOutputCommit {
                     outcome: AgentUpdateOutcome::quiet(),
                     committed: source.cloned(),
@@ -392,7 +392,7 @@ impl DurableAgentUpdateRecorder {
                             source,
                             self.coalesce_policy.is_some(),
                         );
-                        self.live.publish(fragment);
+                        self.live.publish_accepted(fragment, &current.id, assembly);
                     }
                     return Ok(AgentOutputCommit {
                         outcome,
