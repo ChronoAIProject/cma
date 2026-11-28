@@ -4,6 +4,11 @@ import { requestVoid, type OperationOptions } from '../http.js';
 import { input, query, read, segment } from '../resources.js';
 import { ownerHeaders } from './owner.js';
 import {
+  BaselineRequestSchema,
+  RevisionRequestSchema,
+  RevisionReceiptSchema,
+  type BaselineRequest,
+  type RevisionRequest,
   ChannelPageSchema,
   PartitionInspectionSchema,
   ChannelCreateRequestSchema,
@@ -31,6 +36,11 @@ export interface ListChannelOptions extends OperationOptions {
 
 export interface ChannelRecordManagementOptions extends OperationOptions {
   /** Organization subject. Omit it to inspect the authenticated creator's records. */
+  readonly owner?: string;
+}
+
+export interface ChannelProfileRevisionOptions extends OperationOptions {
+  /** Select an organization channel. Omit for a channel owned by the authenticated creator. */
   readonly owner?: string;
 }
 
@@ -119,6 +129,42 @@ export class CmaegChannels {
       method: 'PUT',
       body: input(ChannelUpdateRequestSchema, body),
     });
+  }
+
+  baselineChannelProfileRevisions(
+    channelId: string,
+    body: BaselineRequest,
+    options: ChannelProfileRevisionOptions = {},
+  ) {
+    return read(
+      this.config,
+      `/v1/channels/${segment(channelId)}/profile-revisions/baseline`,
+      RevisionReceiptSchema,
+      {
+        ...options,
+        method: 'POST',
+        body: input(BaselineRequestSchema, body),
+        headers: ownerHeaders(options.owner),
+      },
+    );
+  }
+
+  publishChannelProfileRevision(
+    channelId: string,
+    body: RevisionRequest,
+    options: ChannelProfileRevisionOptions = {},
+  ) {
+    return read(
+      this.config,
+      `/v1/channels/${segment(channelId)}/profile-revisions`,
+      RevisionReceiptSchema,
+      {
+        ...options,
+        method: 'PUT',
+        body: input(RevisionRequestSchema, body),
+        headers: ownerHeaders(options.owner),
+      },
+    );
   }
 
   deleteChannel(channelId: string, expectedVersion: number, options: OperationOptions = {}) {

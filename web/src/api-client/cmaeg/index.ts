@@ -5,6 +5,7 @@ import type { OperationOptions } from '../http.js';
 import {
   CmaegChannels,
   type ChannelRecordManagementOptions,
+  type ChannelProfileRevisionOptions,
   type CreateChannelOptions,
   type ListChannelOptions,
 } from './channels.js';
@@ -27,6 +28,8 @@ import {
   type StreamChannelActivityOptions,
 } from './activity.js';
 import type {
+  BaselineRequest,
+  RevisionRequest,
   ChannelCreateRequest,
   ChannelUpdateRequest,
   CloudEvent,
@@ -163,6 +166,22 @@ export class Cmaeg {
   updateChannel(id: string, body: ChannelUpdateRequest, options?: OperationOptions) {
     return this.#channels.updateChannel(id, body, options);
   }
+  /** Pin the existing partitions before first publication. Use the returned version to publish. */
+  baselineChannelProfileRevisions(
+    id: string,
+    body: BaselineRequest,
+    options?: ChannelProfileRevisionOptions,
+  ) {
+    return this.#channels.baselineChannelProfileRevisions(id, body, options);
+  }
+  /** Publish for new partitions. After an uncertain response, retry with the same request. */
+  publishChannelProfileRevision(
+    id: string,
+    body: RevisionRequest,
+    options?: ChannelProfileRevisionOptions,
+  ) {
+    return this.#channels.publishChannelProfileRevision(id, body, options);
+  }
   deleteChannel(id: string, expectedVersion: number, options?: OperationOptions) {
     return this.#channels.deleteChannel(id, expectedVersion, options);
   }
@@ -282,6 +301,7 @@ export class Cmaeg {
 
 export { signWebhook, type WebhookHeaders } from './signing.js';
 export type {
+  ChannelProfileRevisionOptions,
   ChannelRecordManagementOptions,
   CreateChannelOptions,
   ListChannelOptions,
