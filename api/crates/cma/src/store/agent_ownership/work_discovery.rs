@@ -22,6 +22,7 @@ impl MongoSandboxStore {
             .as_deref()
             .ok_or(SandboxStoreError::Conflict)?;
         let membership = ownership.membership().await.map_err(failure)?;
+        let discovery_id = crate::sandbox::discovery_batch_id();
         let mut last = None;
         let mut result = Vec::new();
         let mut foreign_owner = 0;
@@ -124,7 +125,7 @@ impl MongoSandboxStore {
                 {
                     let agent_hash = format!("{:x}", Sha256::digest(id.as_str().as_bytes()));
                     tracing::debug!(target: "agent_scheduler_failure", parent: None,
-                        agent_hash, decision = skip.unwrap_or("candidate"), "Observed Workspace wait during Agent discovery"
+                        discovery_id = discovery_id.map(tracing::field::display), agent_hash, decision = skip.unwrap_or("candidate"), "Observed Workspace wait during Agent discovery"
                     );
                 }
                 if skip.is_some() {
@@ -140,7 +141,7 @@ impl MongoSandboxStore {
             }
         }
         tracing::debug!(target: "agent_scheduler_failure", parent: None,
-            scanned, foreign_owner, active_claim, assigned_elsewhere,
+            discovery_id = discovery_id.map(tracing::field::display), scanned, foreign_owner, active_claim, assigned_elsewhere,
             candidates = result.len(), "Agent discovery ownership filter completed"
         );
         Ok(result)

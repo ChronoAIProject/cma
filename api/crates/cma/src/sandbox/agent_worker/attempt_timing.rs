@@ -1,6 +1,7 @@
 use super::super::lifecycle_failure::LifecycleAttempt;
 use super::super::ownership_retry_hint::AdvisoryDecision;
-use layer2_core::sandbox::AgentWorkStep;
+use super::ScheduleOutcome;
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentWorkStep};
 use std::future::Future;
 use tokio::time::Instant;
 
@@ -14,6 +15,7 @@ pub(super) struct AttemptTiming {
     pub(super) preclaim_ms: Option<u64>,
     pub(super) claim_ms: Option<u64>,
     pub(super) execution_ms: Option<u64>,
+    pub(super) ownership_finish_ms: Option<u64>,
     pub(super) step: Option<AgentWorkStep>,
     pub(super) outcome: &'static str,
     capture_ms: Option<u64>,
@@ -32,6 +34,7 @@ impl AttemptTiming {
             preclaim_ms: None,
             claim_ms: None,
             execution_ms: None,
+            ownership_finish_ms: None,
             step: None,
             outcome: "startup_admission",
             capture_ms: None,
@@ -61,7 +64,8 @@ impl AttemptTiming {
         let measured = self.preclaim_ms.unwrap_or_default()
             + self.claim_ms.unwrap_or_default()
             + self.capture_ms.unwrap_or_default()
-            + self.execution_ms.unwrap_or_default();
+            + self.execution_ms.unwrap_or_default()
+            + self.ownership_finish_ms.unwrap_or_default();
         // Use the scheduler diagnostic target so JSON output omits ambient request fields.
         tracing::info!(target: "agent_scheduler_failure", parent: None,
             %attempt_id,
@@ -78,11 +82,73 @@ impl AttemptTiming {
             capture_ms = self.capture_ms,
             hint_captured = self.captured,
             execution_ms = self.execution_ms,
+            ownership_finish_ms = self.ownership_finish_ms,
             total_ms,
             unmeasured_ms = total_ms.saturating_sub(measured),
             outcome = self.outcome,
             ok,
             "Agent work attempt completed"
+        );
+    }
+}
+
+pub(super) struct ScheduledTiming {
+    started: Instant,
+    pacing_ms: u64,
+    pacing_hold: bool,
+    continuation_ms: u64,
+}
+
+impl ScheduledTiming {
+    pub(super) fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            pacing_ms: 0,
+            pacing_hold: false,
+            continuation_ms: 0,
+        }
+    }
+
+    pub(super) fn record_pacing(&mut self, hold: bool) {
+        self.pacing_ms = elapsed_ms(self.started);
+        self.pacing_hold = hold;
+    }
+
+    pub(super) fn record_continuation(
+        &mut self,
+        attempt: &LifecycleAttempt,
+        started: Instant,
+        result: &Result<Option<Agent>, SandboxStoreError>,
+    ) {
+        let (attempt_id, agent_hash, continuation_index) = attempt.correlation();
+        let read_ms = elapsed_ms(started);
+        self.continuation_ms += read_ms;
+        let result = match result {
+            Ok(Some(_)) => "found",
+            Ok(None) => "missing",
+            Err(_) => "error",
+        };
+        tracing::debug!(target: "agent_scheduler_failure", parent: None,
+            %attempt_id, agent_hash, continuation_index, read_ms, result,
+            "Agent scheduled continuation read completed"
+        );
+    }
+
+    pub(super) fn emit(&self, attempt: &LifecycleAttempt, outcome: Option<ScheduleOutcome>) {
+        let (attempt_id, agent_hash, continuation_index) = attempt.correlation();
+        let outcome = match outcome {
+            Some(ScheduleOutcome::Idle) if self.pacing_hold => "pacing_hold",
+            Some(ScheduleOutcome::Idle) => "idle",
+            Some(ScheduleOutcome::Completed) => "completed",
+            Some(ScheduleOutcome::RediscoverDueWait) => "rediscover_due_wait",
+            None => "error",
+        };
+        // The scheduled total encloses pacing, continuation reads and each work attempt.
+        tracing::info!(target: "agent_scheduler_failure", parent: None,
+            %attempt_id, agent_hash, continuation_index, outcome,
+            pacing_ms = self.pacing_ms, continuation_ms = self.continuation_ms,
+            scheduled_ms = elapsed_ms(self.started),
+            "Agent scheduled work completed"
         );
     }
 }
