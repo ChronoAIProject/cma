@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 publish = false
 
+[features]
+test-support = []
+
 [dependencies]
 cma-service-migrations = { path = "../cma-service-migrations" }
 cma-allocator-qualification = { path = "../cma-allocator-qualification" }

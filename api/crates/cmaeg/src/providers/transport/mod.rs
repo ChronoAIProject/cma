@@ -58,7 +58,7 @@ pub(crate) struct ResponseTransport {
     idle: Arc<Mutex<Vec<Idle>>>,
     multiplexed: tokio::sync::Mutex<Option<H2>>,
     protocol: AtomicU8,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     address: Option<std::net::SocketAddr>,
 }
 impl std::fmt::Debug for ResponseTransport {
@@ -80,9 +80,14 @@ impl ResponseTransport {
             idle: Default::default(),
             multiplexed: Default::default(),
             protocol: AtomicU8::new(0),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             address: None,
         }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(super) fn set_test_address(&mut self, address: std::net::SocketAddr) {
+        self.address = Some(address);
     }
     async fn acquire(&self) -> Result<Connection, ProviderError> {
         if self.protocol.load(Ordering::Acquire) == 1 {
