@@ -92,7 +92,7 @@ pub(in crate::store) async fn fixture(
     }
     (store, ResourceTarget::Agent { agent_id: agent.id })
 }
-pub(super) fn mutation(
+pub(in crate::store) fn mutation(
     snapshot: &ResourceAccessSnapshot,
     key: &str,
     mode: ShareMode,

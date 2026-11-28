@@ -7,6 +7,9 @@ use mongodb::{
     Client, Database,
 };
 
+#[path = "share_revocation_test.rs"]
+mod share_revocation;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Opening {
     Collectionless,
