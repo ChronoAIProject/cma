@@ -159,7 +159,7 @@ async fn unknown_telegram_targets_are_refused_and_explained_only_when_enabled() 
 }
 
 #[tokio::test]
-async fn captioned_photo_media_off_explains_refusal_without_launching() {
+async fn captioned_photo_refusal_sends_notice_with_one_ingress_slot() {
     for uncertain in [false, true] {
         assert_media_notice(uncertain).await;
     }
@@ -170,8 +170,14 @@ async fn assert_media_notice(uncertain: bool) {
     let relay = RelayClient::new("https://nyx.example", Duration::from_secs(1))
         .unwrap()
         .with_transport(replies.clone());
-    let fixture =
-        Fixture::with_ingress(|_| {}, |state| state.with_routing_notice_relay(Some(relay))).await;
+    let fixture = Fixture::with_ingress(
+        |_| {},
+        |mut state| {
+            state.inflight = Arc::new(tokio::sync::Semaphore::new(1));
+            state.with_routing_notice_relay(Some(relay))
+        },
+    )
+    .await;
     let mut photo = super::nyxid_shapes::telegram_photo();
     fixture
         .backend
