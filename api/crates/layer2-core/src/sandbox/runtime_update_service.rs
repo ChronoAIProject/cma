@@ -82,10 +82,8 @@ impl SandboxRuntimeUpdateService {
             "Automatic updates require a confirmed managed image origin."
         } else if self.machine_scope_blocks(sandbox) {
             "Managed Machine runtime updates are disabled for this Sandbox."
-        } else if !sandbox.supports_retained_runtime_update() {
-            "Automatic updates require a retained managed home."
-        } else if sandbox.requires_retained_runtime_transition() {
-            "Runtime updates for this retained startup policy require a deployment operator grant."
+        } else if let Some(reason) = sandbox.daily_runtime_update_blocked_reason() {
+            reason
         } else if !self.target_is_qualified(sandbox, target) {
             "An eligible runtime release is unavailable."
         } else {

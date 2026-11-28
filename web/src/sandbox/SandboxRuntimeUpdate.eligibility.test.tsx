@@ -170,3 +170,60 @@ it.each([false, undefined])(
     expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
   },
 );
+
+it('keeps a failed Sandbox from showing a daily schedule from an older response', () => {
+  const failure = 'Runtime updates are blocked by the Sandbox failure.';
+  view(
+    {
+      ...update,
+      imageOrigin: 'managed_agent',
+      currentVersion: 'registry.example/runtime:older',
+      updateAvailable: true,
+      state: 'available',
+      preservesHome: true,
+      automaticUpdateEligible: true,
+      blockedReason: failure,
+    },
+    'failed',
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('Runtime update unavailable');
+  expect(screen.getByText(/Runtime updates are blocked by the Sandbox failure/)).toBeVisible();
+  expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
+    'Unavailable while the Sandbox needs attention',
+  );
+  expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
+});
+
+it('waits for Desktop runtime confirmation before showing a schedule', () => {
+  view({
+    ...update,
+    imageOrigin: 'managed_desktop',
+    currentVersion: latestVersion,
+    currentVersionConfirmed: false,
+    preservesHome: true,
+    automaticUpdateEligible: true,
+    blockedReason: undefined,
+  });
+  expect(screen.getByRole('status')).toHaveTextContent('Runtime version unconfirmed');
+  expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
+    'The current Desktop runtime could not be confirmed',
+  );
+  expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
+});
+
+it('shows the current queued update while the Sandbox retains daily eligibility', () => {
+  view({
+    ...update,
+    imageOrigin: 'managed_agent',
+    state: 'queued',
+    updateAvailable: true,
+    preservesHome: true,
+    automaticUpdateEligible: true,
+    blockedReason: undefined,
+  });
+  expect(screen.getByRole('status')).toHaveTextContent('Runtime update queued');
+  expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
+    'Waiting for the current runtime update',
+  );
+  expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
+});

@@ -13,7 +13,6 @@ use axum::{
 };
 use layer2_core::sandbox::{
     Sandbox, SandboxRuntimeImageOrigin, SandboxRuntimeUpdateError, SandboxRuntimeUpdateService,
-    SandboxStatus,
 };
 use layer2_core::{Capability, SandboxId};
 use serde::{Deserialize, Serialize};
@@ -158,7 +157,10 @@ impl SandboxRuntimeUpdateView {
                 .into(),
             )
         } else if pending.is_none() && !can_update {
-            runtime_update_lifecycle_reason(sandbox.status).map(str::to_owned)
+            sandbox
+                .status
+                .runtime_update_blocked_reason()
+                .map(str::to_owned)
         } else {
             None
         };
@@ -209,21 +211,6 @@ impl SandboxRuntimeUpdateView {
             failure,
         }
     }
-}
-
-pub(super) fn runtime_update_lifecycle_reason(status: SandboxStatus) -> Option<&'static str> {
-    Some(match status {
-        SandboxStatus::Provisioning => "Runtime updates are unavailable while the Sandbox is provisioning.",
-        SandboxStatus::Installing => "Runtime updates are unavailable while the Sandbox is installing software.",
-        SandboxStatus::Pausing => "Runtime updates are unavailable while the Sandbox is pausing.",
-        SandboxStatus::Reviving => "Runtime updates are unavailable while the Sandbox is resuming.",
-        SandboxStatus::CredentialRotating => "Runtime updates are unavailable during Sandbox credential rotation.",
-        SandboxStatus::Rotating => "Runtime updates are unavailable during Sandbox runtime rotation.",
-        SandboxStatus::Failed => "Runtime updates are blocked by the Sandbox failure. Open Technical details for the reported failure.",
-        SandboxStatus::Retiring => "The Sandbox is retiring. Runtime updates are unavailable.",
-        SandboxStatus::Retired => "The Sandbox is retired. Runtime updates are unavailable.",
-        SandboxStatus::Active | SandboxStatus::Paused => return None,
-    })
 }
 
 #[utoipa::path(post, path = "/api/v1/sandboxes/{id}/runtime-update", tag = "sandboxes",

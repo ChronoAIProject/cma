@@ -348,7 +348,6 @@ async fn failed_sandbox_reports_new_runtime_without_suggesting_pending_work() {
 
 #[test]
 fn runtime_update_blocked_reasons_describe_each_lifecycle_status() {
-    use crate::rest::sandbox_runtime_update::runtime_update_lifecycle_reason;
     for (status, description) in [
         (SandboxStatus::Provisioning, "provisioning"),
         (SandboxStatus::Installing, "installing software"),
@@ -360,12 +359,12 @@ fn runtime_update_blocked_reasons_describe_each_lifecycle_status() {
         (SandboxStatus::Retiring, "retiring"),
         (SandboxStatus::Retired, "retired"),
     ] {
-        let reason = runtime_update_lifecycle_reason(status).unwrap();
+        let reason = status.runtime_update_blocked_reason().unwrap();
         assert!(reason.contains(description), "{reason}");
         assert!(!reason.contains("Wait for the current Sandbox operation"));
     }
     for status in [SandboxStatus::Active, SandboxStatus::Paused] {
-        assert_eq!(runtime_update_lifecycle_reason(status), None);
+        assert_eq!(status.runtime_update_blocked_reason(), None);
     }
 }
 
