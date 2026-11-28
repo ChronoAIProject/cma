@@ -9,6 +9,7 @@ use super::*;
 #[derive(Clone)]
 enum Behavior {
     Complete,
+    DeferDue(Arc<Notify>),
     Wait(Arc<Notify>),
     Fail,
     Panic,
@@ -127,16 +128,21 @@ impl AgentScheduleWork for Probe {
         id: &AgentId,
         now: SystemTime,
         attempt: &LifecycleAttempt,
-    ) -> Result<bool, LifecycleTaskFailure> {
+    ) -> Result<ScheduleOutcome, LifecycleTaskFailure> {
         self.calls.lock().unwrap().push((id.clone(), now));
         let Some(behavior) = self.jobs.lock().unwrap().get(id).cloned() else {
-            return Ok(false);
+            return Ok(ScheduleOutcome::Idle);
         };
         let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
         self.peak.fetch_max(active, Ordering::SeqCst);
         let _active = ActiveCall(self);
         match behavior {
             Behavior::Wait(release) => release.notified().await,
+            Behavior::DeferDue(release) => {
+                release.notified().await;
+                self.put(id.as_str(), Behavior::Complete);
+                return Ok(ScheduleOutcome::RediscoverDueWait);
+            }
             Behavior::Fail => {
                 return Err(attempt.store(
                     Origin::Execute,
@@ -144,12 +150,12 @@ impl AgentScheduleWork for Probe {
                 ))
             }
             Behavior::Panic => panic!("probe work panicked"),
-            Behavior::Unclaimed => return Ok(false),
+            Behavior::Unclaimed => return Ok(ScheduleOutcome::Idle),
             Behavior::Complete => {}
         }
         self.jobs.lock().unwrap().remove(id);
         self.completed.lock().unwrap().insert(id.clone());
-        Ok(true)
+        Ok(ScheduleOutcome::Completed)
     }
 }
 
@@ -450,3 +456,30 @@ async fn long_execution_at_full_capacity_keeps_loop_healthy_without_replacement(
     shutdown.send(true).unwrap();
     scheduler.await.unwrap();
 }
+
+#[tokio::test(start_paused = true)]
+async fn due_workspace_wait_is_rediscovered_after_its_execution_slot_is_released() {
+    let probe = Arc::new(Probe::default());
+    let release = Arc::new(Notify::new());
+    let id = probe.put("agt_wait", Behavior::DeferDue(release.clone()));
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = probe.scheduler(1).spawn(signal);
+    settle().await;
+    assert_eq!(probe.calls(&id), 1);
+    assert_eq!(probe.polls.load(Ordering::SeqCst), 1);
+
+    let released_at = Instant::now();
+    release.notify_one();
+    settle().await;
+
+    assert_eq!(Instant::now(), released_at);
+    assert_eq!(probe.polls.load(Ordering::SeqCst), 2);
+    assert_eq!(probe.calls(&id), 2);
+    assert!(probe.completed.lock().unwrap().contains(&id));
+    assert_eq!(probe.peak.load(Ordering::SeqCst), 1);
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[path = "agent_scheduler_workspace_wake_tests.rs"]
+mod workspace_wake_tests;

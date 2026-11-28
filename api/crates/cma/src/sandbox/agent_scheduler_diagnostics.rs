@@ -1,5 +1,6 @@
 //! Emit only the bounded projection, isolated from private caller span fields.
-use super::super::lifecycle_failure::FailureObservation;
+use super::super::lifecycle_failure::{FailureObservation, LifecycleAttempt};
+use std::time::Duration;
 
 pub(super) fn failed(value: &FailureObservation) {
     // Keep a field-free root for subscriber filtering. A per-layer filter can
@@ -30,5 +31,20 @@ pub(super) fn failed(value: &FailureObservation) {
         elapsed_ms = value.elapsed_ms,
         continuation_index = value.continuation_index,
         "agent lifecycle task failed"
+    );
+}
+
+pub(super) fn discovered(attempt: &LifecycleAttempt, elapsed: Duration, candidates: Option<usize>) {
+    let (attempt_id, _, _) = attempt.correlation();
+    tracing::debug!(target: "agent_scheduler_failure", parent: None,
+        %attempt_id, discovery_ms = elapsed.as_millis() as u64,
+        candidates, "Agent work discovery completed"
+    );
+}
+
+pub(super) fn slot_started(attempt: &LifecycleAttempt, queued: Duration) {
+    let (attempt_id, agent_hash, _) = attempt.correlation();
+    tracing::debug!(target: "agent_scheduler_failure", parent: None,
+        %attempt_id, agent_hash, queue_ms = queued.as_millis() as u64, "Agent execution slot started"
     );
 }

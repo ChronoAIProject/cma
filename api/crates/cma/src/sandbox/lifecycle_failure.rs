@@ -85,6 +85,14 @@ impl LifecycleAttempt {
         self.phase.as_str()
     }
 
+    pub(super) fn correlation(&self) -> (Uuid, Option<&str>, u8) {
+        (
+            self.id,
+            self.agent_hash.as_deref(),
+            self.continuation.load(Ordering::Relaxed),
+        )
+    }
+
     fn observe(
         &self,
         origin: Origin,
