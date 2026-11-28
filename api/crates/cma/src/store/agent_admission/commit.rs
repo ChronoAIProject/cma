@@ -28,10 +28,7 @@ impl MongoSandboxStore {
         catalogue: bool,
         initiation: Option<layer2_core::trigger_domain::LaunchInitiation>,
     ) -> Result<AgentAdmissionResult, SandboxStoreError> {
-        let span = tracing::debug_span!(
-            "agent_admission",
-            onboarding_writer_enabled = self.onboarding_command_admission,
-        );
+        let span = tracing::debug_span!("agent_admission");
         let result = self
             .commit_agent_admission(admission, reuse_existing, catalogue, initiation)
             .instrument(span.clone())
@@ -39,6 +36,7 @@ impl MongoSandboxStore {
         let outcome = match &result {
             Ok(AgentAdmissionResult::Created(_)) => "created",
             Ok(AgentAdmissionResult::Existing(_)) => "existing",
+            Err(SandboxStoreError::FirstMessageAttributionInvalid) => "refused",
             Err(_) => "unconfirmed",
         };
         tracing::debug!(parent: &span, outcome, "Agent admission transaction finished");

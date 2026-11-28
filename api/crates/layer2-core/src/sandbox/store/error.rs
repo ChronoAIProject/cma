@@ -55,6 +55,8 @@ pub enum SandboxStoreError {
     WorkspaceNotReady,
     #[error("agent limit reached: {live} of {limit}")]
     AgentLimitReached { limit: u8, live: u8 },
+    #[error("lifecycle first message requires trusted owner attribution")]
+    FirstMessageAttributionInvalid,
     #[error("agent creation key is already bound to another request")]
     AgentCreationConflict,
     #[error("invalid page request")]

@@ -14,9 +14,7 @@ use layer2_core::sandbox::{
     SandboxService, WorkspaceService,
 };
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
-use layer3_adapter::{
-    HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeStore, SandboxCapacity,
-};
+use layer3_adapter::{HomeVolumeAttachment, HomeVolumeReceipt, HomeVolumeRequest, HomeVolumeStore};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
@@ -73,12 +71,16 @@ struct LifecycleHarness {
 }
 
 impl LifecycleHarness {
-    async fn open(db: &mongodb::Database, writer_enabled: bool) -> Self {
+    async fn open(db: &mongodb::Database, legacy_flag: Option<&str>) -> Self {
+        let flags: Vec<_> = legacy_flag
+            .map(|value| ("CHRONO_ONBOARDING_COMMAND_ADMISSION_ENABLED", value))
+            .into_iter()
+            .collect();
+        let config = crate::config::test_fixture::configured(&flags).unwrap();
         let store = Arc::new(
             MongoSandboxStore::open(db.client(), db.name())
                 .await
-                .unwrap()
-                .with_onboarding_command_admission(writer_enabled),
+                .unwrap(),
         );
         let operations = Arc::new(
             crate::store::MongoAgentLifecycleStore::open(db)
@@ -129,10 +131,7 @@ impl LifecycleHarness {
                 min_memory_mib: 128,
                 max_memory_mib: 16384,
             },
-            SandboxCapacity {
-                cpu_millis: 1000,
-                memory_mib: 2048,
-            },
+            config.agent_manager_sandbox_capacity,
             None,
             Arc::new([] as [String; 0]),
             operations.clone(),
@@ -305,72 +304,65 @@ async fn call(
     serde_json::from_slice(&bytes).unwrap()
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn onboarding_first_message_http_rejects_missing_authority_and_empty_desktop() {
-    use layer1_public::rest::{AgentLifecycleProvisioner, AgentLifecycleProvisioningError};
-    let (client, name) = database("inline_onboarding_refusals").await;
-    let db = client.database(&name);
-    crate::store::migrations::prepare_bindings_for_test(&db).await;
-    let harness = LifecycleHarness::open(&db, true).await;
-    let empty_desktop = json!({"name":"Empty desktop", "desktop":true});
-    call(
-        &harness.app,
-        Method::POST,
-        "/api/v1/agents",
-        Some(&empty_desktop),
-        StatusCode::UNPROCESSABLE_ENTITY,
-    )
-    .await;
-    let context = owner_context(SubjectId::new("owner"));
-    let mut mismatched = context.clone();
-    mismatched.actor = ResourceActor::Human {
-        subject: SubjectId::new("someone-else"),
-    };
-    let body = json!({"name":"Inspect source", "initial_message":FIRST_TASK});
-    for supplied in [None, Some(&mismatched)] {
-        let result = harness
-            .lifecycle
-            .create(
-                &context.caller,
-                supplied,
-                None,
-                serde_json::from_value(body.clone()).unwrap(),
-                CREATION_KEY,
-            )
-            .await;
-        assert!(matches!(
-            result,
-            Err(AgentLifecycleProvisioningError::Forbidden)
-        ));
-    }
-    assert_eq!(
-        db.collection::<mongodb::bson::Document>("agent_lifecycle_operations")
-            .count_documents(doc! {})
-            .await
-            .unwrap(),
-        0,
-    );
-    db.drop().await.unwrap();
-}
+#[path = "lifecycle_refusals.rs"]
+mod refusals;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn inline_onboarding_http_recovers_bound_first_turn() {
-    for desktop in [false, true] {
-        Box::pin(bound_first_turn(desktop, false, false)).await;
-        Box::pin(bound_first_turn(desktop, false, true)).await;
+    for flag in [Some("false"), Some("true")] {
+        for desktop in [false, true] {
+            Box::pin(bound_first_turn(
+                flag,
+                desktop,
+                false,
+                false,
+                FirstMessagePurpose::Task,
+            ))
+            .await;
+            Box::pin(bound_first_turn(
+                flag,
+                desktop,
+                false,
+                true,
+                FirstMessagePurpose::Task,
+            ))
+            .await;
+        }
+        Box::pin(bound_first_turn(
+            flag,
+            false,
+            false,
+            true,
+            FirstMessagePurpose::Setup,
+        ))
+        .await;
     }
-    Box::pin(bound_first_turn(false, true, false)).await;
+    Box::pin(bound_first_turn(
+        None,
+        false,
+        true,
+        false,
+        FirstMessagePurpose::Task,
+    ))
+    .await;
 }
 
-async fn bound_first_turn(desktop: bool, lose_ack: bool, cancel: bool) {
+async fn bound_first_turn(
+    legacy_flag: Option<&str>,
+    desktop: bool,
+    lose_ack: bool,
+    cancel: bool,
+    purpose: FirstMessagePurpose,
+) {
     let (client, name) = database("inline_onboarding").await;
     let db = client.database(&name);
     crate::store::migrations::prepare_bindings_for_test(&db).await;
-    let request =
-        json!({ "name":"Inspect source", "initial_message":FIRST_TASK, "desktop":desktop });
-    let writer = LifecycleHarness::open(&db, true).await;
+    let mut request = json!({ "name":"Inspect source", "desktop":desktop });
+    if purpose == FirstMessagePurpose::Task {
+        request["initial_message"] = json!(FIRST_TASK);
+    }
+    let writer = LifecycleHarness::open(&db, legacy_flag).await;
     let slots = writer.lifecycle.hold_worker_slots().await;
     let id = writer.accept(&request).await;
     let owner = SubjectId::new("owner");
@@ -387,22 +379,32 @@ async fn bound_first_turn(desktop: bool, lose_ack: bool, cancel: bool) {
             delegation_id: None
         }),
     );
-    assert_eq!(
-        admitted.input.request.initial_message.as_deref(),
-        Some(FIRST_TASK)
-    );
+    let expected_text = match purpose {
+        FirstMessagePurpose::Task => {
+            assert_eq!(
+                admitted.input.request.initial_message.as_deref(),
+                Some(FIRST_TASK)
+            );
+            FIRST_TASK
+        }
+        FirstMessagePurpose::Setup => {
+            assert!(admitted.input.request.initial_message.is_none());
+            admitted.input.setup_message.as_deref().unwrap()
+        }
+    };
     assert_eq!(admitted.status, "queued");
     drop(writer);
     drop(slots);
 
-    let recovered = LifecycleHarness::open(&db, true).await;
+    let recovered = LifecycleHarness::open(&db, legacy_flag).await;
     let slots = recovered.lifecycle.hold_worker_slots().await;
     let worker = recovered.worker(&id).await;
     let agent_id = AgentId(recovered.await_field(&id, "agent_id").await);
     let agent = recovered.store.get_agent(&agent_id).await.unwrap().unwrap();
     recovered.parent_ready(&agent).await;
     let first = agent.conversation.first_message.as_ref().unwrap();
-    assert_eq!(first.text, FIRST_TASK);
+    assert_eq!(first.text, expected_text);
+    assert_eq!(first.purpose, Some(purpose));
     assert_eq!(first.desktop, desktop);
     let binding = first.common_binding.as_ref().unwrap();
     assert_eq!(
@@ -412,7 +414,7 @@ async fn bound_first_turn(desktop: bool, lose_ack: bool, cancel: bool) {
     let expected = binding.receipt().clone();
     assert_eq!(recovered.accept(&request).await, id);
 
-    // Reopen the same Agent with the default-off writer before dispatch.
+    // Dispatch reads the durable binding from a fresh store.
     let f = Fixture::from_agent(client, name, agent, lose_ack).await;
     tokio::time::timeout(Duration::from_secs(10), worker)
         .await

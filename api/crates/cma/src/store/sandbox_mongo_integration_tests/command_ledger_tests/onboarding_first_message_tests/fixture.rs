@@ -27,10 +27,7 @@ impl Fixture {
     ) -> Self {
         let (client, database) = database("onboarding_first_message").await;
         crate::store::migrations::prepare_bindings_for_test(&client.database(&database)).await;
-        let store = MongoSandboxStore::open(&client, &database)
-            .await
-            .unwrap()
-            .with_onboarding_command_admission(true);
+        let store = MongoSandboxStore::open(&client, &database).await.unwrap();
         let sandbox = active_sandbox("sbx_onboarding");
         let workspace = ready_workspace(&sandbox, "ws_onboarding", "project");
         store.create_sandbox(sandbox).await.unwrap();

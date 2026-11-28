@@ -482,7 +482,7 @@ use validation::{
 #[cfg(test)]
 mod interface_feature_tests;
 #[cfg(test)]
-mod test_fixture;
+pub(crate) mod test_fixture;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

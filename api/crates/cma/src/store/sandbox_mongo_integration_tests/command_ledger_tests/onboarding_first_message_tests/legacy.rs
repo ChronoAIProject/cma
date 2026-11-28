@@ -6,20 +6,51 @@ async fn onboarding_first_message_legacy_replay_preserves_unbound_admission() {
     let (client, name) = database("inline_legacy").await;
     let db = client.database(&name);
     crate::store::migrations::prepare_bindings_for_test(&db).await;
-    let disabled = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let sandbox = active_sandbox("sbx_legacy");
     let workspace = ready_workspace(&sandbox, "ws_legacy", "project");
-    disabled.create_sandbox(sandbox).await.unwrap();
-    disabled.create_workspace(workspace.clone()).await.unwrap();
+    store.create_sandbox(sandbox).await.unwrap();
+    store.create_workspace(workspace.clone()).await.unwrap();
 
     let actor = ResourceActor::Human {
         subject: workspace.owner.clone(),
     };
     let mut legacy = request(&workspace, "legacy", Some(actor.clone()));
-    let old = disabled.admit_agent(legacy.clone()).await.unwrap();
+    let created = store.admit_agent(legacy.clone()).await.unwrap();
+    let agent_id = &created.creation().agent.id;
+    // Model the persisted shape of an admission made by a legacy writer.
+    let sidecar = crate::store::trigger_first_messages::FIELD;
+    assert_eq!(
+        store
+            .agents
+            .update_one(
+                doc! { "_id": agent_id.as_str() },
+                doc! { "$unset": { sidecar: "" } },
+            )
+            .await
+            .unwrap()
+            .modified_count,
+        1,
+    );
+    assert_eq!(
+        crate::store::trigger_first_messages::collection(&store)
+            .delete_one(doc! { "agent_id": agent_id.as_str() })
+            .await
+            .unwrap()
+            .deleted_count,
+        1,
+    );
+    assert_eq!(
+        store
+            .agent_commands
+            .delete_many(doc! {})
+            .await
+            .unwrap()
+            .deleted_count,
+        1
+    );
+    let old = store.get_agent(agent_id).await.unwrap().unwrap();
     assert!(old
-        .creation()
-        .agent
         .conversation
         .first_message
         .as_ref()
@@ -27,34 +58,29 @@ async fn onboarding_first_message_legacy_replay_preserves_unbound_admission() {
         .common_binding
         .is_none());
 
-    let enabled = MongoSandboxStore::open(&client, &name)
-        .await
-        .unwrap()
-        .with_onboarding_command_admission(true);
-    // Opening the writer after a retained operation must leave its identity stable.
     legacy.agent_id = AgentId::generate();
     legacy.worktree_id = WorktreeId::generate();
-    let replay = enabled.admit_agent(legacy).await.unwrap();
+    let replay = store.admit_agent(legacy).await.unwrap();
     assert!(matches!(replay, AgentAdmissionResult::Existing(_)));
-    assert_eq!(replay.creation(), old.creation());
+    assert_eq!(replay.creation().agent, old);
 
-    let compatible = enabled
-        .admit_agent(request(&workspace, "no-actor", None))
-        .await
-        .unwrap();
-    assert!(compatible
-        .creation()
-        .agent
-        .conversation
-        .first_message
-        .as_ref()
-        .unwrap()
-        .common_binding
-        .is_none());
+    for actor in [
+        None,
+        Some(ResourceActor::Human {
+            subject: SubjectId::new("different-owner"),
+        }),
+    ] {
+        assert!(matches!(
+            store
+                .admit_agent(request(&workspace, "untrusted", actor))
+                .await,
+            Err(SandboxStoreError::FirstMessageAttributionInvalid)
+        ));
+    }
 
     let mut no_message = request(&workspace, "no-message", Some(actor));
     no_message.first_message = None;
-    assert!(enabled
+    assert!(store
         .admit_agent(no_message)
         .await
         .unwrap()
@@ -64,15 +90,11 @@ async fn onboarding_first_message_legacy_replay_preserves_unbound_admission() {
         .first_message
         .is_none());
     assert_eq!(
-        enabled
-            .agent_commands
-            .count_documents(doc! {})
-            .await
-            .unwrap(),
+        store.agent_commands.count_documents(doc! {}).await.unwrap(),
         0
     );
     assert_eq!(
-        crate::store::trigger_first_messages::collection(&enabled)
+        crate::store::trigger_first_messages::collection(&store)
             .count_documents(doc! {})
             .await
             .unwrap(),
@@ -87,10 +109,7 @@ async fn onboarding_first_message_binding_refusal_rolls_back_agent_and_command()
     let (client, name) = database("inline_binding_rollback").await;
     let db = client.database(&name);
     crate::store::migrations::prepare_bindings_for_test(&db).await;
-    let store = MongoSandboxStore::open(&client, &name)
-        .await
-        .unwrap()
-        .with_onboarding_command_admission(true);
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let parent = active_sandbox("sbx_binding_rollback");
     let workspace = ready_workspace(&parent, "ws_binding_rollback", "project");
     store.create_sandbox(parent).await.unwrap();
