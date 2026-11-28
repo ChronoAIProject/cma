@@ -273,6 +273,7 @@ fn proxy_client(builder: reqwest::ClientBuilder) -> reqwest::Client {
 }
 
 async fn forward(State(state): State<ProxyState>, request: Request) -> Response {
+    let received_at = tokio::time::Instant::now();
     if state
         .allowed_host
         .is_some_and(|host| !allowed_request_host(&request, host))
@@ -348,15 +349,27 @@ async fn forward(State(state): State<ProxyState>, request: Request) -> Response 
         }
         Err(error) => return (StatusCode::BAD_REQUEST, error.detail).into_response(),
     };
-    let body = match axum::body::to_bytes(body, MAX_REQUEST_BYTES).await {
+    let github_write = match github_client
+        .map(|client| {
+            github_write::WriteBudget::plan(&parts.headers, received_at)
+                .map(|budget| (client, budget))
+        })
+        .transpose()
+    {
+        Ok(write) => write,
+        Err(error) => return error.response(route, credential.generation),
+    };
+    let body = match github_write::WriteBudget::read_body(
+        github_write.map(|(_, budget)| budget),
+        body,
+        MAX_REQUEST_BYTES,
+        route,
+        credential.generation,
+    )
+    .await
+    {
         Ok(body) => body,
-        Err(_) => {
-            return (
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "proxy request body is too large",
-            )
-                .into_response()
-        }
+        Err(response) => return response,
     };
     let normalized = state
         .model_proxy
@@ -390,15 +403,19 @@ async fn forward(State(state): State<ProxyState>, request: Request) -> Response 
     };
     outbound.headers_mut().insert(header::AUTHORIZATION, bearer);
     *outbound.body_mut() = Some(body.to_vec().into());
-    if github_client.is_some() {
-        github_write::set_deadline(&mut outbound);
+    if let Some((client, budget)) = github_write {
+        return github_write::execute(
+            client,
+            outbound,
+            budget,
+            credential.value.as_bytes(),
+            route,
+            credential.generation,
+        )
+        .await;
     }
-    let client = github_client.unwrap_or(&state.client);
-    let response = match client.execute(outbound).await {
+    let response = match state.client.execute(outbound).await {
         Ok(response) => response,
-        Err(error) if github_client.is_some() => {
-            return github_write::transport_error(&error, route, credential.generation)
-        }
         Err(error) => {
             tracing::warn!(error = %error.without_url(), "credential proxy upstream request failed");
             return (StatusCode::BAD_GATEWAY, "upstream request failed").into_response();
@@ -421,15 +438,6 @@ async fn forward(State(state): State<ProxyState>, request: Request) -> Response 
             scope,
             credential.generation.unwrap_or_default(),
             credential.value.as_bytes(),
-        )
-        .await;
-    }
-    if github_client.is_some() {
-        return github_write::complete_response(
-            response,
-            credential.value.as_bytes(),
-            route,
-            credential.generation,
         )
         .await;
     }
