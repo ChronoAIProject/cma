@@ -3,6 +3,7 @@
 #[cfg(test)]
 use super::super::lifecycle_failure::Phase;
 use super::super::lifecycle_failure::{LifecycleAttempt, LifecycleTaskFailure, Origin};
+use super::attempt_timing::{elapsed_ms, AttemptTiming};
 use super::startup_holds::{Admission, ProbePermit};
 use super::*;
 
@@ -43,32 +44,58 @@ impl AgentWorker {
         now: SystemTime,
         attempt: &LifecycleAttempt,
     ) -> Result<bool, LifecycleTaskFailure> {
-        let startup_probe = match self.startup_admission(id, None, true).await {
+        let mut timing = AttemptTiming::new();
+        let result = self.run_one_timed(id, now, attempt, &mut timing).await;
+        timing.emit(attempt, result.is_ok());
+        result
+    }
+
+    async fn run_one_timed(
+        &self,
+        id: &AgentId,
+        now: SystemTime,
+        attempt: &LifecycleAttempt,
+        timing: &mut AttemptTiming,
+    ) -> Result<bool, LifecycleTaskFailure> {
+        let started = tokio::time::Instant::now();
+        let admission = self.startup_admission(id, None, true).await;
+        timing.startup_admission_ms = elapsed_ms(started);
+        let startup_probe = match admission {
             Admission::Proceed => None,
             Admission::Probe(permit) => Some(permit),
-            Admission::Hold => return Ok(false),
+            Admission::Hold => {
+                timing.outcome = "startup_hold";
+                return Ok(false);
+            }
         };
         if let Some(coordinator) = &self.config.ownership {
             use super::super::ownership_retry_hint::{AdvisoryDecision, CapturedOwnershipProbe};
             if let Some(hints) = &self.config.ownership_retry_hints {
-                if hints.preflight(id).await == AdvisoryDecision::Hold {
+                let started = tokio::time::Instant::now();
+                let decision = hints.preflight(id).await;
+                timing.preflight_ms = Some(elapsed_ms(started));
+                timing.preflight = Some(decision);
+                if decision == AdvisoryDecision::Hold {
+                    timing.outcome = "advisory_hold";
                     return Ok(false);
                 }
             }
-            if self
-                .dependencies
-                .store
-                .agent_inspection_parked(id)
-                .await
-                .map_err(|error| attempt.store(Origin::Claim, error))?
-            {
+            let started = tokio::time::Instant::now();
+            let inspection = self.dependencies.store.agent_inspection_parked(id).await;
+            timing.inspection_ms = Some(elapsed_ms(started));
+            timing.outcome = "inspection";
+            if inspection.map_err(|error| attempt.store(Origin::Claim, error))? {
+                timing.outcome = "inspection_hold";
                 return Ok(false);
             }
-            let Some(authority) = self
-                .acquire_pending_work(coordinator, id)
-                .await
-                .map_err(|error| attempt.ownership(Origin::OwnershipAcquire, error))?
+            let started = tokio::time::Instant::now();
+            let authority = self.acquire_pending_work(coordinator, id).await;
+            timing.ownership_acquire_ms = Some(elapsed_ms(started));
+            timing.outcome = "ownership_acquire";
+            let Some(authority) =
+                authority.map_err(|error| attempt.ownership(Origin::OwnershipAcquire, error))?
             else {
+                timing.outcome = "owner_unavailable";
                 return Ok(false);
             };
             let captured: OnceLock<Arc<dyn CapturedOwnershipProbe>> = OnceLock::new();
@@ -91,6 +118,7 @@ impl AgentWorker {
                         attempt,
                         Some((&authority.token, &captured)),
                         startup_probe.as_ref(),
+                        timing,
                     )),
                 ))
                 .await;
@@ -118,7 +146,7 @@ impl AgentWorker {
             }
             return result;
         }
-        Box::pin(self.run_claimed(id, now, attempt, None, startup_probe.as_ref())).await
+        Box::pin(self.run_claimed(id, now, attempt, None, startup_probe.as_ref(), timing)).await
     }
 
     async fn run_claimed(
@@ -131,17 +159,19 @@ impl AgentWorker {
             &OnceLock<Arc<dyn super::super::ownership_retry_hint::CapturedOwnershipProbe>>,
         )>,
         startup_probe: Option<&ProbePermit<'_>>,
+        timing: &mut AttemptTiming,
     ) -> Result<bool, LifecycleTaskFailure> {
-        if observation.is_some()
-            && matches!(
-                self.startup_admission(id, startup_probe, false).await,
-                Admission::Hold
-            )
-        {
-            return Ok(false);
+        if observation.is_some() {
+            let started = tokio::time::Instant::now();
+            let admission = self.startup_admission(id, startup_probe, false).await;
+            timing.startup_admission_ms += elapsed_ms(started);
+            if matches!(admission, Admission::Hold) {
+                timing.outcome = "startup_hold";
+                return Ok(false);
+            }
         }
-        let started = tokio::time::Instant::now();
-        let Some(agent) = self
+        let started = timing.start_claim();
+        let claimed = self
             .dependencies
             .store
             .claim_agent_work_observed(
@@ -150,31 +180,27 @@ impl AgentWorker {
                 rfc3339_at(now),
                 rfc3339_at(now + self.config.lease_duration),
             )
-            .await
-            .map_err(|error| attempt.claim(error))?
-        else {
+            .await;
+        timing.claim_ms = Some(elapsed_ms(started));
+        timing.outcome = "claim";
+        let Some(agent) = claimed.map_err(|error| attempt.claim(error))? else {
+            timing.outcome = "unclaimed";
             return Ok(false);
         };
-        let claim_ms = started.elapsed().as_millis() as u64;
         if let (Some(hints), Some((owner, captured))) =
             (&self.config.ownership_retry_hints, observation)
         {
-            if let Some(observed) = hints.capture(&agent, owner).await {
+            if let Some(observed) = timing.capture(hints.capture(&agent, owner)).await {
                 let _ = captured.set(observed);
             }
         }
-        let step = agent.work.step;
+        timing.step = Some(agent.work.step);
         let executing = tokio::time::Instant::now();
         let result = Box::pin(self.execute(agent, now + started.elapsed())).await;
-        tracing::info!(
-            agent_id = %id,
-            ?step,
-            claim_ms,
-            execution_ms = executing.elapsed().as_millis() as u64,
-            published = result.is_ok(),
-            "Agent work attempt completed"
-        );
+        timing.execution_ms = Some(elapsed_ms(executing));
+        timing.outcome = "execute";
         result.map_err(|error| attempt.store(Origin::Execute, error))?;
+        timing.outcome = "completed";
         Ok(true)
     }
 

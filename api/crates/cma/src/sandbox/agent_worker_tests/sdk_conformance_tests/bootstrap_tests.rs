@@ -16,6 +16,7 @@ mod parent_wake_tests;
 mod claims;
 mod execution;
 mod lifecycle_publication;
+mod retry_hint_capture;
 
 struct BootstrapHarness<S = InMemorySandboxStore> {
     harness: Harness<S>,

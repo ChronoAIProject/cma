@@ -15,6 +15,7 @@ use super::live_agents::{DurableAgentConnectionLossHandler, LiveAgentRegistry};
 
 mod acquisition_backoff;
 mod attempt;
+mod attempt_timing;
 mod capacity;
 #[cfg(test)]
 pub(crate) use capacity::reconnect::RecoveryReconnect;
