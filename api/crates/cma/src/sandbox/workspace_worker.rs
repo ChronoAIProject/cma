@@ -3,6 +3,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use super::sweep_failure::{observe_store, Phase, Reason, SweepStoreError};
+
 mod authority;
 mod config;
 mod execute;
@@ -64,13 +66,21 @@ impl WorkspaceWorker {
         })
     }
 
+    #[cfg(test)]
     pub async fn run_due(&self, now: SystemTime) -> Result<usize, SandboxStoreError> {
+        self.run_due_observed(now)
+            .await
+            .map_err(SweepStoreError::into_store_error)
+    }
+
+    pub(super) async fn run_due_observed(&self, now: SystemTime) -> Result<usize, SweepStoreError> {
         let started = tokio::time::Instant::now();
         let due = self
             .dependencies
             .store
             .due_workspace_work(&rfc3339_at(now), WORK_BATCH_SIZE)
-            .await?;
+            .await
+            .map_err(|error| SweepStoreError::new(Phase::Scan, Reason::Other, error))?;
         let mut completed = 0;
         let mut first_error = None;
         for id in due {
@@ -79,7 +89,7 @@ impl WorkspaceWorker {
             } else {
                 now
             };
-            match self.run_one(&id, at).await {
+            match Box::pin(self.run_one_inner(&id, at)).await {
                 Ok(true) => completed += 1,
                 Ok(false) => {}
                 Err(error) => {
@@ -98,20 +108,27 @@ impl WorkspaceWorker {
         now: SystemTime,
     ) -> Pin<Box<dyn Future<Output = Result<bool, SandboxStoreError>> + Send + '_>> {
         let id = id.clone();
-        Box::pin(async move { self.run_one_inner(&id, now).await })
+        Box::pin(async move {
+            self.run_one_inner(&id, now)
+                .await
+                .map_err(SweepStoreError::into_store_error)
+        })
     }
 
     async fn run_one_inner(
         &self,
         id: &WorkspaceId,
         now: SystemTime,
-    ) -> Result<bool, SandboxStoreError> {
+    ) -> Result<bool, SweepStoreError> {
         let claiming = tokio::time::Instant::now();
-        let claiming_work = self.dependencies.store.claim_workspace_work(
-            id,
-            &self.config.holder,
-            rfc3339_at(now),
-            rfc3339_at(now + self.config.lease_duration),
+        let claiming_work = observe_store(
+            Phase::Claim,
+            self.dependencies.store.claim_workspace_work(
+                id,
+                &self.config.holder,
+                rfc3339_at(now),
+                rfc3339_at(now + self.config.lease_duration),
+            ),
         );
         let granted = if self.config.renewable_work {
             tokio::time::timeout(
@@ -119,9 +136,7 @@ impl WorkspaceWorker {
                 claiming_work,
             )
             .await
-            .map_err(|_| {
-                SandboxStoreError::Unavailable("work acquisition acknowledgement timed out".into())
-            })??
+            .map_err(|_| SweepStoreError::acquire_timeout())??
         } else {
             claiming_work.await?
         };
@@ -129,9 +144,10 @@ impl WorkspaceWorker {
             return Ok(false);
         };
         if self.config.renewable_work || workspace.work.authority_protocol.is_some() {
-            return self.run_renewable(workspace, now, claiming).await;
+            return observe_store(Phase::Execute, self.run_renewable(workspace, now, claiming))
+                .await;
         }
-        self.execute(workspace, now).await?;
+        observe_store(Phase::Execute, self.execute(workspace, now)).await?;
         Ok(true)
     }
 

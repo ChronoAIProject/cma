@@ -20,9 +20,9 @@ impl SandboxWorker {
             let attempt = LifecycleAttempt::new(Phase::Execution, None);
             ORIGIN
                 .scope(Cell::new(Origin::Claim), async {
-                    self.run_one_inner(&id, now)
-                        .await
-                        .map_err(|error| attempt.store(ORIGIN.with(Cell::get), error))
+                    self.run_one_inner(&id, now).await.map_err(|error| {
+                        attempt.store(ORIGIN.with(Cell::get), error.into_store_error())
+                    })
                 })
                 .await
         })

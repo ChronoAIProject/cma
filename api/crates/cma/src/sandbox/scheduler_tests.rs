@@ -3,6 +3,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::Notify;
 
 use super::*;
+use crate::sandbox::sweep_failure::{Phase, Reason, SweepStoreError};
+use layer2_core::sandbox::store::SandboxStoreError;
 
 #[path = "scheduler_wake_tests.rs"]
 mod wake_tests;
@@ -15,13 +17,16 @@ struct SweepProbe {
 
 #[async_trait::async_trait]
 impl SandboxSweep for SweepProbe {
-    async fn run_due(&self, _now: SystemTime) -> Result<usize, SandboxStoreError> {
+    async fn run_due(&self, _now: SystemTime) -> Result<usize, SweepFailure> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
         self.called.notify_one();
         if call == 0 {
-            Err(SandboxStoreError::Unavailable(
-                "simulated scheduler dependency failure".into(),
-            ))
+            Err(SweepStoreError::new(
+                Phase::Scan,
+                Reason::Other,
+                SandboxStoreError::Unavailable("simulated scheduler dependency failure".into()),
+            )
+            .failure)
         } else {
             Ok(1)
         }
@@ -77,7 +82,7 @@ impl Drop for ActiveCall {
 
 #[async_trait::async_trait]
 impl SandboxSweep for BlockingProbe {
-    async fn run_due(&self, _now: SystemTime) -> Result<usize, SandboxStoreError> {
+    async fn run_due(&self, _now: SystemTime) -> Result<usize, SweepFailure> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
         self.active.fetch_add(1, Ordering::SeqCst);
         let _active = ActiveCall(Arc::clone(&self.active));
@@ -302,3 +307,6 @@ async fn delayed_wakeup_does_not_shift_the_next_planned_sweep() {
     shutdown.send(true).unwrap();
     scheduler.await.unwrap();
 }
+
+#[path = "scheduler_failure_tests.rs"]
+mod failure_tests;

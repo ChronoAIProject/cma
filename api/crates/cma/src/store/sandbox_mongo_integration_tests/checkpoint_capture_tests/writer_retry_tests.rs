@@ -212,7 +212,16 @@ async fn writer_claim_exhaustion_is_bounded_without_outer_retry_or_mutation() {
                     failure.store_error
                 })
         } else {
-            f.claim(kind, &workspace, &agent).await
+            use crate::sandbox::sweep_failure::{observe_store, CauseClass, Phase, Reason};
+
+            observe_store(Phase::Claim, f.claim(kind, &workspace, &agent))
+                .await
+                .map_err(|error| {
+                    assert_eq!(error.failure.phase, Phase::ParentFence);
+                    assert_eq!(error.failure.reason, Reason::RetryExhausted);
+                    assert_eq!(error.failure.cause_class, CauseClass::Unavailable);
+                    error.into_store_error()
+                })
         };
         let boundaries = f.disable().await;
         let Err(SandboxStoreError::Unavailable(message)) = result else {

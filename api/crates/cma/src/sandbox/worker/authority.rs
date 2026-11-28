@@ -1,4 +1,5 @@
 use super::*;
+use crate::sandbox::sweep_failure::authority_error;
 use layer2_core::sandbox::store::{ClaimedWork, WorkAuthority, WORK_LEASE_SECONDS};
 
 impl SandboxWorker {
@@ -21,7 +22,7 @@ impl SandboxWorker {
             .store
             .scope_sandbox_publication(Box::pin(async {
                 authority
-                    .run(work, || {
+                    .run_observed(work, || {
                         Box::pin(async {
                             let at = now + claiming.elapsed();
                             let grant = self
@@ -42,6 +43,7 @@ impl SandboxWorker {
                         })
                     })
                     .await
+                    .map_err(authority_error)
             }))
             .await;
         if result.is_err() {
