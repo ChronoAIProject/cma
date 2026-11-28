@@ -433,6 +433,8 @@ async fn github_response_cannot_return_scoped_credentials() {
     let _ = upstream.await;
 }
 
+#[path = "github_proxy_budget_tests.rs"]
+mod budget;
 #[path = "github_proxy_cli_tests.rs"]
 mod cli;
 #[path = "github_proxy_write_tests.rs"]
