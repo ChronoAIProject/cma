@@ -23,6 +23,16 @@ impl MongoSandboxStore {
             .ok_or(SandboxStoreError::Conflict)?;
         let membership = ownership.membership().await.map_err(failure)?;
         let discovery_id = crate::sandbox::discovery_batch_id();
+        let scope =
+            super::super::agent_failure_pacing::discovery::probe_scope(self, now, true).await?;
+        if scope.is_empty() {
+            tracing::debug!(target: "agent_scheduler_failure", parent: None,
+                discovery_id = discovery_id.map(tracing::field::display),
+                scanned = 0, foreign_owner = 0, active_claim = 0, assigned_elsewhere = 0,
+                candidates = 0, "Agent discovery ownership filter completed"
+            );
+            return Ok(Vec::new());
+        }
         let mut last = None;
         let mut result = Vec::new();
         let mut foreign_owner = 0;
@@ -31,12 +41,13 @@ impl MongoSandboxStore {
         let mut scanned = 0;
         loop {
             let mut pipeline =
-                super::super::agent_failure_pacing::discovery::filtered_owned_pipeline(
+                super::super::agent_failure_pacing::discovery::filtered_owned_pipeline_scoped(
                     self,
                     now,
                     100,
                     last.as_deref(),
                     filter,
+                    scope,
                 );
             // Fetch claim metadata only for the bounded, paced candidate page.
             // Claims still revalidate the complete current row and exact epoch.
