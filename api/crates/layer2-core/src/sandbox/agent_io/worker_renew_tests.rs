@@ -11,10 +11,11 @@ use crate::sandbox::AgentOperationDelivery;
 use crate::{AgentId, SubjectId};
 
 #[derive(Clone)]
-enum RenewOutcome {
+pub(super) enum RenewOutcome {
     Ok,
     Err(CommandLedgerError),
     DelayThen(Duration, Result<(), CommandLedgerError>),
+    Gate(Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>),
     Hang,
 }
 
@@ -27,26 +28,26 @@ impl Drop for DropTracker {
     }
 }
 
-struct HarnessState {
-    command: AdmittedAgentCommand,
+pub(super) struct HarnessState {
+    pub(super) command: AdmittedAgentCommand,
     outcomes: VecDeque<RenewOutcome>,
-    renew_starts: Vec<Instant>,
-    reconciles: usize,
-    releases: usize,
+    pub(super) renew_starts: Vec<Instant>,
+    pub(super) reconciles: usize,
+    pub(super) releases: usize,
     started: usize,
-    completed: bool,
+    pub(super) completed: bool,
 }
 
-struct ScriptedHarness {
-    state: Mutex<HarnessState>,
+pub(super) struct ScriptedHarness {
+    pub(super) state: Mutex<HarnessState>,
     claim_delay: Duration,
     exec_duration: Option<Duration>,
     fallback: RenewOutcome,
-    dropped_at: Arc<Mutex<Option<Instant>>>,
+    pub(super) dropped_at: Arc<Mutex<Option<Instant>>>,
 }
 
 impl ScriptedHarness {
-    fn new(
+    pub(super) fn new(
         claim_delay: Duration,
         outcomes: impl IntoIterator<Item = RenewOutcome>,
         fallback: RenewOutcome,
@@ -111,7 +112,7 @@ impl ScriptedHarness {
         })
     }
 
-    fn command_id(&self) -> AgentCommandId {
+    pub(super) fn command_id(&self) -> AgentCommandId {
         self.state
             .lock()
             .unwrap()
@@ -223,6 +224,11 @@ impl AgentCommandWorkerStore for ScriptedHarness {
             RenewOutcome::DelayThen(delay, result) => {
                 tokio::time::sleep(delay).await;
                 result
+            }
+            RenewOutcome::Gate(gate) => {
+                let rx = gate.lock().unwrap().take().expect("single parked gate");
+                let _ = rx.await;
+                Ok(())
             }
             RenewOutcome::Hang => std::future::pending::<Result<(), CommandLedgerError>>().await,
         };

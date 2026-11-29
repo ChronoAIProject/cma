@@ -165,7 +165,10 @@ async fn route_request(
                 .await
                 .is_err()
         {
-            return file_read::refusal(diagnostic.as_ref(), Refusal::AuthorityChanged);
+            return file_read::refusal(
+                diagnostic.as_ref(),
+                Refusal::AuthorityChanged(AuthorityCheck::VerifiedFileOwner),
+            );
         }
         request.headers_mut().remove(PROOF);
         request.extensions_mut().insert(VerifiedPeer);
@@ -215,7 +218,7 @@ async fn route_request(
             relay
                 .control_destination(&id)
                 .await
-                .map_err(|_| Refusal::AuthorityChanged)
+                .map_err(|_| Refusal::AuthorityChanged(AuthorityCheck::ControlDestination))
         } else {
             relay.destination(&id).await
         };
@@ -231,7 +234,7 @@ async fn route_request(
             Err(
                 reason @ (Refusal::OwnerMissing
                 | Refusal::OwnerMemberUnavailable
-                | Refusal::AuthorityChanged),
+                | Refusal::AuthorityChanged(_)),
             ) if reports_file_write => {
                 return file_write::refusal(&relay, raw.as_bytes(), diagnostic.as_ref(), reason);
             }
@@ -257,18 +260,14 @@ async fn route_request(
                     .starts_with("/internal/agent-manager/v1/control/")
                 && destination.token.instance_id == verified.owner.instance_id)
         {
+            let reason = Refusal::AuthorityChanged(AuthorityCheck::SignedOwnerToken);
             if reports_file_write {
-                return file_write::refusal(
-                    &relay,
-                    raw.as_bytes(),
-                    diagnostic.as_ref(),
-                    Refusal::AuthorityChanged,
-                );
+                return file_write::refusal(&relay, raw.as_bytes(), diagnostic.as_ref(), reason);
             }
             return if reports_handoff {
-                file_read::refusal(diagnostic.as_ref(), Refusal::AuthorityChanged)
+                file_read::refusal(diagnostic.as_ref(), reason)
             } else {
-                unavailable_with(diagnostic.as_ref(), Refusal::AuthorityChanged)
+                unavailable_with(diagnostic.as_ref(), reason)
             };
         }
         request.headers_mut().remove(PROOF);
@@ -311,10 +310,11 @@ async fn route_request(
             })
             .await
             .unwrap_or_else(|_| {
+                let reason = Refusal::AuthorityChanged(AuthorityCheck::ExecutionGuard);
                 if reports_handoff {
-                    file_read::refusal(diagnostic.as_ref(), Refusal::AuthorityChanged)
+                    file_read::refusal(diagnostic.as_ref(), reason)
                 } else {
-                    unavailable_with(diagnostic.as_ref(), Refusal::AuthorityChanged)
+                    unavailable_with(diagnostic.as_ref(), reason)
                 }
             });
         // One admission covers the owner response body, including live streams.
