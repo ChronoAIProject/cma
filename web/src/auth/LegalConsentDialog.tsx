@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { Button } from '../ui/Button';
@@ -38,18 +38,20 @@ function notRequired(error: unknown): boolean {
  * Ask a signed-in owner to accept the published terms before continuing.
  *
  * The dialog cannot be dismissed while acceptance is outstanding: the owner
- * either accepts this exact version or signs out. Nothing is shown while the
- * record is being checked, once it is accepted, or when this deployment or
- * this kind of session records no consent.
+ * either accepts this exact version or signs out. Defer the enclosed dialog
+ * until consent is confirmed or the session does not require it, so only one
+ * dialog can own focus.
  */
 export function LegalConsentDialog({
   terms,
   client,
   onSignOut,
+  children,
 }: {
   readonly terms: LegalTerms;
   readonly client: LegalConsentClient;
   readonly onSignOut: () => void;
+  readonly children?: ReactNode;
 }) {
   const [phase, setPhase] = useState<Phase>({ kind: 'checking' });
   const [attempt, setAttempt] = useState(0);
@@ -72,7 +74,8 @@ export function LegalConsentDialog({
     return () => controller.abort();
   }, [client, terms.version, attempt]);
 
-  if (phase.kind === 'checking' || phase.kind === 'done') return null;
+  if (phase.kind === 'checking') return null;
+  if (phase.kind === 'done') return children ?? null;
   const accept = () => {
     setPhase({ kind: 'required', accepting: true });
     client.accept({ version: terms.version }).then(
