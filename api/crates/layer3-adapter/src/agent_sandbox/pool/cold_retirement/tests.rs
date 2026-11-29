@@ -1,0 +1,183 @@
+use super::super::{
+    fixture::{prefix, Fixture},
+    tests::spec,
+    NativePoolTarget,
+};
+use super::*;
+use serde_json::Value;
+
+const CUTOFF: i64 = 1_735_689_600;
+
+async fn candidate(fixture: &Fixture) -> NativePoolBinding {
+    let binding = fixture.client.configure(&spec(), 0).await.unwrap().binding;
+    let mut state = fixture.state.lock().unwrap();
+    let row = state.rows.get_mut(&pool_path(&binding)).unwrap();
+    row["metadata"]["generation"] = json!(1);
+    row["metadata"]["creationTimestamp"] = json!("2024-01-01T00:00:00Z");
+    row["status"] = json!({"observedGeneration":1,"replicas":0,"readyReplicas":0});
+    binding
+}
+
+fn pool_path(binding: &NativePoolBinding) -> String {
+    format!("{}/sandboxwarmpools/{}", prefix(), binding.name)
+}
+
+fn template_path(binding: &NativePoolBinding) -> String {
+    format!("{}/sandboxtemplates/{}", prefix(), binding.template_name)
+}
+
+fn deletes(fixture: &Fixture) -> Vec<(String, Value)> {
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .filter(|(call, _)| call.starts_with("DELETE "))
+        .cloned()
+        .collect()
+}
+
+#[tokio::test]
+async fn late_zero_replica_adoption_holds_both_definitions() {
+    let fixture = Fixture::new().await;
+    let binding = candidate(&fixture).await;
+    assert!(fixture
+        .client
+        .begin_cold_retirement(&binding, CUTOFF)
+        .await
+        .unwrap());
+
+    let status = fixture
+        .client
+        .resize_fenced(
+            &binding,
+            &NativePoolTarget {
+                target_id: format!("wp_{}", "a".repeat(64)),
+                revision: 1,
+                replicas: 0,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(status.desired_replicas, 0);
+    assert_eq!(
+        fixture
+            .client
+            .cold_pool_hold(&binding, CUTOFF, true)
+            .await
+            .unwrap(),
+        Some(ColdPoolHold::Target)
+    );
+    assert_eq!(
+        fixture
+            .client
+            .retire_cold_pool_outcome(&binding)
+            .await
+            .unwrap(),
+        NativePoolRetirement::PendingDrain
+    );
+    assert!(deletes(&fixture).is_empty());
+}
+
+#[tokio::test]
+async fn deletion_resumes_at_the_original_template_after_a_restart() {
+    let fixture = Fixture::new().await;
+    let binding = candidate(&fixture).await;
+    assert_eq!(
+        fixture
+            .client
+            .cold_pool_hold(&binding, CUTOFF, false)
+            .await
+            .unwrap(),
+        None
+    );
+    assert!(fixture
+        .client
+        .begin_cold_retirement(&binding, CUTOFF)
+        .await
+        .unwrap());
+    {
+        let mut state = fixture.state.lock().unwrap();
+        state
+            .conflict
+            .push(format!("DELETE {}", template_path(&binding)));
+    }
+    assert!(fixture
+        .client
+        .retire_cold_pool_outcome(&binding)
+        .await
+        .is_err());
+    {
+        let state = fixture.state.lock().unwrap();
+        assert!(!state.rows.contains_key(&pool_path(&binding)));
+        assert!(state.rows.contains_key(&template_path(&binding)));
+    }
+    let resumed = AgentSandboxPools::new(
+        fixture.kubernetes.clone(),
+        super::super::super::tests::config(),
+    );
+    assert_eq!(
+        resumed.retire_cold_pool_outcome(&binding).await.unwrap(),
+        NativePoolRetirement::Removed
+    );
+    let calls = deletes(&fixture);
+    assert_eq!(calls.len(), 3);
+    for (index, (call, request)) in calls.iter().enumerate() {
+        let (path, uid) = if index == 0 {
+            (pool_path(&binding), &binding.uid)
+        } else {
+            (template_path(&binding), &binding.template_uid)
+        };
+        assert_eq!(call, &format!("DELETE {path}"));
+        assert_eq!(request["preconditions"]["uid"], *uid);
+        assert!(request["preconditions"]["resourceVersion"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty()));
+    }
+    assert_eq!(
+        resumed.retire_cold_pool_outcome(&binding).await.unwrap(),
+        NativePoolRetirement::Removed
+    );
+    assert_eq!(deletes(&fixture), calls);
+}
+
+#[tokio::test]
+async fn replacement_and_retained_dependant_stop_definition_deletion() {
+    let fixture = Fixture::new().await;
+    let binding = candidate(&fixture).await;
+    assert!(fixture
+        .client
+        .begin_cold_retirement(&binding, CUTOFF)
+        .await
+        .unwrap());
+    let home_path = "/api/v1/namespaces/cma-test/persistentvolumeclaims/home-retained";
+    fixture.state.lock().unwrap().rows.insert(
+        home_path.into(),
+        json!({
+            "apiVersion":"v1","kind":"PersistentVolumeClaim",
+            "metadata":{"name":"home-retained","namespace":"cma-test","uid":"retained-uid",
+            "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1alpha1","kind":"SandboxWarmPool",
+              "name":binding.name,"uid":binding.uid}]}
+        }),
+    );
+    assert_eq!(
+        fixture
+            .client
+            .retire_cold_pool_outcome(&binding)
+            .await
+            .unwrap(),
+        NativePoolRetirement::PendingDrain
+    );
+    {
+        let mut state = fixture.state.lock().unwrap();
+        state.rows.remove(home_path);
+        state.rows.get_mut(&pool_path(&binding)).unwrap()["metadata"]["uid"] = json!("new-uid");
+    }
+    assert!(fixture
+        .client
+        .retire_cold_pool_outcome(&binding)
+        .await
+        .is_err());
+    assert!(deletes(&fixture).is_empty());
+}

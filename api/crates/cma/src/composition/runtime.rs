@@ -92,6 +92,14 @@ impl RuntimeServices {
         .with_default_pool_holds(stores.sandbox_model.default_pool_holds.clone())
         .with_empty_pool_startup(config.features.am_empty_warm_pool_startup)
         .with_released_runtime(stores.released_runtime.clone());
+        let warm_pools = if stores.runtime_pointer.is_some() {
+            warm_pools.with_cold_pool_discovery(
+                stores.native_warm_pools.cold_pool_retirements(),
+                config.runtime.runtime_canary_releases.clone(),
+            )
+        } else {
+            warm_pools
+        };
         let pointer = crate::runtime_pointer::RuntimePointerController::compose(
             config,
             stores,

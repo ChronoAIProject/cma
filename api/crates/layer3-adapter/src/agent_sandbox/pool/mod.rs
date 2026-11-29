@@ -5,6 +5,7 @@ mod claim_guard_tests;
 mod claims;
 mod cleanup;
 mod cleanup_inventory;
+mod cold_retirement;
 mod control;
 mod discovery;
 mod drain;
@@ -47,6 +48,7 @@ use super::{api_error, rejected, unavailable, AgentSandboxConfig, OWNER_LABEL};
 use crate::{HomeVolumePolicy, Result};
 
 pub use cleanup::{NativePoolCleanup, NativePoolMember};
+pub use cold_retirement::ColdPoolHold;
 pub use control::{
     NativePoolControl, NativePoolDrain, NativePoolDrainStatus, NativePoolRetirement,
 };

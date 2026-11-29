@@ -38,7 +38,7 @@ impl NativePoolTarget {
     }
 }
 
-fn retained(pool: &DynamicObject) -> Result<Option<NativePoolTarget>> {
+pub(super) fn retained(pool: &DynamicObject) -> Result<Option<NativePoolTarget>> {
     pool.annotations()
         .get(ANNOTATION)
         .map(|encoded| {

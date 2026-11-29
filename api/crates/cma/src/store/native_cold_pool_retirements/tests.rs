@@ -1,0 +1,147 @@
+use super::{dependencies::Hold, *};
+use crate::store::released_runtimes::MongoReleasedRuntimes;
+use layer2_core::released_runtime::{ReleasedLane, ReleasedLaneRecord};
+
+pub(crate) fn binding() -> NativePoolBinding {
+    let plan = crate::warm_pools::tests::target().plan;
+    NativePoolBinding {
+        spec: plan.spec,
+        pod_policy: plan.pod_policy,
+        name: "pool-example".into(),
+        uid: "pool-uid".into(),
+        template_name: "template-example".into(),
+        template_uid: "template-uid".into(),
+        config_sha256: plan.config_sha256,
+    }
+}
+
+async fn database() -> Database {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set required");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    client.database(&format!(
+        "cma_cold_retirement_{}",
+        uuid::Uuid::new_v4().simple()
+    ))
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn cold_retirement_lease_takeover_resumes_exact_row_and_fences_predecessor() {
+    let db = database().await;
+    let writer = MongoColdPoolRetirements::open(&db, "test");
+    let successor = MongoColdPoolRetirements::open(&db, "test");
+    let first = writer.claim_sweep().await.unwrap().unwrap();
+    assert!(successor.claim_sweep().await.unwrap().is_none());
+    let binding = binding();
+    let original = writer
+        .claim_retirement(&first, &binding)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(original.phase, Phase::Marking);
+    assert!(writer
+        .record(&original, Phase::Removing, false)
+        .await
+        .unwrap());
+    writer.advance(&first, Some(&binding.name)).await.unwrap();
+
+    writer
+        .rows
+        .update_one(
+            doc! {"_id": &first.id},
+            doc! {"$set": {
+                "lease_until": DateTime::from_millis(0), "due_at": DateTime::from_millis(0)
+            }},
+        )
+        .await
+        .unwrap();
+    let second = successor.claim_sweep().await.unwrap().unwrap();
+    assert!(second.generation > first.generation);
+    assert_eq!(second.after_pool.as_deref(), Some(binding.name.as_str()));
+    assert!(!writer.current(&first).await.unwrap());
+    assert!(writer
+        .claim_retirement(&first, &binding)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(successor.due(&second, 2).await.unwrap(), [binding.clone()]);
+    let resumed = successor
+        .claim_retirement(&second, &binding)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(resumed.phase, Phase::Removing);
+    assert_eq!(resumed.binding, binding);
+    assert!(!writer
+        .record(&original, Phase::Complete, false)
+        .await
+        .unwrap());
+    assert!(successor
+        .record(&resumed, Phase::Complete, false)
+        .await
+        .unwrap());
+    assert!(successor
+        .claim_retirement(&second, &binding)
+        .await
+        .unwrap()
+        .is_none());
+
+    let replacement = NativePoolBinding {
+        uid: "replacement-pool".into(),
+        ..binding
+    };
+    assert_eq!(
+        successor
+            .claim_retirement(&second, &replacement)
+            .await
+            .unwrap()
+            .unwrap()
+            .phase,
+        Phase::Marking
+    );
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn cold_retirement_checks_both_lanes_and_observes_target_adoption() {
+    let db = database().await;
+    let store = MongoColdPoolRetirements::open(&db, "test");
+    let lease = store.claim_sweep().await.unwrap().unwrap();
+    let lanes = MongoReleasedRuntimes::open(&db, "test");
+    let mut binding = binding();
+    let old = binding.spec.image.uri.clone();
+    let new = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    for (lane, image) in [(ReleasedLane::Agent, new), (ReleasedLane::Machine, old)] {
+        lanes
+            .bootstrap(ReleasedLaneRecord::bootstrap(lane, image, "2025-01-01T00:00:00Z").unwrap())
+            .await
+            .unwrap();
+    }
+    binding.spec.cpu_millis = 4000;
+    assert_eq!(
+        store.durable_hold(&lease, &binding).await.unwrap(),
+        Some(Hold::ReleaseSelected)
+    );
+
+    binding.spec.image.uri = format!("registry.example/runtime@sha256:{}", "c".repeat(64));
+    assert_eq!(store.durable_hold(&lease, &binding).await.unwrap(), None);
+    let row = store
+        .claim_retirement(&lease, &binding)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(store.record(&row, Phase::Removing, false).await.unwrap());
+    db.collection::<Document>(super::super::native_warm_pools::COLLECTION)
+        .insert_one(
+            doc! {"_id":"late", "plan":{"deployment":"test","config_sha256":&binding.config_sha256},
+            "target_replicas":0, "binding":{"uid":&binding.uid}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.durable_hold(&lease, &binding).await.unwrap(),
+        Some(Hold::Target)
+    );
+    db.drop().await.unwrap();
+}

@@ -5,6 +5,7 @@ use layer2_core::released_runtime::ReleasedLane;
 use layer2_core::sandbox::{
     store::SandboxStoreError, Sandbox, SandboxOrigin, SandboxStatus, SandboxWorkStep,
 };
+use layer2_core::StoreError;
 use layer3_adapter::ReleasedRuntime;
 use mongodb::{bson::Document, Database};
 
@@ -308,6 +309,56 @@ pub(in crate::store) async fn protects_pool(
         .projection(doc! { "_id": 1 })
         .await?
         .is_some())
+}
+
+pub(in crate::store) async fn protects_cold_pool(
+    database: &Database,
+    spec: &layer3_adapter::agent_sandbox::NativePoolSpec,
+) -> Result<bool, StoreError> {
+    const LIMIT: i64 = 10_000;
+    let filter = doc! {
+        "status": {"$nin": ["failed", "succeeded"]},
+        "canary_admission": mongodb::bson::Bson::Null,
+        "input.request.workspace_id": mongodb::bson::Bson::Null,
+        "input.request.sandbox_id": mongodb::bson::Bson::Null,
+    };
+    let unavailable = |_| StoreError::Unavailable("read cold pool lifecycle admissions".into());
+    let mut rows = majority_collection::<LifecycleRecord>(database, COLLECTION)
+        .find(filter)
+        .limit(LIMIT + 1)
+        .await
+        .map_err(unavailable)?;
+    let mut count = 0;
+    while let Some(row) = rows.try_next().await.map_err(unavailable)? {
+        count += 1;
+        if count > LIMIT {
+            return Err(StoreError::Unavailable(
+                "cold pool admissions exceed their bound".into(),
+            ));
+        }
+        if spec.cold_canary {
+            continue;
+        }
+        let image = row
+            .repository_access_pin
+            .as_ref()
+            .map(|pin| pin.runtime_image.as_str())
+            .or(row.input.resolved_image.as_deref());
+        let capacity = row.input.capacity;
+        if image.is_none_or(|uri| {
+            uri == spec.image.uri
+                || super::canary_admission::image_digest(uri)
+                    .zip(super::canary_admission::image_digest(&spec.image.uri))
+                    .is_some_and(|(left, right)| left == right)
+        }) && capacity.is_none_or(|pin| {
+            pin.cpu_millis == 0
+                || pin.memory_mib == 0
+                || (pin.cpu_millis == spec.cpu_millis && pin.memory_mib == spec.memory_mib)
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]
