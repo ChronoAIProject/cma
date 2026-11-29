@@ -58,9 +58,10 @@ impl MongoSandboxStore {
         mut self,
         instance: String,
     ) -> Result<Self, OwnershipError> {
-        self.agent_ownership = Some(std::sync::Arc::new(
-            MongoAgentOwnership::open(&self.client, &self.agents.namespace().db).await?,
-        ));
+        let mut ownership =
+            MongoAgentOwnership::open(&self.client, &self.agents.namespace().db).await?;
+        ownership.startup_document_containment = self.startup_document_containment;
+        self.agent_ownership = Some(std::sync::Arc::new(ownership));
         self.agent_manager_instance = Some(instance);
         Ok(self)
     }
