@@ -130,13 +130,15 @@ async fn due_sweep_continues_after_one_sandbox_returns_a_store_error() {
     let entered = blocking.entered.notified();
     let sweep = tokio::spawn(async move { worker.run_due(now).await });
     entered.await;
+    let lease = harness.stored(&blocked.id).await.work.lease.unwrap();
+    let takeover = stamp_time(&lease.expires_at);
     harness
         .store
         .claim_sandbox_work(
             &blocked.id,
             "takeover-worker",
-            rfc3339_at(now + Duration::from_secs(2)),
-            rfc3339_at(now + Duration::from_secs(3)),
+            lease.expires_at,
+            rfc3339_at(takeover + Duration::from_secs(1)),
         )
         .await
         .unwrap()
