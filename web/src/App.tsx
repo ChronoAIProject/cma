@@ -190,7 +190,9 @@ export function App() {
       {visitedGateway ? (
         identity.status === 'checking' ? (
           <ServiceBody visible={service === 'event-gateway'}>
-            <ShellLoading label="Signing you in" />
+            <main className="service-page" data-layout="workspace">
+              <ShellLoading label="Signing you in" />
+            </main>
           </ServiceBody>
         ) : (
           <EventGatewayPortal

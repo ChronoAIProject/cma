@@ -115,7 +115,9 @@ it('keeps event references in assistant explanations and copied replies', async 
   expect(copy).toHaveBeenCalledWith(input);
 });
 
-it('renders attachment cards when an event reference follows the manifest', () => {
+it('renders attachment cards and copies the caption when an event reference follows the manifest', async () => {
+  const actor = userEvent.setup();
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
   const content = `${request}${attachmentMarker}${JSON.stringify([
     {
       name: 'notes.txt',
@@ -130,4 +132,6 @@ it('renders attachment cards when an event reference follows the manifest', () =
   expect(screen.getByText(request)).toBeVisible();
   expect(screen.getByRole('list', { name: 'Attached files' })).toHaveTextContent('notes.txt');
   expect(container).not.toHaveTextContent(reference);
+  await actor.click(screen.getByRole('button', { name: 'Copy content' }));
+  expect(copy).toHaveBeenCalledExactlyOnceWith(request);
 });
