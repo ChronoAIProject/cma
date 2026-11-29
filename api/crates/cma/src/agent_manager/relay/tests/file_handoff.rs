@@ -388,7 +388,6 @@ async fn ready_agent_file_reads_survive_owner_admission_closing() {
     assert!(!head.headers().contains_key(file_read::HANDOFF_HEADER));
     assert!(head.bytes().await.unwrap().is_empty());
     assert_eq!(peer.runtime.reads.load(SeqCst), 5);
-
     *owner.probe.mode.lock().unwrap() = PeerReply::Legacy;
     for method in [Method::GET, Method::HEAD] {
         let legacy = make_request(method.clone(), "/download")
@@ -433,7 +432,6 @@ async fn ready_agent_file_reads_survive_owner_admission_closing() {
     assert_eq!(owner.probe.writes.load(SeqCst), 1);
     assert_eq!(owner.probe.requests.load(SeqCst), 13);
     assert_eq!(peer.runtime.reads.load(SeqCst), 5);
-
     *owner.probe.mode.lock().unwrap() = PeerReply::Production;
     peer.runtime.unavailable.store(true, SeqCst);
     let cold_binding = make_request(Method::GET, "/download")
