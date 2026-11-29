@@ -1,27 +1,13 @@
 import type { ReactNode } from 'react';
 import type { UsageMetricReport } from '@cma/client';
 import { useMetricFilterDraft } from './useMetricFilterDraft';
+import { CustomRangeFields } from './CustomRangeFields';
 import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { Picker } from '../../ui/Picker';
 import { ReportSelector } from './ReportSelector';
-import {
-  metricQuery,
-  statusOptions,
-  type MetricsClient,
-  type Range,
-  type Selection,
-} from './model';
+import { statusOptions, type MetricsClient, type Range, type Selection } from './model';
 
-function localInput(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-}
-function utcValue(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '' : date.toISOString();
-}
 export function MetricFilters({
   api,
   selection,
@@ -41,21 +27,19 @@ export function MetricFilters({
   readonly sandboxReport?: UsageMetricReport;
   readonly selectionUnavailable?: boolean;
 }) {
-  const { draft, error, changed, update, setError } = useMetricFilterDraft(selection);
+  const { draft, error, errorId, fromInput, changed, update, validate } = useMetricFilterDraft(
+    selection,
+    admin,
+  );
   return (
     <form
       className="usage-metric-filters"
+      data-range={draft.range}
       data-admin={admin}
       aria-label="Usage filters"
       onSubmit={(event) => {
         event.preventDefault();
-        try {
-          metricQuery(draft, admin);
-          setError('');
-          onApply(draft);
-        } catch (failure) {
-          setError(failure instanceof Error ? failure.message : 'Invalid range.');
-        }
+        if (validate(draft)) onApply(draft);
       }}
     >
       <label className="usage-filter-field">
@@ -74,32 +58,7 @@ export function MetricFilters({
           onChange={(range: Range) => update({ ...draft, range })}
         />
       </label>
-      {draft.range === 'custom' && (
-        <>
-          <label className="usage-filter-field">
-            <span>From (local time)</span>
-            <Input
-              placement="usage-filter-control"
-              aria-label="Usage range from"
-              type="datetime-local"
-              required
-              value={localInput(draft.from)}
-              onChange={(event) => update({ ...draft, from: utcValue(event.target.value) })}
-            />
-          </label>
-          <label className="usage-filter-field">
-            <span>To (local time)</span>
-            <Input
-              placement="usage-filter-control"
-              aria-label="Usage range to"
-              type="datetime-local"
-              required
-              value={localInput(draft.to)}
-              onChange={(event) => update({ ...draft, to: utcValue(event.target.value) })}
-            />
-          </label>
-        </>
-      )}
+      <CustomRangeFields draft={draft} update={update} fromInput={fromInput} errorId={errorId} />
       {admin && (
         <div className="usage-filter-discovery">
           <ReportSelector
@@ -176,7 +135,11 @@ export function MetricFilters({
           Changes apply when you select Apply filters.
         </p>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p className="usage-filter-range-error" id={errorId} role="alert">
+          {error}
+        </p>
+      )}
     </form>
   );
 }
