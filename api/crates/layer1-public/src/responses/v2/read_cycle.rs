@@ -189,8 +189,8 @@ pub(super) fn custody(observation: Option<&AgentObservationSubscription>) -> &'s
 
 #[derive(Debug)]
 pub(super) struct FailureDiagnostic {
-    stage: &'static str,
-    category: &'static str,
+    pub(super) stage: &'static str,
+    pub(super) category: &'static str,
     release: Option<&'static str>,
 }
 
@@ -214,6 +214,11 @@ pub(super) struct ObservationFailures {
 }
 
 impl ObservationFailures {
+    #[cfg(feature = "test-support")]
+    pub(super) fn request_id(&self) -> Option<String> {
+        self.request_id.clone()
+    }
+
     pub fn new(request_id: Option<&str>, post: bool, after: Option<u64>) -> Self {
         Self {
             command: None,

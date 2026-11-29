@@ -50,6 +50,17 @@ pub use output::{ActivityItem, V2OutputItem};
 pub use projection::{ResponseConversation, V2ResponseObject, V2ResponseStatus};
 pub use queued_cancellation::QueuedCancellationNeedsOwner;
 
+#[cfg(feature = "test-support")]
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReplayReadFailure {
+    pub request_id: Option<String>,
+    pub starting_after: u64,
+    pub next: u64,
+    pub stage: &'static str,
+    pub category: &'static str,
+    pub retry: bool,
+}
+
 #[derive(Clone)]
 pub struct ResponsesV2State {
     pub(crate) agent_page_origin: crate::agent_page::AgentPageOrigin,
@@ -62,10 +73,21 @@ pub struct ResponsesV2State {
     durable_recovery_slots: Arc<Semaphore>,
     #[cfg(any(test, feature = "test-support"))]
     replay_refresh_barrier: Option<(u64, tokio::sync::watch::Receiver<bool>)>,
+    #[cfg(feature = "test-support")]
+    replay_read_failures: Option<Arc<std::sync::Mutex<Vec<ReplayReadFailure>>>>,
 }
 impl ResponsesV2State {
     pub fn with_paged_events(mut self, enabled: bool) -> Self {
         self.paged_events = enabled;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_replay_read_failures(
+        mut self,
+        failures: Arc<std::sync::Mutex<Vec<ReplayReadFailure>>>,
+    ) -> Self {
+        self.replay_read_failures = Some(failures);
         self
     }
 
@@ -129,6 +151,8 @@ impl ResponsesV2State {
             durable_recovery_slots: Arc::new(Semaphore::new(16)),
             #[cfg(any(test, feature = "test-support"))]
             replay_refresh_barrier: None,
+            #[cfg(feature = "test-support")]
+            replay_read_failures: None,
         }
     }
 }

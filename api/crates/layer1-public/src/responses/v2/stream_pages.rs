@@ -314,10 +314,24 @@ impl Open {
                         )) if open.observation.is_some() => open.resume_from_durable_permit(),
                         _ => failure.advanced(),
                     };
+                let diagnostic = failure.diagnostic();
+                #[cfg(feature = "test-support")]
+                if let (Some(starting_after), Some(failures)) =
+                    (open.after, &open.state.replay_read_failures)
+                {
+                    failures.lock().unwrap().push(super::ReplayReadFailure {
+                        request_id: open.failures.request_id(),
+                        starting_after,
+                        next: open.next,
+                        stage: diagnostic.stage,
+                        category: diagnostic.category,
+                        retry,
+                    });
+                }
                 open.failures.record(
                     "paged",
                     open.next,
-                    failure.diagnostic(),
+                    diagnostic,
                     custody,
                     retry.then_some(if failure.advanced() { "recapture" } else { "durable" }),
                     Some((deadline, grant_deadline)),

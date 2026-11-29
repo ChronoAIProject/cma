@@ -1,8 +1,9 @@
 use super::*;
 use axum::{http::Method, Router};
+use layer1_public::responses::v2::ReplayReadFailure;
 use layer2_core::sandbox::store::AgentResponseCapture;
 use serde_json::{json, Value};
-use tracing::instrument::WithSubscriber;
+use std::sync::Mutex as TraceMutex;
 
 struct ReplayCapture {
     gate: CaptureBarrier,
@@ -66,6 +67,7 @@ fn router(
     store: Arc<MongoSandboxStore>,
     authority: Arc<Authority>,
     source: Arc<ReplayCapture>,
+    failures: Arc<TraceMutex<Vec<ReplayReadFailure>>>,
 ) -> Router {
     let access = Arc::new(ResourceAccessService::new(store.clone(), authority.clone()));
     let commands = AgentCommandService::new(store.clone(), access.clone(), authority);
@@ -78,75 +80,24 @@ fn router(
             commands,
             reads,
         )
-        .with_paged_events(true),
+        .with_paged_events(true)
+        .with_replay_read_failures(failures),
     )
 }
 
 const REPLAY_REQUEST_ID: &str = "a37c4000-9000-4000-8000-000000000001";
 
-#[derive(Clone, Default)]
-struct Trace(Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for Trace {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 #[tokio::test]
 #[ignore = "requires a disposable Mongo replica set"]
 async fn live_replay_after_two_consecutive_writer_commits() {
-    let trace = Trace::default();
-    let output = trace.clone();
-    let _logs = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .json()
-            .with_max_level(tracing::Level::WARN)
-            .with_writer(move || output.clone())
-            .finish(),
-    );
     for indexed in [true, false] {
         for (writer_on, allow_advance) in [(true, false), (true, true), (false, true)] {
-            trace.0.lock().unwrap().clear();
             tokio::time::timeout(
                 Duration::from_secs(30),
                 replay(indexed, writer_on, allow_advance, 0),
             )
             .await
             .expect("live replay did not settle");
-            let logs = trace.0.lock().unwrap();
-            let rows: Vec<Value> = serde_json::Deserializer::from_slice(&logs)
-                .into_iter()
-                .map(Result::unwrap)
-                .collect();
-            let failures: Vec<_> = rows
-                .iter()
-                .map(|row| &row["fields"])
-                .filter(|fields| {
-                    fields["message"] == "Responses v2 observation failure"
-                        && fields["request_id"] == REPLAY_REQUEST_ID
-                })
-                .collect();
-            if allow_advance {
-                assert!(failures.is_empty(), "{failures:?}");
-            } else {
-                assert_eq!(failures.len(), 2, "{rows:?}");
-                for (fields, disposition) in failures.iter().zip(["first", "closing"]) {
-                    assert_eq!(fields["method"], "GET");
-                    assert_eq!(fields["initial_after"], 1);
-                    assert_eq!(fields["next"], 2);
-                    assert_eq!(fields["stage"], "capture_open");
-                    assert_eq!(fields["category"], "capture_advanced");
-                    assert_eq!(fields["disposition"], disposition);
-                }
-                assert_eq!(failures[0]["recovery"], "recapture");
-                assert!(failures[1]["recovery"].is_null());
-            }
         }
     }
     tokio::time::timeout(Duration::from_secs(90), replay(false, true, true, 201))
@@ -155,6 +106,7 @@ async fn live_replay_after_two_consecutive_writer_commits() {
 }
 
 async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chunks: usize) {
+    let failures = Arc::new(TraceMutex::new(Vec::new()));
     let (client, name) = database("live_indexed_replay").await;
     let (store, agent, _, execution, authority, sends) = composed_with_history(
         &client,
@@ -183,7 +135,10 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
             },
             allow_advance,
         });
-        opened_readers.push((router(store, authority.clone(), source.clone()), source));
+        opened_readers.push((
+            router(store, authority.clone(), source.clone(), failures.clone()),
+            source,
+        ));
     }
     let (reader, source) = opened_readers.pop().unwrap();
     let (submitter, _) = opened_readers.pop().unwrap();
@@ -264,12 +219,11 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
     let mut body = response.into_body().into_data_stream();
     let (captured, resume) = source.gate.arm().await;
     let (frames, mut observed) = tokio::sync::mpsc::unbounded_channel();
-    let read = async move {
+    let reading = tokio::spawn(async move {
         while let Some(bytes) = body.next().await {
             frames.send(bytes.unwrap()).unwrap();
         }
-    };
-    let reading = tokio::spawn(read.with_current_subscriber());
+    });
     let before = captured.await.unwrap();
     let turn = before.conversation.active_turn.unwrap();
     let generation = before.conversation.runtime_generation.unwrap();
@@ -338,6 +292,22 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
         values.extend(frame(&bytes).map(|(_, value)| value));
     }
     reading.await.unwrap();
+    let observed = std::mem::take(&mut *failures.lock().unwrap());
+    if allow_advance {
+        assert!(observed.is_empty(), "{observed:?}");
+    } else {
+        assert_eq!(
+            observed,
+            [true, false].map(|retry| ReplayReadFailure {
+                request_id: Some(REPLAY_REQUEST_ID.to_owned()),
+                starting_after: 1,
+                next: 2,
+                stage: "capture_open",
+                category: "capture_advanced",
+                retry,
+            })
+        );
+    }
     if allow_advance {
         assert_complete(&values, &expected);
     }
