@@ -41,17 +41,27 @@ async fn assert_owner_detail_read_contract(orphan_status: AgentStatus) {
             AgentStatus::Deleted
         };
         agent.deleted_at = (agent.status == AgentStatus::Deleted).then_some(NOW.into());
+        let mut events = vec![AgentLogKind::Created {
+            workspace_id: agent.workspace_id.clone(),
+            worktree_id: agent.worktree_id.clone(),
+        }];
         if agent.status == AgentStatus::Paused {
-            agent.conversation.conversation_id = Some("retained-conversation".into());
-            agent.conversation.runtime_generation = Some(1);
+            let conversation_id = "retained-conversation".to_owned();
+            let runtime_generation = 1;
+            agent.conversation.conversation_id = Some(conversation_id.clone());
+            agent.conversation.runtime_generation = Some(runtime_generation);
             agent.ready_at = Some(NOW.into());
             agent.work.step = AgentWorkStep::None;
+            events.push(AgentLogKind::ConversationOpened {
+                conversation_id,
+                runtime_generation,
+            });
         }
         agent.capabilities = layer2_core::RuntimeCapabilities::new([
             layer2_core::RuntimeCapability::Conversation,
             layer2_core::RuntimeCapability::Usage,
         ]);
-        agent.conversation.last_seq = 1;
+        agent.conversation.last_seq = events.len() as u64;
         agent.validate_conversation().unwrap();
         f.store
             .agents
@@ -61,22 +71,20 @@ async fn assert_owner_detail_read_contract(orphan_status: AgentStatus) {
             )
             .await
             .unwrap();
-        f.store
-            .agent_log
-            .insert_one(
+        let logs = events
+            .into_iter()
+            .enumerate()
+            .map(|(index, kind)| {
                 log_document(&AgentLogEntry {
-                    agent_id: agent.id,
-                    seq: 1,
+                    agent_id: agent.id.clone(),
+                    seq: index as u64 + 1,
                     appended_at: NOW.into(),
-                    kind: AgentLogKind::Created {
-                        workspace_id: agent.workspace_id,
-                        worktree_id: agent.worktree_id,
-                    },
+                    kind,
                 })
-                .unwrap(),
-            )
-            .await
-            .unwrap();
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        f.store.agent_log.insert_many(logs).await.unwrap();
     }
     let shared = f
         .store
