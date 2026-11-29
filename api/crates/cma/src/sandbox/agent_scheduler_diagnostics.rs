@@ -73,3 +73,15 @@ pub(super) fn slot_released(
         rediscovery_hint_id = rediscovery_hint_id.map(tracing::field::display), "Agent execution slot released"
     );
 }
+
+pub(super) fn claim_retry_started(
+    attempt: &LifecycleAttempt,
+    retry: super::claim_retry::ClaimRetry,
+) {
+    let (attempt_id, agent_hash, _) = attempt.correlation();
+    tracing::info!(target: "agent_scheduler_failure", parent: None,
+        %attempt_id, agent_hash, failed_attempt_id = %retry.failed_attempt_id,
+        queue_ms = retry.submitted_at.elapsed().as_millis() as u64,
+        "Agent Workspace wait claim retry admitted"
+    );
+}
