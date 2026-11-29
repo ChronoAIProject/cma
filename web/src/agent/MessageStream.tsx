@@ -10,6 +10,7 @@ import { ToolCallGroup } from './ToolCallRows';
 import type { OptimisticMessage } from './optimisticMessages';
 import type { AgentViewPosition } from './viewPosition';
 import { UserMessage } from './UserMessage';
+import { presentUserMessage } from './attachments';
 import { MessageAvatar, messageIdentity, type MessageUser } from './MessageIdentity';
 import { useMessageArrival } from './messageArrival';
 import { ActiveThinking } from './ActiveThinking';
@@ -257,40 +258,43 @@ export function MessageStream({
             stopPresentation={stopPresentation}
           />
         )}
-        {optimisticMessages?.map((message, index) => (
-          <article
-            className={`message message--user${message.queued ? ' message--queued' : ''}`}
-            aria-label={identity.name}
-            key={`local:${message.id}`}
-            data-message-key={`local:${message.id}`}
-          >
-            <MessageAvatar identity={identity} continued={index > 0 || previousRole === 'user'} />
-            <div className="message__body">
-              {index > 0 || previousRole === 'user' ? null : (
-                <span className="message__role">{identity.name}</span>
-              )}
-              <UserMessage content={message.content} />
-              <span className="message__delivery" role="status">
-                {message.state === 'sending'
-                  ? 'Sending…'
-                  : message.state === 'accepted'
-                    ? message.queued
-                      ? 'Queued'
-                      : 'Sent'
-                    : message.state === 'unconfirmed'
-                      ? 'Awaiting confirmation'
-                      : 'Not sent'}
-              </span>
-              <MessageFooter
-                id={message.id}
-                canVote={false}
-                at={message.at}
-                content={message.content}
-                committed={false}
-              />
-            </div>
-          </article>
-        ))}
+        {optimisticMessages?.map((message, index) => {
+          const presentation = presentUserMessage(message.content);
+          return (
+            <article
+              className={`message message--user${message.queued ? ' message--queued' : ''}`}
+              aria-label={identity.name}
+              key={`local:${message.id}`}
+              data-message-key={`local:${message.id}`}
+            >
+              <MessageAvatar identity={identity} continued={index > 0 || previousRole === 'user'} />
+              <div className="message__body">
+                {index > 0 || previousRole === 'user' ? null : (
+                  <span className="message__role">{identity.name}</span>
+                )}
+                <UserMessage message={presentation} />
+                <span className="message__delivery" role="status">
+                  {message.state === 'sending'
+                    ? 'Sending…'
+                    : message.state === 'accepted'
+                      ? message.queued
+                        ? 'Queued'
+                        : 'Sent'
+                      : message.state === 'unconfirmed'
+                        ? 'Awaiting confirmation'
+                        : 'Not sent'}
+                </span>
+                <MessageFooter
+                  id={message.id}
+                  canVote={false}
+                  at={message.at}
+                  content={presentation.copyText}
+                  committed={false}
+                />
+              </div>
+            </article>
+          );
+        })}
         {retained.error ? (
           <div className="message-footer__error" role="status">
             <span>{retained.error}</span>
