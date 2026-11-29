@@ -1,5 +1,11 @@
 use super::*;
 
+impl MongoNativeWarmPools {
+    pub(crate) fn set_startup_document_containment(&mut self, enabled: bool) {
+        self.startup_document_containment = enabled;
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires disposable CHRONO_TEST_MONGODB_URI"]
 async fn startup_document_containment_keeps_corrupt_pool_out_of_inventory_and_fences_replacement() {

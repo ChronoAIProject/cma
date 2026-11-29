@@ -60,11 +60,6 @@ impl MongoNativeWarmPools {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_startup_document_containment(&mut self, enabled: bool) {
-        self.startup_document_containment = enabled;
-    }
-
     fn scope(&self) -> Document {
         doc! {"plan.deployment":&self.deployment, "document_schema_version":{"$in":[1_i64,2_i64]}}
     }
