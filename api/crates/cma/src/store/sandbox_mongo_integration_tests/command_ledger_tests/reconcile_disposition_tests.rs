@@ -146,7 +146,7 @@ async fn stale_invalid_lane_snapshot_cannot_park_a_settled_command() {
 
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
-async fn unreadable_first_page_advances_to_healthy_command() {
+async fn unsupported_command_stays_byte_identical_and_discovery_advances() {
     let (client, name) = database("reconcile_bad_page").await;
     let (store, _, command, execution) = working(&client, &name, 40, false).await;
     let worker = AgentCommandWorker::new(store.clone(), execution, "page".into()).unwrap();
@@ -156,8 +156,18 @@ async fn unreadable_first_page_advances_to_healthy_command() {
         .insert_one(doc! {
             "_id": poison, "status": "in_progress",
             "document_schema_version": 9999_i64, "record": "unsupported",
+            FIELD: {"version": 7_i32, "future_field": [1_i32, 2_i64]},
         })
         .await
+        .unwrap();
+    let raw_commands = store
+        .agent_commands
+        .clone_with_type::<mongodb::bson::RawDocumentBuf>();
+    let filter = doc! {"_id": poison};
+    let before = raw_commands
+        .find_one(filter.clone())
+        .await
+        .unwrap()
         .unwrap();
     let first = worker
         .discover(&PageRequest::new(1, None).unwrap())
@@ -174,17 +184,15 @@ async fn unreadable_first_page_advances_to_healthy_command() {
         .command_work_page(&PageRequest::new(1, None).unwrap())
         .await
         .unwrap();
-    assert_eq!(repeated.items, vec![command]);
-    let raw = store
-        .agent_commands
-        .find_one(doc! {"_id":poison})
+    assert!(repeated.items.is_empty());
+    assert_eq!(repeated.next.as_deref(), Some(poison));
+    let healthy = store
+        .command_work_page(&PageRequest::new(1, repeated.next).unwrap())
         .await
-        .unwrap()
         .unwrap();
-    let marker = raw.get_document(FIELD).unwrap();
-    assert_eq!(marker.get_str("reason").ok(), Some("unsupported_command"));
-    assert_eq!(marker.get_bool("parked").ok(), Some(false));
-    assert!(marker.get_datetime("retry_after").is_ok());
+    assert_eq!(healthy.items, vec![command]);
+    let after = raw_commands.find_one(filter).await.unwrap().unwrap();
+    assert_eq!(before.as_bytes(), after.as_bytes());
     client.database(&name).drop().await.unwrap();
 }
 
@@ -307,3 +315,85 @@ async fn legacy_replaced_dispatch_event_parks_without_settling_or_reissuing() {
 
 #[path = "reconcile_closed_approval_tests.rs"]
 mod closed_approval;
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn missing_interior_legacy_suffix_defers_until_restored() {
+    use crate::store::agent_log_integrity::trusted_summary_at_head;
+    let (client, name) = database("reconcile_suffix_gap").await;
+    let (store, agent, command, execution) = working(&client, &name, 40, true).await;
+    let agent = store.get_agent(&agent.id).await.unwrap().unwrap();
+    let id = &command.receipt.envelope.command_id;
+    let dispatch = command.work.dispatch.as_ref().unwrap();
+    assert!(store.bounded_log_enabled(&agent.id));
+    assert!(dispatch.turn_sequence < agent.conversation.last_seq);
+    assert!(agent.conversation.last_seq - dispatch.operation_sequence < 16);
+    let event_filter = doc! {"agent_id":agent.id.as_str(), "seq":dispatch.turn_sequence as i64};
+    let missing = store
+        .agent_log
+        .find_one(event_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        store
+            .agent_log
+            .delete_one(event_filter)
+            .await
+            .unwrap()
+            .deleted_count,
+        1
+    );
+
+    let agent_row = store
+        .agents
+        .find_one(doc! {"_id":agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let mut session = client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    assert!(
+        trusted_summary_at_head(&store, &agent, &agent_row, &mut session)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    session.abort_guarded().await.unwrap();
+
+    assert_eq!(store.reconcile_command(id).await.unwrap(), command);
+    let filter = doc! {"_id":id.as_str()};
+    let row = store
+        .agent_commands
+        .find_one(filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let disposition = row.get_document(FIELD).unwrap();
+    assert_eq!(disposition.get_str("reason").unwrap(), "missing_evidence");
+    assert!(!disposition.get_bool("parked").unwrap());
+    let worker = AgentCommandWorker::new(store.clone(), execution, "suffix-gap".into()).unwrap();
+    let page = PageRequest::new(1, None).unwrap();
+    assert!(worker.discover(&page).await.unwrap().items.is_empty());
+
+    store.agent_log.insert_one(missing).await.unwrap();
+    store
+        .agent_commands
+        .update_one(
+            filter,
+            doc! {"$set":{
+                format!("{FIELD}.retry_after"): mongodb::bson::DateTime::from_millis(0)
+            }},
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        worker.discover(&page).await.unwrap().items,
+        vec![command.clone()]
+    );
+    publish_terminal(&store, &agent, &command).await;
+    let settled = store.reconcile_command(id).await.unwrap();
+    assert_eq!(settled.status, AgentResponseStatus::Completed);
+    assert_eq!(settled.work.dispatch, command.work.dispatch);
+    client.database(&name).drop().await.unwrap();
+}

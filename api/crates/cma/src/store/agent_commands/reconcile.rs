@@ -308,17 +308,30 @@ async fn legacy_evidence(
             .limit(17)
             .session(&mut *session)
             .await?;
+        let mut expected = dispatch.operation_sequence..=agent.conversation.last_seq;
+        let mut fold_rejected = false;
         while let Some(raw) = rows.stream(&mut *session).try_next().await? {
             observation.document(raw.as_bytes().len());
             let row =
                 mongodb::bson::Document::try_from(&raw).map_err(|_| CommandLedgerError::Corrupt)?;
             let entry = super::super::agent_log::read_entry(&row)
                 .map_err(|_| EvidenceError::Block(Reason::EvidenceRead))?;
-            evidence
-                .observe(&entry)
-                .map_err(|_| EvidenceError::Block(Reason::InvalidEvidence))?;
+            if expected.next() != Some(entry.seq) {
+                return Err(EvidenceError::Block(Reason::MissingEvidence));
+            }
+            // Finish checking the interval before treating a fold error as a
+            // contradiction. Missing rows can make otherwise valid evidence fail.
+            if !fold_rejected {
+                fold_rejected = evidence.observe(&entry).is_err();
+            }
         }
         observation.complete();
+        if expected.next().is_some() {
+            return Err(EvidenceError::Block(Reason::MissingEvidence));
+        }
+        if fold_rejected {
+            return Err(EvidenceError::Block(Reason::InvalidEvidence));
+        }
     } else {
         let mut contradicted_dispatch = false;
         scan_complete_log_with_policy(
