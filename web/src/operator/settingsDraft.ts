@@ -1,6 +1,47 @@
 import type { PlatformSettings } from '@cma/client';
 import { budgetChanged, reviewSpendBudget } from './spendBudget';
 
+export const MAX_SANDBOX_LIMIT = 65_535;
+export const MAX_U32_LIMIT = 4_294_967_295;
+export const MIN_PAUSE_AFTER_SECONDS = 60;
+export const MAX_PAUSE_AFTER_SECONDS = 86_400;
+
+export function validateSettingsNumericFields(
+  settings: PlatformSettings,
+): Readonly<Record<string, string>> {
+  const errors: Record<string, string> = {};
+  const check = (path: string, value: number, min: number, max: number) => {
+    if (!Number.isInteger(value) || value < min || value > max)
+      errors[path] = `Enter a whole number from ${min} to ${max}.`;
+  };
+  check(
+    'inactivity.pause_after_seconds',
+    settings.inactivity.pause_after_seconds,
+    MIN_PAUSE_AFTER_SECONDS,
+    MAX_PAUSE_AFTER_SECONDS,
+  );
+  check('retention.agent_log_days', settings.retention.agent_log_days, 0, MAX_U32_LIMIT);
+  check(
+    'limits.max_sandboxes_per_user',
+    settings.limits.max_sandboxes_per_user,
+    0,
+    MAX_SANDBOX_LIMIT,
+  );
+  check(
+    'limits.visitor_max_sandboxes',
+    settings.limits.visitor_max_sandboxes,
+    0,
+    MAX_SANDBOX_LIMIT,
+  );
+  check(
+    'limits.visitor_max_launches_per_day',
+    settings.limits.visitor_max_launches_per_day,
+    0,
+    MAX_U32_LIMIT,
+  );
+  return errors;
+}
+
 // Rebase only fields this editor changed; newer server fields and unedited values win.
 export function reviewSettingsDraft(
   base: PlatformSettings,
