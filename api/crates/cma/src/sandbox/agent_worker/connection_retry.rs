@@ -8,6 +8,27 @@ use super::support::WorkerFailure;
 use super::AgentWorker;
 use crate::sandbox::live_agents::LiveAgentAttachment;
 
+const MAX_RELEASE_RETRIES: usize = 8;
+
+/// Unknown transaction commit results do not prove that the commit aborted;
+/// releasing their lease could race with a background commit. Their recovery is
+/// bounded by the 150s claim cap on `PublishConnection` / `DispatchFirstMessage`.
+pub(super) fn is_ambiguous_commit(error: &SandboxStoreError) -> bool {
+    matches!(
+        error,
+        SandboxStoreError::Unavailable(detail)
+            if detail.contains("ambiguous commit")
+                || detail.contains("remained unknown")
+                || detail.contains("unknown commit")
+    )
+}
+
+/// Brief bounded backoff (25ms..150ms) to absorb transient store unavailability
+/// or write conflicts from concurrent command admissions (`agent_command_admission_fence`).
+pub(super) fn publication_retry_backoff(attempt: usize) -> Duration {
+    Duration::from_millis(((attempt as u64 + 1) * 25).min(150))
+}
+
 impl AgentWorker {
     pub(in crate::sandbox) async fn finish_connection_publication(
         &self,
@@ -25,9 +46,45 @@ impl AgentWorker {
                 self.retry_connection_publication(&agent, now + started.elapsed())
                     .await
             }
-            // In particular, unknown commit/store availability failures do not
-            // prove that publication aborted and cannot release this lease.
+            Err(error)
+                if matches!(error, SandboxStoreError::Unavailable(_))
+                    && !is_ambiguous_commit(&error) =>
+            {
+                self.retry_connection_publication_unavailable(
+                    &agent,
+                    &error,
+                    now + started.elapsed(),
+                )
+                .await
+            }
+            // Unknown commit outcomes do not prove publication aborted and cannot
+            // start a second transaction; the short claim cap bounds recovery.
             result => result,
+        }
+    }
+
+    pub(in crate::sandbox::agent_worker) async fn finish_interaction_step_attempt(
+        &self,
+        claimed: &Agent,
+        result: Result<(), SandboxStoreError>,
+        now: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        let Err(error) = result else {
+            return Ok(());
+        };
+        if is_ambiguous_commit(&error) {
+            return Err(error);
+        }
+        match claimed.work.step {
+            AgentWorkStep::PublishConnection => self
+                .retry_connection_publication(claimed, now)
+                .await
+                .or(Err(error)),
+            AgentWorkStep::DispatchFirstMessage => self
+                .release_stranded_dispatch_claim(claimed, now)
+                .await
+                .or(Err(error)),
+            _ => Err(error),
         }
     }
 
@@ -39,6 +96,23 @@ impl AgentWorker {
         let failure = WorkerFailure::retryable(
             "agent_connection_publication_conflict",
             "connection publication conflicted; retrying the unchanged connection claim",
+        );
+        let delay = self
+            .retry_decision(claimed, &failure, Duration::from_secs(1))
+            .delay;
+        self.retry_connection_with_failure(claimed, failure, now, delay)
+            .await
+    }
+
+    async fn retry_connection_publication_unavailable(
+        &self,
+        claimed: &Agent,
+        error: &SandboxStoreError,
+        now: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        let failure = WorkerFailure::retryable(
+            "agent_connection_publication_unavailable",
+            format!("connection publication unavailable ({error}); retrying promptly"),
         );
         let delay = self
             .retry_decision(claimed, &failure, Duration::from_secs(1))
@@ -66,13 +140,23 @@ impl AgentWorker {
         delay: Duration,
     ) -> Result<(), SandboxStoreError> {
         let started = tokio::time::Instant::now();
-        for attempt in 0..8 {
-            let current = self
-                .dependencies
-                .store
-                .get_agent(&claimed.id)
-                .await?
-                .ok_or(SandboxStoreError::NotFound)?;
+        for attempt in 0..MAX_RELEASE_RETRIES {
+            let current = match self.dependencies.store.get_agent(&claimed.id).await {
+                Ok(Some(current)) => current,
+                Ok(None) => return Err(SandboxStoreError::NotFound),
+                Err(SandboxStoreError::Unavailable(_)) if attempt + 1 < MAX_RELEASE_RETRIES => {
+                    tokio::time::sleep(publication_retry_backoff(attempt)).await;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            if current.work.step == AgentWorkStep::PublishConnection
+                && current.work.lease.is_none()
+                && current.work.attempts == claimed.work.attempts.saturating_add(1)
+                && current.work.next_fence == claimed.work.next_fence
+            {
+                return Ok(());
+            }
             let durable_at = layer2_core::seconds_from_rfc3339(&current.updated_at)
                 .map(|seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
                 .ok_or_else(|| SandboxStoreError::Corrupt("invalid agent update time".into()))?;
@@ -91,8 +175,13 @@ impl AgentWorker {
                 .retry_at(current, failure.clone(), at, at + delay)
                 .await
             {
-                Err(SandboxStoreError::Conflict) if attempt < 7 => {
-                    tokio::task::yield_now().await;
+                Err(SandboxStoreError::Conflict) if attempt + 1 < MAX_RELEASE_RETRIES => {
+                    tokio::time::sleep(publication_retry_backoff(attempt)).await;
+                }
+                Err(ref err @ SandboxStoreError::Unavailable(_))
+                    if !is_ambiguous_commit(err) && attempt + 1 < MAX_RELEASE_RETRIES =>
+                {
+                    tokio::time::sleep(publication_retry_backoff(attempt)).await;
                 }
                 result => return result,
             }
@@ -101,15 +190,21 @@ impl AgentWorker {
     }
 }
 
-pub(super) fn same_connection_claim(
+pub(in crate::sandbox) fn same_connection_claim(
     claimed: &Agent,
     current: &Agent,
     holder: &str,
     now: SystemTime,
 ) -> bool {
+    let previous_preferences = &claimed.conversation.preferences;
+    let preferences = &current.conversation.preferences;
     if claimed.work.step != AgentWorkStep::PublishConnection
         || current.revision < claimed.revision
         || current.conversation.last_seq < claimed.conversation.last_seq
+        || preferences.revision < previous_preferences.revision
+        || (preferences.title != previous_preferences.title
+            && preferences.revision == previous_preferences.revision)
+        || preferences.validate().is_err()
         || current.work != claimed.work
         || current.work.lease.as_ref().is_none_or(|lease| {
             lease.holder != holder
@@ -134,13 +229,16 @@ pub(super) fn same_connection_claim(
         }
     }
     // Only metadata that can legitimately arrive while the connection is
-    // published is adopted. Work/lease, settings, target, parent binding,
-    // active turn, pending operations and existing queued input stay exact.
+    // published is adopted (including concurrent command admission fences that
+    // leave the aggregate unchanged). Work/lease, settings, target, parent
+    // binding, active turn, pending operations and existing queued input stay exact.
     let mut normalized = current.clone();
     normalized.revision = claimed.revision;
     normalized.updated_at = claimed.updated_at.clone();
     normalized.title = claimed.title.clone();
     normalized.conversation.last_seq = claimed.conversation.last_seq;
     normalized.conversation.first_message = claimed.conversation.first_message.clone();
+    normalized.conversation.preferences.title = previous_preferences.title.clone();
+    normalized.conversation.preferences.revision = previous_preferences.revision;
     normalized == *claimed
 }

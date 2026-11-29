@@ -10,15 +10,14 @@ use serde_json::json;
 
 use super::{
     api_error, model, rejected, unavailable, AgentSandboxConfig, AgentSandboxPools,
-    NativePoolBinding, NativePoolPodPolicy, NativePoolSpec, NativePoolStatus, Result,
-    DEFINITION_ANNOTATION, OWNER_LABEL,
+    NativePoolBinding, NativePoolPodPolicy, NativePoolSpec, NativePoolStatus, Result, OWNER_LABEL,
 };
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Definition {
-    spec: NativePoolSpec,
-    pod_policy: NativePoolPodPolicy,
+pub(super) struct Definition {
+    pub(super) spec: NativePoolSpec,
+    pub(super) pod_policy: NativePoolPodPolicy,
 }
 
 /// Persist before the initial configure call, including deployment Pod defaults.
@@ -226,9 +225,11 @@ impl AgentSandboxPools {
                 if !names.insert(pool.name_any()) || !uids.insert(pool.uid()) {
                     return Err(rejected("native pool inventory repeats an identity"));
                 }
-                result.push(self.discover(&pool).await?);
-                if result.len() > 10_000 {
+                if names.len() > 10_000 {
                     return Err(unavailable("native pool inventory exceeds its bound"));
+                }
+                if let Some(discovered) = self.discover_for_inventory(&pool).await? {
+                    result.push(discovered);
                 }
             }
             let Some(cursor) = page.metadata.continue_.filter(|v| !v.is_empty()) else {
@@ -291,51 +292,6 @@ impl AgentSandboxPools {
         let desired = model::pool(&config, &binding.spec, &template, replicas)?;
         let updated = self.apply_target(actual, &desired).await?;
         status(binding.clone(), &updated)
-    }
-
-    pub(super) async fn discover(&self, pool: &DynamicObject) -> Result<NativePoolStatus> {
-        let encoded = pool
-            .annotations()
-            .get(DEFINITION_ANNOTATION)
-            .filter(|v| v.len() <= 128 * 1024)
-            .ok_or_else(|| rejected("native pool definition is missing or exceeds its bound"))?;
-        let definition: Definition = serde_json::from_str(encoded)
-            .map_err(|_| rejected("native pool definition is invalid"))?;
-        let config = AgentSandboxConfig {
-            runtime_class: definition.pod_policy.runtime_class,
-            service_account: definition.pod_policy.service_account,
-            image_pull_secrets: definition.pod_policy.image_pull_secrets,
-            template_network_policy: definition.pod_policy.template_network_policy,
-            template_fs_group_change_policy: definition.pod_policy.fs_group_change_policy,
-            ..self.config.clone()
-        };
-        let desired = model::template(&config, &definition.spec)?;
-        let template = self
-            .templates
-            .get_opt(&desired.name_any())
-            .await
-            .map_err(api_error)?;
-        let Some(template) = template else {
-            let uid = pool
-                .annotations()
-                .get("cma/pool-template-uid")
-                .filter(|uid| !uid.is_empty())
-                .ok_or_else(|| rejected("native pool template identity is missing"))?;
-            let mut expected = desired;
-            expected.metadata.uid = Some(uid.clone());
-            let desired_pool = model::pool(&config, &definition.spec, &expected, target(pool)?)?;
-            model::verify_identity(pool, &desired_pool)?;
-            model::verify_spec(pool, &desired_pool)?;
-            return Err(crate::AdapterError::NativePoolDefinitionAbsent {
-                pool: false,
-                template: true,
-            });
-        };
-        model::verify_identity(&template, &desired)?;
-        let desired_pool = model::pool(&config, &definition.spec, &template, target(pool)?)?;
-        model::verify_identity(pool, &desired_pool)?;
-        Self::verify_pool_specs(&template, &desired, pool, &desired_pool)?;
-        status(binding(&config, &definition.spec, &template, pool)?, pool)
     }
 
     pub(super) fn verify_pool_specs(

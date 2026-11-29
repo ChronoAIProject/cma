@@ -16,7 +16,8 @@ mod ownership;
 mod pacing;
 
 use pacing::{
-    api_message_recheck_delay, is_channel_message, unclaimed_cooldown, unclaimed_recheck_delay,
+    api_message_recheck_delay, is_channel_message, scope_recheck_delay, unclaimed_cooldown,
+    unclaimed_recheck_delay,
 };
 
 pub(super) const IO_BOUND: Duration = Duration::from_secs(15);
@@ -25,6 +26,7 @@ const LEASE_LIFETIME: Duration = Duration::from_secs(30);
 const RENEW_INTERVAL: Duration = Duration::from_secs(10);
 const RENEW_BOUND: Duration = Duration::from_secs(5);
 pub(super) const UNCLAIMED_RECHECK_DELAY: Duration = Duration::from_secs(15);
+const ATTACHMENT_CONTROL_RETRY_DELAY: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandAttempt {
@@ -242,7 +244,7 @@ impl AgentCommandWorker {
         let Some(scope) = self.scope(&candidate, true).await else {
             return Ok(unclaimed_cooldown(
                 &candidate,
-                unclaimed_recheck_delay(&candidate),
+                scope_recheck_delay(&candidate),
             ));
         };
         scope.run(self.claim_and_drive(id, candidate)).await
@@ -412,17 +414,20 @@ impl AgentCommandWorker {
             CommandAttempt::Finished => Err(CommandLedgerError::Corrupt),
             CommandAttempt::Retry | CommandAttempt::RetryAttachment => {
                 bounded(self.store.release_command_claim(claim, now_rfc3339())).await?;
-                // Only a confirmed release of an unbound ordinary append can
-                // yield this cooldown. A later attempt reacquires all authority.
-                let delay = if attempt == CommandAttempt::RetryAttachment
-                    && current.receipt.envelope.is_ordinary_append()
-                {
-                    api_message_recheck_delay(
-                        &current.receipt.envelope,
-                        &current.receipt.admitted_at,
-                        &current.queue_deadline,
-                        &now_rfc3339(),
-                    )
+                // Only a confirmed release of an unbound command can yield this
+                // cooldown. Ordinary appends use interactive pacing; controls
+                // use a short bounded delay to avoid spinning while reattaching.
+                let delay = if attempt == CommandAttempt::RetryAttachment {
+                    if current.receipt.envelope.is_ordinary_append() {
+                        api_message_recheck_delay(
+                            &current.receipt.envelope,
+                            &current.receipt.admitted_at,
+                            &current.queue_deadline,
+                            &now_rfc3339(),
+                        )
+                    } else {
+                        ATTACHMENT_CONTROL_RETRY_DELAY
+                    }
                 } else {
                     Duration::ZERO
                 };
