@@ -305,3 +305,6 @@ fn verify_creation_accepts_repository_choice_public_and_private_machine_sandboxe
     );
     assert!(verify_creation(&custom_sandbox, &custom_row).is_err());
 }
+
+#[path = "managed_machine_origin_pin_tests.rs"]
+mod pin_tests;
