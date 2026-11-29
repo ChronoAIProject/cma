@@ -2,6 +2,7 @@ use super::*;
 use axum::{http::Method, Router};
 use layer2_core::sandbox::store::AgentResponseCapture;
 use serde_json::{json, Value};
+use tracing::instrument::WithSubscriber;
 
 struct ReplayCapture {
     gate: CaptureBarrier,
@@ -103,8 +104,9 @@ async fn live_replay_after_two_consecutive_writer_commits() {
     let trace = Trace::default();
     let output = trace.clone();
     let _logs = tracing::subscriber::set_default(
-        tracing_subscriber::fmt().json().without_time()
-            .with_env_filter("layer1_public::responses::v2::read_cycle=debug,cma::store::segment_response::advance=debug")
+        tracing_subscriber::fmt()
+            .json()
+            .with_max_level(tracing::Level::WARN)
             .with_writer(move || output.clone())
             .finish(),
     );
@@ -118,10 +120,9 @@ async fn live_replay_after_two_consecutive_writer_commits() {
             .await
             .expect("live replay did not settle");
             let logs = trace.0.lock().unwrap();
-            let rows: Vec<Value> = std::str::from_utf8(&logs)
-                .unwrap()
-                .lines()
-                .map(|line| serde_json::from_str(line).unwrap())
+            let rows: Vec<Value> = serde_json::Deserializer::from_slice(&logs)
+                .into_iter()
+                .map(Result::unwrap)
                 .collect();
             let failures: Vec<_> = rows
                 .iter()
@@ -134,7 +135,7 @@ async fn live_replay_after_two_consecutive_writer_commits() {
             if allow_advance {
                 assert!(failures.is_empty(), "{failures:?}");
             } else {
-                assert_eq!(failures.len(), 2, "{failures:?}");
+                assert_eq!(failures.len(), 2, "{rows:?}");
                 for (fields, disposition) in failures.iter().zip(["first", "closing"]) {
                     assert_eq!(fields["method"], "GET");
                     assert_eq!(fields["initial_after"], 1);
@@ -263,11 +264,12 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
     let mut body = response.into_body().into_data_stream();
     let (captured, resume) = source.gate.arm().await;
     let (frames, mut observed) = tokio::sync::mpsc::unbounded_channel();
-    let reading = tokio::spawn(async move {
+    let read = async move {
         while let Some(bytes) = body.next().await {
             frames.send(bytes.unwrap()).unwrap();
         }
-    });
+    };
+    let reading = tokio::spawn(read.with_current_subscriber());
     let before = captured.await.unwrap();
     let turn = before.conversation.active_turn.unwrap();
     let generation = before.conversation.runtime_generation.unwrap();
