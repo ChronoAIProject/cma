@@ -38,6 +38,7 @@ export default defineConfig({
     'agent-v2-attachment-copy.check.ts',
     'agent-v2-attachment-names.check.ts',
     'agent-deferred-send.check.ts',
+    'agent-connection-retry.check.ts',
     'agent-terminal-recovery.check.ts',
     'agent-stop-status.check.ts',
     'agent-receipt-error.check.ts',

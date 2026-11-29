@@ -67,12 +67,14 @@ export function AgentSurfaceIssue({
   historyIncomplete,
   unconfirmed = false,
   onRetry,
+  retryScheduled = false,
   onDismiss,
 }: {
   readonly issue?: string;
   readonly historyIncomplete: boolean;
   readonly unconfirmed?: boolean;
   readonly onRetry?: () => void;
+  readonly retryScheduled?: boolean;
   readonly onDismiss: () => void;
 }) {
   if (unconfirmed && issue === 'The Agent operation did not complete.') return null;
@@ -88,7 +90,11 @@ export function AgentSurfaceIssue({
           actions={
             <>
               {onRetry ? (
-                <Button size="sm" onClick={onRetry}>
+                <Button
+                  size="sm"
+                  aria-disabled={retryScheduled || undefined}
+                  onClick={retryScheduled ? undefined : onRetry}
+                >
                   Retry connections
                 </Button>
               ) : null}
@@ -101,7 +107,7 @@ export function AgentSurfaceIssue({
             </>
           }
         >
-          {issue}
+          {retryScheduled ? 'Connection check scheduled after the cooldown.' : issue}
         </Alert>
       )}
     </Presence>

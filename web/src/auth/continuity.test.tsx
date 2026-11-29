@@ -211,11 +211,20 @@ it.each([
   const { current, signOut } = setup();
   signOut.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
   await act(async () => {});
+  const key = agentDraftKey(signedIn.user.id, 'agt_draft');
+  saveAgentDraft(signedIn.user.id, 'agt_draft', {
+    revision: 'unsent-revision',
+    content: 'Unsent Agent draft',
+    attachments: [],
+  });
+  const saved = sessionStorage.getItem(key);
+  expect(saved).not.toBeNull();
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' })));
 
   expect(screen.getByRole('heading', { name: 'Sign-out did not complete' })).toBeVisible();
   expect(screen.getByText(/Your session may still be active/)).toBeVisible();
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  expect(sessionStorage.getItem(key)).toBe(saved);
   await act(async () => {
     fireEvent(window, new Event('online'));
     fireEvent(window, new Event('focus'));
@@ -228,9 +237,11 @@ it.each([
 
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Retry sign-out' })));
   expect(signOut).toHaveBeenCalledTimes(2);
+  expect(sessionStorage.getItem(key)).toBe(saved);
   expect(screen.getByRole('heading', { name: 'Sign-out did not complete' })).toBeVisible();
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Retry sign-out' })));
   expect(signOut).toHaveBeenCalledTimes(3);
   expect(current).toHaveBeenCalledTimes(1);
   expect(screen.getByText('anonymous')).toBeVisible();
+  expect(sessionStorage.getItem(key)).toBeNull();
 });
