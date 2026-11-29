@@ -8,8 +8,8 @@ use crate::hosted::{NonexecutingRuntimeProof, RuntimeRecoveryCommand};
 use crate::{
     AdapterError, NonexecutingRecoveryVerification, RecoveryConversationHistory, Result,
     RuntimeAdoptionRequest, RuntimeRecovery, RuntimeRecoveryInspection,
-    RuntimeRecoveryInspectionRequest, RuntimeRecoveryQuiescence, RuntimeRecoveryQuiescenceRequest,
-    SandboxAdapter,
+    RuntimeRecoveryInspectionError, RuntimeRecoveryInspectionRequest, RuntimeRecoveryQuiescence,
+    RuntimeRecoveryQuiescenceRequest, SandboxAdapter,
 };
 
 use super::CodexAdapter;
@@ -89,15 +89,17 @@ impl RuntimeRecovery for CodexAdapter {
     async fn inspect_recovery(
         &self,
         request: &RuntimeRecoveryInspectionRequest,
-    ) -> Result<RuntimeRecoveryInspection> {
+    ) -> std::result::Result<RuntimeRecoveryInspection, RuntimeRecoveryInspectionError> {
         self.verify_recovery_identity(request).await?;
         let input = recovery_input(request)?;
         let output = self.provider_recovery_command(request, &input).await?;
         self.verify_recovery_identity(request).await?;
-        Observation::new(Stage::History).adapter(
-            checked_inspection(request, &input, output),
-            Reason::CorruptHistory,
-        )
+        Observation::new(Stage::History)
+            .adapter(
+                checked_inspection(request, &input, output),
+                Reason::CorruptHistory,
+            )
+            .map_err(Into::into)
     }
 
     async fn quiesce_recovery(
@@ -186,11 +188,11 @@ impl CodexAdapter {
         &self,
         request: &RuntimeRecoveryInspectionRequest,
         input: &Value,
-    ) -> Result<Value> {
+    ) -> std::result::Result<Value, RuntimeRecoveryInspectionError> {
         let inspect = input["action"] == "inspect";
         let input = serde_json::to_vec(input).map_err(|_| invalid())?;
         if input.len() > LIMIT {
-            return Err(invalid());
+            return Err(invalid().into());
         }
         let command = RuntimeRecoveryCommand {
             program: "/usr/bin/python3".into(),
@@ -221,7 +223,7 @@ impl CodexAdapter {
         })?;
         if response["version"] != 1 {
             observation.finish(Reason::CorruptHistory);
-            return Err(invalid());
+            return Err(invalid().into());
         }
         if response["status"] == "refused" {
             let code = response["code"].as_str();
@@ -231,9 +233,10 @@ impl CodexAdapter {
             if inspect && matches!(reason, Reason::Unavailable | Reason::Deadline) {
                 return Err(AdapterError::Unavailable(
                     "original runtime recovery evidence is temporarily unavailable".into(),
-                ));
+                )
+                .into());
             }
-            return Err(invalid());
+            return Err(RuntimeRecoveryInspectionError::Refused);
         }
         Ok(response)
     }

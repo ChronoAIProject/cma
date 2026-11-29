@@ -13,7 +13,8 @@ use layer2_core::sandbox::{
 };
 use layer3_adapter::{
     AdapterError, RecoveryConversation, RecoveryConversationHistory,
-    RuntimeRecoveryInspectionRequest, RuntimeStatusRequest, SandboxAdapter,
+    RuntimeRecoveryInspectionError, RuntimeRecoveryInspectionRequest, RuntimeStatusRequest,
+    SandboxAdapter,
 };
 
 pub(crate) struct UnpublishedRuntimeRecovery {
@@ -183,7 +184,12 @@ impl UnpublishedRuntimeRecovery {
             .ok_or_else(refused)?
             .inspect_recovery(&source)
             .await
-            .map_err(store_failure)?;
+            .map_err(|error| match error {
+                RuntimeRecoveryInspectionError::Refused => SandboxStoreError::InvalidTransaction(
+                    "original runtime recovery evidence refused",
+                ),
+                RuntimeRecoveryInspectionError::Adapter(error) => store_failure(error),
+            })?;
         source::verify_source_at(
             self.adapter.as_ref(),
             &snapshot.sandbox,
@@ -232,17 +238,5 @@ fn refused() -> SandboxStoreError {
 }
 
 fn store_failure(error: AdapterError) -> SandboxStoreError {
-    match error {
-        AdapterError::Rejected(_)
-        | AdapterError::Unsupported(_)
-        | AdapterError::OperationIdentityConflict(_)
-        | AdapterError::AccessRevoked
-        | AdapterError::AdmittedSandboxSpecDrift
-        | AdapterError::NativePoolConfigurationDrift
-        | AdapterError::NativePoolDefinitionAbsent { .. }
-        | AdapterError::RuntimeContractMismatch(_) => {
-            SandboxStoreError::InvalidTransaction("original runtime recovery evidence refused")
-        }
-        other => SandboxStoreError::Unavailable(other.to_string()),
-    }
+    SandboxStoreError::Unavailable(error.to_string())
 }

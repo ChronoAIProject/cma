@@ -42,6 +42,11 @@ impl NativeBackend {
             return Ok(response);
         }
         let code = *self.recovery_code.lock().unwrap();
+        if code == Some("inspection_access_denied") {
+            return Err(layer3_adapter::AdapterError::Rejected(
+                "Kubernetes rejected Sandbox operation (403)".into(),
+            ));
+        }
         if code == Some("unavailable") {
             return Err(layer3_adapter::AdapterError::Unavailable(
                 "private provider detail".into(),

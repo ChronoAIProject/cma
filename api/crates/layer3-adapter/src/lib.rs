@@ -196,8 +196,8 @@ pub use runtime_output::{RuntimeOutputReceipt, RuntimeOutputSource};
 pub use runtime_output_update::RuntimeOutputUpdate;
 pub use runtime_recovery::{
     NonexecutingRecoveryVerification, RecoveryConversation, RecoveryConversationHistory,
-    RuntimeRecovery, RuntimeRecoveryInspection, RuntimeRecoveryInspectionRequest,
-    RuntimeRecoveryQuiescence, RuntimeRecoveryQuiescenceRequest,
+    RuntimeRecovery, RuntimeRecoveryInspection, RuntimeRecoveryInspectionError,
+    RuntimeRecoveryInspectionRequest, RuntimeRecoveryQuiescence, RuntimeRecoveryQuiescenceRequest,
 };
 pub use runtime_startup::{RuntimeStartupFailure, RuntimeStartupFailureClass, RuntimeStartupProbe};
 pub use runtime_startup_policy::{
