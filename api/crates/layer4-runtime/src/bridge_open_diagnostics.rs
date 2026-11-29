@@ -9,6 +9,7 @@ use tokio::time::Instant;
 
 const MAX_LINE: usize = 1024;
 const MAX_TAIL: usize = 8;
+const MAX_OVERLAPPING_OPENS: usize = 8;
 const CAPTURE_WINDOW: Duration = Duration::from_secs(60);
 const STDERR_DRAIN_WINDOW: Duration = Duration::from_millis(25);
 
@@ -21,11 +22,14 @@ pub(in crate::bridge) struct OpenDiagnostics {
 struct State {
     attempt: u64,
     pending: Option<Pending>,
-    overlapping_opens: bool,
+    overlapping: Vec<Output<Sha256>>,
+    saw_open: bool,
+    lost_correlation: bool,
 }
 
 struct Pending {
     id: Output<Sha256>,
+    session_new: bool,
     capture_stderr: bool,
     deadline: Instant,
     rpc_error: Option<i64>,
@@ -79,6 +83,48 @@ impl State {
         self.pending.as_ref()?.rpc_error?;
         self.pending.take().map(|pending| (pending, self.attempt))
     }
+
+    fn start_open(&mut self, frame: Frame<'_>) {
+        if self.lost_correlation {
+            return;
+        }
+        let Some(id) = frame.call_id() else {
+            self.lose_correlation();
+            return;
+        };
+        let first_open = !std::mem::replace(&mut self.saw_open, true);
+        if let Some(pending) = self.pending.take() {
+            self.overlapping.push(pending.id);
+        }
+        if !self.overlapping.is_empty() {
+            if self.overlapping.len() == MAX_OVERLAPPING_OPENS || self.overlapping.contains(&id) {
+                self.lose_correlation();
+            } else {
+                self.overlapping.push(id);
+            }
+            return;
+        }
+        let session_new = frame.method.as_deref() == Some("session/new");
+        self.attempt = self.attempt.saturating_add(1);
+        self.pending = Some(Pending {
+            id,
+            session_new,
+            // A stdout reply does not drain the independent stderr pipe. Bytes
+            // from a previous open can arrive during any subsequent open.
+            capture_stderr: session_new && first_open,
+            deadline: Instant::now() + CAPTURE_WINDOW,
+            rpc_error: None,
+            line: Vec::new(),
+            oversized: false,
+            tail: VecDeque::new(),
+        });
+    }
+
+    fn lose_correlation(&mut self) {
+        self.lost_correlation = true;
+        self.pending = None;
+        self.overlapping.clear();
+    }
 }
 
 impl OpenDiagnostics {
@@ -95,23 +141,7 @@ impl OpenDiagnostics {
         // End the failed call's drain window before sending any new input.
         let failed = state.take_failure();
         if let Some(frame) = frame.filter(Frame::is_open) {
-            let id = frame.call_id();
-            if state.pending.take().is_some() || id.is_none() {
-                // An unresolved open may still write to the shared stderr pipe.
-                state.overlapping_opens = true;
-            }
-            if let Some(id) = id.filter(|_| !state.overlapping_opens) {
-                state.attempt = state.attempt.saturating_add(1);
-                state.pending = Some(Pending {
-                    id,
-                    capture_stderr: frame.method.as_deref() == Some("session/new"),
-                    deadline: Instant::now() + CAPTURE_WINDOW,
-                    rpc_error: None,
-                    line: Vec::new(),
-                    oversized: false,
-                    tail: VecDeque::new(),
-                });
-            }
+            state.start_open(frame);
         }
         drop(state);
         if let Some((failed, attempt)) = failed {
@@ -143,10 +173,7 @@ impl OpenDiagnostics {
 
     pub(in crate::bridge) fn output(self: &Arc<Self>, bytes: &[u8]) {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        let Some(pending) = state.pending.as_mut() else {
-            return;
-        };
-        if pending.rpc_error.is_some() {
+        if state.pending.is_none() && state.overlapping.is_empty() {
             return;
         }
         let Ok(frame) = serde_json::from_slice::<Frame<'_>>(bytes) else {
@@ -154,21 +181,41 @@ impl OpenDiagnostics {
         };
         if frame.jsonrpc != Some("2.0")
             || frame.method.is_some()
-            || frame.call_id() != Some(pending.id)
             || frame.result.is_some() == frame.error.is_some()
         {
             return;
         }
+        let Some(id) = frame.call_id() else {
+            return;
+        };
+        if let Some(index) = state.overlapping.iter().position(|open| *open == id) {
+            state.overlapping.swap_remove(index);
+            return;
+        }
+        let Some(pending) = state.pending.as_mut().filter(|open| open.id == id) else {
+            return;
+        };
+        if pending.rpc_error.is_some() {
+            return;
+        }
         let Some(error) = frame
             .error
-            .filter(|_| pending.capture_stderr && Instant::now() < pending.deadline)
+            .filter(|_| pending.session_new && Instant::now() < pending.deadline)
         else {
             state.pending = None;
             return;
         };
+        pending.rpc_error = Some(error.code);
+        if !pending.capture_stderr {
+            let failed = state.take_failure();
+            drop(state);
+            if let Some((failed, attempt)) = failed {
+                self.emit(failed, attempt);
+            }
+            return;
+        }
         let deadline = pending.deadline.min(Instant::now() + STDERR_DRAIN_WINDOW);
         pending.deadline = deadline;
-        pending.rpc_error = Some(error.code);
         let attempt = state.attempt;
         drop(state);
         // Drain the independent stderr pipe without delaying transport output.
@@ -196,9 +243,14 @@ impl OpenDiagnostics {
             return;
         };
         pending.finish_line();
+        let stderr_source = if pending.capture_stderr {
+            "first_open_window"
+        } else {
+            "previous_open_on_bridge"
+        };
         tracing::warn!(target: "runtime_acp_startup", parent: None,
             agent_sha256 = %self.agent_sha256, attempt, rpc_id_sha256 = %format_args!("{:x}", pending.id),
-            rpc_error, stderr_tail = ?pending.tail,
+            rpc_error, stderr_tail = ?pending.tail, stderr_source,
             "ACP session/new rejected");
     }
 }
