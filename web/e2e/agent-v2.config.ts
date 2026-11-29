@@ -26,6 +26,7 @@ export default defineConfig({
     'agent-v2.check.ts',
     'agent-admission-recovery.check.ts',
     'agent-draft-binding.check.ts',
+    'agent-attachment-preview.check.ts',
     'agent-draft-identity-refresh.check.ts',
     'agent-v2-cjk.check.ts',
     'agent-code-copy.check.ts',
