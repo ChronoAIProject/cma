@@ -134,36 +134,21 @@ fn lifecycle_has_unresolved_state(lifecycle: &Document, target: &PoolTarget) -> 
             return true;
         }
     }
-    runtime_update_blocks(lifecycle, target)
+    runtime_update_blocks(lifecycle)
         || custom_runtime_blocks(lifecycle, target)
         || migration_admission_blocks(lifecycle, target)
 }
 
-fn runtime_update_blocks(lifecycle: &Document, target: &PoolTarget) -> bool {
+fn runtime_update_blocks(lifecycle: &Document) -> bool {
     let Some(raw) = present_non_null(lifecycle, "runtime_update") else {
         return false;
     };
     let Ok(state) = deserialize_from_bson::<SandboxRuntimeUpdateState>(raw.clone()) else {
         return true;
     };
-    let Some(request) = state.request else {
-        return false;
-    };
-    if request.completed_at.is_some() {
-        return false;
-    }
-    if request.target_version.trim().is_empty()
-        || request.target_version == target.plan.spec.image.uri
-    {
-        return true;
-    }
-    request
-        .retained_transition
-        .as_deref()
-        .is_some_and(|transition| {
-            transition.request.target_image == target.plan.spec.image.uri
-                || transition.request.target_config_digest == target.plan.config_sha256
-        })
+    state
+        .request
+        .is_some_and(|request| request.completed_at.is_none())
 }
 
 fn custom_runtime_blocks(lifecycle: &Document, target: &PoolTarget) -> bool {
@@ -295,10 +280,11 @@ fn home_blocks_target(
     }
     if home.released {
         if is_present_non_null(lifecycle, "home_recovery")
-            || home
-                .native_pool
-                .as_deref()
-                .is_some_and(|native| !native.cleaned)
+            || home.native_pool.as_deref().is_some_and(|native| {
+                !native.cleaned
+                    || native.cleanup.is_none()
+                    || native_pool_allocation_unresolved(&home, native)
+            })
         {
             return true;
         }
