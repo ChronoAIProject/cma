@@ -1,15 +1,27 @@
 use super::*;
+use crate::sandbox::worker::AGENTS_STOPPING_DETAIL;
 use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
 use futures_util::FutureExt as _;
+use layer2_core::sandbox::work_retry::WorkRetryFailure;
 
 const RETRY_AT: &str = "2026-09-05T00:05:00Z";
 const PARKED: &str = "9999-12-31T23:59:59Z";
 
-async fn retiring(store: &MongoSandboxStore, mut parent: Sandbox, due: &str) -> Sandbox {
+async fn retiring(store: &MongoSandboxStore, parent: Sandbox, due: &str) -> Sandbox {
+    retiring_with_attempts(store, parent, due, 0).await
+}
+
+async fn retiring_with_attempts(
+    store: &MongoSandboxStore,
+    mut parent: Sandbox,
+    due: &str,
+    attempts: u32,
+) -> Sandbox {
     let previous_status = parent.status;
     let previous_revision = parent.revision;
     parent.begin_retirement(NOW.into()).unwrap();
     parent.work.ready_at = due.into();
+    parent.work.attempts = attempts;
     store
         .commit(SandboxTransaction::SaveSandboxAndAppend {
             command_revival: None,
@@ -122,17 +134,41 @@ async fn retirement_stop_wake_only_makes_the_last_live_agents_parent_due() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn retirement_stop_wake_survives_a_concurrent_stop_agents_lease() {
+    exercise_in_flight_stop(false, AGENTS_STOPPING_DETAIL, true).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn retirement_stop_wake_survives_the_last_child_waiting_attempt() {
+    exercise_in_flight_stop(true, AGENTS_STOPPING_DETAIL, true).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn retirement_stop_wake_does_not_override_exhausted_runtime_failure() {
+    exercise_in_flight_stop(true, "runtime dependency unavailable", false).await;
+}
+
+async fn exercise_in_flight_stop(exhausted: bool, detail: &str, expect_wake: bool) {
     let (client, name) = database("leased_agent_stop_wake").await;
     let mut store = MongoSandboxStore::open(&client, &name).await.unwrap();
     store.retirement_stop_wake_enabled = true;
     let (parent, worktree, agent) = claimed_agent_work_fixture(&store, "leased_stop").await;
-    let retiring = retiring(&store, parent, NOW).await;
+    let attempts = if exhausted {
+        WorkRetryFailure::Waiting.retry_budget()
+    } else {
+        0
+    };
+    let retiring = retiring_with_attempts(&store, parent, NOW, attempts).await;
     let claimed = store
         .claim_sandbox_work(&retiring.id, "retire", NOW.into(), work_lease_deadline())
         .await
         .unwrap()
         .unwrap();
-    assert!(store.sandbox_admitted.notified().now_or_never().is_some());
+    assert_eq!(
+        store.sandbox_admitted.notified().now_or_never().is_some(),
+        !exhausted
+    );
 
     publish_stop(&store, worktree, agent).await;
     assert_eq!(
@@ -143,14 +179,15 @@ async fn retirement_stop_wake_survives_a_concurrent_stop_agents_lease() {
     assert!(store.sandbox_admitted.notified().now_or_never().is_none());
 
     let mut proposal = claimed.clone();
-    proposal
-        .work
-        .retry(
-            "retire",
-            claimed.work.lease.as_ref().unwrap().fence,
-            RETRY_AT.into(),
-        )
-        .unwrap();
+    let fence = claimed.work.lease.as_ref().unwrap().fence;
+    if exhausted {
+        proposal.work.stop_retirement("retire", fence).unwrap();
+    } else {
+        proposal
+            .work
+            .retry("retire", fence, RETRY_AT.into())
+            .unwrap();
+    }
     proposal.revision += 1;
     proposal.updated_at = MINUTE.into();
     store
@@ -164,21 +201,31 @@ async fn retirement_stop_wake_survives_a_concurrent_stop_agents_lease() {
                 step: SandboxWorkStep::StopAgents,
                 failure: TypedFailure {
                     class: "retryable_transient".into(),
-                    detail: "lifecycle dependency unavailable".into(),
+                    detail: detail.into(),
                 },
             },
         })
         .await
         .unwrap();
-    proposal.work.ready_at = MINUTE.into();
+    if expect_wake {
+        proposal.work.ready_at = MINUTE.into();
+    }
+    let replacement = MongoSandboxStore::open(&client, &name).await.unwrap();
     assert_eq!(
-        store.get_sandbox(&retiring.id).await.unwrap(),
+        replacement.get_sandbox(&retiring.id).await.unwrap(),
         Some(proposal)
     );
     assert_eq!(
-        store.due_sandbox_work(MINUTE, 10).await.unwrap(),
-        vec![retiring.id]
+        replacement.due_sandbox_work(MINUTE, 10).await.unwrap(),
+        if expect_wake {
+            vec![retiring.id]
+        } else {
+            Vec::new()
+        }
     );
-    assert!(store.sandbox_admitted.notified().now_or_never().is_some());
+    assert_eq!(
+        store.sandbox_admitted.notified().now_or_never().is_some(),
+        expect_wake
+    );
     client.database(&name).drop().await.unwrap();
 }
