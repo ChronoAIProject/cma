@@ -251,11 +251,24 @@ impl SandboxLifecycleComposition {
         let capture_drain = capture_delivery
             .as_ref()
             .map(|delivery| delivery.tasks.clone());
+        let ownership_acquired = Arc::new(tokio::sync::Notify::new());
+        if let Some(ownership) = &config.ownership {
+            let registry_for_wake = Arc::clone(&dependencies.registry);
+            let wake = Arc::clone(&ownership_acquired);
+            let command_wake = dependencies.store.agent_turn_terminal.clone();
+            ownership.install_acquired_wake(Arc::new(move |agent_id| {
+                if !registry_for_wake.has_published_entry(agent_id) {
+                    wake.notify_one();
+                }
+                let _ = command_wake.send(agent_id.clone());
+            }));
+        }
         let mut agent_config = AgentWorkerConfig::new(
             format!("{}:agent", config.holder),
             config.deployment_id.clone(),
         )
         .with_parent_readiness(Arc::clone(&dependencies.store.agent_parent_ready))
+        .with_command_wake(dependencies.store.agent_turn_terminal.clone())
         .with_ownership(config.ownership)
         .with_skip_ineligible_reconciliation(config.skip_ineligible_reconciliation)
         .with_defer_foreign_reconciliation(config.defer_foreign_reconciliation)
@@ -348,6 +361,7 @@ impl SandboxLifecycleComposition {
             stale_turns,
             turn_timeouts,
             agent: AgentScheduler::new(agent_worker, agent_admitted)
+                .with_ownership_acquired_wake(ownership_acquired)
                 .with_resumable_reconciliation(config.resume_agent_reconciliation)
                 .with_event_driven_reconciliation(
                     Arc::clone(&dependencies.store.agent_parent_ready),

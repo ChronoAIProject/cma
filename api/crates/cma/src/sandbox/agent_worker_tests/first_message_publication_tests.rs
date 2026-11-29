@@ -246,3 +246,64 @@ async fn completed_dispatch_cannot_retire_a_different_prompt_attempt() {
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     assert_eq!(harness.stored(&claimed.id).await, current);
 }
+
+#[tokio::test(start_paused = true)]
+async fn completed_dispatch_retries_unavailable_and_wakes_command_scheduler() {
+    let mut harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let (wake_tx, mut wake_rx) = tokio::sync::broadcast::channel(8);
+    let config = AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID).with_command_wake(wake_tx);
+    harness.worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: harness.store.clone(),
+            adapter: harness.adapter.clone(),
+            skills: Arc::new(EmptyAgentSkillResolver),
+            registry: harness.registry.clone(),
+            updates: harness.updates.clone(),
+            operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
+        },
+        config,
+    );
+    harness.now = SystemTime::now();
+    let claimed = claimed_dispatch(&mut harness, Some("Run once")).await;
+    // Verify 150s durable lease cap on DispatchFirstMessage even when 18m was requested.
+    let claimed_at = layer2_core::seconds_from_rfc3339(&rfc3339_at(harness.now)).unwrap();
+    let lease_expiry =
+        layer2_core::seconds_from_rfc3339(&claimed.work.lease.as_ref().unwrap().expires_at)
+            .unwrap();
+    assert_eq!(lease_expiry.saturating_sub(claimed_at), 150);
+
+    let authority = AgentWorkAuthority::new(
+        "agent-worker".into(),
+        claimed.work.lease.as_ref().unwrap().fence,
+    )
+    .unwrap();
+    let outcome = AgentOperationService::new(harness.store.clone(), harness.registry.clone())
+        .dispatch_queued_first_message(&claimed.id, authority)
+        .await
+        .unwrap();
+    let calls = AtomicUsize::new(0);
+    harness
+        .worker
+        .retry_dispatch_publication(&claimed, &outcome, harness.now, |candidate, at| {
+            let attempt = calls.fetch_add(1, Ordering::SeqCst);
+            let harness = &harness;
+            async move {
+                if attempt < 2 {
+                    return Err(SandboxStoreError::Unavailable(
+                        "transient store blip".into(),
+                    ));
+                }
+                harness
+                    .worker
+                    .finish_dispatch_publication(candidate, at)
+                    .await
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    let completed = harness.stored(&claimed.id).await;
+    assert_eq!(completed.work.step, AgentWorkStep::None);
+    assert!(completed.work.lease.is_none());
+    assert_eq!(wake_rx.try_recv().unwrap(), claimed.id);
+}
