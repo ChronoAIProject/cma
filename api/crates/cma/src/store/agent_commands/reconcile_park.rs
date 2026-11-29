@@ -132,6 +132,13 @@ pub(super) fn blocked(row: &Document) -> bool {
     })
 }
 
+pub(super) fn requires_review(row: &Document) -> bool {
+    row.get_document(FIELD).is_ok_and(|marker| {
+        marker.get_bool("parked").ok() == Some(true)
+            && marker.get_str("reason").ok() == Some(Reason::InvalidEvidence.code())
+    }) && blocked(row)
+}
+
 fn marker(
     block: Block,
     row: &Document,

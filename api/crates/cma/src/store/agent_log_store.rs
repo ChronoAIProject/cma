@@ -2,18 +2,19 @@
 use crate::store::{
     agent_log::read_entry,
     agent_log_integrity::{scan_collection, TransactionLogError},
-    agent_log_reads::integrity::{LogReadIntegrity, PreparedIntegrity},
+    agent_log_reads::integrity::{LogReadIntegrity, PreparedIntegrity, ReadHead},
     agent_log_segments::{self as segments, LogRange},
     agent_log_telemetry::ScanCaller,
     sandbox_mongo::MongoSandboxStore,
 };
 use layer2_core::{
-    sandbox::{store::SandboxStoreError, AgentLogEntry},
+    sandbox::{agent_io::CommandDispatch, store::SandboxStoreError, AgentLogEntry},
     AgentId,
 };
 use mongodb::{
     bson::{doc, Document, RawDocumentBuf},
     options::ReadConcern,
+    ClientSession,
 };
 
 type Result<T> = std::result::Result<T, SandboxStoreError>;
@@ -166,7 +167,36 @@ pub(in crate::store) async fn point(
     let Some(head) = PreparedIntegrity.read_head(store, id, &mut session).await? else {
         return Ok(None);
     };
-    if seq > head.last_seq {
+    point_at(store, id, seq, &head, &mut session).await
+}
+
+pub(in crate::store) async fn command_points(
+    store: &MongoSandboxStore,
+    dispatch: &CommandDispatch,
+) -> Result<(Option<AgentLogEntry>, Option<AgentLogEntry>)> {
+    let mut session = store
+        .client
+        .start_session()
+        .snapshot(true)
+        .await
+        .map_err(unavailable)?;
+    let id = &dispatch.claim.agent_id;
+    let Some(head) = PreparedIntegrity.read_head(store, id, &mut session).await? else {
+        return Ok((None, None));
+    };
+    let fence = point_at(store, id, dispatch.operation_sequence, &head, &mut session).await?;
+    let turn = point_at(store, id, dispatch.turn_sequence, &head, &mut session).await?;
+    Ok((fence, turn))
+}
+
+async fn point_at(
+    store: &MongoSandboxStore,
+    id: &AgentId,
+    seq: u64,
+    head: &ReadHead,
+    session: &mut ClientSession,
+) -> Result<Option<AgentLogEntry>> {
+    if seq == 0 || seq > head.last_seq {
         return Ok(None);
     }
     let Some(segmented) = &head.segmented else {
@@ -174,7 +204,7 @@ pub(in crate::store) async fn point(
             .agent_log
             .find_one(doc! {"agent_id":id.as_str(),"seq":seq as i64})
             .read_concern(ReadConcern::snapshot())
-            .session(&mut session)
+            .session(&mut *session)
             .await
             .map_err(unavailable)?
             .as_ref()
@@ -197,7 +227,7 @@ pub(in crate::store) async fn point(
             through: seq,
             limit: 1,
         },
-        &mut session,
+        session,
         true,
         |entry| {
             head.validate_lineage(&entry)?;

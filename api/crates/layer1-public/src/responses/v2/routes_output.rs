@@ -1,3 +1,4 @@
+use super::super::{review, stream};
 use super::*;
 
 #[derive(Default, Deserialize)]
@@ -29,6 +30,24 @@ pub(in crate::responses::v2) async fn output_page(
             Ok(value) => value,
             Err(value) => return *value,
         };
+    if query.after.as_deref().is_some_and(|cursor| {
+        !cursor
+            .split_once(':')
+            .is_some_and(|(format, offset)| match format {
+                "indexed" => offset.parse::<u64>().is_ok(),
+                "legacy" => offset.parse::<usize>().is_ok(),
+                _ => false,
+            })
+    }) {
+        return error::field(
+            "after",
+            "invalid_output_cursor",
+            "Use the returned output-page cursor.",
+        );
+    }
+    if let Err(failure) = review::check(&state, &authorization, &status.receipt, true).await {
+        return stream::http_error(failure);
+    }
     let _observation = match state.reads.observe_output_stream(&mut authorization) {
         Ok(value) => value,
         Err(error) => return super::super::error::read(error),
@@ -109,5 +128,8 @@ pub(in crate::responses::v2) async fn output_page(
     };
     body["object"] = "cma.response.output_page".into();
     body["response_id"] = id.into();
+    if let Err(failure) = review::check(&state, &authorization, receipt, false).await {
+        return stream::http_error(failure);
+    }
     Json(body).into_response()
 }

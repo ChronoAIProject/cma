@@ -5,7 +5,7 @@ use super::{
         acquire_durable_recovery, custody, indexed_read_key, read_category, read_cycle,
         ObservationFailures, ReadFailure,
     },
-    stream, ResponsesV2State,
+    review, stream, ResponsesV2State,
 };
 use crate::stream_telemetry::{CloseReason, Contract, ContractKind, Kind, Poll};
 use axum::response::{sse::Event, Response};
@@ -18,7 +18,7 @@ use layer2_core::sandbox::{
     AgentEventStreamAuthorization, AgentEventStreamHeader, AgentReadError,
     AgentResponseObservation,
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{collections::VecDeque, convert::Infallible, time::Duration};
 use tokio::sync::OwnedSemaphorePermit;
 use tracing::Instrument;
@@ -140,6 +140,12 @@ pub(super) async fn open(
                         }
                         open.evidence.record(CloseReason::read(&error));
                         return open.fail("response_observation_unavailable");
+                    }
+                    if let Err(failure) =
+                        review::check(&open.state, &open.authorization, &open.receipt, false).await
+                    {
+                        open.evidence.record(failure.close_reason());
+                        return open.fail(failure.stream_code());
                     }
                     open.next = sequence + 1;
                     return Some((Ok(stream::sse(event)), open));
@@ -305,7 +311,7 @@ impl Open {
             ) {
                 "invalid_replay_cursor"
             } else {
-                "response_observation_unavailable"
+                failure.stream_code()
             }
         })?;
         let Some(page) = page else { return Ok(false) };
@@ -319,6 +325,7 @@ impl Open {
     }
 
     async fn refresh_once(&self) -> Result<Option<PreparedRefresh>, ReadFailure> {
+        review::check(&self.state, &self.authorization, &self.receipt, true).await?;
         let id = self
             .receipt
             .response_id
@@ -452,8 +459,7 @@ impl Open {
         self.observation = None;
         self.durable_recovery = None;
         self.pending.clear();
-        let event = json!({"type":"error","sequence_number":self.next,"code":code,
-            "message":if code=="response_pagination_required" {"The response exceeds the result budget. Read its /output pages; output was not truncated."} else {"Response observation ended. Retrieve or reconnect with current authorization."},"param":null});
+        let event = stream::observation_error(self.next, code);
         // No durable id and no cursor advancement on dependency failures.
         Some((Ok(stream::sse(event)), self))
     }

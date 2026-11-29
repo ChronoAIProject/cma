@@ -1,7 +1,7 @@
 use super::{
     error, projection,
     read_cycle::{indexed_read_key, read_category, read_cycle, ObservationFailures, ReadFailure},
-    ResponsesV2State, V2ResponseObject,
+    review, ResponsesV2State, V2ResponseObject,
 };
 use crate::stream_telemetry::{self, CloseReason, Contract, ContractKind, Kind, Poll};
 use axum::response::{
@@ -52,6 +52,7 @@ async fn snapshot_mode(
     if reading.command.receipt != *receipt {
         return Err(ReadFailure::Receipt);
     }
+    review::check(state, authorization, receipt, true).await?;
     let history = if let Some(turn) = reading.command.turn_sequence {
         let origin = state.agent_page_origin.clone();
         let indexed_reading = reading.clone();
@@ -80,9 +81,10 @@ async fn snapshot_mode(
         .map_err(ReadFailure::from)?;
         match observation {
             AgentResponseObservation::Indexed(result) => {
+                review::check(state, authorization, receipt, false).await?;
                 return result
                     .map(|response| (response, true))
-                    .ok_or(ReadFailure::Pagination)
+                    .ok_or(ReadFailure::Pagination);
             }
             AgentResponseObservation::Legacy(history) => history,
         }
@@ -101,10 +103,11 @@ async fn snapshot_mode(
         .validate_event_stream(authorization)
         .await
         .map_err(ReadFailure::Release)?;
+    review::check(state, authorization, receipt, false).await?;
     Ok((response, bound))
 }
 
-fn http_error(failure: ReadFailure) -> Response {
+pub(super) fn http_error(failure: ReadFailure) -> Response {
     match failure {
         ReadFailure::Command(error) => error::admission(error),
         ReadFailure::Header(error)
@@ -112,6 +115,7 @@ fn http_error(failure: ReadFailure) -> Response {
         | ReadFailure::Release(error)
         | ReadFailure::SourceAndRelease { release: error, .. } => error::read(error),
         ReadFailure::Pagination => pagination_required(),
+        ReadFailure::ReviewRequired => review::conflict(),
         _ => error::unavailable(),
     }
 }
@@ -182,6 +186,9 @@ pub(super) async fn open(
     known_bound: Option<bool>,
     mut failures: ObservationFailures,
 ) -> Response {
+    if let Err(failure) = review::check(&state, &authorization, &receipt, true).await {
+        return http_error(failure);
+    }
     // Queued responses are not bound to a runtime turn and cannot contain
     // output. Avoid probing the output format and scanning the Agent log just
     // to construct their response.created frame; snapshot_mode still reads
@@ -278,7 +285,13 @@ fn open_legacy(
                         Some((read_deadline, open.authorization.revalidation_deadline())),
                     );
                     open.evidence.record(CloseReason::read(&error));
-                    return open.fail();
+                    return open.fail("response_observation_unavailable");
+                }
+                if let Err(failure) =
+                    review::check(&open.state, &open.authorization, &open.receipt, false).await
+                {
+                    open.evidence.record(failure.close_reason());
+                    return open.fail(failure.stream_code());
                 }
                 open.next = sequence + 1;
                 return Some((Ok::<_, Infallible>(sse(event)), open));
@@ -319,7 +332,7 @@ fn open_legacy(
                 }
                 Err(failure) => {
                     open.evidence.record(failure.close_reason());
-                    return open.fail();
+                    return open.fail(failure.stream_code());
                 }
             }
         }
@@ -368,7 +381,7 @@ struct Open {
     failed: bool,
 }
 impl Open {
-    fn fail(mut self) -> Option<(Result<Event, Infallible>, Self)> {
+    fn fail(mut self, code: &'static str) -> Option<(Result<Event, Infallible>, Self)> {
         if self.failed {
             return None;
         }
@@ -377,9 +390,17 @@ impl Open {
         self.pending.clear();
         // Observation failure cannot change or fabricate the admitted command's
         // durable outcome. Reconnect/retrieve under fresh current authorization.
-        let event = json!({"type":"error","sequence_number":self.next,"code":"response_observation_unavailable","message":"Response observation ended. Retrieve or reconnect with current authorization.","param":null});
+        let event = observation_error(self.next, code);
         Some((Ok(sse(event)), self))
     }
+}
+pub(super) fn observation_error(next: u64, code: &'static str) -> Value {
+    let message = match code {
+        review::CODE => review::MESSAGE,
+        "response_pagination_required" => "The response exceeds the result budget. Read its /output pages; output was not truncated.",
+        _ => "Response observation ended. Retrieve or reconnect with current authorization.",
+    };
+    json!({"type":"error","sequence_number":next,"code":code,"message":message,"param":null})
 }
 pub(super) fn sse(event: Value) -> Event {
     let mut result = Event::default().event(event["type"].as_str().unwrap());

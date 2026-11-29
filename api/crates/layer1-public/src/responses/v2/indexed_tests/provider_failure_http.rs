@@ -24,6 +24,8 @@ async fn retained_provider_failure_v2_http_get_and_events_are_safe_for_both_read
                 inner: f.store.clone(),
                 bind_after_response_reads: 0,
                 bound: AtomicBool::new(true),
+                review_required: AtomicBool::new(false),
+                source_matches: AtomicBool::new(true),
                 response_reads: AtomicUsize::new(0),
             }),
             f.access.clone(),
