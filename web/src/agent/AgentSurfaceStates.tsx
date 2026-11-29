@@ -12,6 +12,7 @@ import { isConnectionReport, type ConnectionReport } from '../connections/client
 import type { useConnectionGate } from '../connections/useConnectionGate';
 import type { AgentController } from './controller';
 import type { AgentResourceState } from './controllerTypes';
+import './AgentSurfaceStates.css';
 
 export function AgentConnectionSetup({
   agentId,
