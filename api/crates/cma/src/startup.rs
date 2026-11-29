@@ -1,7 +1,9 @@
 //! Initialize execution authority and manage the API listener.
 mod admission;
 mod early;
+mod recovery;
 pub(crate) use admission::Admission;
+pub(crate) use recovery::{observe_mongo_request_error, observe_mongo_startup_error, Dependency};
 use std::{
     future::{Future, IntoFuture},
     net::SocketAddr,
@@ -76,6 +78,16 @@ async fn serve_inner(
     #[cfg(feature = "qualification-hooks")]
     let qualification =
         qualification.map(|options| (options, cma_qualification::Registry::default()));
+    if config.features.am_startup_health_serving && config.features.am_failure_containment_enabled {
+        return recovery::serve(
+            config,
+            task_cohorts,
+            startup_started,
+            #[cfg(feature = "qualification-hooks")]
+            qualification.map(|(options, _)| options),
+        )
+        .await;
+    }
     let composition = observe(
         "composition",
         StartupComposition::build(

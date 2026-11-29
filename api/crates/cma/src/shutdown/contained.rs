@@ -2,8 +2,8 @@ use super::*;
 use crate::agent_manager::{AgentManager, DrainCause};
 use std::{future::Future, pin::Pin};
 
-const PROCESS_LIMIT: Duration = Duration::from_secs(63);
-const HTTP_LIMIT: Duration = Duration::from_secs(10);
+pub(super) const PROCESS_LIMIT: Duration = Duration::from_secs(63);
+pub(super) const HTTP_LIMIT: Duration = Duration::from_secs(10);
 
 pub(crate) async fn serve_contained(
     mut server: Pin<Box<dyn Future<Output = std::io::Result<()>> + Send>>,
@@ -56,7 +56,7 @@ fn http_result(result: std::io::Result<()>) -> Result<(), String> {
 }
 
 impl ShutdownCoordinator {
-    async fn drain_contained_workers(mut self, until: Instant) -> Result<(), String> {
+    pub(crate) async fn drain_contained_workers(mut self, until: Instant) -> Result<(), String> {
         self.signal();
         let worker_until = until.min(Instant::now() + self.drain_timeout);
         let mut incomplete = self

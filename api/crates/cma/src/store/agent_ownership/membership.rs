@@ -12,7 +12,12 @@ impl MongoAgentOwnership {
         // Registration is single-use. An ambiguous response requires a fresh
         // process identity; a later restart cannot revive the old incarnation.
         let expires_at = self
-            .server_now()
+            .server_now_with(|error| {
+                // This read is before any registration write. An unavailable
+                // insert or heartbeat may have committed and is left unclassified.
+                crate::startup::observe_mongo_startup_error(&error);
+                unavailable(error)
+            })
             .await?
             .checked_add(DEFAULT_LEASE_MS as i64)
             .ok_or_else(|| invalid("membership time overflow"))?;

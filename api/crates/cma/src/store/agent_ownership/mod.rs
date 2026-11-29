@@ -150,10 +150,17 @@ impl MongoAgentOwnership {
     }
 
     async fn server_now(&self) -> Result<i64, OwnershipError> {
+        self.server_now_with(unavailable).await
+    }
+
+    async fn server_now_with(
+        &self,
+        map_error: impl FnOnce(mongodb::error::Error) -> OwnershipError,
+    ) -> Result<i64, OwnershipError> {
         self.database
             .run_command(doc! {"hello": 1})
             .await
-            .map_err(unavailable)?
+            .map_err(map_error)?
             .get_datetime("localTime")
             .map(|time| time.timestamp_millis())
             .map_err(invalid)

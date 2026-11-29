@@ -113,15 +113,19 @@ async fn gate(
     };
     let mut response = match (method, request.uri().path()) {
         (&Method::GET | &Method::HEAD, "/livez") => crate::health::liveness().await.into_response(),
-        _ => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            [(RETRY_AFTER, "1")],
-            Json(serde_json::json!({"status":"not-ready", "reason":reason})),
-        )
-            .into_response(),
+        _ => unavailable(reason),
     };
     if let Some(relay) = relay.filter(|_| phase == Phase::Draining) {
         relay.mark_draining_file_read(&request, &mut response);
     }
     response
+}
+
+pub(super) fn unavailable(reason: &'static str) -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [(RETRY_AFTER, "1")],
+        Json(serde_json::json!({"status":"not-ready", "reason":reason})),
+    )
+        .into_response()
 }

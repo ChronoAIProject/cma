@@ -171,3 +171,5 @@ pub(crate) use signals::shutdown_signal;
 #[path = "shutdown/contained.rs"]
 mod contained;
 pub(crate) use contained::serve_contained;
+pub(crate) const CONTAINED_PROCESS_LIMIT: Duration = contained::PROCESS_LIMIT;
+pub(crate) const CONTAINED_HTTP_LIMIT: Duration = contained::HTTP_LIMIT;

@@ -1,7 +1,9 @@
 //! Authenticated peer relay. Public credentials and durable command IDs survive a hop.
 mod authentication;
 mod control;
-pub(crate) use control::{prestop, DRAIN};
+#[cfg(test)]
+pub(crate) use control::signed_drain_headers;
+pub(crate) use control::{prestop, process_drain, DRAIN};
 mod file_identity;
 mod file_read;
 mod file_write;
@@ -64,6 +66,7 @@ pub(crate) struct Relay {
     capacity: crate::config::RelayCapacityConfig,
     capacity_gate: std::sync::Mutex<()>,
     body_budget: Arc<Semaphore>,
+    generation_tasks: Option<crate::agent_lifecycle::LifecycleDrain>,
 }
 
 #[derive(Clone)]
@@ -109,10 +112,25 @@ impl Relay {
                 .build()
                 .map_err(|_| "peer reopen client is unavailable")?,
             slots: Arc::new(Semaphore::new(capacity.limit)),
+            generation_tasks: crate::startup::Dependency::current()
+                .map(|_| crate::agent_lifecycle::LifecycleDrain::new(capacity.limit)),
             capacity,
             capacity_gate: std::sync::Mutex::new(()),
             body_budget: Arc::new(Semaphore::new(MAX_BUFFERED_BODY_BYTES)),
         }))
+    }
+
+    pub(crate) async fn drain_generation_tasks(
+        &self,
+        until: tokio::time::Instant,
+    ) -> Result<(), String> {
+        if let Some(tasks) = &self.generation_tasks {
+            tasks
+                .drain(until.saturating_duration_since(tokio::time::Instant::now()))
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
     }
 
     pub(crate) fn install_public_access(&self, access: Arc<PublicAccess>) -> Result<(), String> {

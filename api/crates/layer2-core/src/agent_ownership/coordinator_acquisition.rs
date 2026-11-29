@@ -89,6 +89,7 @@ impl OwnershipCoordinator {
         if Instant::now() >= *member_until
             || self.is_draining()
             || *self.failed.borrow()
+            || self.dependency_hold.load(Ordering::Acquire)
             || self.skipped_heartbeats.load(Ordering::Acquire) > 0
         {
             return None;
@@ -295,6 +296,7 @@ impl OwnershipCoordinator {
                 && Instant::now() < *member_until
                 && !self.is_draining()
                 && !*self.failed.borrow()
+                && !self.dependency_hold.load(Ordering::Acquire)
                 && self.skipped_heartbeats.load(Ordering::Acquire) == 0
         });
         let epoch = token.epoch;
