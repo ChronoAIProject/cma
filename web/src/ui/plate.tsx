@@ -27,9 +27,29 @@ export function focusable(root: HTMLElement): HTMLElement[] {
 
 const activePlates: { panel: HTMLElement; layer: 'drawer' | 'modal' }[] = [];
 
+interface EscapeDismissEntry {
+  readonly container: HTMLElement;
+  readonly close: () => void;
+}
+
+const activeEscapeDismisses: EscapeDismissEntry[] = [];
+
 function topPlate() {
   // Portalled modals sit above the frame's drawers even when a drawer mounts later.
   return activePlates.filter((plate) => plate.layer === 'modal').at(-1) ?? activePlates.at(-1);
+}
+
+function topEscapeDismiss(platePanel?: HTMLElement): EscapeDismissEntry | undefined {
+  for (let index = activeEscapeDismisses.length - 1; index >= 0; index -= 1) {
+    const entry = activeEscapeDismisses[index]!;
+    if (!entry.container.isConnected || entry.container.closest('[hidden], [inert]') !== null) {
+      continue;
+    }
+    if (platePanel === undefined || platePanel.contains(entry.container)) {
+      return entry;
+    }
+  }
+  return undefined;
 }
 
 function focusInitial(panel: HTMLElement) {
@@ -129,7 +149,12 @@ export function usePlateFocus(
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        closeRef.current();
+        const nested = topEscapeDismiss(panel);
+        if (nested) {
+          nested.close();
+        } else {
+          closeRef.current();
+        }
         return;
       }
       if (event.key !== 'Tab') {
@@ -160,4 +185,53 @@ export function usePlateFocus(
       else target?.focus();
     };
   }, [panelRef, enabled, getReturnFocus, layer, recoverFocusOnContentChange]);
+}
+
+/**
+ * Dismiss an inline disclosure or details view on Escape before any enclosing
+ * modal or drawer plate handles it. When no plate is active, handles
+ * document-level Escape directly so the same component works both inside a
+ * dialog and on a top-level page.
+ */
+export function useEscapeDismiss(
+  containerRef: RefObject<HTMLElement | null>,
+  onClose: () => void,
+  enabled = true,
+): void {
+  const closeRef = useRef(onClose);
+
+  useEffect(() => {
+    closeRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!enabled || container === null) return;
+    const entry: EscapeDismissEntry = {
+      container,
+      close: () => closeRef.current(),
+    };
+    activeEscapeDismisses.push(entry);
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== 'Escape') return;
+      // When a modal or drawer plate is active, the top plate owns Escape
+      // precedence and delegates to nested disclosures inside its panel.
+      if (topPlate() !== undefined) return;
+      const dialog =
+        event.target instanceof Element ? event.target.closest('[role="dialog"]') : null;
+      if (dialog !== null && !container.contains(dialog)) return;
+      if (topEscapeDismiss() !== entry) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeRef.current();
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      const index = activeEscapeDismisses.indexOf(entry);
+      if (index >= 0) activeEscapeDismisses.splice(index, 1);
+    };
+  }, [containerRef, enabled]);
 }
