@@ -302,6 +302,8 @@ export function Tree({
                                           permissions,
                                           sandboxBusy,
                                           runtimeAvailable,
+                                          sandbox,
+                                          refreshError !== undefined,
                                         )}
                                         onNavigate={onNavigate}
                                         onToggle={
