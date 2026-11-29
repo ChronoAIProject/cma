@@ -6,6 +6,7 @@ use super::sandbox_mongo::{
 use layer2_core::sandbox::{SandboxStoreError, WarmSandbox};
 use layer2_core::SandboxId;
 use mongodb::bson::{doc, Document};
+use mongodb::options::IndexOptions;
 use mongodb::{Collection, IndexModel};
 
 mod admission;
@@ -43,14 +44,53 @@ pub(super) const COLLECTION: &str = "native_prepared_sandboxes";
 pub(super) async fn ensure_indexes(
     collection: &Collection<Document>,
 ) -> Result<(), layer2_core::StoreError> {
+    let partial = |keys: Document, filter: Document| {
+        IndexModel::builder()
+            .keys(keys)
+            .options(
+                IndexOptions::builder()
+                    .partial_filter_expression(filter)
+                    .build(),
+            )
+            .build()
+    };
     collection
         .create_indexes([
             IndexModel::builder()
                 .keys(doc! {"kind":1,"state":1,"check_after":1,"lease_until":1})
                 .build(),
             IndexModel::builder()
-                .keys(doc! {"kind":1,"state":1,"record.payload.state":1})
+                .keys(doc! {"kind":1,"state":1,"record.payload.state":1,"record.ownership.operation_id":1})
                 .build(),
+            IndexModel::builder()
+                .keys(doc! {"kind":1,"state":1,"record.payload.state":1,"record.ownership.owner":1})
+                .build(),
+            partial(
+                doc! {"kind":1,"state":1,"record.payload.home.released":1},
+                doc! {"record.payload.home":{"$exists":true}},
+            ),
+            partial(
+                doc! {"kind":1,"state":1},
+                doc! {"record.ownership":{"$type":"object"}},
+            ),
+            partial(doc! {"kind.0":1}, doc! {"kind.0":{"$exists":true}}),
+            partial(doc! {"state.0":1}, doc! {"state.0":{"$exists":true}}),
+            partial(
+                doc! {"record.payload.state.0":1},
+                doc! {"record.payload.state.0":{"$exists":true}},
+            ),
+            partial(
+                doc! {"record.payload.home.released.0":1},
+                doc! {"record.payload.home.released.0":{"$exists":true}},
+            ),
+            partial(
+                doc! {"record.ownership.owner.0":1},
+                doc! {"record.ownership.owner.0":{"$exists":true}},
+            ),
+            partial(
+                doc! {"record.ownership.operation_id.0":1},
+                doc! {"record.ownership.operation_id.0":{"$exists":true}},
+            ),
         ])
         .await
         .map(|_| ())
