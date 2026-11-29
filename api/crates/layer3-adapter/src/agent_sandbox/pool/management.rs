@@ -331,8 +331,13 @@ impl AgentSandboxPools {
         let (template, actual) = resources?;
         let config = model::binding_config(&self.config, binding);
         let desired = model::pool(&config, &binding.spec, &template, replicas)?;
-        let updated = self.apply_target(actual, &desired).await?;
-        status(binding.clone(), &updated)
+        let permit = self.reserve_target(&binding.config_sha256).await?;
+        let mut outcome = super::admission::DispatchOutcome::default();
+        let result = self
+            .apply_target(actual, &desired, &mut outcome)
+            .await
+            .and_then(|updated| status(binding.clone(), &updated));
+        self.settle_target(permit, &outcome, result).await
     }
 
     pub(super) fn verify_pool_specs(
@@ -353,6 +358,7 @@ impl AgentSandboxPools {
         &self,
         actual: DynamicObject,
         desired: &DynamicObject,
+        outcome: &mut super::admission::DispatchOutcome,
     ) -> Result<DynamicObject> {
         super::target_fence::allow_unversioned(&actual, target(desired)?)?;
         let mut prior = desired.clone();
@@ -366,6 +372,7 @@ impl AgentSandboxPools {
         }
         let patch = json!({"metadata":{"uid":actual.uid(),"resourceVersion":actual.resource_version()},
             "spec":{"replicas":desired.data["spec"]["replicas"]}});
+        outcome.issued = true;
         let updated = match self
             .pools
             .patch(
@@ -376,25 +383,29 @@ impl AgentSandboxPools {
             .await
         {
             Ok(updated) => updated,
-            Err(error) => match self
-                .pools
-                .get_opt(&actual.name_any())
-                .await
-                .map_err(api_error)?
-            {
-                Some(recovered)
-                    if recovered.uid() == actual.uid()
-                        && model::verify(&recovered, desired).is_ok() =>
+            Err(error) => {
+                outcome.observe_error(&error);
+                match self
+                    .pools
+                    .get_opt(&actual.name_any())
+                    .await
+                    .map_err(api_error)?
                 {
-                    recovered
+                    Some(recovered)
+                        if recovered.uid() == actual.uid()
+                            && model::verify(&recovered, desired).is_ok() =>
+                    {
+                        recovered
+                    }
+                    _ => return Err(api_error(error)),
                 }
-                _ => return Err(api_error(error)),
-            },
+            }
         };
         if updated.uid() != actual.uid() {
             return Err(rejected("native pool UID changed during scaling"));
         }
         model::verify(&updated, desired)?;
+        super::target_fence::allow_unversioned(&updated, target(desired)?)?;
         if target(desired)? > 0 {
             super::retirement::admitting(&updated)?;
         }

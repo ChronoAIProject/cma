@@ -1,11 +1,14 @@
 use super::*;
 use crate::store::native_cold_pool_retirements::tests::binding;
+use crate::store::native_warm_pools::MongoNativeWarmPools;
 use crate::store::sandbox_mongo_integration_tests::{
     sandbox_lifecycle_tests::claimed_pause_fixture, work_lease_deadline,
 };
+use crate::warm_pools::PoolTargetStore;
 use layer2_core::sandbox::store::{
     ClaimedWork, SandboxStoreError, SandboxWorkerStore, WorkAuthority,
 };
+use std::sync::Arc;
 
 async fn stores() -> (Database, MongoNativePoolAdmission, MongoNativePoolAdmission) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set required");
@@ -187,5 +190,53 @@ async fn native_pool_admission_uses_the_worker_publication_session() {
         .unwrap()
         .unwrap();
     assert_eq!(row.get_i64("work_publication_fence").unwrap(), 2);
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn native_pool_admission_orders_zero_replica_target_publication_and_collection() {
+    for target_first in [true, false] {
+        let (db, writer, collector) = stores().await;
+        let store = Arc::new(MongoNativeWarmPools::open(&db, "deployment").await.unwrap())
+            .with_admission(Some(Arc::new(writer)));
+        let mut target = crate::warm_pools::tests::target();
+        target.plan.deployment = "deployment".into();
+        target.target_replicas = 0;
+        target.binding = None;
+        let binding = binding();
+
+        if target_first {
+            store
+                .insert_with_create_fence(target.clone())
+                .await
+                .unwrap();
+            assert!(!collector.close_for_retirement(&binding).await.unwrap());
+            assert!(store.find(&target.id).await.unwrap().is_some());
+        } else {
+            assert!(collector.close_for_retirement(&binding).await.unwrap());
+            assert!(store
+                .insert_with_create_fence(target.clone())
+                .await
+                .is_err());
+            assert!(store.find(&target.id).await.unwrap().is_none());
+            assert!(collector.retirement_closed(&binding).await.unwrap());
+        }
+        db.drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn native_pool_admission_retains_uncertain_target_dispatch_across_retry() {
+    let (db, writer, collector) = stores().await;
+    let binding = binding();
+    let uncertain = writer.reserve_target(&binding.config_sha256).await.unwrap();
+    let confirmed = writer.reserve_target(&binding.config_sha256).await.unwrap();
+    writer.release(&confirmed).await.unwrap();
+    assert!(!collector.close_for_retirement(&binding).await.unwrap());
+    writer.release(&uncertain).await.unwrap();
+    assert!(collector.close_for_retirement(&binding).await.unwrap());
+    assert!(writer.reserve_target(&binding.config_sha256).await.is_err());
     db.drop().await.unwrap();
 }

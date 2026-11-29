@@ -10,6 +10,7 @@ use std::sync::Mutex;
 struct Admission {
     blocked: Mutex<bool>,
     completions: Mutex<Vec<bool>>,
+    released: Mutex<Vec<String>>,
 }
 
 #[async_trait::async_trait]
@@ -20,11 +21,18 @@ impl NativePoolAdmissionFence for Admission {
         }
         Ok("permit".into())
     }
+    async fn reserve_target(&self, config_sha256: &str) -> Result<String> {
+        if *self.blocked.lock().unwrap() {
+            return Err(crate::AdapterError::Unavailable("held".into()));
+        }
+        Ok(config_sha256.into())
+    }
     async fn selected(&self, _: &str, _: &NativePoolBinding) -> Result<()> {
         unreachable!()
     }
-    async fn release(&self, _: &str) -> Result<()> {
-        unreachable!()
+    async fn release(&self, permit: &str) -> Result<()> {
+        self.released.lock().unwrap().push(permit.into());
+        Ok(())
     }
     async fn claimed(
         &self,
@@ -97,4 +105,57 @@ async fn native_pool_admission_retains_a_lost_claim_dispatch_after_readback() {
     let first = client.claim(&request).await.unwrap();
     assert_eq!(client.claim(&request).await.unwrap(), first);
     assert_eq!(*admission.completions.lock().unwrap(), [false, false]);
+}
+
+#[tokio::test]
+async fn native_pool_admission_fences_target_configuration_and_both_resize_paths() {
+    let fixture = Fixture::new().await;
+    let mut client = fixture.client.clone();
+    let spec = spec();
+    let binding = client.configure(&spec, 0).await.unwrap().binding;
+    let plan = client.plan(&spec).unwrap();
+    let target = super::super::NativePoolTarget {
+        target_id: format!("wp_{}", "a".repeat(64)),
+        revision: 1,
+        replicas: 0,
+    };
+    let admission = Arc::new(Admission::default());
+    client.set_admission(admission.clone());
+    fixture.state.lock().unwrap().calls.clear();
+    *admission.blocked.lock().unwrap() = true;
+    assert!(client.configure_planned(&plan, 0).await.is_err());
+    assert!(client.resize(&binding, 1).await.is_err());
+    assert!(client.resize_fenced(&binding, &target).await.is_err());
+    assert!(fixture
+        .state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .all(|(call, _)| call.starts_with("GET ")));
+
+    *admission.blocked.lock().unwrap() = false;
+    fixture.lost("PATCH", "sandboxwarmpools");
+    assert_eq!(
+        client
+            .resize_fenced(&binding, &target)
+            .await
+            .unwrap()
+            .desired_replicas,
+        0
+    );
+    assert!(admission.released.lock().unwrap().is_empty());
+    let next = super::super::NativePoolTarget {
+        revision: 2,
+        ..target
+    };
+    assert_eq!(
+        client
+            .resize_fenced(&binding, &next)
+            .await
+            .unwrap()
+            .desired_replicas,
+        0
+    );
+    assert_eq!(*admission.released.lock().unwrap(), [binding.config_sha256]);
 }

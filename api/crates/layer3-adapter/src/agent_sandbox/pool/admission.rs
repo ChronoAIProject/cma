@@ -14,6 +14,7 @@ pub struct NativePoolAllocation<'a> {
 #[async_trait::async_trait]
 pub trait NativePoolAdmissionFence: Send + Sync {
     async fn reserve(&self, allocation: &NativePoolAllocation<'_>) -> Result<String>;
+    async fn reserve_target(&self, config_sha256: &str) -> Result<String>;
     async fn selected(&self, permit: &str, binding: &NativePoolBinding) -> Result<()>;
     async fn release(&self, permit: &str) -> Result<()>;
     async fn claimed(
@@ -30,6 +31,12 @@ pub trait NativePoolAdmissionFence: Send + Sync {
 pub(super) struct DispatchOutcome {
     pub issued: bool,
     pub uncertain: bool,
+}
+
+impl DispatchOutcome {
+    pub(super) fn observe_error(&mut self, error: &kube::Error) {
+        self.uncertain |= !matches!(error, kube::Error::Api(response) if response.code == 409);
+    }
 }
 
 impl AgentSandboxPools {
@@ -78,6 +85,27 @@ impl AgentSandboxPools {
             Some(admission) => admission.reserve(allocation).await.map(Some),
             None => Ok(None),
         }
+    }
+
+    pub(super) async fn reserve_target(&self, config_sha256: &str) -> Result<Option<String>> {
+        match &self.admission {
+            Some(admission) => admission.reserve_target(config_sha256).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub(super) async fn settle_target<T>(
+        &self,
+        permit: Option<String>,
+        outcome: &DispatchOutcome,
+        result: Result<T>,
+    ) -> Result<T> {
+        if let Some((admission, permit)) = self.admission.as_ref().zip(permit.as_deref()) {
+            if !outcome.issued || (result.is_ok() && !outcome.uncertain) {
+                admission.release(permit).await?;
+            }
+        }
+        result
     }
 }
 

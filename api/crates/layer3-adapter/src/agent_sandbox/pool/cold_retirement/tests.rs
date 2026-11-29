@@ -48,19 +48,39 @@ async fn late_zero_replica_adoption_holds_both_definitions() {
         .await
         .unwrap());
 
-    let status = fixture
+    let target = NativePoolTarget {
+        target_id: format!("wp_{}", "a".repeat(64)),
+        revision: 1,
+        replicas: 0,
+    };
+    assert!(fixture
         .client
-        .resize_fenced(
-            &binding,
-            &NativePoolTarget {
-                target_id: format!("wp_{}", "a".repeat(64)),
-                revision: 1,
-                replicas: 0,
-            },
-        )
+        .resize_fenced(&binding, &target)
+        .await
+        .is_err());
+    assert!(fixture.client.resize(&binding, 0).await.is_err());
+    assert!(fixture.client.configure(&binding.spec, 0).await.is_err());
+    let path = pool_path(&binding);
+    assert!(
+        !fixture.state.lock().unwrap().rows[&path]["metadata"]["annotations"]
+            .as_object()
+            .unwrap()
+            .contains_key("cma/native-target-v1")
+    );
+
+    // A predecessor past cutover can still submit a CAS against the marked version.
+    let pool = fixture.client.pools.get(&binding.name).await.unwrap();
+    let patch = json!({"metadata": {
+        "uid":pool.uid(), "resourceVersion":pool.resource_version(),
+        "annotations":{"cma/native-target-v1":serde_json::to_string(&target).unwrap()}
+    }, "spec":{"replicas":0}});
+    let adopted = fixture
+        .client
+        .pools
+        .patch(&binding.name, &PatchParams::default(), &Patch::Merge(patch))
         .await
         .unwrap();
-    assert_eq!(status.desired_replicas, 0);
+    assert_eq!(target_fence::retained(&adopted).unwrap(), Some(target));
     assert_eq!(
         fixture
             .client

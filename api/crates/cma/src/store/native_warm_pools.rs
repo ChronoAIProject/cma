@@ -28,14 +28,16 @@ pub(crate) use retirement::eligibility_tests::quarantined_retirement_fixture;
 mod schema;
 #[cfg(test)]
 mod startup_containment_tests;
-mod target_writes;
+pub(super) mod target_writes;
 
 const MAX_TARGETS: i64 = 1000;
 
+#[derive(Clone)]
 pub(crate) struct MongoNativeWarmPools {
     targets: Collection<PoolTarget>,
     deployment: String,
     database: Database,
+    admission: Option<std::sync::Arc<super::native_pool_admission::MongoNativePoolAdmission>>,
     pub(super) startup_document_containment: bool,
     pub(super) released_lanes: Option<super::released_runtimes::MongoReleasedRuntimes>,
 }
@@ -56,6 +58,7 @@ impl MongoNativeWarmPools {
             targets,
             deployment: deployment.into(),
             database: database.clone(),
+            admission: None,
             startup_document_containment: false,
             released_lanes: None,
         })

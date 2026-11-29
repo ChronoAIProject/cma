@@ -145,6 +145,7 @@ impl ControlPlaneComposition {
             &stores,
             adapter.clone(),
             sandbox_policy.clone(),
+            adapters.pool_admission,
         )?;
         let native_warm_pools = runtime.warm_pools.clone();
         let admin = runtime_inventory::admin_state(
