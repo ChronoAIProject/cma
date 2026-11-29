@@ -74,7 +74,7 @@ export type AuthState =
   | {
       readonly status: 'error';
       readonly message: string;
-      readonly reason?: 'identity_unavailable' | 'service_unavailable';
+      readonly reason?: 'identity_unavailable' | 'service_unavailable' | 'sign_out_failed';
       readonly retry?: AuthRetryMetadata;
     };
 

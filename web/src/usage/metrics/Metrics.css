@@ -27,6 +27,10 @@
   gap: 24px;
   min-width: 0;
 }
+.usage-report {
+  /* Prevent measured chart widths from retaining the previous viewport's grid size. */
+  grid-template-columns: minmax(0, 1fr);
+}
 .usage-report-heading,
 .usage-section-heading {
   display: flex;
@@ -249,7 +253,7 @@
   .usage-metric-cards {
     grid-template-columns: minmax(0, 1fr);
   }
-  .usage-metric-card {
+  dl.usage-metric-card {
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
   }
