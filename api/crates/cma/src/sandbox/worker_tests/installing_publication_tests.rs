@@ -98,8 +98,9 @@ async fn installing_publication_recovers_under_both_worker_modes() {
             if matches!(case, "revision" | "allocation") {
                 let mut changed = claim.clone();
                 changed.revision += 1;
-                changed.name = "concurrent metadata".into();
-                if case == "allocation" {
+                if case == "revision" {
+                    changed.name = "concurrent metadata".into();
+                } else {
                     changed.lifecycle.runtime_generation_high_water = 2;
                 }
                 store.save_sandbox(claim.revision, changed).await.unwrap();
