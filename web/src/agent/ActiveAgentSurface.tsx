@@ -159,7 +159,6 @@ export function ActiveAgentSurface({
   useEffect(() => {
     if (state.status !== 'ready') headingRef.current?.focus({ preventScroll: true });
   }, [agentId, state.status]);
-
   if (state.status === 'idle' || state.status === 'loading')
     return <AgentOpening headingRef={headingRef} />;
   if (state.status === 'error')
@@ -330,6 +329,7 @@ export function ActiveAgentSurface({
             feedback={feedback}
             user={user}
             viewPosition={viewPosition}
+            historyLoading={historyIncomplete}
             conversation={conversation}
             stopping={!readOnly && stopping}
             stopPresentation={readOnly ? undefined : (stopRetry ?? controller.stopPresentation)}

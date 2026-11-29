@@ -1,10 +1,9 @@
+import type { UserMessagePresentation } from './attachments';
 import { SentAttachmentPreview } from './SentAttachmentPreview';
-import { splitAttachmentMessage } from './attachments';
 import './ComposerAttachments.css';
 
-export function UserMessage({ content }: { readonly content: string }) {
-  const message = splitAttachmentMessage(content);
-  if (message === undefined) return <p>{content}</p>;
+export function UserMessage({ message }: { readonly message: UserMessagePresentation }) {
+  if (message.files === undefined) return <p>{message.text}</p>;
   return (
     <>
       <p>{message.text}</p>
