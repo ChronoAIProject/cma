@@ -115,6 +115,7 @@ async fn open(
         message_bindings,
         live_timestamps: projection::live_timestamps(&headers),
         tool_output: projection::tool_output(&headers),
+        tool_exit_codes: projection::tool_exit_codes(&headers),
         retained_output: projection::retained_output(&headers),
         external,
         pending: VecDeque::new(),
@@ -159,6 +160,7 @@ pub(super) struct Following {
     message_bindings: bool,
     pub live_timestamps: bool,
     tool_output: bool,
+    tool_exit_codes: bool,
     retained_output: bool,
     external: super::external_approval::Preference,
     pub pending: VecDeque<Frame>,
@@ -199,6 +201,7 @@ impl Following {
             &self.identity,
             self.tool_output,
             self.retained_output,
+            self.tool_exit_codes,
         )?;
         self.external.project(&mut items)?;
         self.header = window.header;

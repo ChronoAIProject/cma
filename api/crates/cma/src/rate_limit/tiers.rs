@@ -129,6 +129,7 @@ fn is_recovery_lookup(method: &Method, path: &str) -> bool {
             path,
             "/api/v2/agents/{agent_id}/responses/receipt"
                 | layer1_public::rest::creation_outcomes::LOOKUP_PATH
+                | layer1_public::responses::v2::CONTROL_RECEIPT_PATH
         ),
         _ => false,
     }

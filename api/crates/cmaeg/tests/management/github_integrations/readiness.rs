@@ -50,7 +50,24 @@ fn initialization_outcome(output: &str) -> Option<&'static str> {
             return Some("base_guard_migration_failed");
         }
         if event.starts_with("GitHub initialization did not complete;") {
-            return Some("storage_initialization_failed");
+            let reason = event.split_ascii_whitespace().find_map(|field| {
+                field
+                    .strip_prefix("reason=")
+                    .map(|value| value.trim_matches('"'))
+            });
+            return Some(match reason {
+                Some("schema_marker_unavailable_or_unsupported") => {
+                    "schema_marker_unavailable_or_unsupported"
+                }
+                Some("database_authority_unavailable") => "database_authority_unavailable",
+                Some("startup_migration_permission_required") => {
+                    "startup_migration_permission_required"
+                }
+                Some("startup_migration_failed") => "startup_migration_failed",
+                Some("startup_initialization_timeout") => "startup_initialization_timeout",
+                Some("storage_verification_failed") => "storage_verification_failed",
+                _ => "storage_initialization_failed",
+            });
         }
     }
     None

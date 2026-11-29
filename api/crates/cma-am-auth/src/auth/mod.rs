@@ -302,7 +302,7 @@ impl AuthState {
         &self,
         headers: &HeaderMap,
     ) -> Result<Option<RequestAuth>, StoreError> {
-        self.resolve_request_with_proxy_inventory(headers, false, None)
+        self.resolve_request_with_proxy_inventory(headers, false, None, false)
             .await
     }
 
@@ -311,6 +311,7 @@ impl AuthState {
         headers: &HeaderMap,
         personal_inventory: bool,
         browser_proof: Option<&mut Option<relay::BrowserRelayProof>>,
+        read_only: bool,
     ) -> Result<Option<RequestAuth>, StoreError> {
         if self.rejects_unverified_proxy_headers(headers) {
             return Ok(None);
@@ -361,7 +362,7 @@ impl AuthState {
                     let id = SecretDigest::identify(AUTH_COOKIE_DOMAIN, cookie);
                     if let Some((login, state)) = self.read_browser_session(&id).await? {
                         return self
-                            .resolve_browser_session(id, login, state, browser_proof)
+                            .resolve_browser_session(id, login, state, browser_proof, read_only)
                             .await;
                     }
                 }

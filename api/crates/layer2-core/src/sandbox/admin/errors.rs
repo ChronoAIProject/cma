@@ -31,9 +31,9 @@ impl OperatorError {
             | SandboxStoreError::AgentCreationConflict
             | SandboxStoreError::AgentLogCapacityExceeded
             | SandboxStoreError::InvalidTransaction(_) => Self::InvalidState(error.to_string()),
-            SandboxStoreError::Unavailable(_) | SandboxStoreError::Corrupt(_) => {
-                Self::Unavailable(error.to_string())
-            }
+            SandboxStoreError::Unavailable(_)
+            | SandboxStoreError::AgentMessageUpdateUnpublished(_)
+            | SandboxStoreError::Corrupt(_) => Self::Unavailable(error.to_string()),
         }
     }
 

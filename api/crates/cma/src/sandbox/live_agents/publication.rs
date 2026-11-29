@@ -28,8 +28,12 @@ impl LiveAgentRegistry {
         attachment: &LiveAgentAttachment,
     ) -> Result<(), LiveAgentRegistryError> {
         let mut state = self.lock();
-        if exact_entry(&state.entries, attachment).is_some() {
-            return Ok(());
+        if let Some(entry) = exact_entry(&state.entries, attachment) {
+            return entry
+                .input
+                .sender()
+                .map(|_| ())
+                .ok_or(LiveAgentRegistryError::NotAttached);
         }
         if exact_entry(&state.staged, attachment).is_none() {
             return Err(LiveAgentRegistryError::NotAttached);
@@ -38,11 +42,12 @@ impl LiveAgentRegistry {
             .staged
             .remove(&attachment.agent_id)
             .ok_or(LiveAgentRegistryError::NotAttached)?;
-        let AttachmentInput::Connected { activation, .. } = &mut entry.input else {
+        let AttachmentInput::Connected { input, activation } = &mut entry.input else {
             entry.task.abort();
             return Err(LiveAgentRegistryError::NotAttached);
         };
-        if entry.task.is_finished() {
+        if input.is_closed() || entry.task.is_finished() {
+            entry.task.abort();
             return Err(LiveAgentRegistryError::NotAttached);
         }
         if let Some(activation) = activation.take() {
@@ -91,6 +96,7 @@ impl LiveAgentRegistry {
                 ..
             }
         ) || entry.runtime_generation != target.runtime_generation
+            || entry.input.sender().is_none()
             || entry.task.is_finished()
         {
             return Ok(None);
