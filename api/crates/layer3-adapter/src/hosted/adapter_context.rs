@@ -87,6 +87,12 @@ impl HostedAdapter {
                     .await?;
                 return Ok(Some(inspection));
             }
+            if admission.is_owner_reopen() {
+                admission.wait().await?;
+                return self
+                    .inspect_native_fallback(adoption, &request, expected)
+                    .await;
+            }
         }
         admission.wait().await?;
         let Some(observation) = self.adopt_exact(adoption).await? else {
