@@ -22,17 +22,29 @@ mod points_tests;
 
 type Result<T> = std::result::Result<T, TransactionLogError>;
 
+pub(in crate::store) enum ReadError {
+    Read(TransactionLogError),
+    Missing,
+    Contradiction,
+}
+
+impl From<TransactionLogError> for ReadError {
+    fn from(error: TransactionLogError) -> Self {
+        Self::Read(error)
+    }
+}
+
 pub(in crate::store) async fn read_transaction(
     store: &MongoSandboxStore,
     agent: &Agent,
     agent_row: &Document,
     command: &AdmittedAgentCommand,
     session: &mut ClientSession,
-) -> Result<Option<CommandEvidence>> {
+) -> std::result::Result<Option<CommandEvidence>, ReadError> {
     let Some(source) = read_source(store, agent, agent_row, session).await? else {
         return Ok(None);
     };
-    read_from_source(store, &source, command, session)
+    read_certified(store, &source, command, session)
         .await
         .map(Some)
 }
@@ -66,16 +78,34 @@ pub(in crate::store) async fn read_from_source(
     command: &AdmittedAgentCommand,
     session: &mut ClientSession,
 ) -> Result<CommandEvidence> {
+    read_certified(store, source, command, session)
+        .await
+        .map_err(|error| match error {
+            ReadError::Read(error) => error,
+            ReadError::Missing | ReadError::Contradiction => corrupt().into(),
+        })
+}
+
+async fn read_certified(
+    store: &MongoSandboxStore,
+    source: &EvidenceSource,
+    command: &AdmittedAgentCommand,
+    session: &mut ClientSession,
+) -> std::result::Result<CommandEvidence, ReadError> {
     let EvidenceSource { head, state } = source;
-    let dispatch = command.work.dispatch.as_ref().ok_or_else(corrupt)?;
+    let dispatch = command
+        .work
+        .dispatch
+        .as_ref()
+        .ok_or(ReadError::Contradiction)?;
     if dispatch.claim.agent_id.as_str() != head.agent_id {
-        return Err(corrupt().into());
+        return Err(ReadError::Contradiction);
     }
     let turn = dispatch.turn_sequence;
     let Some(EvidenceRecord::Turn { facts }) =
         projection::evidence(store, head, "turn", &turn.to_string(), session).await?
     else {
-        return Err(corrupt().into());
+        return Err(ReadError::Missing);
     };
     if facts.turn_sequence != turn
         || state
@@ -86,7 +116,7 @@ pub(in crate::store) async fn read_from_source(
             .any(|current| current.turn_sequence == turn && current != facts.as_ref())
         || (facts.end_sequence.is_none() && state.active.as_ref() != Some(facts.as_ref()))
     {
-        return Err(corrupt().into());
+        return Err(ReadError::Contradiction);
     }
     let Some(EvidenceRecord::Operation {
         operation_sequence,
@@ -100,10 +130,10 @@ pub(in crate::store) async fn read_from_source(
     )
     .await?
     else {
-        return Err(corrupt().into());
+        return Err(ReadError::Missing);
     };
     if operation_sequence != dispatch.operation_sequence {
-        return Err(corrupt().into());
+        return Err(ReadError::Contradiction);
     }
     let is_message = matches!(
         command.receipt.envelope.command,
@@ -129,12 +159,12 @@ pub(in crate::store) async fn read_from_source(
         pending.as_ref().map(|(_, seq)| *seq),
     ];
     let rows = points::read(store, head, requested, session).await?;
-    let point = |sequence: u64| rows.get(&sequence).ok_or_else(corrupt);
+    let point = |sequence: u64| rows.get(&sequence).ok_or(ReadError::Missing);
     let optional = |sequence: Option<u64>| sequence.map(point).transpose();
     let pending_row = optional(pending.as_ref().map(|(_, seq)| *seq))?;
     if pending.as_ref().zip(pending_row).is_some_and(|((key, _), row)|
         !matches!(&row.kind, AgentLogKind::ApprovalRequested { approval_id, .. } if approval_id == key)) {
-        return Err(corrupt().into());
+        return Err(ReadError::Contradiction);
     }
     CommandEvidence::from_certified_source(
         command,
@@ -150,7 +180,7 @@ pub(in crate::store) async fn read_from_source(
             pending_approval: pending_row,
         },
     )
-    .map_err(|_| corrupt().into())
+    .map_err(|_| ReadError::Contradiction)
 }
 
 async fn pending_approval(

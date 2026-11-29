@@ -6,10 +6,13 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::doc;
 use mongodb::ClientSession;
 
-use super::super::agent_log::scan_complete_log_with_session;
-use super::super::agent_log_integrity::TransactionLogError;
+use super::super::agent_log_integrity::{
+    scan_complete_log_with_policy, IntegrityFailurePolicy, TransactionLogError,
+};
+use super::super::agent_log_segments::command_evidence::{self, ReadError};
 use super::super::agents::read_agent;
 use super::super::sandbox_mongo::MongoSandboxStore;
+use super::reconcile_park::{self, Reason};
 use super::{lane_records, records, worker_apply, ApplyError};
 
 #[cfg(test)]
@@ -35,37 +38,125 @@ pub(super) async fn apply_observed(
         .await?
         .ok_or(CommandLedgerError::NotFound)?;
     let mut command = records::read(&document)?;
-    if command.work.dispatch.is_none() || command.status.is_terminal() {
+    if command.work.dispatch.is_none()
+        || command.status.is_terminal()
+        || reconcile_park::blocked(&document)
+    {
         return Ok((command, Outcome::Unchanged));
     }
     let agent_id = &command.receipt.envelope.agent_id;
-    let agent = store
+    let Some(agent_row) = store
         .agents
         .find_one(doc! { "_id": agent_id.as_str() })
         .session(&mut *session)
         .await?
-        .ok_or(CommandLedgerError::NotFound)?;
-    let agent_row = agent;
-    let agent = read_agent(&agent_row).map_err(|_| CommandLedgerError::Corrupt)?;
-    let lane = store
+    else {
+        let block =
+            reconcile_park::block(store, &document, Reason::MissingAgent, None, None, session)
+                .await?;
+        return Ok((command, Outcome::Blocked(block)));
+    };
+    if super::super::agent_log_segments::require_agent_version(&agent_row).is_err() {
+        let block = reconcile_park::block(
+            store,
+            &document,
+            Reason::UnsupportedAgent,
+            Some(&agent_row),
+            None,
+            session,
+        )
+        .await?;
+        return Ok((command, Outcome::Blocked(block)));
+    }
+    let agent = match read_agent(&agent_row).map_err(domain_error) {
+        Ok(agent) => agent,
+        Err(CommandLedgerError::Corrupt) => {
+            let block = reconcile_park::block(
+                store,
+                &document,
+                Reason::AgentRead,
+                Some(&agent_row),
+                None,
+                session,
+            )
+            .await?;
+            return Ok((command, Outcome::Blocked(block)));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let Some(lane_row) = store
         .agent_command_orders
         .find_one(doc! { "_id": agent_id.as_str() })
         .session(&mut *session)
         .await?
-        .ok_or(CommandLedgerError::Corrupt)?;
-    let mut lane = lane_records::read(&lane, agent_id.as_str())?;
-    let evidence = match super::super::agent_log_segments::command_evidence::read_transaction(
+    else {
+        let block = reconcile_park::block(
+            store,
+            &document,
+            Reason::MissingLane,
+            Some(&agent_row),
+            None,
+            session,
+        )
+        .await?;
+        return Ok((command, Outcome::Blocked(block)));
+    };
+    if super::super::sandbox_mongo::require_version(&lane_row).is_err() {
+        let block = reconcile_park::block(
+            store,
+            &document,
+            Reason::UnsupportedLane,
+            Some(&agent_row),
+            None,
+            session,
+        )
+        .await?;
+        return Ok((command, Outcome::Blocked(block)));
+    }
+    let mut lane = match lane_records::read(&lane_row, agent_id.as_str()) {
+        Ok(lane) => lane,
+        Err(CommandLedgerError::Corrupt) => {
+            let block = reconcile_park::block(
+                store,
+                &document,
+                if lane_records::invalid_counters(&lane_row) {
+                    Reason::InvalidLane
+                } else {
+                    Reason::LaneRead
+                },
+                Some(&agent_row),
+                Some(&lane_row),
+                session,
+            )
+            .await?;
+            return Ok((command, Outcome::Blocked(block)));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let evidence = match command_evidence::read_transaction(
         store, &agent, &agent_row, &command, session,
     )
     .await
-    .map_err(evidence_error)?
     {
-        Some(evidence) => evidence,
+        Ok(Some(evidence)) => Ok(evidence),
         // The segmented reader returns None exclusively for legacy roots.
-        None => legacy_evidence(store, &agent, &agent_row, &command, session).await?,
+        Ok(None) => legacy_evidence(store, &agent, &agent_row, &command, session).await,
+        Err(ReadError::Read(error)) => Err(evidence_error(error)),
+        Err(ReadError::Missing) => Err(EvidenceError::Block(Reason::MissingEvidence)),
+        Err(ReadError::Contradiction) => Err(EvidenceError::Block(Reason::InvalidEvidence)),
+    };
+    let evidence = match evidence {
+        Ok(evidence) => evidence,
+        Err(EvidenceError::Block(reason)) => {
+            let block =
+                reconcile_park::block(store, &document, reason, Some(&agent_row), None, session)
+                    .await?;
+            return Ok((command, Outcome::Blocked(block)));
+        }
+        Err(EvidenceError::Apply(error)) => return Err(error),
     };
     let source_deferred = evidence.has_source_deferred();
-    let retry_current = if source_deferred {
+    let retry_proof = if source_deferred {
         // The ledger fold can run anywhere. Only this branch writes the Agent,
         // so tell the scheduler when the durable evidence needs an owner.
         if store.agent_ownership.is_some()
@@ -73,31 +164,83 @@ pub(super) async fn apply_observed(
         {
             return Err(CommandLedgerError::StaleClaim.into());
         }
+        match store
+            .bindings
+            .continuation_retry_proof(&command.receipt.envelope, session)
+            .await
+            .map_err(ApplyError::from)
+        {
+            Ok(proof) => proof,
+            Err(ApplyError::Domain(CommandLedgerError::Corrupt)) => {
+                let block = reconcile_park::block(
+                    store,
+                    &document,
+                    Reason::ContinuationRead,
+                    Some(&agent_row),
+                    None,
+                    session,
+                )
+                .await?;
+                return Ok((command, Outcome::Blocked(block)));
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        None
+    };
+    let revision = command.revision;
+    let written = match evidence.apply_with_continuation_retry(
+        &mut command,
+        &mut lane,
+        &agent,
+        retry_proof.is_some(),
+    ) {
+        Err(CommandLedgerError::Corrupt) => {
+            let reason = if source_deferred {
+                Reason::ContinuationFold
+            } else {
+                Reason::InvalidFold
+            };
+            let block = reconcile_park::block(
+                store,
+                &document,
+                reason,
+                Some(&agent_row),
+                Some(&lane_row),
+                session,
+            )
+            .await?;
+            return Ok((records::read(&document)?, Outcome::Blocked(block)));
+        }
+        result => result?,
+    };
+    if source_deferred {
         if !worker_apply::write_parent_fence(store, &agent, session).await? {
             return Err(CommandLedgerError::Conflict.into());
         }
         store
-            .fence_agent_effect(&agent.id, session)
+            .fence_agent_effect_transaction(&agent.id, session)
             .await
             .map_err(|error| match error {
-                SandboxStoreError::Unavailable(_) => CommandLedgerError::Unavailable,
-                _ => CommandLedgerError::Conflict,
+                crate::store::agent_ownership::FenceError::Driver(error) => {
+                    ApplyError::Driver(error)
+                }
+                crate::store::agent_ownership::FenceError::Domain(error) => {
+                    ApplyError::Domain(domain_error(error))
+                }
             })?;
-        let current = store
+        store
             .bindings
-            .continuation_retry_authority(&command.receipt.envelope, session)
+            .conversation_authority(retry_proof.as_ref(), session)
             .await?;
-        let fenced = store.agents.update_one(doc! {"_id":agent.id.as_str(),"revision":i64::try_from(agent.revision).map_err(|_|CommandLedgerError::Corrupt)?},doc! {"$inc":{"agent_command_admission_fence":1_i64}}).session(&mut *session).await?;
+        let fenced = store.agents.update_one(
+            doc! {"_id":agent.id.as_str(),"revision":i64::try_from(agent.revision).map_err(|_|CommandLedgerError::Corrupt)?},
+            doc! {"$inc":{"agent_command_admission_fence":1_i64}},
+        ).session(&mut *session).await?;
         if fenced.matched_count != 1 {
             return Err(CommandLedgerError::Conflict.into());
         }
-        current
-    } else {
-        false
-    };
-    let revision = command.revision;
-    let written =
-        evidence.apply_with_continuation_retry(&mut command, &mut lane, &agent, retry_current)?;
+    }
     if written {
         if !source_deferred && !worker_apply::fence_parent(store, Some(&agent), session).await? {
             return Err(CommandLedgerError::Conflict.into());
@@ -120,7 +263,7 @@ async fn legacy_evidence(
     agent_row: &mongodb::bson::Document,
     command: &AdmittedAgentCommand,
     session: &mut ClientSession,
-) -> Result<CommandEvidence, ApplyError> {
+) -> Result<CommandEvidence, EvidenceError> {
     let agent_id = &agent.id;
     let mut evidence = CommandEvidence::new(command)?;
     let dispatch = command
@@ -169,19 +312,21 @@ async fn legacy_evidence(
             observation.document(raw.as_bytes().len());
             let row =
                 mongodb::bson::Document::try_from(&raw).map_err(|_| CommandLedgerError::Corrupt)?;
-            evidence.observe(
-                &super::super::agent_log::read_entry(&row)
-                    .map_err(|_| CommandLedgerError::Corrupt)?,
-            )?;
+            let entry = super::super::agent_log::read_entry(&row)
+                .map_err(|_| EvidenceError::Block(Reason::EvidenceRead))?;
+            evidence
+                .observe(&entry)
+                .map_err(|_| EvidenceError::Block(Reason::InvalidEvidence))?;
         }
         observation.complete();
     } else {
-        scan_complete_log_with_session(
+        scan_complete_log_with_policy(
             ScanCaller::CommandReconciliation,
             store,
             agent_id,
             agent.conversation.last_seq,
             session,
+            IntegrityFailurePolicy::ReportOnly,
             |entry| {
                 evidence
                     .observe(&entry)
@@ -189,17 +334,58 @@ async fn legacy_evidence(
             },
         )
         .await
-        .map_err(evidence_error)?;
+        .map_err(|error| match error {
+            // The scan checked supported rows against a fixed snapshot head.
+            // A gap here is incomplete history, unlike a concurrent CAS loss.
+            TransactionLogError::Domain(SandboxStoreError::SequenceConflict) => {
+                EvidenceError::Block(Reason::MissingEvidence)
+            }
+            error => evidence_error(error),
+        })?;
     }
     Ok(evidence)
 }
 
-fn evidence_error(error: TransactionLogError) -> ApplyError {
-    match error {
-        TransactionLogError::Domain(SandboxStoreError::Unavailable(_)) => {
-            ApplyError::Domain(CommandLedgerError::Unavailable)
+enum EvidenceError {
+    Apply(ApplyError),
+    Block(Reason),
+}
+
+impl From<CommandLedgerError> for EvidenceError {
+    fn from(error: CommandLedgerError) -> Self {
+        if error == CommandLedgerError::Corrupt {
+            Self::Block(Reason::EvidenceRead)
+        } else {
+            Self::Apply(error.into())
         }
-        TransactionLogError::Domain(_) => ApplyError::Domain(CommandLedgerError::Corrupt),
-        TransactionLogError::Driver(error) => ApplyError::Driver(error),
+    }
+}
+
+impl From<mongodb::error::Error> for EvidenceError {
+    fn from(error: mongodb::error::Error) -> Self {
+        Self::Apply(error.into())
+    }
+}
+
+fn evidence_error(error: TransactionLogError) -> EvidenceError {
+    match error {
+        TransactionLogError::Domain(SandboxStoreError::AgentLogCapacityExceeded) => {
+            EvidenceError::Block(Reason::EvidenceCapacity)
+        }
+        TransactionLogError::Domain(SandboxStoreError::NotFound) => {
+            EvidenceError::Block(Reason::MissingEvidence)
+        }
+        TransactionLogError::Domain(error) => domain_error(error).into(),
+        TransactionLogError::Driver(error) => error.into(),
+    }
+}
+
+fn domain_error(error: SandboxStoreError) -> CommandLedgerError {
+    match error {
+        SandboxStoreError::Conflict
+        | SandboxStoreError::SequenceConflict
+        | SandboxStoreError::CaptureAdvanced => CommandLedgerError::Conflict,
+        SandboxStoreError::Corrupt(_) => CommandLedgerError::Corrupt,
+        _ => CommandLedgerError::Unavailable,
     }
 }
