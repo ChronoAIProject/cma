@@ -329,6 +329,7 @@ export function ActiveAgentSurface({
             feedback={feedback}
             user={user}
             viewPosition={viewPosition}
+            historyLoading={historyIncomplete}
             conversation={conversation}
             stopping={!readOnly && stopping}
             stopPresentation={readOnly ? undefined : (stopRetry ?? controller.stopPresentation)}
