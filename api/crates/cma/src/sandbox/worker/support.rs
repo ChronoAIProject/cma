@@ -1,6 +1,8 @@
 use std::time::{Duration, SystemTime};
 
-use layer2_core::sandbox::store::{SandboxLifecycleStore, SandboxStoreError, SandboxTransaction};
+use layer2_core::sandbox::store::{
+    SandboxLifecycleStore, SandboxStoreError, SandboxTransaction, SandboxTransactionError,
+};
 use layer2_core::sandbox::work_retry::WorkRetryFailure;
 use layer2_core::sandbox::{
     Sandbox, SandboxEventKind, SandboxStatus, SandboxWorkStep, TypedFailure,
@@ -70,12 +72,25 @@ impl SandboxWorker {
 
     pub(super) async fn advance_status_at(
         &self,
-        mut sandbox: Sandbox,
+        sandbox: Sandbox,
         status: SandboxStatus,
         next: SandboxWorkStep,
         now: SystemTime,
         ready_at: SystemTime,
     ) -> Result<(), SandboxStoreError> {
+        Ok(self
+            .advance_status_with_outcome(sandbox, status, next, now, ready_at)
+            .await?)
+    }
+
+    pub(super) async fn advance_status_with_outcome(
+        &self,
+        mut sandbox: Sandbox,
+        status: SandboxStatus,
+        next: SandboxWorkStep,
+        now: SystemTime,
+        ready_at: SystemTime,
+    ) -> Result<(), SandboxTransactionError> {
         let expected_revision = sandbox.revision;
         let previous = sandbox.status;
         let fence = self.claimed_fence(&sandbox)?;
@@ -87,8 +102,7 @@ impl SandboxWorker {
         sandbox
             .transition(status, event_at.clone(), None)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        commit_advance(
-            &self.dependencies.store,
+        let transaction = advance_transaction(
             expected_revision,
             sandbox,
             event_at,
@@ -96,8 +110,11 @@ impl SandboxWorker {
                 from: previous,
                 to: status,
             },
-        )
-        .await
+        )?;
+        self.dependencies
+            .store
+            .commit_with_outcome(transaction)
+            .await
     }
 
     pub(super) async fn handle_failure(
@@ -230,19 +247,27 @@ async fn commit_advance(
     event_at: String,
     event: SandboxEventKind,
 ) -> Result<(), SandboxStoreError> {
+    let transaction = advance_transaction(expected_revision, sandbox, event_at, event)?;
+    store.commit(transaction).await
+}
+
+fn advance_transaction(
+    expected_revision: u64,
+    sandbox: Sandbox,
+    event_at: String,
+    event: SandboxEventKind,
+) -> Result<SandboxTransaction, SandboxStoreError> {
     sandbox.validate().map_err(|error| {
         SandboxStoreError::Corrupt(format!("advanced sandbox is invalid: {error}"))
     })?;
-    store
-        .commit(SandboxTransaction::SaveSandboxAndAppend {
-            command_revival: None,
-            released_runtime: None,
-            expected_revision,
-            sandbox: Box::new(sandbox),
-            event_at,
-            event,
-        })
-        .await
+    Ok(SandboxTransaction::SaveSandboxAndAppend {
+        command_revival: None,
+        released_runtime: None,
+        expected_revision,
+        sandbox: Box::new(sandbox),
+        event_at,
+        event,
+    })
 }
 
 pub(super) fn runtime(sandbox: &Sandbox) -> Option<RuntimeHandle> {

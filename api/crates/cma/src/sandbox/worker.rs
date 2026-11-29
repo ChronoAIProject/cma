@@ -24,6 +24,7 @@ mod execute;
 mod home;
 mod initial_runtime;
 mod install_failure;
+mod installing_publication;
 pub(super) mod lifecycle;
 mod provision_timing;
 mod provisioning;
@@ -387,6 +388,16 @@ impl SandboxWorker {
             }
         }
         Ok(true)
+    }
+
+    #[cfg(test)]
+    pub(super) async fn run_renewable_claim_for_test(
+        &self,
+        sandbox: Sandbox,
+        now: SystemTime,
+    ) -> Result<bool, SandboxStoreError> {
+        self.run_renewable(sandbox, now, tokio::time::Instant::now())
+            .await
     }
 
     #[cfg(test)]

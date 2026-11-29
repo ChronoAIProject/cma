@@ -49,6 +49,7 @@ mod funding_tests;
 mod home_restore_reader_tests;
 mod home_tests;
 mod hot_scope_tests;
+mod installing_publication_tests;
 mod lifecycle_failure_clock_tests;
 mod lifecycle_queue_conflict_tests;
 mod lifecycle_queue_contention_tests;
