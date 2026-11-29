@@ -11,6 +11,12 @@ pub struct NativePoolDrain {
     pub claims: Vec<NativePoolClaim>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativePoolDrainStatus {
+    Confirmed,
+    Pending,
+}
+
 /// Native pool effects exposed to durable control-plane workers and operators.
 #[async_trait::async_trait]
 pub trait NativePoolControl: Send + Sync {
@@ -31,14 +37,15 @@ pub trait NativePoolControl: Send + Sync {
             "native pool drain is unavailable".into(),
         ))
     }
-    /// Request deletion of authoritatively unclaimed members through the
-    /// provider's guarded retirement protocol.
+    /// Request guarded spare deletion and report whether the provider has confirmed it.
     async fn request_spare_drain(
         &self,
         binding: &NativePoolBinding,
         evidence: &NativePoolDrain,
-    ) -> Result<()> {
-        self.drain_pool(binding, evidence).await
+    ) -> Result<NativePoolDrainStatus> {
+        self.drain_pool(binding, evidence)
+            .await
+            .map(|()| NativePoolDrainStatus::Confirmed)
     }
     /// Called only after the durable admission barrier and guarded drain.
     /// False means controller drain or definition deletion is pending.
@@ -169,7 +176,7 @@ impl NativePoolControl for AgentSandboxPools {
         &self,
         binding: &NativePoolBinding,
         evidence: &NativePoolDrain,
-    ) -> Result<()> {
+    ) -> Result<NativePoolDrainStatus> {
         self.request_spare_drain(binding, &evidence.homes, &evidence.claims)
             .await
     }

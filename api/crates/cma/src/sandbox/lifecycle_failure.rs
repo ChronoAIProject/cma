@@ -55,6 +55,14 @@ closed_codes!(DetailCode {
 
 pub(super) const DISCOVERY_DEADLINE: &str = "discovery deadline";
 
+tokio::task_local! {
+    pub(super) static DISCOVERY_BATCH: Uuid;
+}
+
+pub(crate) fn discovery_batch_id() -> Option<Uuid> {
+    DISCOVERY_BATCH.try_with(|id| *id).ok()
+}
+
 /// Metadata is retained by the scheduler outside the spawned result as well.
 /// Only the continuation counter is shared, and only within this task attempt.
 #[derive(Clone)]
@@ -85,6 +93,22 @@ impl LifecycleAttempt {
         self.phase.as_str()
     }
 
+    pub(super) fn id(&self) -> Uuid {
+        self.id
+    }
+
+    pub(super) fn elapsed_ms(&self) -> u64 {
+        self.started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64
+    }
+
+    pub(super) fn correlation(&self) -> (Uuid, Option<&str>, u8) {
+        (
+            self.id,
+            self.agent_hash.as_deref(),
+            self.continuation.load(Ordering::Relaxed),
+        )
+    }
+
     fn observe(
         &self,
         origin: Origin,
@@ -103,7 +127,7 @@ impl LifecycleAttempt {
             detail_suppressed: detail_code == DetailCode::Suppressed,
             attempt_id: self.id,
             agent_hash: self.agent_hash.clone(),
-            elapsed_ms: self.started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+            elapsed_ms: self.elapsed_ms(),
             continuation_index: self.continuation.load(Ordering::Relaxed),
         }
     }

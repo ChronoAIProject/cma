@@ -12,7 +12,7 @@ impl NativeWarmPools {
             || (!self.current_plan(target)? && !self.store.candidate_protected(target).await?))
     }
 
-    pub(super) async fn confirm_startup_retirement(
+    pub(in crate::warm_pools) async fn confirm_startup_retirement(
         &self,
         attempts: &BTreeMap<String, RetirementAttempt>,
     ) -> Result<(), WarmPoolError> {

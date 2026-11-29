@@ -12,7 +12,7 @@ async function settle(page: Page, width: number) {
 }
 
 for (const theme of ['light', 'dark'] as const) {
-  for (const width of [1440, 390]) {
+  for (const width of [1600, 390]) {
     test(`LOCAL theme palette ${theme} at ${width}px preserves canonical account and Usage`, async ({
       page,
       baseURL,
@@ -71,23 +71,46 @@ for (const theme of ['light', 'dark'] as const) {
         nav.locator('.sidebar__account').getByRole('button', { name: /Account menu for/ }),
       ).toBeVisible();
       const filter = nav.getByRole('button', { name: 'Filter', exact: true });
+      const mode = nav.getByRole('group', { name: 'Navigation view' });
+      const environments = mode.getByRole('button', { name: 'Environments', exact: true });
+      const tasks = mode.getByRole('button', { name: 'Tasks', exact: true });
+      await expect(tasks).toHaveAttribute('aria-pressed', 'true');
+      await expect(environments).toHaveAttribute('aria-pressed', 'false');
+      await expectReadableText(mode);
+      const tasksFill = await tasks.evaluate((button) => getComputedStyle(button).backgroundColor);
+      const tasksShadow = await tasks.evaluate((button) => getComputedStyle(button).boxShadow);
+      await expect(environments).not.toHaveCSS('background-color', tasksFill);
+      await environments.hover();
+      await expect(environments).not.toHaveCSS('background-color', tasksFill);
+      await expectReadableText(mode);
+      await tasks.hover();
+      await expect(tasks).not.toHaveCSS('background-color', tasksFill);
+      await expectReadableText(mode);
       await filter.click();
       const filters = nav.getByRole('group', { name: 'Navigation filters' });
       await expect(filters.getByRole('button', { name: 'Navigation scope' })).toBeVisible();
       await expect(filters.getByRole('button', { name: 'Agent status filter' })).toBeVisible();
-      const mode = nav.getByRole('group', { name: 'Navigation view' });
-      const environments = mode.getByRole('button', { name: 'Environments', exact: true });
-      const tasks = mode.getByRole('button', { name: 'Tasks', exact: true });
-      await environments.focus();
+      await page.keyboard.press('Shift+Tab');
+      await expect(environments).toBeFocused();
       await expectReadableText(filters);
       await page.screenshot({ path: info.outputPath(`tasks-panel-${theme}-${width}.png`) });
       await page.keyboard.press('Enter');
       await expect(environments).toBeFocused();
       await expect(environments).toHaveAttribute('aria-pressed', 'true');
+      await expect(tasks).toHaveAttribute('aria-pressed', 'false');
       await expect(filters).toBeHidden();
       await expect(filter).toHaveAttribute('aria-expanded', 'false');
+      await expect(environments).toHaveCSS('background-color', tasksFill);
+      await expect(tasks).not.toHaveCSS('background-color', tasksFill);
+      await expect(environments.and(page.locator(':focus-visible'))).toBeFocused();
       await expect(environments).not.toHaveCSS('box-shadow', 'none');
+      await expect(environments).not.toHaveCSS('box-shadow', tasksShadow);
+      await expectReadableText(mode);
       await page.screenshot({ path: info.outputPath(`environments-${theme}-${width}.png`) });
+      await environments.hover();
+      await expect(environments).not.toHaveCSS('background-color', tasksFill);
+      await expectReadableText(mode);
+      await filter.hover();
       await page.keyboard.press('Shift+Tab');
       await expect(tasks).toBeFocused();
       await page.keyboard.press('Enter');

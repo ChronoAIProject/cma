@@ -14,13 +14,26 @@ pub use cma_am_mongo_primitives::transactions::{
 
 pub(crate) type CommitOutcome = CommitResolution<Error>;
 
-struct GuardedCommit<'a>(&'a mut ClientSession);
+struct GuardedCommit<'a> {
+    session: &'a mut ClientSession,
+    observe_checkpoint: bool,
+}
 
 impl CommitOperation for GuardedCommit<'_> {
     type Error = Error;
 
     async fn commit(&mut self) -> Result<(), CommitFailure<Error>> {
-        self.0.commit_guarded().await.map_err(CommitFailure::from)
+        let result = self
+            .session
+            .commit_guarded()
+            .await
+            .map_err(CommitFailure::from);
+        if self.observe_checkpoint && matches!(result, Err(CommitFailure::Unknown(_))) {
+            crate::telemetry::agent_output::terminal::commit_retry(
+                layer3_adapter::terminal_observation::Outcome::UnknownCommit,
+            );
+        }
+        result
     }
 }
 
@@ -47,13 +60,25 @@ pub(crate) async fn start_transaction(session: &mut ClientSession) -> Result<(),
 }
 
 pub(crate) async fn commit_transaction(session: &mut ClientSession) -> CommitOutcome {
+    commit_guarded(session, false).await
+}
+
+pub(in crate::store) async fn commit_checkpoint(session: &mut ClientSession) -> CommitOutcome {
+    commit_guarded(session, true).await
+}
+
+async fn commit_guarded(session: &mut ClientSession, observe_checkpoint: bool) -> CommitOutcome {
     if let Err(error) = layer2_core::sandbox::store::WorkAuthority::current() {
         if let Err(abort) = session.abort_guarded().await {
             tracing::warn!(error = %abort, "expired work publication abort was not acknowledged");
         }
         return CommitOutcome::Failed(Error::custom(error));
     }
-    commit_with(&mut GuardedCommit(session)).await
+    commit_with(&mut GuardedCommit {
+        session,
+        observe_checkpoint,
+    })
+    .await
 }
 
 /// Only an acknowledged abort before any commit send releases durable custody.
@@ -71,7 +96,11 @@ pub(in crate::store) async fn commit_transaction_with_refusal(
             Err(error) => PrecommitRefusal::AbortUnacknowledged(error),
         });
     }
-    Ok(commit_with(&mut GuardedCommit(session)).await)
+    Ok(commit_with(&mut GuardedCommit {
+        session,
+        observe_checkpoint: false,
+    })
+    .await)
 }
 
 pub(in crate::store) async fn abort_with_acknowledgment(

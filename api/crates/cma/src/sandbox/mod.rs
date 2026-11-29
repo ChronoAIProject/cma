@@ -14,6 +14,7 @@ mod composition;
 mod credential;
 pub(crate) mod funding;
 mod lifecycle_failure;
+pub(crate) use lifecycle_failure::discovery_batch_id;
 pub(crate) mod ownership_retry_hint;
 pub(crate) use credential::owner_tokens::ServiceAccessOwnerTokens;
 mod home;

@@ -11,9 +11,13 @@ impl PoolTarget {
             .map(|status| status.ready_replicas);
         let applied = self.applied_revision == self.revision;
         let at_zero = self.target_replicas == 0 && ready == Some(0);
-        let status = if !available || self.error.is_some() {
+        let drain_pending = self.reconciliation_failure.as_ref().is_some_and(|failure| {
+            failure.phase == super::failure::SPARE_DRAIN_PENDING.phase
+                && failure.reason == super::failure::SPARE_DRAIN_PENDING.reason
+        });
+        let status = if !available || (self.error.is_some() && !drain_pending) {
             "unavailable"
-        } else if !applied || !observed {
+        } else if !applied || !observed || drain_pending {
             "pending"
         } else {
             match (self.target_replicas, ready) {
@@ -26,7 +30,7 @@ impl PoolTarget {
         // while the applied zero target and exact provider observation still
         // confirm the spare capacity is drained.
         let retirement_status = self.retiring.then(|| {
-            if available && applied && at_zero {
+            if available && applied && at_zero && !drain_pending {
                 "drained".into()
             } else {
                 "pending".into()

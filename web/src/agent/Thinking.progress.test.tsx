@@ -13,7 +13,7 @@ const start = () =>
     kind: { type: 'turn_started', turn_sequence: 1 },
   });
 const advance = (milliseconds: number) => act(() => vi.advanceTimersByTime(milliseconds));
-const notice = () => screen.queryByText(/No new activity observed here/);
+const notice = () => screen.queryByText('No new activity seen here');
 afterEach(() => vi.useRealTimers());
 
 it('shows the phase and recorded progress without treating reconnects as activity', () => {
@@ -62,13 +62,16 @@ it('reports prolonged observed silence without changing accepted work or its too
   };
   const before = structuredClone(state);
   render(<ActiveThinking conversation={state} />);
-  advance(threshold - 1);
+  advance(21_000);
+  expect(screen.getByText('21s')).toBeVisible();
+  expect(notice()).not.toBeInTheDocument();
+  advance(threshold - 21_001);
   expect(notice()).not.toBeInTheDocument();
   advance(1);
-  expect(notice()).toHaveTextContent('No new activity observed here for 5 minutes.');
-  expect(screen.getByText('Thinking')).toBeInTheDocument();
+  expect(notice()?.parentElement).toHaveTextContent('No new activity seen here for 5m');
+  expect(screen.queryByText('Running a tool')).not.toBeInTheDocument();
   advance(60_000);
-  expect(notice()).toHaveTextContent('6 minutes');
+  expect(notice()?.parentElement).toHaveTextContent('for 6m');
   expect(state).toEqual(before);
   expect(state.activeRunId).toBe('1');
   expect(state.turnOutcomes?.['1']).toBeUndefined();
@@ -118,7 +121,7 @@ it.each(['reply', 'reasoning', 'tool', 'plan'])(
       <ActiveThinking conversation={{ ...structuredClone(state), agentCursor: 'reconnected' }} />,
     );
     advance(60_000);
-    expect(notice()).toHaveTextContent('5 minutes');
+    expect(notice()?.parentElement).toHaveTextContent('for 5m');
   },
 );
 

@@ -1,6 +1,89 @@
 use super::*;
 use crate::observation_test_support::{attach, custody};
 use layer2_core::sandbox::agent_observation::observation_scope;
+use std::sync::Mutex;
+
+#[derive(Clone)]
+struct LogWriter(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn terminal_observation_keeps_distinct_stream_release_attempts() {
+    terminal_observation::enable("fixture");
+    let logs = Arc::new(Mutex::new(Vec::new()));
+    let writer = logs.clone();
+    let _subscriber = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_env_filter("cma::agent_output::terminal=debug")
+            .with_ansi(false)
+            .with_writer(move || LogWriter(writer.clone()))
+            .finish(),
+    );
+    let fixture = fixture(true, true).await;
+    append(
+        &fixture.store,
+        AgentLogKind::TurnInterrupted { turn_sequence: 3 },
+    )
+    .await;
+    let id = AgentId("agt_fixture".into());
+    for wait_mode in [WaitMode::Shared, WaitMode::Head] {
+        let auth = AuthenticatedResourceCaller {
+            context: context("owner-a"),
+            credential: None,
+        };
+        let mut stream = open(
+            fixture.state.clone(),
+            auth,
+            id.clone(),
+            Some("follow=false".into()),
+            HeaderMap::new(),
+        )
+        .await
+        .unwrap();
+        stream.wait_mode = wait_mode;
+        let frame = stream
+            .pending
+            .iter()
+            .find(|frame| frame.terminal.is_some())
+            .unwrap()
+            .clone();
+        assert!(stream.release(&frame).await);
+        assert!(stream.release(&frame).await);
+        tokio::time::advance(Duration::from_millis(10)).await;
+    }
+    let output = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
+    let lines: Vec<_> = output.lines().collect();
+    assert_eq!(lines.len(), 2, "{output}");
+    assert!(lines[0].contains("wait=\"shared\""), "{output}");
+    assert!(lines[1].contains("wait=\"head\""), "{output}");
+    fn field<'a>(line: &'a str, prefix: &str) -> &'a str {
+        line.split_whitespace()
+            .find_map(|value| value.strip_prefix(prefix))
+            .unwrap()
+    }
+    assert_eq!(
+        field(lines[0], "durable_cursor="),
+        field(lines[1], "durable_cursor=")
+    );
+    assert_ne!(
+        field(lines[0], "release_attempt="),
+        field(lines[1], "release_attempt=")
+    );
+    assert!(
+        field(lines[0], "elapsed_us=").parse::<u64>().unwrap()
+            < field(lines[1], "elapsed_us=").parse::<u64>().unwrap()
+    );
+}
 
 #[tokio::test]
 async fn shared_observation_fences_each_buffered_frame_and_isolates_the_owner() {
@@ -116,6 +199,7 @@ async fn shared_live_frame_requires_fresh_authority_even_after_batch_validation(
             }
             .into(),
         ),
+        terminal: None,
     };
     assert!(open.release(&frame).await);
     f.access

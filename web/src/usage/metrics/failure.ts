@@ -38,8 +38,8 @@ export function metricsFailure(error: unknown): MetricsFailure {
       return {
         ...base,
         expired: true,
-        title: 'Usage report expired',
-        message: 'Refresh to create a new report for this selection.',
+        title: 'Usage report failed or expired',
+        message: 'Refresh to create a new report. Your selection is preserved.',
       };
     if (error.status === 429)
       return {

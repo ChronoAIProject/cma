@@ -4,9 +4,10 @@ use crate::store::agent_log_segments as segments;
 use crate::store::sandbox_maintenance::mongo_integration_tests::{
     active_sandbox, insert_agent, ready_agent,
 };
-use layer2_core::sandbox::store::SandboxStore;
+use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxStore};
 use layer2_core::sandbox::{
-    AgentConversationError, AgentUpdateRecorder, DurableAgentUpdateRecorder,
+    AgentConversationError, AgentUpdateRecorder, DurableAgentUpdateRecorder, SandboxOrigin,
+    SandboxRuntimeImageOrigin,
 };
 use layer3_adapter::{
     ContentBlock, ContentChunk, ConversationUpdate, MessageId, PromptResponse, SessionUpdate,
@@ -14,6 +15,9 @@ use layer3_adapter::{
 };
 
 use super::*;
+
+#[path = "checkpoint_incremental_tests.rs"]
+mod incremental;
 
 fn chunk(content: &str) -> ConversationUpdate {
     ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
@@ -203,6 +207,7 @@ async fn incremental_working(
     store: &MongoSandboxStore,
     name: &str,
     image: &str,
+    image_origin: Option<SandboxRuntimeImageOrigin>,
     segmented: bool,
 ) -> Agent {
     let mut sandbox = active_sandbox(name);
@@ -210,7 +215,39 @@ async fn incremental_working(
     sandbox.profile.digest =
         layer2_core::profiles::content_digest(&sandbox.profile.content).unwrap();
     sandbox.runtime.as_mut().unwrap().runtime_version = image.into();
-    store.create_sandbox(sandbox.clone()).await.unwrap();
+    if let Some(image_origin) = image_origin {
+        sandbox.origin = SandboxOrigin::Lifecycle {
+            operation_id: format!("create-{name}"),
+        };
+        sandbox.lifecycle.runtime_image_origin = Some(image_origin);
+        let mut fresh =
+            crate::store::sandbox_admission_mongo_integration_tests::sandbox(name, name);
+        fresh.owner = sandbox.owner.clone();
+        fresh.name = sandbox.name.clone();
+        fresh.origin = sandbox.origin.clone();
+        fresh.profile = sandbox.profile.clone();
+        fresh.limits = sandbox.limits;
+        fresh.credential.source = sandbox.credential.source.clone();
+        fresh.credential.reaches = sandbox.credential.reaches.clone();
+        fresh.credential.sign_in = sandbox.credential.sign_in;
+        let admission = SandboxAdmission::new(
+            fresh,
+            SandboxAdmissionName::Exact(sandbox.name.clone()),
+            4,
+            NOW.into(),
+        )
+        .unwrap();
+        let document = crate::store::sandboxes::admitted_sandbox_document(
+            &sandbox,
+            0,
+            &admission.name,
+            &admission.admission_fingerprint,
+        )
+        .unwrap();
+        store.sandboxes.insert_one(document).await.unwrap();
+    } else {
+        store.create_sandbox(sandbox.clone()).await.unwrap();
+    }
     let agent = ready_agent(&sandbox, &format!("agt_{name}"));
     if segmented {
         use segments::mongo_tests::fixtures as segment_fixture;
@@ -274,7 +311,11 @@ async fn record_incremental_terminal(store: &MongoSandboxStore, current: &Agent)
     };
     let mut assembly = AgentMessageAssembly::default();
     let mut offset = 0;
-    for (cursor, text) in [(1, "prefix "), (2, "suffix é")] {
+    let turn = current.conversation.active_turn.unwrap();
+    for (cursor, text, prefix) in [
+        (1, "prefix ", "prefix "),
+        (2, "suffix é", "prefix suffix é"),
+    ] {
         let outcome = recorder
             .record_update(
                 &current.id,
@@ -286,12 +327,24 @@ async fn record_incremental_terminal(store: &MongoSandboxStore, current: &Agent)
             .await
             .unwrap();
         assert_eq!(
-            outcome.appended[0].kind,
-            AgentLogKind::AgentMessageDelta {
+            outcome
+                .appended
+                .iter()
+                .map(|entry| &entry.kind)
+                .collect::<Vec<_>>(),
+            [&AgentLogKind::AgentMessageDelta {
                 offset,
                 content: text.into(),
-            }
+            }],
         );
+        assert!(!outcome.turn_closed);
+        let checkpoint = store
+            .agent_message_checkpoint(&current.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(checkpoint.active_turn, Some(turn));
+        assert_eq!(checkpoint.assembly.published_text(), Some(prefix));
         offset += text.len() as u32;
     }
     let terminal = |fingerprint| {
@@ -339,9 +392,12 @@ async fn record_incremental_terminal(store: &MongoSandboxStore, current: &Agent)
     assert_eq!(
         before
             .iter()
-            .filter(|entry| matches!(entry.kind, AgentLogKind::TurnCompleted { .. }))
-            .count(),
-        1,
+            .filter_map(|entry| match entry.kind {
+                AgentLogKind::TurnCompleted { turn_sequence } => Some(turn_sequence),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+        [turn],
     );
 
     let replacement = incremental_recorder(store);
@@ -430,37 +486,4 @@ async fn close_without_runtime_terminal(store: &MongoSandboxStore, current: &Age
         .unwrap()
         .assembly
         .is_empty());
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn incremental_terminal_commits_one_reply_for_standard_and_omarchy_in_both_log_formats() {
-    let (client, name, _) = database().await;
-    segments::schema::migrate(&client.database(&name))
-        .await
-        .unwrap();
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    for profile in ["standard", "omarchy"] {
-        let image = format!(
-            "example.invalid/runtime-{profile}@sha256:{}",
-            "a".repeat(64)
-        );
-        for segmented in [false, true] {
-            let id = format!("sbx_incremental_{profile}_{segmented}");
-            let current = incremental_working(&store, &id, &image, segmented).await;
-            let row = store
-                .agents
-                .find_one(doc! { "_id": current.id.as_str() })
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(segments::read_format(&row).unwrap().is_some(), segmented);
-            record_incremental_terminal(&store, &current).await;
-
-            let current =
-                incremental_working(&store, &format!("{id}_lifecycle"), &image, segmented).await;
-            close_without_runtime_terminal(&store, &current).await;
-        }
-    }
-    client.database(&name).drop().await.unwrap();
 }

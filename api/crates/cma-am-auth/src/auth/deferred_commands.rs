@@ -18,6 +18,7 @@ use super::{
 
 mod api_bearer;
 mod binding;
+mod computer_recovery;
 mod custody;
 mod delegated;
 mod owner_service_access;

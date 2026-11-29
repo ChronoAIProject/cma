@@ -61,6 +61,11 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
         crate::store::suggestion_control::SuggestionControl::new(&sandbox_model, target)
     });
     sandbox_model.runtime_image_origin_enabled = config.features.runtime_image_origin_enabled;
+    let fresh_machine_image_origin_enabled = config.features.runtime_image_origin_enabled
+        && config.features.fresh_machine_image_origin_enabled;
+    sandbox_model.fresh_machine_image_origin_enabled = fresh_machine_image_origin_enabled;
+    Arc::make_mut(&mut stores.agent_lifecycle).fresh_machine_image_origin_enabled =
+        fresh_machine_image_origin_enabled;
     sandbox_model.managed_machine_updates = config.features.managed_machine_updates;
     sandbox_model.desktop_verified_runtime_image = config.desktop_verified_runtime_image.clone();
     let sandbox_model = sandbox_model
@@ -89,7 +94,6 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
             .with_bounded_approval_reads(config.features.bounded_approval_reads)
             .with_fleet_log_percentage(config.agent_log_fleet_percent)
             .with_segment_adoption_enabled(config.features.segment_adoption_enabled)
-            .with_onboarding_command_admission(config.features.onboarding_command_admission)
             .with_bounded_title_reads(config.features.bounded_title_reads)
             .with_access_snapshot_session(config.features.access_snapshot_session)
             .with_resource_list_batch_reads(config.features.resource_list_batch_reads)

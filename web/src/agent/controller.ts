@@ -28,10 +28,11 @@ import {
   approvalProjectionView,
 } from './transport/approvalProjectionObserver';
 import { followV2Agent } from './transport/replay';
+import { noteTerminalProjection } from './transport/terminalTiming';
 import { useAgentActions } from './actions';
 import { lifecycleCommands, sameStopResponse } from './lifecycleCommands';
 import { useAgentActionError, useAgentIdentityChange } from './actionError';
-import { useControlStatus } from './transport/controlStatus';
+import { useStopObservation } from './transport/useStopObservation';
 import { useFirstReplyStop } from './transport/firstReplyStop';
 import { useQueuedInputs } from './transport/queuedInputsStatus';
 import { usePresentedAgent, usePresentedRetainedInputs } from './presentation';
@@ -39,7 +40,6 @@ import { useAgentSummary } from './useAgentSummary';
 import type { AgentCommand, AgentController, AgentControllerOptions } from './controllerTypes';
 export type { AgentCommand, AgentController } from './controllerTypes';
 export type { AgentResourceState, ApprovalDecision } from './controllerTypes';
-
 export function useAgentController(
   client: CmaWebClient,
   agentId: string | undefined,
@@ -263,6 +263,12 @@ export function useAgentController(
   const controlReady = controlReadiness.controlBaselineReady(state, agentId, suspended);
   const v2 =
     !suspended && state.status === 'ready' && state.detail.id === agentId ? state.v2 : undefined;
+  const { controlStatus, stop } = useStopObservation(
+    v2,
+    responseTarget,
+    stateRef,
+    onIdentityChange,
+  );
   useHistoryRetry({
     agentId,
     client,
@@ -347,11 +353,13 @@ export function useAgentController(
                 agentId,
                 current.historyLoading === true || current.historyUnavailable === true,
               );
+              noteTerminalProjection(current.conversation, conversation, frame, controller.signal);
               liveCursor.current = conversation.cursor;
               setState({ ...current, conversation });
             },
             setStreamError,
             observeApprovalProjection(v2, agentId, controller.signal, stateRef, setState),
+            stop,
           );
     void replay.catch((error: unknown) => {
       if (controller.signal.aborted || onIdentityChange(error)) return;
@@ -372,6 +380,7 @@ export function useAgentController(
     stateRef,
     onIdentityChange,
     readinessWake,
+    stop,
   ]);
 
   useLayoutEffect(() => {
@@ -421,7 +430,6 @@ export function useAgentController(
     onIdentityChange,
     recoverInputError,
   );
-  const controlStatus = useControlStatus(v2, responseTarget, onIdentityChange);
   const responseControls = useFirstReplyStop(
     state,
     controlReadiness.responseControlAvailability(state, agentId, suspended),
