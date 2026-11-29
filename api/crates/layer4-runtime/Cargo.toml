@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 publish = false
 
+[features]
+lane-fault-4306 = ["layer3-adapter/lane-fault-4306"]
+
 [dependencies]
 axum = { workspace = true }
 base64 = { workspace = true }

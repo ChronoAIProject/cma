@@ -135,7 +135,7 @@ async fn relay_conversation(
                         let Ok(_permit) = authority.permit().await else { output.abort(); return; };
                         let accepted = match lanes::output_acknowledgement(payload) {
                             Some((stream_id, cursor)) => {
-                                bridge.retained_output.acknowledge(stream_id, cursor).await
+                                acknowledge_output_cursor(&bridge, &authority, stream_id, cursor).await
                             }
                             None => false,
                         };
@@ -174,6 +174,22 @@ async fn relay_conversation(
     }
 }
 
+async fn acknowledge_output_cursor(
+    bridge: &Bridge,
+    _authority: &OwnerSession,
+    stream_id: uuid::Uuid,
+    cursor: u64,
+) -> bool {
+    #[cfg(feature = "lane-fault-4306")]
+    if let Some(trace) = crate::bridge::LaneFaultTrace::for_owner(_authority.owner()).await {
+        return bridge
+            .retained_output
+            .acknowledge_traced(stream_id, cursor, &trace)
+            .await;
+    }
+    bridge.retained_output.acknowledge(stream_id, cursor).await
+}
+
 async fn pump_reliable_output(
     mut sink: futures_util::stream::SplitSink<WebSocket, Message>,
     mut live: tokio::sync::watch::Receiver<()>,
@@ -192,6 +208,10 @@ async fn pump_reliable_output(
             }
         };
         for frame in snapshot.frames {
+            #[cfg(feature = "lane-fault-4306")]
+            if let Some(trace) = crate::bridge::LaneFaultTrace::for_owner(authority.owner()).await {
+                trace.retained(bridge.retained_output.recovery_evidence().await, &frame);
+            }
             let bytes = lanes::acknowledged_frame(
                 bridge.retained_output.stream_id(),
                 frame.cursor,
@@ -204,11 +224,36 @@ async fn pump_reliable_output(
         }
         // Wait for stdout to drain and its final frame to be acknowledged before
         // closing. Process exit alone can race the stdout reader's final bytes.
-        if snapshot.finished_and_acknowledged || live.changed().await.is_err() {
+        if snapshot.finished_and_acknowledged {
+            break;
+        }
+        #[cfg(feature = "lane-fault-4306")]
+        let changed = wait_for_output_with_trace(&mut live, &bridge, &authority).await;
+        #[cfg(not(feature = "lane-fault-4306"))]
+        let changed = live.changed().await.is_ok();
+        if !changed {
             break;
         }
     }
     let _ = send_owned(&mut sink, Message::Close(None), &authority).await;
+}
+
+#[cfg(feature = "lane-fault-4306")]
+async fn wait_for_output_with_trace(
+    live: &mut tokio::sync::watch::Receiver<()>,
+    bridge: &Bridge,
+    authority: &OwnerSession,
+) -> bool {
+    loop {
+        if let Ok(changed) =
+            tokio::time::timeout(std::time::Duration::from_secs(1), live.changed()).await
+        {
+            return changed.is_ok();
+        }
+        if let Some(trace) = crate::bridge::LaneFaultTrace::for_owner(authority.owner()).await {
+            trace.pending(bridge.retained_output.recovery_evidence().await);
+        }
+    }
 }
 
 async fn pump_output(

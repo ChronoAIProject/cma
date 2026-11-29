@@ -23,6 +23,8 @@ use open_diagnostics::OpenDiagnostics;
 mod recovery;
 #[path = "bridge_output.rs"]
 mod retained_output;
+#[cfg(feature = "lane-fault-4306")]
+pub(crate) use retained_output::LaneFaultTrace;
 pub(crate) use retained_output::OutputRetention;
 #[path = "bridge_input.rs"]
 mod input;

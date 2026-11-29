@@ -58,6 +58,9 @@ mod inventory_cursor;
 pub use inventory_cursor::InventoryCursor;
 mod github_repository_scope;
 pub mod ingress_budget;
+#[cfg(feature = "lane-fault-4306")]
+#[doc(hidden)]
+pub mod lane_fault_4306;
 mod prompt_identity;
 mod provider_finality;
 pub mod recovery_diagnostics;

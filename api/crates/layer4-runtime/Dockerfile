@@ -95,6 +95,7 @@ COPY api/ ./
 ARG TARGETARCH
 ARG CHRONO_BUILD=development
 ARG CHRONO_BUILD_SHA=local-unpinned
+ARG CMA_LANE_FEATURES=""
 # Rebuild every workspace crate from actual source, even when source timestamps
 # predate the cooked placeholder artifacts. The dependency objects remain reusable.
 # Statically linked against musl, so it runs on any base the runtime stage uses.
@@ -104,7 +105,7 @@ RUN --mount=type=cache,id=cma-runtime-registry,target=/usr/local/cargo/registry,
     cp -a /dependency-target/. /build/target/ \
     && cargo clean --release --workspace --locked \
     && CHRONO_BUILD="${CHRONO_BUILD}" CHRONO_BUILD_SHA="${CHRONO_BUILD_SHA}" \
-       cargo build --jobs 2 --release --locked --bin layer4-runtime \
+       cargo build --jobs 2 --release --locked --bin layer4-runtime --features "${CMA_LANE_FEATURES}" \
     && mkdir /out \
     && cp /build/target/release/layer4-runtime /out/layer4-runtime
 # The base image carries only debian.sources; any other apt source is refused

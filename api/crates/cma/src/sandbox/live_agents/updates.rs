@@ -18,6 +18,9 @@ const UPDATE_RETRY_DELAY: Duration = Duration::from_secs(1);
 #[cfg(test)]
 #[path = "updates_coalesce_tests.rs"]
 mod coalesce_tests;
+#[cfg(feature = "lane-fault-4306")]
+#[path = "lane_fault_4306.rs"]
+mod lane_fault_4306;
 #[cfg(test)]
 #[path = "updates_terminal_tests.rs"]
 mod terminal_tests;
@@ -229,6 +232,15 @@ async fn process_update(
                     trace.finish(Some(&outcome), None);
                 }
                 if let Some(source) = result.committed {
+                    #[cfg(feature = "lane-fault-4306")]
+                    lane_fault_4306::hold_after_commit(
+                        agent_id,
+                        runtime_generation,
+                        &outcome,
+                        receipt,
+                        &source,
+                    )
+                    .await;
                     acknowledge(&source, receipt, pending).await?;
                     metrics::counter!("cma_agent_output_receipts_total", "outcome" => "committed")
                         .increment(1);

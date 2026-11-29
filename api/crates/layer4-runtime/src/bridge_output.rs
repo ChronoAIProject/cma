@@ -11,6 +11,12 @@ use uuid::Uuid;
 use super::BUFFER_BYTES;
 use layer3_adapter::agent_capacity_recovery::RetainedOutputBoundary;
 
+#[cfg(feature = "lane-fault-4306")]
+#[path = "bridge_output_lane_fault_4306.rs"]
+mod lane_fault_4306;
+#[cfg(feature = "lane-fault-4306")]
+pub(crate) use lane_fault_4306::Trace as LaneFaultTrace;
+
 const MAX_RETAINED_FRAMES: usize = 16_384;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,6 +190,31 @@ impl OutputRetention {
     }
 
     pub(crate) async fn acknowledge(&self, stream_id: Uuid, cursor: u64) -> bool {
+        self.acknowledge_inner(
+            stream_id,
+            cursor,
+            #[cfg(feature = "lane-fault-4306")]
+            None,
+        )
+        .await
+    }
+
+    #[cfg(feature = "lane-fault-4306")]
+    pub(crate) async fn acknowledge_traced(
+        &self,
+        stream_id: Uuid,
+        cursor: u64,
+        trace: &LaneFaultTrace,
+    ) -> bool {
+        self.acknowledge_inner(stream_id, cursor, Some(trace)).await
+    }
+
+    async fn acknowledge_inner(
+        &self,
+        stream_id: Uuid,
+        cursor: u64,
+        #[cfg(feature = "lane-fault-4306")] trace: Option<&LaneFaultTrace>,
+    ) -> bool {
         if stream_id != self.stream_id || cursor == 0 {
             return false;
         }
@@ -193,6 +224,10 @@ impl OutputRetention {
         }
         let acknowledged = journal.acknowledged_through();
         if cursor <= acknowledged {
+            #[cfg(feature = "lane-fault-4306")]
+            if let Some(trace) = trace {
+                trace.accepted(stream_id, cursor, true);
+            }
             return true;
         }
         let Ok(index) = usize::try_from(cursor - acknowledged - 1) else {
@@ -208,6 +243,10 @@ impl OutputRetention {
         // The wire prefix carries stream and cursor separately. Hash the same raw
         // ACP payload that the recorder associates with that position.
         let digest = Sha256::digest(&frame.bytes).into();
+        #[cfg(feature = "lane-fault-4306")]
+        if let Some(trace) = trace {
+            trace.accepted(stream_id, cursor, false);
+        }
         while journal
             .held
             .front()
@@ -215,8 +254,16 @@ impl OutputRetention {
         {
             let frame = journal.held.pop_front().expect("front checked above");
             journal.bytes -= frame.retained_bytes();
+            #[cfg(feature = "lane-fault-4306")]
+            if let Some(trace) = trace {
+                trace.released(stream_id, &frame);
+            }
         }
         journal.acknowledged = Some((cursor, digest));
+        #[cfg(feature = "lane-fault-4306")]
+        if let Some(trace) = trace {
+            trace.boundary(stream_id, &journal);
+        }
         self.changed.send_replace(());
         true
     }

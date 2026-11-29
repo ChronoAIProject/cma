@@ -5,6 +5,7 @@ edition.workspace = true
 publish = false
 
 [features]
+lane-fault-4306 = ["layer3-adapter/lane-fault-4306"]
 qualification-hooks = ["dep:cma-qualification", "layer1-public/qualification-hooks"]
 real-model-suggestion-samples = []
 

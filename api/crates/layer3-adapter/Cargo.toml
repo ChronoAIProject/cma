@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 publish = false
 
+[features]
+lane-fault-4306 = ["tokio/fs"]
+
 [dependencies]
 agent-client-protocol-schema = { workspace = true }
 async-trait = { workspace = true }
