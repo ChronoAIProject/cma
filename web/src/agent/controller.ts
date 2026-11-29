@@ -301,7 +301,7 @@ export function useAgentController(
     (state.detail.status === 'starting' ||
       (state.detail.firstMessage !== undefined &&
         !['completed', 'failed', 'recovery_required'].includes(state.detail.firstMessage.state)));
-  usePreparationProgress({
+  const setupAuthority = usePreparationProgress({
     agentId,
     client,
     pending,
@@ -313,6 +313,7 @@ export function useAgentController(
     hierarchyChanged,
     onIdentityChange,
     wake: readinessWake,
+    authority: options,
   });
   useEffect(() => {
     if (!replayEnabled || agentId === undefined) return;
@@ -383,7 +384,6 @@ export function useAgentController(
     readinessWake,
     stop,
   ]);
-
   useLayoutEffect(() => {
     return () => {
       const controller = actionAbortRef.current;
@@ -462,6 +462,7 @@ export function useAgentController(
       ? { state: 'unavailable', notice: 'Agent access is being checked. Live resources are held.' }
       : resourceAvailability,
     progressObservation,
+    setupAuthority,
     pending,
     initialSendPending: pending === 'send' && initialSend,
     actionError: actionError ?? streamError,
