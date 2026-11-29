@@ -5,6 +5,8 @@ test.use({ locale: 'en-US', timezoneId: 'UTC' });
 
 const rangeError =
   'From must be earlier than To. Choose a range of up to 30 days, ending no later than now.';
+const correctedFrom = '2020-03-02T00:00';
+const rangeTo = '2020-03-02T12:00';
 
 for (const theme of ['light', 'dark']) {
   for (const width of [390, 1600]) {
@@ -47,7 +49,7 @@ for (const theme of ['light', 'dark']) {
       };
 
       await from.fill('2020-03-03T00:00');
-      await to.fill('2020-03-02T12:00');
+      await to.fill(rangeTo);
       await tabToApply();
       await page.keyboard.press('Enter');
       await expect(from).toBeFocused();
@@ -94,8 +96,9 @@ for (const theme of ['light', 'dark']) {
       }
       await form.screenshot({ path: info.outputPath('invalid-range.png'), animations: 'disabled' });
 
-      await page.keyboard.press('ArrowDown');
-      await expect(from).toHaveValue('2020-03-02T00:00');
+      // The focused segment of a native date input can differ across platforms.
+      await from.fill(correctedFrom);
+      await expect(from).toHaveValue(correctedFrom);
       await expect(form.getByRole('alert')).toHaveCount(0);
       for (const date of [from, to]) {
         await expect(date).not.toHaveAttribute('aria-invalid');
@@ -106,8 +109,8 @@ for (const theme of ['light', 'dark']) {
       await expect
         .poll(() => metrics.creates.at(-1)?.input)
         .toMatchObject({
-          from: Date.parse('2020-03-02T00:00Z') / 1000,
-          to: Date.parse('2020-03-02T12:00Z') / 1000,
+          from: Date.parse(`${correctedFrom}Z`) / 1000,
+          to: Date.parse(`${rangeTo}Z`) / 1000,
         });
       await expect(form.getByRole('alert')).toHaveCount(0);
       expect(boundary.errors).toEqual([]);
