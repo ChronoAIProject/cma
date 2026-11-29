@@ -50,7 +50,11 @@ impl HostedAdapter {
             .home_volume
             .as_ref()
             .ok_or_else(|| AdapterError::Unsupported("runtime has no persistent home".into()))?;
-        measure(Stage::HomeBeforeStatus, self.verify_home(home)).await?;
+        crate::reopen_diagnostics::measure(
+            "pre_status_home",
+            measure(Stage::HomeBeforeStatus, self.verify_home(home)),
+        )
+        .await?;
         let request = crate::RuntimeStatusRequest {
             sandbox_id: state.provision.sandbox_id,
             generation: state.provision.generation,
@@ -66,7 +70,11 @@ impl HostedAdapter {
             return Err(AdapterError::unexpected_reply("runtime status"));
         };
         status.validate_for(&request)?;
-        measure(Stage::HomeAfterStatus, self.verify_home(home)).await?;
+        crate::reopen_diagnostics::measure(
+            "post_status_home",
+            measure(Stage::HomeAfterStatus, self.verify_home(home)),
+        )
+        .await?;
         Ok(status)
     }
 
@@ -166,7 +174,11 @@ impl HostedAdapter {
         let request = self
             .deployment
             .render_adoption(adoption, adoption.generation)?;
-        self.verify_spec_home(&adoption.spec).await?;
+        crate::reopen_diagnostics::measure(
+            "adopt_initial_home",
+            self.verify_spec_home(&adoption.spec),
+        )
+        .await?;
         self.verify_adoption_home_route(adoption)?;
         let expected = provider_request_identity(&request)?;
         let observed = match adoption.spec.home_volume.as_deref() {
@@ -187,9 +199,16 @@ impl HostedAdapter {
         {
             return Err(identity_rejection(predicate));
         }
-        self.attach_adopted_state(adoption.handle.clone(), &adoption.spec, expected)
-            .await?;
-        self.verify_spec_home(&adoption.spec).await?;
+        crate::reopen_diagnostics::measure(
+            "adopt_state",
+            self.attach_adopted_state(adoption.handle.clone(), &adoption.spec, expected),
+        )
+        .await?;
+        crate::reopen_diagnostics::measure(
+            "adopt_final_home",
+            self.verify_spec_home(&adoption.spec),
+        )
+        .await?;
         Ok(Some(observation))
     }
 

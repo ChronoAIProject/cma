@@ -10,17 +10,21 @@ use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentStatus, AgentWorkReceipt, AgentWorkStep, FirstMessageDelivery,
     Sandbox, SandboxEventKind, SandboxWorkStep, Worktree, WorktreeStatus,
 };
-use layer3_adapter::AgentOpenRequest;
+use layer3_adapter::{reopen_diagnostics::Trace, AgentOpenRequest};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use super::super::support::{runtime, WorkerFailure};
 use super::super::SandboxWorker;
-use super::checkpoint::{pinned_checkpoint, require_quiet_agent};
+use super::checkpoint::pinned_checkpoint;
 use super::reopen_refusal::within_deadline;
 use super::support::{lifecycle_lease, model_error};
 use crate::sandbox::live_agents::{LiveAgentAttachment, LiveAgentRegistryError};
 use crate::sandbox::runtime_mapping::{runtime_capabilities, runtime_options};
+
+#[path = "conversations_validation.rs"]
+mod validation;
+use validation::validate_reopen_set;
 
 const UPDATE_BUFFER: usize = 256;
 const REOPEN_LIMIT: Duration = Duration::from_secs(layer3_adapter::DEFAULT_TOTAL_TIMEOUT_SECONDS);
@@ -79,6 +83,7 @@ impl SandboxWorker {
 
         let mut attachments = Vec::new();
         let mut receipts = BTreeMap::new();
+        let mut reopen_traces = Vec::new();
         // Earlier restore phases have their own budgets, and an empty set has
         // no conversation work to time out.
         let deadline = if live.is_empty() {
@@ -97,9 +102,12 @@ impl SandboxWorker {
             let prove_refusal = refusal.is_some();
             if let Some(relay) = self.reopen_relay.get() {
                 let relay = relay.upgrade().ok_or(SandboxStoreError::Conflict)?;
+                let trace = Trace::new(uuid::Uuid::new_v4(), "publisher");
                 match within_deadline(
                     deadline,
-                    relay.reopen_agent(&sandbox, &agent.id, prove_refusal),
+                    trace
+                        .clone()
+                        .run(relay.reopen_agent(&sandbox, &agent.id, prove_refusal)),
                     refusal,
                     true,
                 )
@@ -110,6 +118,7 @@ impl SandboxWorker {
                         // timestamp, which can differ from the remote clock.
                         receipt.completed_at = rfc3339_at(now);
                         receipts.insert(agent.id.clone(), receipt);
+                        reopen_traces.push(trace);
                     }
                     Err(failure) => {
                         tracing::warn!(sandbox_id = %sandbox.id, agent_id = %agent.id,
@@ -339,6 +348,10 @@ impl SandboxWorker {
         events.push(SandboxEventKind::WorkStepCompleted {
             step: SandboxWorkStep::RunLifecycleOperation,
         });
+        let commit_timings: Vec<_> = reopen_traces
+            .iter()
+            .map(|trace| trace.phase("parent_ready_commit"))
+            .collect();
         let committed = self
             .commit_lifecycle_phase(
                 &sandbox,
@@ -349,6 +362,13 @@ impl SandboxWorker {
                 events,
             )
             .await;
+        for phase in commit_timings {
+            phase.finish(if committed.is_ok() {
+                "ok"
+            } else {
+                "commit_error"
+            });
+        }
         let durable = match committed {
             Ok(()) => true,
             Err(error) => match self.lifecycle_state_matches(&next).await {
@@ -439,46 +459,6 @@ impl SandboxWorker {
     ) -> Result<(), SandboxStoreError> {
         rollback_attachments(self, &attachments);
         self.handle_lifecycle_failure(sandbox, failure, now).await
-    }
-}
-
-fn validate_reopen_set<'a>(
-    sandbox: &Sandbox,
-    agents: &'a [Agent],
-    checkpoint: Option<&layer2_core::sandbox::SandboxCheckpointRef>,
-) -> Result<Vec<&'a Agent>, WorkerFailure> {
-    let by_id = checkpoint
-        .into_iter()
-        .flat_map(|checkpoint| &checkpoint.conversations)
-        .map(|conversation| {
-            (
-                &conversation.agent_id,
-                conversation.conversation_id.as_str(),
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
-    let live = agents
-        .iter()
-        .filter(|agent| sandbox.restores_agent(agent))
-        .collect::<Vec<_>>();
-    let matches = live.iter().all(|agent| {
-        agent.status == AgentStatus::Paused
-            && require_quiet_agent(agent).is_ok()
-            && agent
-                .conversation
-                .conversation_id
-                .as_deref()
-                .is_some_and(|current| {
-                    sandbox.retained_home_recovery().is_some()
-                        || by_id.get(&agent.id).copied() == Some(current)
-                })
-    });
-    if matches {
-        Ok(live)
-    } else {
-        Err(WorkerFailure::terminal_security(
-            "restored live agents do not match the pinned checkpoint conversations",
-        ))
     }
 }
 
