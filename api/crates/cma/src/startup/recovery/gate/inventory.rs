@@ -6,22 +6,28 @@ use tokio::{
     time::{self, Instant, MissedTickBehavior},
 };
 
-pub(super) const PATH: &str = "/api/v1/agents/provenance";
+const PROVENANCE: &str = "/api/v1/agents/provenance";
+const SANDBOXES: &str = "/api/v1/sandboxes";
 pub(super) const REQUEST_LIMIT: usize = 16;
 const HEADER_BUDGET: Duration = Duration::from_secs(8);
 // Poll only local state. The dependency monitor owns the probe notification.
 const HEALTH_INTERVAL: Duration = Duration::from_millis(100);
 
-pub(super) fn matches(request: &Request) -> bool {
-    matches!(*request.method(), Method::GET | Method::HEAD) && request.uri().path() == PATH
+pub(super) fn route(request: &Request) -> Option<&'static str> {
+    match (*request.method(), request.uri().path()) {
+        (Method::GET | Method::HEAD, PROVENANCE) => Some(PROVENANCE),
+        (Method::GET | Method::HEAD, SANDBOXES) => Some(SANDBOXES),
+        _ => None,
+    }
 }
 
-pub(super) fn record_outcome(outcome: &'static str) {
-    metrics::counter!("cma_provenance_gate_responses_total", "outcome" => outcome).increment(1);
+pub(super) fn record_outcome(route: &'static str, outcome: &'static str) {
+    metrics::counter!("cma_inventory_gate_responses_total", "route" => route, "outcome" => outcome)
+        .increment(1);
 }
 
-pub(super) fn refuse(reason: &'static str) -> Response {
-    record_outcome(reason);
+pub(super) fn refuse(route: &'static str, reason: &'static str) -> Response {
+    record_outcome(route, reason);
     unavailable(reason)
 }
 
@@ -38,6 +44,7 @@ fn unavailability(gate: &Gate, admitted: &Arc<Generation>) -> Option<&'static st
 pub(super) async fn wait_for_headers(
     gate: &Gate,
     generation: &Arc<Generation>,
+    route: &'static str,
     started: Instant,
     mut handler: JoinHandle<Response>,
 ) -> Response {
@@ -51,24 +58,24 @@ pub(super) async fn wait_for_headers(
     loop {
         let result = tokio::select! {
             biased;
-            () = &mut timeout => return refuse("deadline"),
+            () = &mut timeout => return refuse(route, "deadline"),
             () = gate.stopped() => None,
             _ = health.tick() => None,
             result = &mut handler => Some(result),
         };
         if Instant::now() >= deadline {
-            return refuse("deadline");
+            return refuse(route, "deadline");
         }
         if let Some(reason) = unavailability(gate, generation) {
-            return refuse(reason);
+            return refuse(route, reason);
         }
         if let Some(result) = result {
             return match result {
                 Ok(response) => {
-                    record_outcome("handler");
+                    record_outcome(route, "handler");
                     response
                 }
-                Err(_) => refuse("request"),
+                Err(_) => refuse(route, "request"),
             };
         }
     }

@@ -23,9 +23,9 @@ use tokio::{
 };
 use tower::ServiceExt as _;
 
-mod provenance;
+mod inventory;
 #[cfg(test)]
-mod provenance_tests;
+mod inventory_tests;
 
 // Leave time for the response to reach a client with a two-second fault budget.
 const HEADER_BUDGET: Duration = Duration::from_millis(1500);
@@ -38,7 +38,7 @@ pub(super) struct Gate {
     done: watch::Sender<Option<bool>>,
     stop: watch::Sender<Option<Stop>>,
     bounded: Arc<Semaphore>,
-    provenance: Arc<Semaphore>,
+    inventory: Arc<Semaphore>,
 }
 
 #[derive(Clone, Copy)]
@@ -68,7 +68,7 @@ impl Gate {
             done: watch::channel(None).0,
             stop: watch::channel(None).0,
             bounded: Arc::new(Semaphore::new(BOUNDED_REQUESTS)),
-            provenance: Arc::new(Semaphore::new(provenance::REQUEST_LIMIT)),
+            inventory: Arc::new(Semaphore::new(inventory::REQUEST_LIMIT)),
         }
     }
 
@@ -217,44 +217,44 @@ impl Generation {
 
 async fn dispatch(State(gate): State<Gate>, request: Request) -> Response {
     let started = Instant::now();
-    let is_provenance = provenance::matches(&request);
+    let inventory_route = inventory::route(&request);
     let (generation, permit) = match gate.admit() {
         Ok(admitted) => admitted,
         Err(reason) => {
-            if is_provenance {
-                provenance::record_outcome(reason);
+            if let Some(route) = inventory_route {
+                inventory::record_outcome(route, reason);
             }
             return gate.refuse(&request, reason);
         }
     };
-    if generation.dependency.is_none() || !(is_provenance || covered(&request)) {
+    if generation.dependency.is_none() || !(inventory_route.is_some() || covered(&request)) {
         return dispatch_admitted(generation, request, permit).await;
     }
-    let provenance_slot = if is_provenance {
-        let Ok(slot) = gate.provenance.clone().try_acquire_owned() else {
-            return provenance::refuse("capacity");
+    let inventory_slot = if let Some(route) = inventory_route {
+        let Ok(slot) = gate.inventory.clone().try_acquire_owned() else {
+            return inventory::refuse(route, "capacity");
         };
         Some(slot)
     } else {
         None
     };
     let Ok(slot) = gate.bounded.clone().try_acquire_owned() else {
-        if is_provenance {
-            return provenance::refuse("capacity");
+        if let Some(route) = inventory_route {
+            return inventory::refuse(route, "capacity");
         }
         return unavailable("capacity");
     };
     // The response budget is independent of completion of an admitted call.
     // Keep its capacity and generation custody through a client disconnect or
     // deadline so an in-progress create can settle under its original key.
-    let provenance_generation = is_provenance.then(|| generation.clone());
+    let inventory_generation = inventory_route.map(|route| (route, generation.clone()));
     let mut request = tokio::spawn(async move {
         let _slot = slot;
-        let _provenance_slot = provenance_slot;
+        let _inventory_slot = inventory_slot;
         dispatch_admitted(generation, request, permit).await
     });
-    if let Some(generation) = provenance_generation {
-        return provenance::wait_for_headers(&gate, &generation, started, request).await;
+    if let Some((route, generation)) = inventory_generation {
+        return inventory::wait_for_headers(&gate, &generation, route, started, request).await;
     }
     match tokio::time::timeout_at(started + HEADER_BUDGET, &mut request).await {
         Ok(Ok(response)) => response,
@@ -298,7 +298,7 @@ fn covered(request: &Request) -> bool {
     let path = request.uri().path();
     match *request.method() {
         Method::GET | Method::HEAD => {
-            matches!(path, AGENTS | "/api/v1/sandboxes")
+            path == AGENTS
                 || ["/api/v1/agents/", "/api/v1/agent-lifecycle/"]
                     .iter()
                     .any(|prefix| {
