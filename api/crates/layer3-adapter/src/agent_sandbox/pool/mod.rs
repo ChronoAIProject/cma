@@ -282,13 +282,13 @@ async fn create_observed(
     desired: &DynamicObject,
     outcome: &mut admission::DispatchOutcome,
 ) -> Result<DynamicObject> {
-    outcome.issued = true;
-    let actual = match api.create(&PostParams::default(), desired).await {
+    let response = api.create(&PostParams::default(), desired).await;
+    outcome.observe_write(&response);
+    let actual = match response {
         Ok(actual) => actual,
         Err(error) => {
             // An exact readback reconciles the resource. A transport error can
             // still leave the original write in flight at the API server.
-            outcome.observe_error(&error);
             match api.get_opt(&desired.name_any()).await.map_err(api_error)? {
                 Some(actual) => actual,
                 None => return Err(api_error(error)),
