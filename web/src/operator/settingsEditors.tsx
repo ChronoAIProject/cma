@@ -58,6 +58,7 @@ export function settingEditors(
       <IdleThresholdFields
         seconds={draft.inactivity.pause_after_seconds}
         disabled={disabled}
+        error={fieldError('inactivity.pause_after_seconds')}
         onChange={setThreshold}
       />
     ) : (
