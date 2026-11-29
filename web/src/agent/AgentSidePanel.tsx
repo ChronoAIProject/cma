@@ -403,6 +403,7 @@ export function AgentSidePanel({
               preserveListing={preserveListing}
               client={client.files}
               agentId={agentId}
+              viewerId={subject}
               readOnly={!mayWrite}
               onClose={onClose}
               onAccessChanged={accessChanged}
