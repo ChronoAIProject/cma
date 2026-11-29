@@ -76,18 +76,30 @@ export function recordedTurnActivity(state: ConversationState): {
     : { phase: 'Waiting for a response', since: state.activeRunStartedAt, lastAt };
 }
 
-/** The observation is local and resets only when this turn shows new work. */
+/** Sample elapsed time throughout the turn and restart the silence window on visible work. */
 export function useTurnClock(progress: string | undefined) {
-  const [sample, setSample] = useState(() => ({ progress, age: 0, now: Date.now() }));
+  const [now, setNow] = useState(Date.now);
+  const [observation, setObservation] = useState({ progress, age: 0 });
+  const active = progress !== undefined;
+
+  useEffect(() => {
+    if (!active) return;
+    const update = () => setNow(Date.now());
+    const timer = window.setInterval(update, 1000);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [active]);
 
   useEffect(() => {
     if (progress === undefined) return;
     const observedAt = Date.now();
     const update = () => {
-      const now = Date.now();
-      setSample({ progress, now, age: Math.max(0, now - observedAt) });
+      setObservation({ progress, age: Math.max(0, Date.now() - observedAt) });
     };
-    const timer = window.setInterval(update, 1000);
+    const timer = window.setInterval(update, 60_000);
     const threshold = window.setTimeout(update, THINKING_NO_PROGRESS_THRESHOLD_MS);
     document.addEventListener('visibilitychange', update);
     return () => {
@@ -97,5 +109,5 @@ export function useTurnClock(progress: string | undefined) {
     };
   }, [progress]);
 
-  return { now: sample.now, observationAge: sample.progress === progress ? sample.age : 0 };
+  return { now, observationAge: observation.progress === progress ? observation.age : 0 };
 }
