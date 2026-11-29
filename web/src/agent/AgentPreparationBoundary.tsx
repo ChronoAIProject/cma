@@ -21,12 +21,23 @@ import { agentProgress } from '../sandbox/progress';
 export function AgentPreparationBoundary(props: AgentSurfaceProps) {
   const { lifecycleClient, viewerId, agentId } = props;
   if (!lifecycleClient || !viewerId) return <ActiveAgentSurface {...props} />;
+  const { authEpoch } = props.firstSendContext ?? {};
+  const authority = props.controller.setupAuthority;
+  const validAuthority =
+    props.accessAuthorized === true &&
+    !props.accessUncertain &&
+    authority?.scope.client === lifecycleClient &&
+    authority.scope.viewerId === viewerId &&
+    authority.scope.agentId === agentId &&
+    authority.scope.authEpoch === authEpoch;
   return (
     <AgentLifecycleFollowup
+      key={authEpoch}
       client={lifecycleClient}
       viewerId={viewerId}
       agentId={agentId}
       enabled={!props.accessUncertain}
+      authorizedReadStartedAt={validAuthority ? authority.startedAt : undefined}
       render={(followup) => (
         <PreparationHost
           {...props}
