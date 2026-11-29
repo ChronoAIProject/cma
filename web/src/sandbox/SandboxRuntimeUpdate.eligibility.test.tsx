@@ -12,6 +12,7 @@ const update: Update = {
   updateAvailable: false,
   canUpdate: false,
   preservesHome: false,
+  automaticUpdateEligible: false,
   blockedReason:
     'This Sandbox uses a custom image. Automatic CMA runtime updates do not replace custom images.',
   schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
@@ -65,7 +66,13 @@ it('does not invent a custom image when the retained managed home is unavailable
 });
 
 it('keeps current managed runtimes eligible for their ordinary comparison and schedule', () => {
-  view({ ...update, currentVersion: latestVersion, preservesHome: true, blockedReason: undefined });
+  view({
+    ...update,
+    currentVersion: latestVersion,
+    preservesHome: true,
+    automaticUpdateEligible: true,
+    blockedReason: undefined,
+  });
   expect(screen.getByText('Runtime up to date')).toBeVisible();
   expect(screen.getByText('Latest runtime')).toBeVisible();
   expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
@@ -141,3 +148,82 @@ it.each([null, 'registry.example/runtime:last-seen'])(
     expect(screen.queryByRole('button', { name: 'Update runtime' })).not.toBeInTheDocument();
   },
 );
+
+it.each([false, undefined])(
+  'shows the Machine lane without assuming a daily schedule (%s)',
+  (eligible) => {
+    view({
+      ...update,
+      imageOrigin: 'managed_machine',
+      currentVersion: latestVersion,
+      currentVersionConfirmed: true,
+      preservesHome: true,
+      automaticUpdateEligible: eligible,
+      automaticUpdateBlockedReason:
+        eligible === false ? 'Updates are outside this rollout.' : undefined,
+      blockedReason: undefined,
+    });
+    expect(screen.getByText('Managed Machine')).toBeVisible();
+    expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
+      eligible === false ? 'Updates are outside this rollout.' : 'Eligibility not confirmed',
+    );
+    expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
+  },
+);
+
+it('keeps a failed Sandbox from showing a daily schedule from an older response', () => {
+  const failure = 'Runtime updates are blocked by the Sandbox failure.';
+  view(
+    {
+      ...update,
+      imageOrigin: 'managed_agent',
+      currentVersion: 'registry.example/runtime:older',
+      updateAvailable: true,
+      state: 'available',
+      preservesHome: true,
+      automaticUpdateEligible: true,
+      blockedReason: failure,
+    },
+    'failed',
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('Runtime update unavailable');
+  expect(screen.getByText(/Runtime updates are blocked by the Sandbox failure/)).toBeVisible();
+  expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
+    'Unavailable while the Sandbox needs attention',
+  );
+  expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
+});
+
+it('waits for Desktop runtime confirmation before showing a schedule', () => {
+  view({
+    ...update,
+    imageOrigin: 'managed_desktop',
+    currentVersion: latestVersion,
+    currentVersionConfirmed: false,
+    preservesHome: true,
+    automaticUpdateEligible: true,
+    blockedReason: undefined,
+  });
+  expect(screen.getByRole('status')).toHaveTextContent('Runtime version unconfirmed');
+  expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
+    'The current Desktop runtime could not be confirmed',
+  );
+  expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
+});
+
+it('shows the current queued update while the Sandbox retains daily eligibility', () => {
+  view({
+    ...update,
+    imageOrigin: 'managed_agent',
+    state: 'queued',
+    updateAvailable: true,
+    preservesHome: true,
+    automaticUpdateEligible: true,
+    blockedReason: undefined,
+  });
+  expect(screen.getByRole('status')).toHaveTextContent('Runtime update queued');
+  expect(screen.getByText('Automatic updates').nextElementSibling).toHaveTextContent(
+    'Waiting for the current runtime update',
+  );
+  expect(screen.queryByText(/Daily at/)).not.toBeInTheDocument();
+});

@@ -68,6 +68,9 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
   const editor = screen.getByLabelText('Channel name');
   const form = within(editor.closest('form')!);
   fireEvent.change(editor, { target: { value: 'Retained channel' } });
+  fireEvent.change(form.getByLabelText('Model', { exact: true }), {
+    target: { value: 'gpt-6.2-sol' },
+  });
   fireEvent.change(form.getByLabelText('Provider agent key'), {
     target: { value: 'test-only-credential' },
   });

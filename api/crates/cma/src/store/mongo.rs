@@ -3,7 +3,7 @@
 use std::{sync::Arc, time::Duration};
 
 use layer2_core::StoreError;
-use mongodb::{bson::doc, Client};
+use mongodb::Client;
 
 use super::{
     AuthEncryptionKey, MongoActivityStore, MongoAdmissionControlStore, MongoAuthStore,
@@ -14,9 +14,11 @@ use super::{
 
 mod creation_outcomes;
 mod options;
+mod readiness;
 use options::connection_options;
 #[cfg(test)]
 pub(super) use options::STARTUP_COMMANDS;
+pub(crate) use readiness::MongoReadiness;
 
 #[path = "account_mongo.rs"]
 mod account;
@@ -221,7 +223,7 @@ impl MongoStores {
     }
 
     #[cfg(test)]
-    pub(super) async fn open(
+    pub(crate) async fn open(
         client: Client,
         database: &str,
         deployment: &str,
@@ -476,13 +478,7 @@ impl MongoStores {
     }
 
     pub async fn ping(&self) -> Result<(), StoreError> {
-        self.client
-            .database(&self.database)
-            .run_command(doc! { "ping": 1 })
-            .await
-            .map_err(|error| StoreError::Unavailable(format!("ping MongoDB: {error}")))?;
-        super::billing_authority::require_legacy_compatible(&self.client.database(&self.database))
-            .await
+        readiness::check(&self.client.database(&self.database)).await
     }
 }
 

@@ -1,11 +1,11 @@
+use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-
-use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
+mod error;
 mod sandbox_events;
-pub use sandbox_events::SandboxEventStore;
-
 use async_trait::async_trait;
+pub use error::SandboxStoreError;
+pub use sandbox_events::SandboxEventStore;
 
 use super::{
     Agent, AgentLogEntry, AgentLogKind, Sandbox, SandboxEvent, SandboxEventKind, SandboxStatus,
@@ -36,7 +36,7 @@ pub use sandbox_worker::SandboxWorkerStore;
 mod work_authority;
 mod work_lease;
 mod work_snapshot;
-pub use work_authority::{ClaimedWork, WorkAuthority};
+pub use work_authority::{ClaimedWork, WorkAuthority, WorkAuthorityFailure};
 pub use work_lease::{
     WorkAuthorityProtocol, WorkLeaseGrant, WORK_LEASE_SECONDS, WORK_RENEW_SECONDS,
 };
@@ -204,71 +204,6 @@ pub struct Page<T> {
     pub next: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum SandboxStoreError {
-    #[error("account deletion is in progress")]
-    AccountDeletionInProgress,
-    #[error(transparent)]
-    Budget(crate::budget::BudgetError),
-    #[error("new work is temporarily paused; existing work continues")]
-    AdmissionPaused,
-    #[error("active session capacity is unavailable")]
-    SessionCapacityUnavailable,
-    #[error("record not found")]
-    NotFound,
-    #[error("record already exists")]
-    Duplicate,
-    #[error("record revision changed")]
-    Conflict,
-    #[error("sandbox checkpoint is in progress; input was not admitted")]
-    CheckpointInProgress,
-    #[error("sandbox lifecycle is busy: {status:?} ({reason:?})")]
-    LifecycleBusy {
-        status: SandboxStatus,
-        reason: super::SandboxLifecycleBlocker,
-    },
-    #[error("event sequence would not be gap-free")]
-    SequenceConflict,
-    #[error("agent log capacity exceeded")]
-    AgentLogCapacityExceeded,
-    #[error("sandbox limit reached: {live} of {limit}")]
-    LimitReached {
-        limit: u16,
-        live: u16,
-        usage: super::SandboxQuotaUsage,
-    },
-    #[error("global sandbox capacity is unavailable")]
-    GlobalCapacityReached,
-    #[error("sandbox is not ready for workspace admission")]
-    SandboxNotReady,
-    #[error("workspace name is already live in the sandbox")]
-    WorkspaceNameConflict,
-    #[error("workspace limit reached: {live} of {limit}")]
-    WorkspaceLimitReached { limit: u8, live: u8 },
-    #[error("workspace still has live agents")]
-    WorkspaceHasLiveAgents,
-    #[error("workspace provisioning origin is already occupied")]
-    WorkspaceOriginConflict,
-    #[error("workspace preparation recovery is not eligible")]
-    WorkspaceRecoveryConflict,
-    #[error("sandbox trigger origin is already bound to another request")]
-    SandboxOriginConflict,
-    #[error("workspace is not ready for agent admission")]
-    WorkspaceNotReady,
-    #[error("agent limit reached: {live} of {limit}")]
-    AgentLimitReached { limit: u8, live: u8 },
-    #[error("agent creation key is already bound to another request")]
-    AgentCreationConflict,
-    #[error("invalid page request")]
-    InvalidPage,
-    #[error("transaction invariant failed: {0}")]
-    InvalidTransaction(&'static str),
-    #[error("sandbox store unavailable: {0}")]
-    Unavailable(String),
-    #[error("stored sandbox data is not usable: {0}")]
-    Corrupt(String),
-}
-
 #[async_trait]
 pub trait WorkspaceStore: Send + Sync {
     async fn create_workspace(&self, workspace: Workspace) -> Result<(), SandboxStoreError>;
@@ -412,6 +347,8 @@ pub struct InMemorySandboxStore {
     managed_runtime_version: Option<String>,
     #[cfg(test)]
     managed_machine_runtime_version: Option<String>,
+    #[cfg(test)]
+    desktop_runtime_version: Option<String>,
     state: Arc<Mutex<State>>,
     profiles: crate::profiles::InMemoryProfileStore,
 }

@@ -1,9 +1,10 @@
+import { fixtureProfile } from './model.fixtures';
 import { useState } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor, type Channel } from '../ChannelEditor';
 import { CredentialsFields } from './CredentialsFields';
-import { defaultProfile, type Fields } from './model';
+import { type Fields } from './model';
 
 const secret = btoa('synthetic signing material');
 const enter = (label: string, value: string) =>
@@ -27,7 +28,7 @@ function fixture(): Channel {
     definition: {
       name: 'Synthetic events',
       schema_version: 1,
-      profile: defaultProfile('synthetic-owner'),
+      profile: fixtureProfile('synthetic-owner'),
       provider: { slug: 'cma_codex' },
       sources: [{ type: 'custom', auth: { type: 'hmac', key_id: 'events' } }],
       partition: { version: 1, key: 'event_subject' },
@@ -41,6 +42,7 @@ function startCreate(fetcher = vi.fn()) {
   vi.stubGlobal('fetch', fetcher);
   render(<ChannelEditor ownerSubject="synthetic-owner" onDone={vi.fn()} denied={vi.fn()} />);
   enter('Channel name', 'Synthetic events');
+  enter('Model', 'gpt-fixture');
   enter('Provider agent key', 'synthetic-provider');
   choose('Producer 1 connection type', 'Custom event');
   enter('HMAC key ID', 'events');

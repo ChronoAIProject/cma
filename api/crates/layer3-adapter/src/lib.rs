@@ -36,6 +36,7 @@ mod capabilities;
 mod checkpoint;
 mod conversation;
 mod conversation_observation;
+pub mod terminal_observation;
 mod tool_diff;
 pub use conversation_observation::{
     ConversationDescriptionInput, ConversationDescriptionSource, ConversationMetadata,

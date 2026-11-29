@@ -122,8 +122,12 @@ impl SandboxStore for MongoSandboxStore {
         self.desktop_verified_runtime_image.as_deref() == Some(target)
     }
 
-    fn machine_runtime_target_is_qualified(&self, id: &SandboxId, target: &str) -> bool {
+    fn machine_runtime_update_scope_allows(&self, id: &SandboxId) -> bool {
         self.managed_machine_updates.includes(id)
+    }
+
+    fn machine_runtime_target_is_qualified(&self, id: &SandboxId, target: &str) -> bool {
+        self.machine_runtime_update_scope_allows(id)
             && crate::agent_lifecycle::valid_immutable_image(target)
     }
 

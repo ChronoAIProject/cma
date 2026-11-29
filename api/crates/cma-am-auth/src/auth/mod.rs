@@ -73,6 +73,7 @@ mod usage_reporting;
 pub mod verification_diagnostics;
 pub use crate::provider::verification_error;
 mod worker_credentials;
+pub use worker_credentials::VerifiedAuditWriter;
 
 pub use flow::account_router;
 pub use flow::router;
@@ -328,6 +329,16 @@ impl AuthState {
                     }
                 }
                 if self.agent_key_service_id.is_none() {
+                    use verification_diagnostics::{record, Endpoint, Reason, Stage};
+                    record(
+                        Endpoint::AgentKey,
+                        Stage::Configuration,
+                        Reason::MissingConfiguration,
+                        None,
+                        &verification_error::ProviderVerificationError::Rejected(
+                            "agent key service verification is not configured".into(),
+                        ),
+                    );
                     return Ok(None);
                 }
                 return identity::request_for_bearer(self, token).await;
