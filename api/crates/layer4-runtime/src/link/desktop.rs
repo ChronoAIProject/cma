@@ -102,7 +102,7 @@ async fn upgrade(
         .into_response()
 }
 
-fn unavailable(retryable: bool) -> Response {
+pub(super) fn unavailable(retryable: bool) -> Response {
     let mut response = protocol_failure(
         axum::http::StatusCode::SERVICE_UNAVAILABLE,
         "desktop_unavailable",

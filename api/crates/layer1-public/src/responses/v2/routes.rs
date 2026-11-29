@@ -279,6 +279,9 @@ async fn submit(
             }
         }
         Err(value) if binding => return error::binding_admission(value),
+        Err(layer2_core::sandbox::agent_io::CommandAdmissionError::Ledger(
+            layer2_core::sandbox::agent_io::CommandLedgerError::KnownAborted,
+        )) if headers.contains_key("idempotency-key") => return error::admission_aborted(),
         Err(value) => return error::admission(value),
     };
     let authorization = match state
