@@ -140,6 +140,7 @@ pub(in crate::store) async fn apply_mutation_with_capacity(
         checkpoint::finish_published_text(&current_row, &current, &mut output.agent, &mut logs)
             .map_err(ApplyError::Domain)?;
         if logs.len() > count {
+            output.agent_logs = logs.iter().map(|entry| entry.kind.clone()).collect();
             derived = Some(output);
         }
     }
