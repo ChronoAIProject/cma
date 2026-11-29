@@ -213,13 +213,9 @@ async fn startup_native_pool_drift_or_absence_preserves_retained_binding() {
                     "readyReplicas": 2
                 });
             }
-            assert_eq!(
-                pools.inventory().await.unwrap_err(),
-                layer3_adapter::AdapterError::NativePoolDefinitionAbsent {
-                    pool: false,
-                    template: true,
-                }
-            );
+            let listed = pools.inventory().await.unwrap();
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].binding, healthy.binding);
             crate::warm_pools::tests::startup_tests::assert_startup_pool_with_historical_template_absent(
                 pools, pools.plan(&spec).unwrap(), healthy,
             ).await;

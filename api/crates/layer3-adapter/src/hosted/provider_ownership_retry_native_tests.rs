@@ -299,3 +299,114 @@ async fn native_revocation_after_transport_drop_refuses_a_restarted_container() 
     assert_post_drop_incarnation_refused(|state| state.restarted.store(true, Ordering::SeqCst))
         .await;
 }
+
+async fn confirmed_receiver_after_runtime_epoch_rebind(
+    fixture: &Fixture,
+) -> (Arc<TestAuthority>, Arc<dyn ReceiverRevocation>) {
+    let endpoint_before = fixture.endpoint().await;
+    let epoch_before = endpoint_before.native_identity().unwrap().epoch;
+    let authority = TestAuthority::new(7);
+    let lease = scope(
+        authority.clone(),
+        fixture.transport.receiver_lease(&endpoint_before),
+    )
+    .await
+    .expect("original receiver must confirm")
+    .expect("the confirmed receiver must have a renewal lease");
+    let receiver = authority.receivers.lock().unwrap()[0].clone();
+    drop(lease);
+
+    // Model Pause -> Resume rebinding the same handle with a new digest,
+    // advancing runtime_epochs on the still-live TransportState.
+    fixture
+        .transport
+        .bind_native_runtime(&handle(), "sandbox-one", &"b".repeat(64))
+        .await
+        .unwrap();
+    let endpoint_after = fixture.endpoint().await;
+    assert_ne!(
+        endpoint_after.native_identity().unwrap().epoch,
+        epoch_before,
+        "rebind must advance runtime_epochs on the live transport state"
+    );
+    authority.revoke();
+    (authority, receiver)
+}
+
+#[tokio::test]
+async fn native_revocation_reaches_original_receiver_after_runtime_epoch_rebind() {
+    let fixture = fixture().await;
+    let (authority, receiver) = confirmed_receiver_after_runtime_epoch_rebind(&fixture).await;
+    let before = fixture.state.requests.lock().unwrap().len();
+
+    let settled = receiver
+        .settle(ReceiverConfirmationCustody::PossiblyDelivered)
+        .await;
+
+    {
+        let requests = fixture.state.requests.lock().unwrap();
+        assert!(
+            matches!(settled, Ok(ReceiverCleanup::Acknowledged)),
+            "revoking a pre-rebind receiver must fall back to captured-incarnation state and reach the Pod. Failure: {:?}; requests: {}",
+            authority.failure.get(),
+            requests.len() - before,
+        );
+        let [revoke] = &requests[before..] else {
+            panic!("expected exactly one revoke request");
+        };
+        let (head, body) = revoke
+            .split_once("\r\n\r\n")
+            .expect("complete revoke request");
+        let original_owner = authority.owner();
+        let route = format!(
+            "/runtime/agents/{}/manager-ownership/revoke",
+            original_owner.agent_id
+        );
+        let mut request_line = head
+            .lines()
+            .next()
+            .expect("request line")
+            .split_ascii_whitespace();
+        assert_eq!(request_line.next(), Some("POST"));
+        assert_eq!(request_line.next(), Some(route.as_str()));
+        let revoked: TransportOwner = serde_json::from_str(body).expect("revoke owner payload");
+        assert_eq!(revoked, original_owner);
+    }
+    fixture.transport.retire(&handle()).await.unwrap();
+    fixture.drained().await;
+}
+
+#[tokio::test]
+async fn native_revocation_after_runtime_epoch_rebind_still_refuses_replacement_or_restart() {
+    for restart in [false, true] {
+        let fixture = fixture().await;
+        let (_authority, receiver) = confirmed_receiver_after_runtime_epoch_rebind(&fixture).await;
+        if restart {
+            fixture.state.restarted.store(true, Ordering::SeqCst);
+        } else {
+            fixture.state.replaced.store(true, Ordering::SeqCst);
+        }
+        let reads_before = fixture.state.pod_reads.load(Ordering::SeqCst);
+        let requests_before = fixture.state.requests.lock().unwrap().len();
+
+        let settled = receiver
+            .settle(ReceiverConfirmationCustody::PossiblyDelivered)
+            .await;
+
+        assert!(
+            settled.is_err(),
+            "replaced or restarted incarnation must never settle pre-rebind custody"
+        );
+        assert_eq!(
+            fixture.state.requests.lock().unwrap().len(),
+            requests_before,
+            "replacement or restarted container must receive no ownership request"
+        );
+        assert!(
+            fixture.state.pod_reads.load(Ordering::SeqCst) > reads_before,
+            "revoke must reach the native Pod incarnation fence"
+        );
+        fixture.transport.retire(&handle()).await.unwrap();
+        fixture.drained().await;
+    }
+}

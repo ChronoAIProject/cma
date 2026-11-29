@@ -489,3 +489,6 @@ async fn parked_update_guidance_matches_available_retry_and_keeps_the_pinned_req
 
 #[path = "sandbox_runtime_update_eligibility_tests.rs"]
 mod eligibility;
+
+#[path = "sandbox_runtime_update_origin_tests.rs"]
+mod origin_tests;

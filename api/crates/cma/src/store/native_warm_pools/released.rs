@@ -68,16 +68,10 @@ impl MongoNativeWarmPools {
         image: &str,
         session: &mut ClientSession,
     ) -> Result<bool, WarmPoolError> {
-        let mut scope = retirement::release_scope(self, machine);
-        scope.insert("plan.spec.image.uri", image);
-        scope.insert(
-            "$or",
-            vec![
-                doc! {"activated_at": {"$type": "date"}},
-                doc! {"retiring": true},
-                doc! {"retired": true},
-            ],
-        );
+        // Only images previously promoted/activated carry release-order history.
+        // A candidate that timed out waiting for capacity was never activated
+        // and must remain eligible to retry once capacity is available.
+        let scope = historical_candidate_filter(retirement::release_scope(self, machine), image);
         Ok(self
             .targets
             .find_one(scope)
@@ -164,7 +158,6 @@ impl MongoNativeWarmPools {
         let mut identity = self.scope();
         identity.extend(doc! {
             "plan.config_sha256": &target.plan.config_sha256,
-            "retiring": {"$ne": true}, "retired": {"$ne": true},
             "activated_at": mongodb::bson::Bson::Null,
         });
         let marker = doc! {"observation_id": &candidate.observation_id};
@@ -176,19 +169,49 @@ impl MongoNativeWarmPools {
             .map_err(|_| WarmPoolError::Unavailable)?
         {
             Some(existing)
-                if existing.plan == target.plan && existing.machine == target.machine =>
+                if existing.plan == target.plan
+                    && existing.machine == target.machine
+                    && (!existing.retiring || existing.retired) =>
             {
+                let mut fields = doc! {
+                    "preparation": marker,
+                    "target_replicas": i64::from(target.target_replicas),
+                    "reconcile_after": DateTime::from_millis(0),
+                };
+                if existing.retired {
+                    // Previous never-activated preparation finished full K8s
+                    // retirement; reset binding and retirement flags for retry.
+                    fields.extend(doc! {
+                        "retiring": false,
+                        "retired": false,
+                        "binding": mongodb::bson::Bson::Null,
+                        "applied_revision": 0_i64,
+                        "error": mongodb::bson::Bson::Null,
+                        "reconciliation_failure": mongodb::bson::Bson::Null,
+                    });
+                }
                 identity.extend(doc! {
                     "_id": &existing.id,
                     "revision": existing.revision,
+                    "retiring": existing.retiring,
+                    "retired": existing.retired,
                     "preparation": {"$exists": false},
                     "lease_until": {"$lte": DateTime::now()},
                 });
-                self.check_fenced_write(self.targets.update_one(identity, doc! {
-                    "$set": {"preparation": marker, "target_replicas": i64::from(target.target_replicas),
-                        "reconcile_after": DateTime::from_millis(0)},
-                    "$inc": {"revision": 1_i64},
-                }).session(session).await).await
+                self.check_fenced_write(
+                    self.targets
+                        .update_one(
+                            identity,
+                            doc! {
+                                "$set": fields,
+                                "$inc": {"revision": 1_i64},
+                                "$unset": {"provider_create_never_dispatched": ""},
+                            },
+                        )
+                        .session(session)
+                        .await,
+                )
+                .await
             }
             Some(_) => Err(WarmPoolError::Conflict),
             None => {
@@ -432,4 +455,10 @@ impl MongoNativeWarmPools {
         )
         .await
     }
+}
+
+pub(super) fn historical_candidate_filter(mut scope: Document, image: &str) -> Document {
+    scope.insert("plan.spec.image.uri", image);
+    scope.insert("activated_at", doc! {"$type": "date"});
+    scope
 }
