@@ -60,6 +60,7 @@ pub(crate) struct SandboxLifecycleConfig {
     pub native_home_readiness_recheck_enabled: bool,
     pub reopen_output_refusal_enabled: bool,
     pub park_runtime_update_sandbox: Option<layer2_core::SandboxId>,
+    pub log_recovery_refusal_sandbox: Option<layer2_core::SandboxId>,
     pub cleanup_continuation_enabled: bool,
     pub owner_stop_settlement_enabled: bool,
     pub bounded_live_fragments: bool,
@@ -193,7 +194,8 @@ impl SandboxLifecycleComposition {
                 super::unpublished_recovery::UnpublishedRuntimeRecovery::new(
                     dependencies.adapter.clone(),
                     config.deployment_id.clone(),
-                ),
+                )
+                .with_refusal_diagnostics(config.log_recovery_refusal_sandbox.clone()),
             )),
         ));
         let reconciliation = if dependencies.pending_homes.enabled() {
