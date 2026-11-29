@@ -29,6 +29,10 @@ struct Intent {
 }
 
 impl MongoNativePoolAdmission {
+    pub(crate) fn cold_pool_scope(&self) -> HomeVolumeScope {
+        self.scope.clone()
+    }
+
     pub(crate) fn for_sandbox_store(
         store: &super::MongoSandboxStore,
         authority: &str,

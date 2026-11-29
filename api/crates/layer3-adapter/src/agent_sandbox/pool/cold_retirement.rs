@@ -1,7 +1,7 @@
 //! Cold definitions can retire only while they have no target or dependants.
 use super::{
     api_error, management, rejected, retirement, target_fence, AgentSandboxPools,
-    NativePoolBinding, NativePoolRetirement, Result,
+    ColdPoolMutationGuard, NativePoolBinding, NativePoolRetirement, Result,
 };
 use kube::api::{DynamicObject, Patch, PatchParams};
 use kube::ResourceExt;
@@ -97,10 +97,13 @@ impl AgentSandboxPools {
         &self,
         binding: &NativePoolBinding,
         created_before: i64,
+        guard: &dyn ColdPoolMutationGuard,
     ) -> Result<bool> {
         let (_, pool) = self.retirement_definitions(binding).await?;
         let Some(pool) = pool else { return Ok(false) };
-        if check_candidate(binding, &pool, created_before)?.is_some() {
+        if check_candidate(binding, &pool, created_before)?.is_some()
+            || !guard.allows(binding).await?
+        {
             return Ok(false);
         }
         if pool.annotations().contains_key(RETIRING) {
@@ -114,7 +117,7 @@ impl AgentSandboxPools {
             .resource_version()
             .filter(|version| !version.is_empty())
             .ok_or_else(|| rejected("cold pool has no resource version"))?;
-        if !self.close_admission(binding).await? {
+        if !self.close_admission(binding).await? || !guard.allows(binding).await? {
             return Ok(false);
         }
         let patch = json!({"metadata": {
@@ -142,11 +145,12 @@ impl AgentSandboxPools {
     pub(super) async fn retire_cold_pool_outcome(
         &self,
         binding: &NativePoolBinding,
+        guard: &dyn ColdPoolMutationGuard,
     ) -> Result<NativePoolRetirement> {
         if !self.retirement_admitted(binding).await? {
             return Ok(NativePoolRetirement::PendingDrain);
         }
-        self.retire_definitions(binding, &[], |binding, pool| {
+        self.retire_definitions(binding, &[], Some(guard), |binding, pool| {
             // The delete preconditions use the same version as this read. A
             // target can adopt zero replicas without changing spec.replicas.
             if check_candidate(binding, pool, i64::MAX)?.is_some() {
