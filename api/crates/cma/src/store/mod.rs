@@ -310,6 +310,7 @@ mod legacy_reuse_lifecycle;
 mod legacy_sandbox;
 pub(crate) mod runtime_routing;
 
+pub(crate) mod native_cold_pool_retirements;
 pub(crate) mod native_warm_pools;
 pub(crate) mod released_runtimes;
 

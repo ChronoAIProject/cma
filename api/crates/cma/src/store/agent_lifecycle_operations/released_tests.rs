@@ -316,3 +316,44 @@ fn unpinned_release_ignores_non_repository_and_post_provisioning_and_refuses_tam
         ReleaseDecision::None
     );
 }
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn cold_retirement_protects_ordinary_and_frozen_canary_admissions() {
+    use super::super::{canary_admission::protects_canary_pool, MongoAgentLifecycleStore};
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set required");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let db = client.database(&format!(
+        "cma_cold_admission_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let store = MongoAgentLifecycleStore::open(&db).await.unwrap();
+
+    let mut spec = crate::warm_pools::tests::target().plan.spec;
+    let mut row = operation(
+        "cold-owner",
+        "operation-key",
+        LifecycleBehavior::default(),
+        json!({"name":"cold fixture"}),
+        Some(spec.image.uri.clone()),
+        None,
+    );
+    row.id = "a".repeat(32);
+    row.input.capacity = Some(layer3_adapter::SandboxCapacity {
+        cpu_millis: spec.cpu_millis,
+        memory_mib: spec.memory_mib,
+    });
+    store.operations.insert_one(&row).await.unwrap();
+    assert!(protects_cold_pool(&db, &spec).await.unwrap());
+    assert!(!protects_canary_pool(&db, &spec).await.unwrap());
+
+    store
+        .install_canary_worker_fixture(&mut row, spec.image.clone())
+        .await;
+    assert!(!protects_cold_pool(&db, &spec).await.unwrap());
+    spec.cold_canary = true;
+    assert!(protects_canary_pool(&db, &spec).await.unwrap());
+    spec.cpu_millis *= 2;
+    assert!(!protects_canary_pool(&db, &spec).await.unwrap());
+    db.drop().await.unwrap();
+}

@@ -1,0 +1,295 @@
+//! Conservative, complete durable evidence. Ownership is scanned last so a
+//! reservation transferred during the scan leaves a visible destination.
+use futures_util::TryStreamExt;
+use layer2_core::{
+    released_runtime::ReleasedLaneRecord,
+    sandbox::{Sandbox, SandboxHome, SandboxStatus, WarmSandbox},
+    seconds_from_rfc3339, StoreError,
+};
+use layer3_adapter::agent_sandbox::NativePoolBinding;
+use mongodb::bson::{doc, Document};
+
+use super::{majority_collection, MongoColdPoolRetirements, SweepLease};
+use crate::store::{
+    agent_lifecycle_operations::{canary_admission, released},
+    native_prepared, native_warm_pools,
+    released_runtimes::MongoReleasedRuntimes,
+    sandboxes, warm_sandboxes,
+};
+
+const LIMIT: i64 = 10_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hold {
+    ReleaseUnsettled,
+    ReleaseSelected,
+    Target,
+    Canary,
+    Admission,
+    Prepared,
+    LegacyWarm,
+    Sandbox,
+}
+
+impl MongoColdPoolRetirements {
+    pub(crate) async fn durable_hold(
+        &self,
+        lease: &SweepLease,
+        binding: &NativePoolBinding,
+    ) -> Result<Option<Hold>, StoreError> {
+        let lanes = MongoReleasedRuntimes::open(&self.database, &self.deployment)
+            .observation()
+            .await
+            .map_err(|_| unavailable("read both released runtime lanes"))?;
+        let Some(machine) = lanes.1 else {
+            return Ok(Some(Hold::ReleaseUnsettled));
+        };
+        let release_cutoff = lease.lease_started_at.timestamp_millis() / 1000
+            - crate::warm_pools::RELEASE_SETTLE.as_secs() as i64;
+        if let Some(hold) = release_hold([&lanes.0, &machine], binding, release_cutoff) {
+            return Ok(Some(hold));
+        }
+        let target = majority_collection::<Document>(&self.database, native_warm_pools::COLLECTION)
+            .find_one(doc! {"plan.deployment": &self.deployment, "$or": [
+                {"plan.config_sha256": &binding.config_sha256},
+                {"binding.uid": &binding.uid},
+                {"binding.template_uid": &binding.template_uid},
+                {"plan.spec.image.uri": &binding.spec.image.uri, "retiring":{"$ne":true},
+                    "retired":{"$ne":true}}
+            ]})
+            .projection(doc! {"_id": 1})
+            .await
+            .map_err(|_| unavailable("read cold pool target authority"))?;
+        if target.is_some() {
+            return Ok(Some(Hold::Target));
+        }
+        if canary_admission::protects_canary_pool(&self.database, &binding.spec).await? {
+            return Ok(Some(Hold::Canary));
+        }
+        if released::protects_cold_pool(&self.database, &binding.spec).await? {
+            return Ok(Some(Hold::Admission));
+        }
+
+        if self
+            .scan(
+                native_prepared::COLLECTION,
+                doc! {"kind":"reservation"},
+                |document| {
+                    native_prepared::unowned_for_retirement(document).map(|reservation| {
+                        reservation
+                            .as_ref()
+                            .is_some_and(|warm| warm_uses(warm, binding))
+                    })
+                },
+            )
+            .await?
+        {
+            return Ok(Some(Hold::Prepared));
+        }
+        if self
+            .scan("warm_sandboxes", doc! {}, |document| {
+                warm_sandboxes::read(document).map(|warm| warm_uses(&warm, binding))
+            })
+            .await?
+        {
+            return Ok(Some(Hold::LegacyWarm));
+        }
+        if self
+            .scan("sandboxes", doc! {}, |document| {
+                sandboxes::read_sandbox(document).map(|sandbox| sandbox_uses(&sandbox, binding))
+            })
+            .await?
+        {
+            return Ok(Some(Hold::Sandbox));
+        }
+        Ok(None)
+    }
+
+    async fn scan(
+        &self,
+        collection: &'static str,
+        filter: Document,
+        mut uses_binding: impl FnMut(&Document) -> Result<bool, layer2_core::sandbox::SandboxStoreError>,
+    ) -> Result<bool, StoreError> {
+        let mut cursor = majority_collection::<Document>(&self.database, collection)
+            .find(filter)
+            .limit(LIMIT + 1)
+            .await
+            .map_err(|_| unavailable(collection))?;
+        let mut count = 0;
+        while let Some(row) = cursor
+            .try_next()
+            .await
+            .map_err(|_| unavailable(collection))?
+        {
+            count += 1;
+            if count > LIMIT {
+                return Err(unavailable(collection));
+            }
+            if uses_binding(&row).map_err(|_| StoreError::Malformed(collection.into()))? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+fn release_hold(
+    lanes: [&ReleasedLaneRecord; 2],
+    binding: &NativePoolBinding,
+    cutoff: i64,
+) -> Option<Hold> {
+    for lane in lanes {
+        if same_image(&lane.active.image, &binding.spec.image.uri)
+            || lane
+                .candidate
+                .as_ref()
+                .is_some_and(|candidate| same_image(&candidate.image, &binding.spec.image.uri))
+        {
+            return Some(Hold::ReleaseSelected);
+        }
+    }
+    if lanes.iter().any(|lane| {
+        seconds_from_rfc3339(&lane.active.promoted_at)
+            .is_none_or(|seconds| seconds > cutoff.max(0) as u64)
+    }) {
+        return Some(Hold::ReleaseUnsettled);
+    }
+    None
+}
+
+fn same_image(left: &str, right: &str) -> bool {
+    left == right
+        || canary_admission::image_digest(left)
+            .zip(canary_admission::image_digest(right))
+            .is_some_and(|(left, right)| left == right)
+}
+
+fn home_uses(home: &SandboxHome, binding: &NativePoolBinding) -> bool {
+    if home.released {
+        return false;
+    }
+    let matches = |other: &NativePoolBinding| {
+        other.uid == binding.uid
+            || other.template_uid == binding.template_uid
+            || other.config_sha256 == binding.config_sha256
+    };
+    home.native_pool
+        .as_ref()
+        .is_some_and(|pool| matches(&pool.request.pool))
+        || home
+            .receipt
+            .as_ref()
+            .and_then(|receipt| receipt.native_authority.as_ref())
+            .is_some_and(|origin| matches(&origin.claim.request.pool))
+}
+
+fn warm_uses(warm: &WarmSandbox, binding: &NativePoolBinding) -> bool {
+    if !warm.state.owns_runtime() {
+        return false;
+    }
+    if warm
+        .home
+        .as_deref()
+        .is_some_and(|home| home_uses(home, binding))
+    {
+        return true;
+    }
+    let unbound = warm
+        .home
+        .as_ref()
+        .is_none_or(|home| home.native_pool.is_none());
+    unbound && same_image(&warm.plan.runtime_version, &binding.spec.image.uri)
+}
+
+fn sandbox_uses(sandbox: &Sandbox, binding: &NativePoolBinding) -> bool {
+    let lifecycle = &sandbox.lifecycle;
+    if lifecycle
+        .home
+        .as_deref()
+        .is_some_and(|home| home_uses(home, binding))
+        || lifecycle
+            .superseded_homes
+            .iter()
+            .any(|old| home_uses(&old.home, binding))
+    {
+        return true;
+    }
+    if sandbox.status == SandboxStatus::Retired {
+        return false;
+    }
+
+    if sandbox.runtime_update_request().is_some_and(|update| {
+        update.completed_at.is_none() && same_image(&update.target_version, &binding.spec.image.uri)
+    }) {
+        return true;
+    }
+    if lifecycle
+        .home
+        .as_ref()
+        .is_some_and(|home| home.native_pool.is_some())
+    {
+        return false;
+    }
+    let runtime = sandbox.retained_runtime_binding();
+    if let Some(runtime) = runtime {
+        return same_image(&runtime.runtime_version, &binding.spec.image.uri);
+    }
+    if matches!(
+        sandbox.status,
+        SandboxStatus::Provisioning
+            | SandboxStatus::Installing
+            | SandboxStatus::Reviving
+            | SandboxStatus::Rotating
+    ) || lifecycle.runtime_provision.is_some()
+        || lifecycle.failed_provision.is_some()
+        || lifecycle.home_recovery.is_some()
+        || lifecycle.unpublished_recovery.is_some()
+    {
+        return sandbox
+            .profile
+            .content
+            .runtime_image
+            .as_deref()
+            .is_none_or(|image| same_image(image, &binding.spec.image.uri));
+    }
+    false
+}
+
+fn unavailable(operation: &str) -> StoreError {
+    StoreError::Unavailable(format!("cold pool dependency check: {operation}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer2_core::sandbox::SandboxNativePool;
+    use layer3_adapter::agent_sandbox::NativePoolClaimRequest;
+
+    #[test]
+    fn cold_retirement_holds_unbound_preparation_and_suspended_home() {
+        let binding = super::super::tests::binding();
+        let prepared = crate::store::native_prepared::tests::plan();
+        let warm =
+            WarmSandbox::new(prepared.warm_plan().clone(), "2025-01-01T00:00:00Z".into()).unwrap();
+        assert!(warm.home.is_none());
+        assert!(warm_uses(&warm, &binding));
+
+        let mut sandbox = crate::store::agent_access_fixtures::sandbox("cold-retained");
+        let mut home = SandboxHome::reserve(&sandbox.id, binding.spec.home.clone()).unwrap();
+        home.native_pool = Some(Box::new(SandboxNativePool {
+            request: NativePoolClaimRequest {
+                pool: binding.clone(),
+                home: home.request.clone(),
+                runtime_generation: 1,
+            },
+            claim: None,
+            cleanup: None,
+            cleaned: false,
+        }));
+        sandbox.status = SandboxStatus::Paused;
+        sandbox.runtime = None;
+        sandbox.lifecycle.home = Some(Box::new(home));
+        assert!(sandbox_uses(&sandbox, &binding));
+    }
+}

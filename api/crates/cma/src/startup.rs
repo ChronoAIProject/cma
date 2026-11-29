@@ -306,6 +306,12 @@ fn start_workers(composition: ControlPlaneComposition, shutdown: &mut ShutdownCo
             .clone()
             .spawn_observations(shutdown.subscribe()),
     );
+    if let Some(discovery) = composition
+        .native_warm_pools
+        .spawn_cold_pool_discovery(shutdown.subscribe())
+    {
+        shutdown.push("native_cold_pool_retirements", discovery);
+    }
     shutdown.push(
         "native_warm_pools",
         composition.native_warm_pools.spawn_supervised(
