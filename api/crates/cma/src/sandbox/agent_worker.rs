@@ -33,6 +33,8 @@ mod connection_recovery_progress;
 mod connection_retry;
 #[cfg(test)]
 pub(super) use connection_recovery_progress::same_recovery_claim;
+#[cfg(test)]
+pub(in crate::sandbox) use connection_retry::same_connection_claim;
 mod create_completion;
 mod first_message;
 mod first_message_publication;
@@ -107,6 +109,7 @@ pub(crate) struct AgentWorkerConfig {
     pub open_timeout: Duration,
     pub sign_in_timeout: Duration,
     parent_readiness: Option<Arc<tokio::sync::Notify>>,
+    command_wake: Option<tokio::sync::broadcast::Sender<AgentId>>,
 }
 
 impl AgentWorkerConfig {
@@ -134,6 +137,7 @@ impl AgentWorkerConfig {
             open_timeout: DEFAULT_OPEN_TIMEOUT,
             sign_in_timeout: DEFAULT_SIGN_IN_TIMEOUT,
             parent_readiness: None,
+            command_wake: None,
         }
     }
 
@@ -198,6 +202,14 @@ impl AgentWorkerConfig {
 
     pub(crate) fn with_parent_readiness(mut self, readiness: Arc<tokio::sync::Notify>) -> Self {
         self.parent_readiness = Some(readiness);
+        self
+    }
+
+    pub(crate) fn with_command_wake(
+        mut self,
+        wake: tokio::sync::broadcast::Sender<AgentId>,
+    ) -> Self {
+        self.command_wake = Some(wake);
         self
     }
 }
@@ -359,6 +371,12 @@ impl AgentWorker {
         })
     }
 
+    pub(super) fn wake_command_scheduler(&self, agent_id: &AgentId) {
+        if let Some(wake) = &self.config.command_wake {
+            let _ = wake.send(agent_id.clone());
+        }
+    }
+
     fn finish_execution<'a>(
         &'a self,
         claimed: &'a Agent,
@@ -370,7 +388,10 @@ impl AgentWorker {
             let result = self
                 .finish_capacity_attempt(claimed, result, now + started.elapsed())
                 .await;
-            self.finish_cleanup_attempt(claimed, result, now + started.elapsed())
+            let result = self
+                .finish_cleanup_attempt(claimed, result, now + started.elapsed())
+                .await;
+            self.finish_interaction_step_attempt(claimed, result, now + started.elapsed())
                 .await
         })
     }

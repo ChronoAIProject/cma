@@ -33,6 +33,7 @@ pub(crate) struct AgentScheduler {
     drain_timeout: Duration,
     admitted: Arc<Notify>,
     parent_ready: Arc<Notify>,
+    ownership_acquired: Arc<Notify>,
     event_driven_reconciliation: bool,
     resume_reconciliation: bool,
 }
@@ -104,9 +105,15 @@ impl AgentScheduler {
             drain_timeout: DRAIN_TIMEOUT,
             admitted,
             parent_ready: Arc::new(Notify::new()),
+            ownership_acquired: Arc::new(Notify::new()),
             event_driven_reconciliation: false,
             resume_reconciliation: false,
         }
+    }
+
+    pub(crate) fn with_ownership_acquired_wake(mut self, wake: Arc<Notify>) -> Self {
+        self.ownership_acquired = wake;
+        self
     }
 
     pub(crate) fn with_event_driven_reconciliation(
@@ -141,6 +148,7 @@ impl AgentScheduler {
         let drain_timeout = self.drain_timeout;
         let admitted = self.admitted;
         let parent_ready = self.parent_ready;
+        let ownership_acquired = self.ownership_acquired;
         let event_driven_reconciliation = self.event_driven_reconciliation;
         let mut work = ScheduledWork::new(self.worker, self.concurrency, self.budget);
         if self.resume_reconciliation {
@@ -153,6 +161,7 @@ impl AgentScheduler {
             move |work, activity, mut shutdown| {
                 let admitted = admitted.clone();
                 let parent_ready = parent_ready.clone();
+                let ownership_acquired = ownership_acquired.clone();
                 Box::pin(async move {
                     work.activity = Some(activity.clone());
                     let telemetry = crate::telemetry::worker::Worker::start("agents");
@@ -194,6 +203,9 @@ impl AgentScheduler {
                                 work.reconcile();
                             }
                             _ = parent_ready.notified(), if event_driven_reconciliation => {
+                                work.reconcile();
+                            }
+                            _ = ownership_acquired.notified(), if !work.reconciling => {
                                 work.reconcile();
                             }
                             // Resume at the shared budget's next admission time,
@@ -362,7 +374,10 @@ impl ScheduledWork {
                         worker.reconcile(SystemTime::now()).await
                     })
                     .await
-                    .map(|completed| TaskOutput::Completed(completed.unwrap_or(0)))
+                    .map(|completed| match completed {
+                        Some(count) => TaskOutput::Completed(count),
+                        None => TaskOutput::Reconciled(false),
+                    })
                     .map_err(|error| attempt.store(Origin::Reconciliation, error))
             });
             self.kinds.insert(task.id(), metadata);
