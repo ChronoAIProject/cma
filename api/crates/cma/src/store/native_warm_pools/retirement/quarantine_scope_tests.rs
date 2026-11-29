@@ -311,8 +311,18 @@ fn runtime_bindings_updates_profile_and_home_edge_cases_fail_closed() {
     lifecycle_mut(&mut update_targeting_other)
         .insert("runtime_update", serialize_to_bson(&state).unwrap());
     assert!(quarantined_blocks_target(&update_targeting_other, &other));
-    assert!(!quarantined_blocks_target(
+    assert!(quarantined_blocks_target(
         &update_targeting_other,
+        &disjoint_target(&old, false, 'd')
+    ));
+
+    let mut completed_update = marked.clone();
+    let mut done_state = state;
+    done_state.request.as_mut().unwrap().completed_at = Some("2026-11-29T00:05:00Z".into());
+    lifecycle_mut(&mut completed_update)
+        .insert("runtime_update", serialize_to_bson(&done_state).unwrap());
+    assert!(!quarantined_blocks_target(
+        &completed_update,
         &disjoint_target(&old, false, 'd')
     ));
 
@@ -430,6 +440,14 @@ fn retired_released_sandboxes_unblock_unless_runtime_or_cleanup_remains() {
         .unwrap()
         .insert("cleaned", false);
     assert!(quarantined_blocks_target(&released_uncleaned, &other));
+
+    let mut released_missing_cleanup = retired_doc.clone();
+    home_mut(&mut released_missing_cleanup)
+        .get_document_mut("native_pool")
+        .unwrap()
+        .insert("cleanup", Bson::Null);
+    assert!(quarantined_blocks_target(&released_missing_cleanup, &old));
+    assert!(quarantined_blocks_target(&released_missing_cleanup, &other));
 
     let mut retired_homeless = retired_doc;
     lifecycle_mut(&mut retired_homeless).insert("home", Bson::Null);
