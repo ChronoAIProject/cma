@@ -152,6 +152,16 @@ pub(super) fn read(error: AgentReadError) -> Response {
         _ => unavailable(),
     }
 }
+pub(super) fn admission_aborted() -> Response {
+    tracing::info!("Responses v2 command admission conclusively aborted");
+    error(
+        StatusCode::CONFLICT,
+        "agent_command_admission_aborted",
+        "This admission attempt was rolled back. Check for a receipt, then retry the same request and idempotency key if needed.",
+        None,
+    )
+}
+
 pub(super) fn admission(value: CommandAdmissionError) -> Response {
     tracing::debug!(error = %value, "Responses v2 command request refused");
     if let CommandAdmissionError::Ledger(error) = &value {
@@ -255,7 +265,7 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
         ) => error(
             StatusCode::CONFLICT,
             "agent_command_admission_conflict",
-            "The Agent cannot admit the request from this observation. Retry using the same key.",
+            "The Agent cannot admit the request from this observation. Check for a receipt using the same key.",
             None,
         ),
         _ => unavailable(),
