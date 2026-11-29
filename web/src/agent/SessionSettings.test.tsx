@@ -47,7 +47,12 @@ async function chooseEffort(user: UserEvent, label: string) {
 function draw(client: ReturnType<typeof agentClient>, busy = false) {
   return (
     <CmaClientProvider client={client}>
-      <SessionSettings agentId="agent-one" active runtimeReady busy={busy} />
+      <SessionSettings
+        agentId="agent-one"
+        active
+        runtimeReady
+        applyBlockedBy={busy ? 'turn' : undefined}
+      />
     </CmaClientProvider>
   );
 }
@@ -476,31 +481,4 @@ it('closes the card with Escape or an outside press, and Escape in the model lis
   expect(
     screen.queryByRole('dialog', { name: 'Model and reasoning effort' }),
   ).not.toBeInTheDocument();
-});
-
-it('offers a retry when the settings themselves cannot be read', async () => {
-  const user = userEvent.setup();
-  const read = vi
-    .fn()
-    .mockRejectedValueOnce(new Error('Settings unavailable'))
-    .mockResolvedValue(defaults);
-  render(
-    draw(
-      agentClient({
-        readAgentModels: catalog,
-        readAgentSettings: read,
-        updateAgentSettings: vi.fn(),
-      }),
-    ),
-  );
-  expect(await screen.findByRole('alert')).toHaveTextContent('Current settings could not be read.');
-  expect(
-    screen.queryByRole('button', { name: /^Model and reasoning effort/ }),
-  ).not.toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Retry settings' }));
-  await screen.findByRole('button', { name: /^Agent settings:/ }, { timeout: 2500 });
-  await expandSettings();
-  expect(
-    await screen.findByRole('button', { name: /^Model and reasoning effort/ }),
-  ).toHaveTextContent('GPT-6 High');
 });

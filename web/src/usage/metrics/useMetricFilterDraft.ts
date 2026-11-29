@@ -1,34 +1,57 @@
-import { useState } from 'react';
-import type { Selection } from './model';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { metricQuery, type Selection } from './model';
 
-export function useMetricFilterDraft(selection: Selection) {
-  const [stored, setStored] = useState({ selection, draft: selection, error: '' });
-  if (stored.selection !== selection) setStored({ selection, draft: selection, error: '' });
-  const current =
-    stored.selection === selection ? stored : { selection, draft: selection, error: '' };
-  const { draft, error } = current;
+function rangeError(value: Selection, admin: boolean) {
+  try {
+    metricQuery(value, admin);
+    return '';
+  } catch (failure) {
+    return failure instanceof Error ? failure.message : 'Invalid range.';
+  }
+}
+
+export function useMetricFilterDraft(selection: Selection, admin: boolean) {
+  const initial = { selection, draft: selection, error: undefined };
+  const [stored, setStored] = useState<{
+    selection: Selection;
+    draft: Selection;
+    error?: { message: string };
+  }>(initial);
+  if (stored.selection !== selection) setStored(initial);
+  const { draft, error } = stored.selection === selection ? stored : initial;
+  const fromInput = useRef<HTMLInputElement>(null);
+  const errorId = useId();
+  useLayoutEffect(() => {
+    // Attach the description before moving focus so assistive technology can read it.
+    if (error) fromInput.current?.focus();
+  }, [error]);
+
   const changed = (Object.keys(selection) as (keyof Selection)[]).some(
     (field) => draft[field] !== selection[field],
   );
   return {
     draft,
-    error,
+    error: error?.message,
+    errorId: error ? errorId : undefined,
+    fromInput,
     changed,
     update(value: Selection) {
       setStored((previous) => ({
         selection,
         draft: value,
         error:
-          previous.selection === selection &&
-          previous.draft.range === value.range &&
-          previous.draft.from === value.from &&
-          previous.draft.to === value.to
+          previous.selection === selection && previous.error && rangeError(value, admin)
             ? previous.error
-            : '',
+            : undefined,
       }));
     },
-    setError(message: string) {
-      setStored((previous) => ({ ...previous, error: message }));
+    validate(value: Selection) {
+      const message = rangeError(value, admin);
+      setStored((previous) => ({ ...previous, error: message ? { message } : undefined }));
+      return !message;
+    },
+    clearError() {
+      setStored((previous) => ({ ...previous, error: undefined }));
     },
   };
 }

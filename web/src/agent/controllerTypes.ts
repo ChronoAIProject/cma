@@ -60,6 +60,9 @@ export interface AgentController {
   readonly inputAvailability: SandboxInputAvailability;
   readonly resourceAvailability: SandboxResourceAvailability;
   readonly progressObservation?: ReturnType<typeof useSandboxInput>['progressObservation'];
+  readonly setupAuthority?: ReturnType<
+    typeof import('./preparationProgress').usePreparationProgress
+  >;
   readonly pending?: AgentCommand;
   readonly initialSendPending?: boolean;
   readonly actionError?: string;

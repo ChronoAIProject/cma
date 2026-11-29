@@ -1,6 +1,67 @@
 import { test, expect } from '@playwright/test';
-import { LocalStartup } from './agent-startup-fixtures';
+import { LocalStartup, localTime } from './agent-startup-fixtures';
 import { capture } from './agent-settings-layout.fixture';
+
+for (const width of [390, 1600]) {
+  for (const colorScheme of ['light', 'dark'] as const) {
+    for (const status of ['starting', 'working'] as const) {
+      test(`LOCAL settings explain the ${status} Agent at ${width}px in ${colorScheme}`, async ({
+        page,
+        baseURL,
+      }, info) => {
+        const boundary = new LocalStartup();
+        boundary.agent = { ...boundary.agent, status };
+        if (status === 'starting') {
+          boundary.agent = {
+            ...boundary.agent,
+            ready_at: undefined,
+            first_message: { state: 'queued', queued_at: localTime },
+          };
+        } else {
+          boundary.events = [
+            { seq: 1, appended_at: localTime, kind: { type: 'turn_started', turn_sequence: 1 } },
+          ];
+        }
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme });
+        await page.addInitScript(
+          (theme) => localStorage.setItem('cma:appearance', theme),
+          colorScheme,
+        );
+        await boundary.route(page, baseURL!);
+        await page.goto('/agents/agt_contract');
+
+        const composer = page.getByRole('form', { name: 'Message Agent' });
+        await composer.getByRole('button', { name: /^Agent settings:/ }).click();
+        const permission = composer.getByRole('button', { name: 'Permission mode' });
+        await expect(permission).toHaveText('Autonomous');
+        await permission.click();
+        await page.getByRole('menuitemradio', { name: 'Guarded', exact: true }).click();
+        await expect(permission).toHaveText('Guarded');
+        await expect(composer.getByRole('button', { name: 'Apply settings' })).toBeDisabled();
+        const startupReason = 'Settings can be applied after the Agent finishes starting.';
+        const turnReason = 'Settings can be changed after the current turn finishes.';
+        await expect(
+          composer.getByText(status === 'starting' ? startupReason : turnReason),
+        ).toBeVisible();
+        await expect(
+          composer.getByText(status === 'starting' ? turnReason : startupReason),
+        ).toHaveCount(0);
+        await expect(page.locator('html')).toHaveCSS('color-scheme', colorScheme);
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+        ).toBe(true);
+        await page.screenshot({
+          path: info.outputPath(`${status}-${width}-${colorScheme}.png`),
+          animations: 'disabled',
+        });
+        expect(boundary.writes).toEqual([]);
+        expect(boundary.unexpected).toEqual([]);
+        expect(boundary.errors).toEqual([]);
+      });
+    }
+  }
+}
 
 for (const target of ['new', 'contextual'] as const) {
   test(`LOCAL ${target} task creation preserves repository or inherited context and recovers the same command after reload`, async ({
