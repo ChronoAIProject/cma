@@ -342,7 +342,7 @@ async fn finish(
         (Err(error), _) => Err(error),
         (Ok(()), 0) => Ok(()),
         (Ok(()), count) => Err(format!(
-            "{count} background workers exceeded shutdown drain"
+            "{count} background worker or lifecycle shutdowns did not complete"
         )),
     }
 }

@@ -99,13 +99,15 @@ impl ShutdownCoordinator {
     pub(crate) async fn drain(self) -> usize {
         self.signal();
         let deadline = Instant::now() + self.drain_timeout;
-        let incomplete_lifecycles =
-            usize::from(self.drain_lifecycles(self.drain_timeout).await.is_err());
+        let mut incomplete = usize::from(self.drain_lifecycles(self.drain_timeout).await.is_err());
         let mut workers = self.workers.into_iter();
         let mut overdue = Vec::new();
         while let Some(mut worker) = workers.next() {
             match timeout_at(deadline, &mut worker).await {
-                Ok(result) => report(result),
+                Ok(result) => {
+                    incomplete += usize::from(result.is_err());
+                    report(result);
+                }
                 Err(_) => {
                     overdue.push(worker);
                     overdue.extend(workers);
@@ -114,7 +116,7 @@ impl ShutdownCoordinator {
             }
         }
 
-        let aborted = overdue.len() + incomplete_lifecycles;
+        incomplete += overdue.len();
         for worker in &overdue {
             worker.abort();
         }
@@ -124,7 +126,7 @@ impl ShutdownCoordinator {
         // Joined workers have released their read guards, including cancellation
         // at the drain deadline. Export those final totals before returning.
         crate::read_telemetry::emit();
-        aborted
+        incomplete
     }
 }
 
@@ -151,6 +153,14 @@ mod tests {
         coordinator.push(tokio::spawn(signalled(signal)));
 
         assert_eq!(coordinator.drain().await, 0);
+    }
+
+    #[tokio::test]
+    async fn panicked_worker_counts_as_incomplete() {
+        let mut coordinator = ShutdownCoordinator::new();
+        coordinator.push(tokio::spawn(async { panic!("fixture worker panic") }));
+
+        assert_eq!(coordinator.drain().await, 1);
     }
 
     #[tokio::test(start_paused = true)]

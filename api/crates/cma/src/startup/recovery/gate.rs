@@ -123,13 +123,16 @@ impl Gate {
 
     pub(super) async fn drain(&self) -> Result<(), String> {
         self.close_for(DrainCause::PreStop);
-        if self
-            .done
-            .subscribe()
-            .wait_for(Option::is_some)
-            .await
-            .is_ok_and(|result| *result == Some(true))
-        {
+        let mut done = self.done.subscribe();
+        let confirmed = async {
+            done.wait_for(Option::is_some)
+                .await
+                .is_ok_and(|result| *result == Some(true))
+        };
+        if matches!(
+            tokio::time::timeout(super::PRESTOP_LIMIT, confirmed).await,
+            Ok(true)
+        ) {
             Ok(())
         } else {
             Err("Agent Manager shutdown did not confirm drain".into())

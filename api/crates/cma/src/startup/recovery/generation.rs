@@ -109,14 +109,20 @@ pub(super) async fn serve(
         teardown(config, gate, service, manager.as_ref(), shutdown).await?;
         return retry_if_temporary(dependency.as_ref(), gate, error);
     }
+    let mut admission_failed = None;
     if !gate.stopping() {
         tokio::select! {
             biased;
             () = gate.stopped() => (),
             () = dependency_failed(probe, dependency.as_ref()) => (),
             () = manager_failed(manager.as_deref()) => (),
-            () = wait_ready(&service, &workers, probe.is_some()) => {
-                if admission.open() && gate.publish(service.clone()) {
+            result = wait_ready(dependency.as_ref(), || {
+                service.available() && workers.snapshot().iter().all(|worker| worker.available())
+            }) => {
+                if let Err(error) = result {
+                    gate.close_for(DrainCause::StartupStalled);
+                    admission_failed = Some(error);
+                } else if admission.open() && gate.publish(service.clone()) {
                     serving_entry(startup_started);
                     tokio::select! {
                         biased;
@@ -167,7 +173,9 @@ pub(super) async fn serve(
         return Ok(Outcome::Retry);
     }
     teardown(config, gate, service, manager.as_ref(), shutdown).await?;
-    if gate.stopping() {
+    if let Some(error) = admission_failed {
+        Err(error.into())
+    } else if gate.stopping() {
         Ok(Outcome::Stopped)
     } else if dependency.as_ref().is_some_and(Dependency::has_failed)
         || probe.is_some_and(|probe| probe.topology.has_failed())
@@ -215,7 +223,7 @@ async fn finish_startup<T>(
         () = progress.stalled(NO_STARTUP_PROGRESS) => true,
     };
     if stalled {
-        gate.close();
+        gate.close_for(DrainCause::StartupStalled);
     }
     if let Some(admission) = admission {
         admission.close();
@@ -263,10 +271,9 @@ async fn teardown(
 ) -> Result<(), String> {
     gate.withdraw();
     if !config.features.am_failure_containment_enabled {
-        let deadline = Clock::now() + HTTP_DRAIN_TIMEOUT;
-        return finish_drain(gate, deadline, async {
+        return finish_legacy_drain(gate, async {
             let drained = shutdown.drain_agent_manager(manager.map(Arc::as_ref)).await;
-            let requests = service.join(deadline).await;
+            let requests = service.join(Clock::now() + HTTP_DRAIN_TIMEOUT).await;
             finish(shutdown, drained.and(requests)).await
         })
         .await;
@@ -291,6 +298,26 @@ async fn teardown(
         drained.and(requests).and(workers)
     })
     .await
+}
+
+async fn finish_legacy_drain(
+    gate: &Gate,
+    work: impl Future<Output = Result<(), String>>,
+) -> Result<(), String> {
+    tokio::pin!(work);
+    tokio::select! {
+        biased;
+        () = gate.stopped() => {
+            if gate.stop_cause() == Some(DrainCause::Shutdown) {
+                work.await
+            } else {
+                timeout_at(gate.stop_deadline().expect("process drain is latched"), &mut work)
+                    .await
+                    .map_err(|_| "Agent Manager generation teardown exceeded its deadline")?
+            }
+        }
+        result = &mut work => result,
+    }
 }
 
 async fn finish_drain(
@@ -319,16 +346,21 @@ async fn manager_failed(manager: Option<&AgentManager>) {
 }
 
 async fn wait_ready(
-    service: &gate::Generation,
-    workers: &crate::worker_supervision::Workers,
-    recovering: bool,
-) {
-    if !recovering {
-        return;
-    }
+    dependency: Option<&Dependency>,
+    ready: impl Fn() -> bool,
+) -> Result<(), &'static str> {
+    let Some(dependency) = dependency else {
+        return Ok(());
+    };
+    let mut deadline = Clock::now() + NO_STARTUP_PROGRESS;
     loop {
-        if service.available() && workers.snapshot().iter().all(|worker| worker.available()) {
-            return;
+        if ready() {
+            return Ok(());
+        }
+        if dependency.waiting_for_connectivity() {
+            deadline = Clock::now() + NO_STARTUP_PROGRESS;
+        } else if Clock::now() >= deadline {
+            return Err("Agent Manager startup readiness exceeded its progress deadline");
         }
         tokio::time::sleep(READY_POLL).await;
     }
@@ -347,88 +379,4 @@ fn retry_if_temporary(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test(start_paused = true)]
-    async fn drain_latched_during_expiry_teardown_shortens_its_deadline() {
-        let gate = Gate::new();
-        let starting = Clock::now();
-        let request = async {
-            tokio::time::sleep(Duration::from_secs(4)).await;
-            gate.close();
-        };
-        let teardown = finish_drain(
-            &gate,
-            starting + shutdown::CONTAINED_PROCESS_LIMIT,
-            std::future::pending(),
-        );
-        let ((), result) = tokio::join!(request, teardown);
-        assert!(result.is_err());
-        assert_eq!(starting.elapsed(), Duration::from_secs(4) + PRESTOP_LIMIT);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn slow_startup_can_complete_after_a_new_progress_checkpoint() {
-        let gate = Gate::new();
-        let checkpoint_interval = Duration::from_secs(225);
-        let result = finish_startup(&gate, None, async {
-            tokio::time::sleep(checkpoint_interval).await;
-            crate::startup_timing::record_progress();
-            tokio::time::sleep(checkpoint_interval).await;
-            Ok("composed")
-        })
-        .await
-        .unwrap()
-        .unwrap();
-        assert_eq!(result, "composed");
-        assert!(!gate.stopping());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn stalled_startup_closes_admission_and_bounds_the_join() {
-        let gate = Gate::new();
-        let admission = Admission::new();
-        let started = Clock::now();
-        let result = finish_startup::<()>(&gate, Some(&admission), std::future::pending()).await;
-        assert_eq!(result.unwrap_err(), "Agent Manager startup did not quiesce");
-        assert_eq!(started.elapsed(), NO_STARTUP_PROGRESS + PRESTOP_LIMIT);
-        assert!(gate.stopping());
-        assert!(admission.is_draining());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn signed_drain_reports_success_only_after_legacy_workers_join() {
-        assert_legacy_ack(Some(Duration::from_secs(3))).await;
-        assert_legacy_ack(None).await;
-    }
-
-    async fn assert_legacy_ack(worker_delay: Option<Duration>) {
-        let gate = Gate::new();
-        let config = crate::config::test_fixture::configured(&[]).unwrap();
-        let service = gate::Generation::new(Router::new(), None, None, None);
-        let mut shutdown = ShutdownCoordinator::new();
-        let stop = shutdown.subscribe();
-        let mut worker = tokio::spawn(async move {
-            signalled(stop).await;
-            match worker_delay {
-                Some(delay) => tokio::time::sleep(delay).await,
-                None => std::future::pending().await,
-            }
-        });
-        let handle = worker.abort_handle();
-        shutdown.push(tokio::spawn(async move {
-            let _ = (&mut worker).await;
-        }));
-        let owner = async {
-            gate.stopped().await;
-            let result = teardown(&config, &gate, service, None, shutdown).await;
-            gate.drained(&result);
-        };
-        let starting = Clock::now();
-        let ((), result) = tokio::join!(owner, gate.drain());
-        handle.abort();
-        assert_eq!(result.is_ok(), worker_delay.is_some());
-        assert_eq!(starting.elapsed(), worker_delay.unwrap_or(PRESTOP_LIMIT));
-    }
-}
+mod tests;

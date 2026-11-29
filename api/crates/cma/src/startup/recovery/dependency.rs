@@ -24,6 +24,7 @@ struct State {
 struct Observation {
     checked: Option<Instant>,
     lost: Option<Instant>,
+    typed_outage: bool,
     startup_io_failure: bool,
     manager: Weak<crate::agent_manager::AgentManager>,
 }
@@ -91,6 +92,7 @@ impl Dependency {
     pub(crate) fn connectivity_lost(&self) {
         let mut observation = self.0.observation.lock().unwrap();
         observation.lost = Some(Instant::now());
+        observation.typed_outage = true;
         if let Some(manager) = observation.manager.upgrade() {
             manager.coordinator.hold_new_ownership(true);
         }
@@ -136,7 +138,12 @@ impl Dependency {
         }
         if available {
             observation.lost = None;
+            observation.typed_outage = false;
         }
+    }
+
+    pub(super) fn waiting_for_connectivity(&self) -> bool {
+        self.0.observation.lock().unwrap().typed_outage
     }
 
     pub(crate) fn incompatible(&self) {
