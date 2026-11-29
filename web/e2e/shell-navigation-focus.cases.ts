@@ -26,10 +26,15 @@ export function registerNavigationFocusCases() {
           await opener.press('Enter');
           await expect(first).toBeFocused();
           const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true });
+          const skip = drawer.getByRole('link', { name: 'Skip to main content', exact: true });
           await expect(drawer).toHaveAttribute('aria-modal', 'true');
           await expect(resize).toHaveCount(0);
           await page.keyboard.press('Shift+Tab');
+          await expect(skip).toBeFocused();
+          await page.keyboard.press('Shift+Tab');
           await expect(last).toBeFocused();
+          await page.keyboard.press('Tab');
+          await expect(skip).toBeFocused();
           await page.keyboard.press('Tab');
           await expect(first).toBeFocused();
           await page.keyboard.press('Tab');
@@ -39,6 +44,7 @@ export function registerNavigationFocusCases() {
           await page.keyboard.press('Shift+Tab');
           await expect(first).toBeFocused();
           await page.screenshot({ path: info.outputPath(`navigation-open-${width}-${theme}.png`) });
+          await page.keyboard.press('Shift+Tab');
           await page.keyboard.press('Shift+Tab');
           await page.keyboard.press('Enter');
           await expect(page.getByRole('menu', { name: 'Account' })).toBeVisible();

@@ -2,6 +2,7 @@ import { DragHandle } from './ColumnDragHandle';
 import { SidebarContext } from './sidebarContext';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import {
   CENTER_MIN,
   SIDEBAR_AUTO_COLLAPSE,
@@ -45,6 +46,7 @@ interface AppFrameProps {
         readonly onNavigate: () => void;
       }) => ReactNode);
   readonly center: ReactNode;
+  readonly mainContentId?: string;
   /** Always rendered. A closed details column is zero-wide, never unmounted. */
   readonly details?: ReactNode;
   /** Whether the details column is asked for. */
@@ -76,6 +78,7 @@ interface AppFrameProps {
 export function AppFrame({
   sidebar,
   center,
+  mainContentId,
   details,
   detailsOpen,
   detailsExpanded = false,
@@ -297,6 +300,25 @@ export function AppFrame({
         {effectiveSidebarCollapsed ? 'Show navigation' : 'Hide navigation'}
       </button>
     ) : null;
+  const skipLink =
+    mainContentId && !detailsModal ? (
+      <a
+        className="frame__skip-link sr-only"
+        href={`#${mainContentId}`}
+        onClick={(event) => {
+          const main = frameRef.current?.querySelector<HTMLElement>(
+            `#${CSS.escape(mainContentId)}`,
+          );
+          if (!main) return;
+          event.preventDefault();
+          // Commit the drawer close and its focus restoration before entering main.
+          if (sidebarOverlay) flushSync(toggleSidebar);
+          main.focus();
+        }}
+      >
+        Skip to main content
+      </a>
+    ) : null;
 
   const content = (
     <div
@@ -317,6 +339,7 @@ export function AppFrame({
           : `${String(columns.sidebar)}px ${String(columns.center)}px ${String(columns.details)}px`,
       }}
     >
+      {sidebarOverlay ? null : skipLink}
       <div
         ref={sidebarRef}
         className="frame__sidebar"
@@ -333,6 +356,8 @@ export function AppFrame({
       >
         {renderedSidebar}
         {sidebarOverlay ? narrowToggle : null}
+        {/* The drawer wraps reverse Tab from its first control to this link. */}
+        {sidebarOverlay ? skipLink : null}
       </div>
       <div className="frame__center" inert={sidebarOverlay || detailsModal || undefined}>
         {phone && sidebarOwnsToggle ? (

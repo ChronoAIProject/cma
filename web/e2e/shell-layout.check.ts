@@ -4,6 +4,7 @@ import { LocalAgentV2, binding } from './agent-v2.fixture';
 import { LocalSandboxFilters } from './sandbox-status-filter.fixture';
 import { insideViewport, rail, routeHead, routePolicy, settleShell } from './shell-layout.fixture';
 import { registerNavigationFocusCases } from './shell-navigation-focus.cases';
+import './shell-skip-navigation.cases';
 
 registerNavigationFocusCases();
 for (const width of [390, 360, 320]) {
