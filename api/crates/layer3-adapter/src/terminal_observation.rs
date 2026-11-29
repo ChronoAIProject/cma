@@ -13,7 +13,7 @@ static OBSERVER: OnceLock<Observer> = OnceLock::new();
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Stage {
-    NativeTerminal,
+    AcpTerminalReceived,
     TerminalRelayEntered,
     TerminalRelayDequeued,
     TerminalDequeued,
@@ -27,7 +27,7 @@ pub enum Stage {
 impl Stage {
     fn label(self) -> &'static str {
         match self {
-            Self::NativeTerminal => "native_terminal",
+            Self::AcpTerminalReceived => "acp_terminal_received",
             Self::TerminalRelayEntered => "terminal_relay_entered",
             Self::TerminalRelayDequeued => "terminal_relay_dequeued",
             Self::TerminalDequeued => "terminal_relay_dequeued",
@@ -169,15 +169,29 @@ pub struct Details {
     pub confirmed: Option<Instant>,
     pub turn: Option<Correlation>,
     pub durable_cursor: Option<Correlation>,
+    pub release_attempt: Option<uuid::Uuid>,
     pub wait: WaitMode,
+}
+
+#[derive(Eq, Hash, PartialEq)]
+struct StageKey {
+    correlation: Correlation,
+    stage: Stage,
+    result: Option<Outcome>,
+    release_attempt: Option<uuid::Uuid>,
+}
+
+#[derive(Default)]
+struct StageBudget {
+    seen: HashSet<StageKey>,
+    truncated: bool,
 }
 
 pub struct Observer {
     build: &'static str,
     process: uuid::Uuid,
     started: Instant,
-    // A bounded diagnostic campaign also deduplicates reconnects and readers.
-    stages: Mutex<HashSet<(Correlation, Stage, Option<Outcome>)>>,
+    stages: Mutex<StageBudget>,
 }
 
 impl Observer {
@@ -186,7 +200,7 @@ impl Observer {
             build,
             process: uuid::Uuid::new_v4(),
             started: Instant::now(),
-            stages: Mutex::new(HashSet::new()),
+            stages: Mutex::new(StageBudget::default()),
         }
     }
 
@@ -199,24 +213,50 @@ impl Observer {
             Stage::TerminalCommitResult | Stage::TerminalReleaseResult
         )
         .then_some(details.outcome);
-        if stages.len() >= MAX_STAGE_EVENTS || !stages.insert((correlation, stage, result)) {
+        let key = StageKey {
+            correlation,
+            stage,
+            result,
+            release_attempt: details.release_attempt,
+        };
+        if stages.seen.len() >= MAX_STAGE_EVENTS {
+            if !stages.truncated && !stages.seen.contains(&key) {
+                stages.truncated = true;
+                let elapsed_us = self.elapsed_us();
+                drop(stages);
+                tracing::debug!(
+                    target: "cma::agent_output::terminal",
+                    parent: None,
+                    build = self.build,
+                    process_generation = %self.process,
+                    elapsed_us,
+                    stage = "terminal_observation_truncated",
+                    stage_limit = MAX_STAGE_EVENTS,
+                    "terminal delivery observation capacity reached"
+                );
+            }
             return;
         }
+        if !stages.seen.insert(key) {
+            return;
+        }
+        let elapsed_us = self.elapsed_us();
         drop(stages);
         tracing::debug!(
             target: "cma::agent_output::terminal",
             parent: None,
             build = self.build,
             process_generation = %self.process,
-            elapsed_us = self.started.elapsed().as_micros() as u64,
+            elapsed_us,
             started_us = details.started.map(|at| at.saturating_duration_since(self.started).as_micros() as u64),
             confirmed_us = details.confirmed.map(|at| at.saturating_duration_since(self.started).as_micros() as u64),
             correlation = %correlation,
             turn = details.turn.map(tracing::field::display),
             durable_cursor = details.durable_cursor.map(tracing::field::display),
+            release_attempt = details.release_attempt.map(tracing::field::display),
             stage = stage.label(),
             boundary = match stage {
-                Stage::NativeTerminal => "acp_receive",
+                Stage::AcpTerminalReceived => "acp_receive",
                 Stage::TerminalRelayEntered | Stage::TerminalRelayDequeued => "update_relay",
                 Stage::TerminalReleaseResult => "event_stream",
                 _ => "am_recorder",
@@ -227,6 +267,10 @@ impl Observer {
             wait = details.wait.label(),
             "terminal delivery stage"
         );
+    }
+
+    fn elapsed_us(&self) -> u64 {
+        self.started.elapsed().as_micros() as u64
     }
 }
 

@@ -18,7 +18,7 @@ use layer2_core::{
         AgentEventStreamAuthorization, AgentEventStreamHeader, AgentHeadSubscription,
         AgentLiveDelivery, AgentLiveInterruption, AgentLiveSubscription,
     },
-    terminal_observation::{self, Correlation, Details, Outcome, Stage, WaitMode},
+    terminal_observation::{self, Correlation, Outcome, WaitMode},
     AgentId,
 };
 use std::{collections::VecDeque, convert::Infallible, time::Duration};
@@ -28,6 +28,8 @@ mod reattach_tests;
 #[cfg(test)]
 #[path = "telemetry_tests.rs"]
 mod telemetry_tests;
+#[path = "stream_terminal.rs"]
+mod terminal;
 #[cfg(test)]
 #[path = "stream_tests.rs"]
 mod tests;
@@ -130,6 +132,7 @@ async fn open(
         discarded_fragments: 0,
         live_batch_needs_validation: false,
         wait_mode: WaitMode::Absent,
+        release_attempt: None,
         ended: false,
     };
     open.fill().await?;
@@ -174,6 +177,7 @@ pub(super) struct Following {
     pub(super) needs_catchup: bool,
     release_failed: bool,
     pub(super) wait_mode: WaitMode,
+    release_attempt: Option<uuid::Uuid>,
 }
 
 impl Following {
@@ -284,30 +288,6 @@ impl Following {
             return false;
         }
         self.release_current(frame, started).await
-    }
-
-    fn trace_release(
-        &self,
-        frame: &Frame,
-        outcome: Outcome,
-        started: Option<tokio::time::Instant>,
-    ) {
-        if let Some((cursor, turn)) = frame.terminal {
-            if let Some(observer) = terminal_observation::active() {
-                observer.record(
-                    cursor,
-                    Stage::TerminalReleaseResult,
-                    Details {
-                        outcome,
-                        started,
-                        turn: Some(turn),
-                        durable_cursor: Some(cursor),
-                        wait: self.wait_mode,
-                        ..Details::default()
-                    },
-                );
-            }
-        }
     }
 
     async fn release_current(

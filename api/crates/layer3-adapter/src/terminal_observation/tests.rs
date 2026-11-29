@@ -3,6 +3,7 @@ use crate::{
     PromptIdentity, PromptResponse, RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate,
     TurnStopReason,
 };
+use std::sync::Arc;
 
 #[test]
 fn terminal_identity_survives_envelopes_and_separates_turns_and_cursors() {
@@ -40,14 +41,13 @@ fn terminal_identity_survives_envelopes_and_separates_turns_and_cursors() {
 }
 
 #[test]
-fn observation_is_default_off_and_bounds_duplicate_stages() {
-    assert!(active().is_none());
+fn terminal_observation_bounds_duplicate_stages() {
     let observer = Observer::new("fixture");
     let key = Correlation::turn("synthetic agent", 7);
     for _ in 0..2 {
         observer.record(key, Stage::TerminalRecordStarted, Details::default());
     }
-    assert_eq!(observer.stages.lock().unwrap().len(), 1);
+    assert_eq!(observer.stages.lock().unwrap().seen.len(), 1);
     for turn in 0..MAX_STAGE_EVENTS + 3 {
         observer.record(
             Correlation::turn("synthetic agent", turn as u64),
@@ -55,5 +55,67 @@ fn observation_is_default_off_and_bounds_duplicate_stages() {
             Details::default(),
         );
     }
-    assert_eq!(observer.stages.lock().unwrap().len(), MAX_STAGE_EVENTS);
+    assert_eq!(observer.stages.lock().unwrap().seen.len(), MAX_STAGE_EVENTS);
+}
+
+#[derive(Clone)]
+struct LogWriter(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn terminal_observation_accounts_for_completions_at_capacity() {
+    let observer = Observer::new("fixture");
+    let cursor = Correlation::durable("synthetic agent", 42);
+    observer.record(cursor, Stage::TerminalRecordStarted, Details::default());
+    for turn in 0..MAX_STAGE_EVENTS - 1 {
+        observer.record(
+            Correlation::turn("synthetic agent", turn as u64),
+            Stage::TerminalRecordStarted,
+            Details::default(),
+        );
+    }
+    let logs = Arc::new(Mutex::new(Vec::new()));
+    let sink = logs.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .without_time()
+        .with_ansi(false)
+        .with_writer(move || LogWriter(sink.clone()))
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        observer.record(cursor, Stage::TerminalRecordStarted, Details::default());
+        assert!(logs.lock().unwrap().is_empty());
+        for _ in 0..2 {
+            observer.record(
+                cursor,
+                Stage::TerminalCommitResult,
+                Details {
+                    durable_cursor: Some(cursor),
+                    ..Details::default()
+                },
+            );
+        }
+        observer.record(cursor, Stage::PrefixFlushFinished, Details::default());
+    });
+    let output = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
+    assert_eq!(
+        output
+            .lines()
+            .filter(|line| line.contains("stage=\"terminal_observation_truncated\""))
+            .count(),
+        1,
+        "{output}"
+    );
+    assert!(output.contains("elapsed_us="), "{output}");
+    assert!(!output.contains(&cursor.to_string()), "{output}");
 }

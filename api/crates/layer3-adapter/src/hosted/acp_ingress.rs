@@ -427,7 +427,7 @@ fn trace_terminal(terminal: &crate::ConversationUpdate) {
     use crate::terminal_observation::{self, Correlation, Details, Stage};
     if let Some(observer) = terminal_observation::active() {
         if let Some(correlation) = Correlation::retained_terminal(terminal) {
-            observer.record(correlation, Stage::NativeTerminal, Details::default());
+            observer.record(correlation, Stage::AcpTerminalReceived, Details::default());
         }
     }
 }
