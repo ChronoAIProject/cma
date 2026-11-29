@@ -258,6 +258,7 @@ impl Authority {
             .iter()
             .map(|(identity, receiver)| (identity.clone(), receiver.clone()))
             .collect();
+        let mut first_error = None;
         for (identity, receiver) in receivers {
             let result = if self.policy == super::MaintenancePolicy::ContainFailures {
                 let custody = if after_local_drain {
@@ -303,7 +304,7 @@ impl Authority {
                 }
                 Err(error) => {
                     self.log_receiver_cleanup_failure(&identity, after_local_drain, &error);
-                    return Err(error);
+                    first_error.get_or_insert(error);
                 }
                 Ok(ReceiverCleanup::NoReceiver) => {
                     let error = if self.policy == super::MaintenancePolicy::ContainFailures {
@@ -314,11 +315,11 @@ impl Authority {
                         unsettled()
                     };
                     self.log_receiver_cleanup_failure(&identity, after_local_drain, &error);
-                    return Err(error);
+                    first_error.get_or_insert(error);
                 }
             }
         }
-        Ok(())
+        first_error.map_or(Ok(()), Err)
     }
 }
 
