@@ -254,9 +254,9 @@ pub(super) fn authority_readiness(error: ResourceCommandAuthorizationError) -> C
         | ResourceCommandAuthorizationError::Resource(ResourceAccessError::Access(_)) => {
             CommandReadiness::Reject(CommandFailureCode::AuthorityRevoked)
         }
-        ResourceCommandAuthorizationError::Custody(CommandAuthorizationError::Unavailable) => {
-            CommandReadiness::Retry
-        }
+        ResourceCommandAuthorizationError::Custody(
+            CommandAuthorizationError::Unavailable | CommandAuthorizationError::RenewalRequired,
+        ) => CommandReadiness::Retry,
         ResourceCommandAuthorizationError::Resource(ResourceAccessError::Store(
             ResourceAccessStoreError::NotFound,
         )) => CommandReadiness::Reject(CommandFailureCode::AgentUnavailable),
@@ -271,6 +271,9 @@ pub(super) fn authorization_error_kind(error: &ResourceCommandAuthorizationError
         }
         ResourceCommandAuthorizationError::Custody(CommandAuthorizationError::Unavailable) => {
             "custody_unavailable"
+        }
+        ResourceCommandAuthorizationError::Custody(CommandAuthorizationError::RenewalRequired) => {
+            "custody_renewal_required"
         }
         ResourceCommandAuthorizationError::Resource(error) => command_access_error_kind(error),
     }
