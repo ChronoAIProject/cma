@@ -262,3 +262,48 @@ async fn unknown_park_commit_resolves() {
     );
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn legacy_replaced_dispatch_event_parks_without_settling_or_reissuing() {
+    let (client, name) = database("reconcile_legacy_fence").await;
+    let (store, agent, command, _) = working(&client, &name, 40, false).await;
+    let dispatch = command.work.dispatch.as_ref().unwrap();
+    let filter = doc! {"agent_id":agent.id.as_str(), "seq":dispatch.operation_sequence as i64};
+    let raw = store
+        .agent_log
+        .find_one(filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut entry = crate::store::agent_log::read_entry(&raw).unwrap();
+    entry.kind = AgentLogKind::ModeChanged {
+        mode: "replacement".into(),
+    };
+    let replacement = crate::store::agent_log::log_document(&entry).unwrap();
+    store
+        .agent_log
+        .replace_one(filter.clone(), replacement.clone())
+        .await
+        .unwrap();
+    let id = &command.receipt.envelope.command_id;
+    assert_eq!(store.reconcile_command(id).await.unwrap(), command);
+    assert_eq!(store.reconcile_command(id).await.unwrap(), command);
+    let row = store
+        .agent_commands
+        .find_one(doc! {"_id":id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let block = row.get_document(FIELD).unwrap();
+    assert_eq!(block.get_str("reason").unwrap(), "invalid_evidence");
+    assert!(block.get_bool("parked").unwrap());
+    assert_eq!(
+        store.agent_log.find_one(filter).await.unwrap(),
+        Some(replacement)
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[path = "reconcile_closed_approval_tests.rs"]
+mod closed_approval;

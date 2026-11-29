@@ -320,6 +320,7 @@ async fn legacy_evidence(
         }
         observation.complete();
     } else {
+        let mut contradicted_dispatch = false;
         scan_complete_log_with_policy(
             ScanCaller::CommandReconciliation,
             store,
@@ -328,13 +329,17 @@ async fn legacy_evidence(
             session,
             IntegrityFailurePolicy::ReportOnly,
             |entry| {
-                evidence
-                    .observe(&entry)
-                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+                evidence.observe(&entry).map_err(|error| {
+                    contradicted_dispatch = entry.seq == dispatch.operation_sequence;
+                    SandboxStoreError::Corrupt(error.to_string())
+                })
             },
         )
         .await
         .map_err(|error| match error {
+            TransactionLogError::Domain(SandboxStoreError::Corrupt(_)) if contradicted_dispatch => {
+                EvidenceError::Block(Reason::InvalidEvidence)
+            }
             // The scan checked supported rows against a fixed snapshot head.
             // A gap here is incomplete history, unlike a concurrent CAS loss.
             TransactionLogError::Domain(SandboxStoreError::SequenceConflict) => {

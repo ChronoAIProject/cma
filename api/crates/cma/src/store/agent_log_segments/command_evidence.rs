@@ -52,6 +52,8 @@ pub(in crate::store) async fn read_transaction(
 pub(in crate::store) struct EvidenceSource {
     head: Head,
     state: AgentLogProjectionState,
+    live: bool,
+    runtime_generation: Option<u64>,
 }
 
 /// The audit reuses this proof only inside its read-only snapshot transaction.
@@ -69,7 +71,12 @@ pub(in crate::store) async fn read_source(
     }
     let head = read_head(store, agent_row, session, false).await?;
     let state = projection::read(store, agent, &head, session).await?;
-    Ok(Some(EvidenceSource { head, state }))
+    Ok(Some(EvidenceSource {
+        head,
+        state,
+        live: agent.status.is_live(),
+        runtime_generation: agent.conversation.runtime_generation,
+    }))
 }
 
 pub(in crate::store) async fn read_from_source(
@@ -92,7 +99,7 @@ async fn read_certified(
     command: &AdmittedAgentCommand,
     session: &mut ClientSession,
 ) -> std::result::Result<CommandEvidence, ReadError> {
-    let EvidenceSource { head, state } = source;
+    let EvidenceSource { head, state, .. } = source;
     let dispatch = command
         .work
         .dispatch
@@ -142,10 +149,20 @@ async fn read_certified(
     let prewrite = is_message
         .then_some(facts.prewrite_failure_sequence)
         .flatten();
+    let mut approval_close = None;
     let pending = if is_message && facts.end_sequence.is_none() {
         // The epoch's range is indexed. One member proves nonemptiness without
         // collecting the approval set or scanning lifetime resolved approvals.
-        pending_approval(store, head, turn, state.approval_epoch, session).await?
+        if state.approval_epoch == turn {
+            pending_approval(store, head, turn, session).await?
+        } else if state.approval_epoch > turn
+            && (!source.live || source.runtime_generation != Some(dispatch.runtime_generation))
+        {
+            approval_close = Some(state.approval_epoch);
+            None
+        } else {
+            return Err(ReadError::Contradiction);
+        }
     } else {
         None
     };
@@ -157,6 +174,7 @@ async fn read_certified(
         prewrite,
         facts.approval_change_sequence,
         pending.as_ref().map(|(_, seq)| *seq),
+        approval_close,
     ];
     let rows = points::read(store, head, requested, session).await?;
     let point = |sequence: u64| rows.get(&sequence).ok_or(ReadError::Missing);
@@ -178,6 +196,7 @@ async fn read_certified(
             prewrite: optional(prewrite)?,
             last_approval: optional(facts.approval_change_sequence)?,
             pending_approval: pending_row,
+            approval_scope_closed_at: optional(approval_close)?,
         },
     )
     .map_err(|_| ReadError::Contradiction)
@@ -187,17 +206,13 @@ async fn pending_approval(
     store: &MongoSandboxStore,
     head: &Head,
     turn: u64,
-    epoch: u64,
     session: &mut ClientSession,
 ) -> Result<Option<(String, u64)>> {
-    if epoch != turn {
-        return Err(corrupt().into());
-    }
     let Some(row) = collection(store, EVIDENCE)
         .find_one(doc! {
             "agent_id": &head.agent_id, "incarnation": &head.incarnation,
             "evidence_generation": &head.evidence_generation, "kind": "approval",
-            "record.epoch": epoch as i64, "record.request_sequence": {"$gt": 0_i64},
+            "record.epoch": turn as i64, "record.request_sequence": {"$gt": 0_i64},
         })
         .sort(doc! {"record.request_sequence":1,"entity_key":1})
         .session(&mut *session)
@@ -216,7 +231,7 @@ async fn pending_approval(
     else {
         return Err(corrupt().into());
     };
-    if actual != epoch || turn_sequence != Some(turn) || approval_id != key {
+    if actual != turn || turn_sequence != Some(turn) || approval_id != key {
         return Err(corrupt().into());
     }
     Ok(Some((key, sequence)))
