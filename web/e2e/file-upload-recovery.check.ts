@@ -5,8 +5,11 @@ import { LocalAgentV2 } from './agent-v2.fixture';
 const directory = 'project/uploads';
 const name = 'report.txt';
 const path = `${directory}/${name}`;
+const otherName = 'notes.txt';
+const otherPath = `${directory}/${otherName}`;
 const original = Buffer.from('Synthetic upload contents');
 const replacement = Buffer.from('A different local file with the same name');
+const otherFile = Buffer.from('An unrelated local file');
 
 async function openFiles(page: Page) {
   await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
@@ -23,8 +26,8 @@ for (const theme of ['light', 'dark']) {
     }, info) => {
       const fixture = new LocalAgentV2();
       const committed = theme === 'dark';
-      let contents: Buffer | undefined;
-      const attempts: Buffer[] = [];
+      const contents = new Map<string, Buffer>();
+      const attempts: { path: string; bytes: Buffer }[] = [];
       let releaseResponse: () => void = () => {};
       const responseHeld = new Promise<void>((resolve) => {
         releaseResponse = resolve;
@@ -37,26 +40,27 @@ for (const theme of ['light', 'dark']) {
           const request = route.request();
           if (request.method() === 'POST') {
             const body = request.postDataJSON();
-            expect(body.path).toBe(path);
+            const target = attempts.length === 1 ? otherPath : path;
+            expect(body.path).toBe(target);
             expect(body.expected_sha256).toBeUndefined();
             const bytes = Buffer.from(body.content_base64, 'base64');
-            attempts.push(bytes);
+            attempts.push({ path: target, bytes });
             if (attempts.length === 1) {
-              if (committed) contents = bytes;
+              if (committed) contents.set(target, bytes);
               await responseHeld;
               return route.abort();
             }
-            if (contents)
+            if (contents.has(target))
               return route.fulfill({
                 status: 409,
                 json: { code: 'file_conflict', detail: 'The file changed; refresh before saving.' },
               });
-            contents = bytes;
+            contents.set(target, bytes);
             return route.fulfill({
               json: {
-                path,
-                size_bytes: contents.length,
-                sha256: createHash('sha256').update(contents).digest('hex'),
+                path: target,
+                size_bytes: bytes.length,
+                sha256: createHash('sha256').update(bytes).digest('hex'),
               },
             });
           }
@@ -83,8 +87,14 @@ for (const theme of ['light', 'dark']) {
                       size_bytes: 0,
                     },
                   ]
-                : destination === directory && contents
-                  ? [{ path, name, kind: 'file', hidden: false, size_bytes: contents.length }]
+                : destination === directory
+                  ? Array.from(contents, ([path, bytes]) => ({
+                      path,
+                      name: path.slice(directory.length + 1),
+                      kind: 'file',
+                      hidden: false,
+                      size_bytes: bytes.length,
+                    }))
                   : [];
           return route.fulfill({ json: { path: destination, entries } });
         });
@@ -112,12 +122,7 @@ for (const theme of ['light', 'dark']) {
         await expect(recovery).toContainText(`/home/${directory}`);
         await expect(recovery).toContainText('Select the local files again');
         await expect(files.getByRole('alert')).toHaveCount(1);
-        expect(attempts).toEqual([original]);
-        await recovery.scrollIntoViewIfNeeded();
-        await page.screenshot({
-          path: info.outputPath('upload-recovery.png'),
-          animations: 'disabled',
-        });
+        expect(attempts).toEqual([{ path, bytes: original }]);
         await recovery.getByRole('button', { name: 'Check destination' }).click();
         await expect(files.getByLabel('Current directory')).toHaveText(
           `Current directory/home/${directory}`,
@@ -125,24 +130,57 @@ for (const theme of ['light', 'dark']) {
         const file = files.getByRole('button', { name, exact: true });
         if (committed) await expect(file).toBeVisible();
         else await expect(file).toHaveCount(0);
+        await files.getByLabel('Upload files').setInputFiles({
+          name: otherName,
+          mimeType: 'text/plain',
+          buffer: otherFile,
+        });
+        await expect(files.getByRole('button', { name: otherName, exact: true })).toBeVisible();
+        await expect(files.getByText('1 file uploaded.')).toBeVisible();
+        await expect(recovery).toContainText(`/home/${directory}`);
+        await recovery.scrollIntoViewIfNeeded();
+        await page.screenshot({
+          path: info.outputPath('upload-recovery.png'),
+          animations: 'disabled',
+        });
+        expect(attempts).toEqual([
+          { path, bytes: original },
+          { path: otherPath, bytes: otherFile },
+        ]);
+        await page.reload();
+        files = await openFiles(page);
+        const restored = files
+          .getByRole('alert')
+          .filter({ hasText: 'Upload could not be confirmed' });
+        await expect(restored).toContainText(`/home/${directory}`);
+        await restored.getByRole('button', { name: 'Check destination' }).click();
+        await expect(files.getByLabel('Current directory')).toHaveText(
+          `Current directory/home/${directory}`,
+        );
         const picker = page.waitForEvent('filechooser');
         await files.getByRole('button', { name: 'Upload', exact: true }).click();
         await (await picker).setFiles({ name, mimeType: 'text/plain', buffer: replacement });
-        await expect.poll(() => attempts.length).toBe(2);
+        await expect.poll(() => attempts.length).toBe(3);
         if (committed) {
           await expect(files.getByText('The file changed; refresh before saving.')).toBeVisible();
-          expect(contents).toEqual(original);
+          expect(contents.get(path)).toEqual(original);
         } else {
           await expect(files.getByText('1 file uploaded.')).toBeVisible();
-          await expect(file).toBeVisible();
-          expect(contents).toEqual(replacement);
+          await expect(files.getByRole('button', { name, exact: true })).toBeVisible();
+          expect(contents.get(path)).toEqual(replacement);
         }
-        await expect(recovery).toHaveCount(0);
+        await expect(restored).toBeVisible();
+        await restored.getByRole('button', { name: 'Dismiss', exact: true }).click();
+        await expect(restored).toHaveCount(0);
         await page.reload();
         await expect(
           (await openFiles(page)).getByText('Upload could not be confirmed'),
         ).toHaveCount(0);
-        expect(attempts).toEqual([original, replacement]);
+        expect(attempts).toEqual([
+          { path, bytes: original },
+          { path: otherPath, bytes: otherFile },
+          { path, bytes: replacement },
+        ]);
         expect(fixture.errors).toEqual([]);
         expect(fixture.boundary.errors).toEqual([]);
         expect(fixture.boundary.unexpected).toEqual([]);
