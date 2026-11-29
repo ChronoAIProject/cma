@@ -355,4 +355,4 @@ async fn unsupported_document_versions_are_checked_by_readers_and_audit() {
     db.drop().await.unwrap();
 }
 
-mod production;
+pub(super) mod production;

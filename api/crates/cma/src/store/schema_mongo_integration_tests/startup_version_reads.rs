@@ -6,9 +6,9 @@ use mongodb::{
     event::{command::CommandEvent, EventHandler},
 };
 
-use super::{
-    activity_pages, activity_retention, auth_key, database, insert, MongoStores, ACTIVITY,
-};
+use super::startup_ddl::production::{connect, runtime_uri, RUNTIME_USER};
+use super::{activity_pages, activity_retention, database, insert, ACTIVITY};
+use crate::config::StartupSchemaMode;
 use crate::store::{
     auth::PROXY_GRANTS,
     mongo::STARTUP_COMMANDS,
@@ -73,7 +73,7 @@ async fn startup_leaves_stream_documents_to_readers_and_explicit_audit() {
         .await;
     }
 
-    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let uri = runtime_uri(&db).await;
     let commands = Arc::new(Mutex::new(Vec::new()));
     let recorded = commands.clone();
     let handler = EventHandler::callback(move |event| {
@@ -90,18 +90,9 @@ async fn startup_leaves_stream_documents_to_readers_and_explicit_audit() {
         }
     });
     let stores = STARTUP_COMMANDS
-        .scope(
-            handler,
-            MongoStores::connect(
-                &uri,
-                &name,
-                "schema-fixture",
-                &auth_key(),
-                retention,
-                ("runtime-schema-fixture", None),
-            ),
-        )
-        .await;
+        .scope(handler, connect(&uri, &name, StartupSchemaMode::Observe))
+        .await
+        .expect("unsupported stream rows should not prevent Mongo startup");
     {
         let commands = commands.lock().unwrap();
         assert!(commands
@@ -119,8 +110,6 @@ async fn startup_leaves_stream_documents_to_readers_and_explicit_audit() {
             }
         }
     }
-    let stores = stores.expect("unsupported stream rows should not prevent Mongo startup");
-
     let page = stores
         .activity
         .list(&ActivityQuery {
@@ -142,5 +131,8 @@ async fn startup_leaves_stream_documents_to_readers_and_explicit_audit() {
             Err(StoreError::Malformed(message)) if message.contains(collection)
         ));
     }
+    db.run_command(doc! {"dropUser": RUNTIME_USER})
+        .await
+        .unwrap();
     db.drop().await.unwrap();
 }

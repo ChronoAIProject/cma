@@ -35,7 +35,7 @@ pub(super) async fn verify_existing_collections(
         super::work_schema::floor::verify(database).await?;
     }
     if collections.contains(&"agents") {
-        super::agent_log_segments::schema::verify(database).await?;
+        super::agent_log_segments::verify_startup(database).await?;
         super::turn_timeouts::floor::verify(database).await?;
     }
     Ok(())

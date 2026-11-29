@@ -141,14 +141,13 @@ pub(in crate::store) async fn verify(database: &Database) -> Result<(), StoreErr
         .filter(|name| names.iter().any(|n| n == **name))
         .count();
     if present == 0 {
-        use crate::store::schema::floor_indexes::{any, Index};
-        if !any(
-            database,
-            "agents",
-            doc! {"document_schema_version":2_i64},
-            Index::Versions,
-        )
-        .await?
+        if database
+            .collection::<Document>("agents")
+            .find_one(doc! {"document_schema_version":2_i64})
+            .projection(doc! {"_id":1})
+            .await
+            .map_err(unavailable)?
+            .is_none()
         {
             return Ok(());
         }

@@ -62,5 +62,10 @@ async fn audit(collections: &[String]) -> Result<Value, &'static str> {
             layer2_core::StoreError::Malformed(_) => "audit found an unsupported document schema",
             _ => "document schema audit could not complete",
         })?;
+    if selected.contains(&"agents") {
+        crate::store::agent_log_segments::schema::verify(&database)
+            .await
+            .map_err(|_| "Agent log segment schema audit failed")?;
+    }
     Ok(json!({"verification_passed": true, "collections": selected, "writes": false}))
 }
