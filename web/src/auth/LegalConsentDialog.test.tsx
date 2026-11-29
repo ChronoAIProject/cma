@@ -115,14 +115,14 @@ describe('legal consent after sign-in', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
-  it('explains a failed or outdated acceptance and lets the owner retry', async () => {
+  it('explains a failed acceptance and lets the owner retry', async () => {
     const api = client(
       async () => consent(null),
       vi
         .fn<() => Promise<LegalConsent>>()
         .mockRejectedValueOnce(refusal(503, 'store_failed'))
         .mockRejectedValueOnce(refusal(409, 'legal_consent_sign_in_required'))
-        .mockRejectedValueOnce(refusal(409, 'legal_terms_version_mismatch')),
+        .mockResolvedValueOnce(consent('2026-11-30T01:00:00Z')),
     );
     const actor = userEvent.setup();
     render(<LegalConsentDialog terms={terms} client={api} onSignOut={vi.fn()} />);
@@ -135,9 +135,58 @@ describe('legal consent after sign-in', () => {
       'Your sign-in could not be confirmed. Sign out and sign in again to accept the terms.',
     );
     await actor.click(screen.getByRole('button', { name: 'Accept and continue' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'These terms have been updated. Reload the page to review the current version.',
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.accept).toHaveBeenCalledTimes(3);
+  });
+  it('blocks stale acceptance until the current documents are loaded and explicitly accepted', async () => {
+    const current = {
+      ...consent(null, '2026-12-01'),
+      terms_url: 'https://legal.example.test/terms-current',
+      privacy_url: 'https://legal.example.test/privacy-current',
+    };
+    const api = client(
+      vi
+        .fn<() => Promise<LegalConsent>>()
+        .mockResolvedValueOnce(consent(null))
+        .mockResolvedValueOnce(consent(null))
+        .mockRejectedValueOnce(refusal(503, 'store_failed'))
+        .mockRejectedValueOnce(refusal(404, 'legal_terms_not_configured'))
+        .mockResolvedValueOnce(current),
+      vi
+        .fn<() => Promise<LegalConsent>>()
+        .mockRejectedValueOnce(refusal(409, 'legal_terms_version_mismatch'))
+        .mockResolvedValueOnce({ ...current, accepted_at: '2026-12-01T00:00:00Z' }),
     );
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    const actor = userEvent.setup();
+    render(<LegalConsentDialog terms={terms} client={api} onSignOut={vi.fn()} />);
+
+    await actor.click(await screen.findByRole('button', { name: 'Accept and continue' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('These terms have been updated.');
+    expect(screen.queryByRole('button', { name: 'Accept and continue' })).toBeNull();
+    expect(screen.getByRole('alert')).toHaveFocus();
+    for (const checks of [2, 3, 4]) {
+      await actor.click(await screen.findByRole('button', { name: 'Load current terms' }));
+      expect(api.status).toHaveBeenCalledTimes(checks);
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'could not load the current terms',
+      );
+      expect(screen.queryByRole('button', { name: 'Accept and continue' })).toBeNull();
+    }
+    await actor.click(screen.getByRole('button', { name: 'Load current terms' }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent('version 2026-12-01');
+    const termsLink = screen.getByRole('link', { name: 'Terms of Service' });
+    expect(termsLink).toHaveFocus();
+    expect(termsLink).toHaveAttribute('href', current.terms_url);
+    expect(screen.getByRole('link', { name: 'Privacy Notice' })).toHaveAttribute(
+      'href',
+      current.privacy_url,
+    );
+    expect(api.accept.mock.calls).toEqual([[{ version: terms.version }]]);
+    await actor.click(screen.getByRole('button', { name: 'Accept and continue' }));
+    expect(api.accept.mock.calls).toEqual([
+      [{ version: terms.version }],
+      [{ version: current.version }],
+    ]);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });
