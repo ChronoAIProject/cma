@@ -8,6 +8,7 @@ use layer2_core::sandbox::{Agent, AgentStatus};
 use mongodb::bson::Document;
 use serde::{Deserialize, Serialize};
 
+use super::agent_control_lineage::ControlSnapshot;
 use super::agent_control_store::{is_delete_work, is_stop_work, plan_delete, plan_stop};
 use super::sandbox_mongo::{record_bson, DOCUMENT_SCHEMA_VERSION};
 
@@ -46,6 +47,32 @@ impl ControlRequest {
         match self {
             Self::Stop(request) => plan_stop(current, request),
             Self::Delete(request) => plan_delete(current, request),
+        }
+    }
+
+    pub(super) fn plan_with_lineage(
+        &self,
+        snapshot: &ControlSnapshot,
+    ) -> Result<AgentControlResult, AgentControlStoreError> {
+        match self.plan(snapshot.agent.clone()) {
+            Err(AgentControlStoreError::StopReasonConflict) => {
+                self.replay_retirement_stop(snapshot)
+            }
+            plan => plan,
+        }
+    }
+
+    pub(super) fn replay_retirement_stop(
+        &self,
+        snapshot: &ControlSnapshot,
+    ) -> Result<AgentControlResult, AgentControlStoreError> {
+        match self {
+            Self::Stop(request)
+                if request.replays_retirement_stop(&snapshot.agent, &snapshot.sandbox) =>
+            {
+                Ok(AgentControlResult::Existing(snapshot.agent.clone()))
+            }
+            _ => Err(AgentControlStoreError::StopReasonConflict),
         }
     }
 
