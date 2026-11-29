@@ -3,11 +3,46 @@ use layer2_core::SandboxId;
 
 const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
 const INGRESS: &str = "CHRONO_ACTIVITY_INGRESS_AUDIT_ENABLED";
+const INCREMENTAL_TEXT: &str = "CHRONO_AGENT_INCREMENTAL_TEXT_ENABLED";
 const SUBJECT: &str = "CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT";
 const MACHINE: &str = "CHRONO_MANAGED_MACHINE_RUNTIME_UPDATES";
 
 fn string_setting(key: &str, value: &str) -> String {
     format!("{key}={}", serde_json::to_string(value).unwrap())
+}
+
+#[test]
+fn incremental_text_uses_the_same_boolean_gate_from_either_source() {
+    assert!(!configured(&[]).unwrap().features.incremental_text);
+
+    for (value, expected, override_value) in [("true", true, "false"), ("false", false, "true")] {
+        let bundle = format!("{INGRESS}=true,{INCREMENTAL_TEXT}={value}");
+        let bundled = configured(&[(BUNDLE, &bundle)]).unwrap();
+        let standalone = configured(&[(INGRESS, "true"), (INCREMENTAL_TEXT, value)]).unwrap();
+        assert_eq!(bundled.features, standalone.features);
+        assert_eq!(bundled.features.incremental_text, expected);
+
+        let overridden =
+            configured(&[(BUNDLE, &bundle), (INCREMENTAL_TEXT, override_value)]).unwrap();
+        assert_eq!(overridden.features.incremental_text, !expected);
+    }
+}
+
+#[test]
+fn incremental_text_rejects_invalid_bundle_values_and_standalone_overrides() {
+    for value in ["TRUE", "1", "\"true\""] {
+        let bundle = format!("{INCREMENTAL_TEXT}={value}");
+        assert_eq!(
+            configured(&[(BUNDLE, &bundle)]).unwrap_err(),
+            format!("{BUNDLE} entry 1 must set {INCREMENTAL_TEXT} to true or false")
+        );
+    }
+
+    let bundle = format!("{INCREMENTAL_TEXT}=true");
+    assert_eq!(
+        configured(&[(BUNDLE, &bundle), (INCREMENTAL_TEXT, "")]).unwrap_err(),
+        format!("{INCREMENTAL_TEXT} must be true or false")
+    );
 }
 
 #[test]
