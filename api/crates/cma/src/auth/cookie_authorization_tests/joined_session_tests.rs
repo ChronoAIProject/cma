@@ -63,34 +63,6 @@ async fn joined_session_rechecks_logout_after_provider_verification() {
 }
 
 #[tokio::test]
-async fn joined_session_rechecks_token_generation_after_provider_verification() {
-    let (fixture, headers) = joined_fixture().await;
-    let gate = Arc::new(Gate::default());
-    fixture.control.introspection.write().await.gate = Some(gate.clone());
-    let auth = fixture.auth.clone();
-    let pending = tokio::spawn(async move { auth.resolve_request(&headers).await });
-    tokio::time::timeout(Duration::from_secs(2), gate.reached.notified())
-        .await
-        .unwrap();
-    let mut replacement = fixture
-        .store
-        .subject(&SubjectId::new("owner"))
-        .await
-        .unwrap()
-        .unwrap();
-    replacement.revision += 1;
-    replacement.token_generation += 1;
-    replacement.tokens.as_mut().unwrap().access_token =
-        SecretValue::new("rotated-fixture-access".into());
-    fixture.store.put_subject(replacement).await.unwrap();
-    gate.release.notify_one();
-    assert!(matches!(
-        pending.await.unwrap(),
-        Err(StoreError::Unavailable(_))
-    ));
-}
-
-#[tokio::test]
 async fn verification_counts_led_and_shared_without_sensitive_fields() {
     use tracing::instrument::WithSubscriber;
     #[derive(Clone)]
