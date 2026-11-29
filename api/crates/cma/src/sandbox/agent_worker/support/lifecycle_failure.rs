@@ -173,6 +173,18 @@ impl AgentWorker {
         }
     }
 
+    pub(in crate::sandbox::agent_worker) fn fenced_retry_proposal(
+        &self,
+        agent: Agent,
+        failure: WorkerFailure,
+        now: SystemTime,
+    ) -> Result<AgentWorkMutation, SandboxStoreError> {
+        let delay = self
+            .failure_retry_delay(&agent, &failure)
+            .max(Duration::from_secs(1));
+        self.retry_proposal(agent, failure.typed(), now, now + delay)
+    }
+
     fn retry_proposal(
         &self,
         mut agent: Agent,

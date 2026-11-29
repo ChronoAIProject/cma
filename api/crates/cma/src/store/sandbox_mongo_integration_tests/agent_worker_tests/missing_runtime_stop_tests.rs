@@ -12,15 +12,18 @@ async fn missing_runtime_stop_resume_wakes_exact_child_and_fences_publication() 
     let mut store = MongoSandboxStore::open(&client, &name).await.unwrap();
     store.missing_runtime_stop_enabled = true;
     let mut cases = Vec::new();
-    for suffix in ["missing_runtime", "other_parent"] {
+    for suffix in ["missing_runtime", "overlap", "other_parent"] {
         let (mut parent, mut tree, agent) = claimed_agent_work_fixture(&store, suffix).await;
         let mut agent = ready_publication_claim(agent, "retained-conversation");
         agent.status = AgentStatus::Ready;
         agent.ready_at = Some(NOW.into());
         agent.requested_stop_reason = Some(AgentStopReason::SandboxRetired);
-        agent
-            .work
-            .schedule(AgentWorkStep::CloseProcess, "9999-12-31T23:59:59Z".into());
+        let due = if suffix == "overlap" {
+            NOW
+        } else {
+            "9999-12-31T23:59:59Z"
+        };
+        agent.work.schedule(AgentWorkStep::CloseProcess, due.into());
         agent.work.attempts = 13;
         replace_agent_fixture(&store, &agent).await;
         tree.transition(WorktreeStatus::Ready).unwrap();
@@ -34,40 +37,87 @@ async fn missing_runtime_stop_resume_wakes_exact_child_and_fences_publication() 
         store.save_sandbox(previous, parent.clone()).await.unwrap();
         cases.push((parent, tree, agent));
     }
-    let (mut parent, tree, before) = cases.remove(0);
+    let (parent, tree, before) = cases.remove(0);
+    let (overlap_parent, overlap_tree, overlap_agent) = cases.remove(0);
     let (_, _, other) = cases.remove(0);
-    let expected_revision = parent.revision;
     let now = std::time::SystemTime::now();
     let at = layer2_core::rfc3339_at(now);
-    parent
-        .work
-        .schedule(SandboxWorkStep::StopAgents, at.clone());
-    parent.revision += 1;
-    parent.updated_at.clone_from(&at);
-    store
-        .commit(SandboxTransaction::SaveSandboxAndAppend {
-            command_revival: None,
-            released_runtime: None,
-            expected_revision,
-            sandbox: Box::new(parent.clone()),
-            event_at: at.clone(),
-            event: SandboxEventKind::StatusChanged {
-                from: SandboxStatus::Retiring,
-                to: SandboxStatus::Retiring,
-            },
-        })
+    let expires = layer2_core::rfc3339_at(now + std::time::Duration::from_secs(120));
+    let overlap_claim = store
+        .claim_agent_work(&overlap_agent.id, "worker", at.clone(), expires.clone())
         .await
+        .unwrap()
         .unwrap();
+    let overlap_workspace = store
+        .get_workspace(&overlap_claim.workspace_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let lease = overlap_claim.work.lease.as_ref().unwrap();
+    let backoff = layer2_core::rfc3339_at(now + std::time::Duration::from_secs(1800));
+    let mut denied = overlap_claim.clone();
+    denied
+        .work
+        .retry("worker", lease.fence, backoff.clone())
+        .unwrap();
+    denied.revision += 1;
+    denied.updated_at.clone_from(&at);
+    denied.conversation.last_seq += 1;
+    let refusal = AgentWorkMutation {
+        expected_agent_revision: overlap_claim.revision,
+        holder: "worker".into(),
+        fence: lease.fence,
+        agent: denied,
+        worktree: None,
+        appended_at: at.clone(),
+        sandbox_event: None,
+        agent_logs: vec![AgentLogKind::WorkStepFailed {
+            step: AgentWorkStep::CloseProcess,
+            failure: TypedFailure {
+                class: "agent_cleanup_unavailable".into(),
+                detail: "provider read refused".into(),
+            },
+        }],
+    };
+    let overlap_parents = AgentWorkPublicationParents {
+        sandbox_revision: overlap_parent.revision,
+        workspace_revision: overlap_workspace.revision,
+        worktree_revision: overlap_tree.revision,
+        lineage: AgentWorkPublicationLineage::Authorized,
+    };
+    resume(&store, overlap_parent, &at).await;
+    assert_eq!(
+        store.try_publish_agent_work(refusal, overlap_parents).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    let expected_revision = parent.revision;
+    let parent = resume(&store, parent, &at).await;
     drop(store);
     let mut store = MongoSandboxStore::open(&client, &name).await.unwrap();
     store.missing_runtime_stop_enabled = true;
+    assert_eq!(
+        store.get_agent(&overlap_claim.id).await.unwrap(),
+        Some(overlap_claim.clone())
+    );
+    let retry_at = layer2_core::rfc3339_at(now + std::time::Duration::from_secs(121));
+    let fresh = store
+        .claim_agent_work(
+            &overlap_claim.id,
+            "replacement",
+            retry_at.clone(),
+            backoff.clone(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(retry_at < backoff && fresh.work.ready_at == overlap_agent.work.ready_at);
+    assert!(fresh.work.lease.as_ref().unwrap().fence > lease.fence);
     let woken = store.get_agent(&before.id).await.unwrap().unwrap();
     assert_eq!(woken.revision, before.revision + 1);
     assert_eq!(woken.work.ready_at, at);
     assert_eq!(woken.work.attempts, before.work.attempts);
     assert_eq!(store.get_agent(&other.id).await.unwrap(), Some(other));
 
-    let expires = layer2_core::rfc3339_at(now + std::time::Duration::from_secs(120));
     let claimed = store
         .claim_agent_work(&woken.id, "worker", at.clone(), expires)
         .await
@@ -124,4 +174,26 @@ async fn missing_runtime_stop_resume_wakes_exact_child_and_fences_publication() 
     );
     assert_eq!(store.get_agent(&next.id).await.unwrap(), Some(next));
     client.database(&name).drop().await.unwrap();
+}
+
+async fn resume(store: &MongoSandboxStore, mut parent: Sandbox, at: &str) -> Sandbox {
+    let expected_revision = parent.revision;
+    parent.work.schedule(SandboxWorkStep::StopAgents, at.into());
+    parent.revision += 1;
+    parent.updated_at = at.into();
+    store
+        .commit(SandboxTransaction::SaveSandboxAndAppend {
+            command_revival: None,
+            released_runtime: None,
+            expected_revision,
+            sandbox: Box::new(parent.clone()),
+            event_at: at.into(),
+            event: SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Retiring,
+                to: SandboxStatus::Retiring,
+            },
+        })
+        .await
+        .unwrap();
+    parent
 }
