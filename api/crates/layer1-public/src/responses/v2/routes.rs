@@ -1,4 +1,8 @@
-use super::{error, ResponsesV2State};
+use super::{
+    error,
+    read_cycle::{read_category, ObservationFailures},
+    ResponsesV2State,
+};
 use crate::AuthenticatedResourceCaller;
 use axum::{
     extract::{Path, Query, State},
@@ -284,6 +288,9 @@ async fn submit(
         )) if headers.contains_key("idempotency-key") => return error::admission_aborted(),
         Err(value) => return error::admission(value),
     };
+    let mut failures =
+        ObservationFailures::new(crate::rest::request_id_from_headers(&headers), true, None);
+    failures.bind(&admitted.receipt);
     let authorization = match state
         .reads
         .authorize_event_stream(
@@ -294,7 +301,10 @@ async fn submit(
         .await
     {
         Ok(value) => value,
-        Err(value) => return error::read(value),
+        Err(value) => {
+            failures.record_open(("authorization_open", read_category(&value)));
+            return error::read(value);
+        }
     };
     super::stream::open(
         state,
@@ -302,7 +312,7 @@ async fn submit(
         admitted.receipt,
         None,
         Some(admitted.turn_sequence.is_some()),
-        true,
+        failures,
     )
     .await
 }
@@ -318,7 +328,7 @@ pub(super) async fn retrieve(
         return error::unauthenticated();
     };
     match query { Ok(Query(query)) if query.is_empty() => {}, _ => return error::field("query", "responses_field_unsupported", "Retrieve the durable response without query parameters. Use the documented events extension for replay.") }
-    let (authorization, status) = match authorize(&state, &auth, &AgentResponseId(id)).await {
+    let (authorization, status) = match authorize(&state, &auth, &AgentResponseId(id), None).await {
         Ok(value) => value,
         Err(value) => return *value,
     };
@@ -393,20 +403,24 @@ pub(super) async fn replay(
             "The query cursor and Last-Event-ID must agree.",
         );
     }
-    let (authorization, status) = match authorize(&state, &auth, &AgentResponseId(id)).await {
-        Ok(value) => value,
-        Err(value) => return *value,
-    };
+    let after = query.starting_after.or(header);
+    let mut failures =
+        ObservationFailures::new(crate::rest::request_id_from_headers(&headers), false, after);
+    let (authorization, status) =
+        match authorize(&state, &auth, &AgentResponseId(id), Some(&mut failures)).await {
+            Ok(value) => value,
+            Err(value) => return *value,
+        };
     super::stream::open(
         state,
         authorization,
         status.receipt,
-        query.starting_after.or(header),
+        after,
         // Replay is already an established read path. Preserve its legacy
         // cursor error contract while allowing submit to use the unbound
         // header fast path; a bound replay still carries the known hint.
         status.turn_sequence.map(|_| true),
-        false,
+        failures,
     )
     .await
 }
@@ -414,18 +428,35 @@ async fn authorize(
     state: &ResponsesV2State,
     auth: &AuthenticatedResourceCaller,
     id: &AgentResponseId,
+    mut failures: Option<&mut ObservationFailures>,
 ) -> Result<(AgentEventStreamAuthorization, CommandStatusView), Box<Response>> {
     let credential = auth.credential.as_ref().map(|value| value.value());
     let value = state
         .commands
         .response_status(&auth.context, credential, id)
         .await
-        .map_err(|value| Box::new(error::admission(value)))?;
+        .map_err(|value| {
+            if let Some(failures) = &mut failures {
+                failures.record_open((
+                    "command_read",
+                    crate::stream_telemetry::CloseReason::command(&value).label(),
+                ));
+            }
+            Box::new(error::admission(value))
+        })?;
+    if let Some(failures) = &mut failures {
+        failures.bind(&value.receipt);
+    }
     let authorization = state
         .reads
         .authorize_event_stream(&auth.context, credential, &value.receipt.agent_id)
         .await
-        .map_err(|value| Box::new(error::read(value)))?;
+        .map_err(|value| {
+            if let Some(failures) = failures {
+                failures.record_open(("authorization_open", read_category(&value)));
+            }
+            Box::new(error::read(value))
+        })?;
     Ok((authorization, value))
 }
 

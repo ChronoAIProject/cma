@@ -1,6 +1,9 @@
 //! Response-specific reads retain the stream's nonrenewing release authority.
 use super::*;
-use crate::sandbox::{store::AgentResponseLogWindow, AgentLogKind};
+use crate::sandbox::{
+    store::{AgentResponseCapture, AgentResponseLogWindow},
+    AgentLogKind,
+};
 
 #[path = "response_indexed.rs"]
 pub mod indexed;
@@ -86,7 +89,7 @@ impl AgentReadService {
                     .lineage
                     .agent
                     .ok_or_else(|| corrupt("authorized response has no Agent"))?;
-                self.read_response_window(&agent, turn_sequence, authorization.resource().2)
+                self.read_response_window(&agent, turn_sequence, authorization.resource().2, false)
                     .await
             })
             .await;
@@ -160,6 +163,50 @@ impl AgentReadService {
                 &'a mut indexed::AgentOutputObservation<'b>,
             ) -> indexed::OutputReadFuture<'a, T>,
     {
+        self.read_response_capture(
+            authorization,
+            turn,
+            indexed::OutputCapture::Exact(operation_key),
+            operation,
+        )
+        .await
+    }
+
+    pub async fn read_response_stream_page<T: Send, F>(
+        &self,
+        authorization: &AgentEventStreamAuthorization,
+        turn: u64,
+        operation_key: [u8; 32],
+        operation: F,
+    ) -> Result<AgentResponseObservation<T>, AgentResponseObservationError>
+    where
+        F: Send
+            + for<'a, 'b> FnOnce(
+                &'a mut indexed::AgentOutputObservation<'b>,
+            ) -> indexed::OutputReadFuture<'a, T>,
+    {
+        self.read_response_capture(
+            authorization,
+            turn,
+            indexed::OutputCapture::Live(operation_key),
+            operation,
+        )
+        .await
+    }
+
+    async fn read_response_capture<T: Send, F>(
+        &self,
+        authorization: &AgentEventStreamAuthorization,
+        turn: u64,
+        capture: indexed::OutputCapture,
+        operation: F,
+    ) -> Result<AgentResponseObservation<T>, AgentResponseObservationError>
+    where
+        F: Send
+            + for<'a, 'b> FnOnce(
+                &'a mut indexed::AgentOutputObservation<'b>,
+            ) -> indexed::OutputReadFuture<'a, T>,
+    {
         authorization
             .bounded(async {
                 let current = self.current_event_stream_snapshot(authorization).await?;
@@ -170,19 +217,18 @@ impl AgentReadService {
                 let result = async {
                     let personal = authorization.resource().2;
                     if let Some(result) = self
-                        .read_output_observation(
-                            &agent,
-                            Some(turn),
-                            personal,
-                            operation_key,
-                            operation,
-                        )
+                        .read_output_observation(&agent, Some(turn), personal, capture, operation)
                         .await?
                     {
                         return Ok(AgentResponseObservation::Indexed(result));
                     }
                     let snapshot = match self
-                        .read_response_window(&agent, Some(turn), personal)
+                        .read_response_window(
+                            &agent,
+                            Some(turn),
+                            personal,
+                            matches!(capture, indexed::OutputCapture::Live(_)),
+                        )
                         .await?
                     {
                         Some(snapshot) => snapshot,
@@ -206,6 +252,7 @@ impl AgentReadService {
         agent: &Agent,
         turn_sequence: Option<u64>,
         personal: bool,
+        allow_advance: bool,
     ) -> Result<Option<AgentEventStreamSnapshot>, AgentReadError> {
         let Some(reader) = &self.response_logs else {
             return Ok(None);
@@ -227,21 +274,37 @@ impl AgentReadService {
         }
         let previous = flight.as_ref().and_then(|flight| flight.previous_window());
         let suffix = match previous.as_ref() {
-            Some(previous) if previous.through < agent.conversation.last_seq => reader
-                .agent_response_log_suffix(agent, previous)
-                .await
-                .map_err(capture_open_error)?,
+            Some(previous) if previous.through < agent.conversation.last_seq => if allow_advance {
+                reader.agent_response_suffix_capture(agent, previous).await
+            } else {
+                reader
+                    .agent_response_log_suffix(agent, previous)
+                    .await
+                    .map(|window| window.map(AgentResponseCapture::exact))
+            }
+            .map_err(capture_open_error)?,
             _ => None,
         };
         let window = match suffix {
             Some(window) => Some(window),
-            None => reader
-                .agent_response_log_window(agent, turn_sequence)
-                .await
-                .map_err(capture_open_error)?,
+            None => if allow_advance {
+                reader
+                    .agent_response_log_capture(agent, turn_sequence)
+                    .await
+            } else {
+                reader
+                    .agent_response_log_window(agent, turn_sequence)
+                    .await
+                    .map(|window| window.map(AgentResponseCapture::exact))
+            }
+            .map_err(capture_open_error)?,
         };
         window
-            .map(|window| {
+            .map(|capture| {
+                let window = capture.source;
+                if let Some(captured) = capture.advanced.as_ref() {
+                    return project_window(captured, turn_sequence, window, personal);
+                }
                 let mut snapshot = project_window(agent, turn_sequence, window.clone(), personal)?;
                 snapshot.source_generation = flight.as_ref().map(|flight| flight.identity());
                 if let Some(flight) = &flight {

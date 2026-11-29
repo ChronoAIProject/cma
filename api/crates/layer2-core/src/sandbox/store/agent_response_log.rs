@@ -14,6 +14,29 @@ pub struct AgentResponseLogWindow {
     pub entries: Vec<AgentLogEntry>,
 }
 
+/// Output and the Agent captured with it in the same store snapshot. A newer
+/// Agent is returned only after the store proves a bounded output advance.
+pub struct AgentResponseCapture<T> {
+    pub source: T,
+    pub advanced: Option<Agent>,
+}
+
+impl<T> AgentResponseCapture<T> {
+    pub fn exact(source: T) -> Self {
+        Self {
+            source,
+            advanced: None,
+        }
+    }
+
+    pub fn map<U>(self, project: impl FnOnce(T) -> U) -> AgentResponseCapture<U> {
+        AgentResponseCapture {
+            source: project(self.source),
+            advanced: self.advanced,
+        }
+    }
+}
+
 #[async_trait::async_trait]
 pub trait AgentResponseLogStore: Send + Sync {
     /// Routing hint only; the subsequent observation still proves the source.
@@ -28,6 +51,21 @@ pub trait AgentResponseLogStore: Send + Sync {
         _turn: Option<u64>,
     ) -> Result<Option<Box<dyn indexed::AgentOutputReader + '_>>, SandboxStoreError> {
         Ok(None)
+    }
+
+    /// Live paging can use a proved advance without reopening the snapshot.
+    async fn agent_output_capture(
+        &self,
+        agent: &Agent,
+        turn: Option<u64>,
+    ) -> Result<
+        Option<AgentResponseCapture<Box<dyn indexed::AgentOutputReader + '_>>>,
+        SandboxStoreError,
+    > {
+        Ok(self
+            .agent_output_reader(agent, turn)
+            .await?
+            .map(AgentResponseCapture::exact))
     }
 
     /// Extend a previously verified immutable interval. A compatible reader
@@ -50,4 +88,26 @@ pub trait AgentResponseLogStore: Send + Sync {
         agent: &Agent,
         turn_sequence: Option<u64>,
     ) -> Result<Option<AgentResponseLogWindow>, SandboxStoreError>;
+
+    async fn agent_response_log_capture(
+        &self,
+        agent: &Agent,
+        turn: Option<u64>,
+    ) -> Result<Option<AgentResponseCapture<AgentResponseLogWindow>>, SandboxStoreError> {
+        Ok(self
+            .agent_response_log_window(agent, turn)
+            .await?
+            .map(AgentResponseCapture::exact))
+    }
+
+    async fn agent_response_suffix_capture(
+        &self,
+        agent: &Agent,
+        previous: &AgentResponseLogWindow,
+    ) -> Result<Option<AgentResponseCapture<AgentResponseLogWindow>>, SandboxStoreError> {
+        Ok(self
+            .agent_response_log_suffix(agent, previous)
+            .await?
+            .map(AgentResponseCapture::exact))
+    }
 }

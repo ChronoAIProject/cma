@@ -2,7 +2,10 @@
 use std::sync::Arc;
 
 use layer2_core::sandbox::{
-    store::{AgentResponseLogStore, AgentResponseLogWindow, SandboxStoreError},
+    store::{
+        indexed::AgentOutputReader, AgentResponseCapture, AgentResponseLogStore,
+        AgentResponseLogWindow, SandboxStoreError,
+    },
     Agent, AgentLogKind,
 };
 
@@ -50,11 +53,19 @@ impl AgentResponseLogStore for MongoSandboxStore {
         &self,
         agent: &Agent,
         turn: Option<u64>,
-    ) -> Result<
-        Option<Box<dyn layer2_core::sandbox::store::indexed::AgentOutputReader + '_>>,
-        SandboxStoreError,
-    > {
-        indexed::open(self, agent, turn).await
+    ) -> Result<Option<Box<dyn AgentOutputReader + '_>>, SandboxStoreError> {
+        Ok(indexed::open(self, agent, turn, false)
+            .await?
+            .map(|capture| capture.source))
+    }
+
+    async fn agent_output_capture(
+        &self,
+        agent: &Agent,
+        turn: Option<u64>,
+    ) -> Result<Option<AgentResponseCapture<Box<dyn AgentOutputReader + '_>>>, SandboxStoreError>
+    {
+        indexed::open(self, agent, turn, true).await
     }
 
     async fn agent_response_log_suffix(
@@ -62,7 +73,17 @@ impl AgentResponseLogStore for MongoSandboxStore {
         agent: &Agent,
         previous: &AgentResponseLogWindow,
     ) -> Result<Option<AgentResponseLogWindow>, SandboxStoreError> {
-        suffix::read(self, agent, previous).await
+        Ok(suffix::read(self, agent, previous, false)
+            .await?
+            .map(|capture| capture.source))
+    }
+
+    async fn agent_response_suffix_capture(
+        &self,
+        agent: &Agent,
+        previous: &AgentResponseLogWindow,
+    ) -> Result<Option<AgentResponseCapture<AgentResponseLogWindow>>, SandboxStoreError> {
+        suffix::read(self, agent, previous, true).await
     }
 
     async fn agent_response_log_window(
@@ -70,6 +91,28 @@ impl AgentResponseLogStore for MongoSandboxStore {
         agent: &Agent,
         turn_sequence: Option<u64>,
     ) -> Result<Option<AgentResponseLogWindow>, SandboxStoreError> {
+        Ok(self
+            .response_window(agent, turn_sequence, false)
+            .await?
+            .map(|capture| capture.source))
+    }
+
+    async fn agent_response_log_capture(
+        &self,
+        agent: &Agent,
+        turn_sequence: Option<u64>,
+    ) -> Result<Option<AgentResponseCapture<AgentResponseLogWindow>>, SandboxStoreError> {
+        self.response_window(agent, turn_sequence, true).await
+    }
+}
+
+impl MongoSandboxStore {
+    async fn response_window(
+        &self,
+        agent: &Agent,
+        turn_sequence: Option<u64>,
+        allow_advance: bool,
+    ) -> Result<Option<AgentResponseCapture<AgentResponseLogWindow>>, SandboxStoreError> {
         if !self.bounded_response_reads {
             return Ok(None);
         }
@@ -81,21 +124,25 @@ impl AgentResponseLogStore for MongoSandboxStore {
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
         let (head, captured) = read_response_head(self, &agent.id, &mut session).await?;
-        if captured.revision == agent.revision && captured != *agent {
-            return Err(SandboxStoreError::SequenceConflict);
-        }
-        if head.last_seq != agent.conversation.last_seq {
-            return Err(advance::legacy(
-                self,
-                agent,
-                &captured,
-                &head,
-                turn_sequence,
-                None,
-                &mut session,
-            )
-            .await?);
-        }
+        let advanced = advance::check_legacy(
+            self,
+            agent,
+            &captured,
+            &head,
+            turn_sequence,
+            &mut session,
+            allow_advance,
+        )
+        .await?;
+        // If this newer turn exceeds the bounded reader, reacquire authority
+        // for the next capture before using the compatibility history path.
+        let fallback = || {
+            if advanced {
+                Err(SandboxStoreError::CaptureAdvanced)
+            } else {
+                Ok(None)
+            }
+        };
         if !head.trusted {
             attempt.finish(Outcome::Untrusted);
             return Ok(None);
@@ -110,7 +157,7 @@ impl AgentResponseLogStore for MongoSandboxStore {
                 boundary::next_turn(self, &agent.id, turn, through, &mut session).await?;
             if next_turn.is_none() && through != head.last_seq {
                 attempt.finish(Outcome::Budget);
-                return Ok(None);
+                return fallback();
             }
             // The witness belongs to this response's proof; payloads after it
             // must not spend this response's budget or force lifetime fallback.
@@ -127,7 +174,7 @@ impl AgentResponseLogStore for MongoSandboxStore {
             .await?
             else {
                 attempt.finish(Outcome::Budget);
-                return Ok(None);
+                return fallback();
             };
             if !window.first().is_some_and(|entry| {
                 matches!(&entry.kind,
@@ -137,7 +184,7 @@ impl AgentResponseLogStore for MongoSandboxStore {
                 // A historical TurnStarted without a retained model needs its
                 // preceding settings history. Today's model is not evidence.
                 attempt.finish(Outcome::Model);
-                return Ok(None);
+                return fallback();
             }
             if next_turn.is_some()
                 && !window.last().is_some_and(|entry| {
@@ -150,10 +197,13 @@ impl AgentResponseLogStore for MongoSandboxStore {
             entries = window;
         }
         attempt.finish(Outcome::Bounded);
-        Ok(Some(AgentResponseLogWindow {
-            through: head.last_seq,
-            turn_sequence,
-            entries,
+        Ok(Some(AgentResponseCapture {
+            source: AgentResponseLogWindow {
+                through: head.last_seq,
+                turn_sequence,
+                entries,
+            },
+            advanced: advanced.then_some(captured),
         }))
     }
 }
