@@ -397,6 +397,38 @@ async fn failed_initial_desktop_marks_desktop_route_terminal_while_control_stays
         .unwrap();
     assert_eq!(control.status(), reqwest::StatusCode::OK);
 
+    let challenge = DesktopChallengeRequest {
+        sandbox_id: supervisor.config.sandbox_id.clone(),
+        runtime_id: "startup-fixture".into(),
+        previous: None,
+    };
+    let challenge_response = client
+        .post(format!(
+            "http://{address}/runtime/desktop/ownership/challenge"
+        ))
+        .json(&challenge)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        challenge_response.status(),
+        reqwest::StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        challenge_response
+            .headers()
+            .get(DESKTOP_STATE_HEADER)
+            .and_then(|value| value.to_str().ok()),
+        Some(DESKTOP_STATE_FAILED)
+    );
+    assert!(challenge_response
+        .headers()
+        .get(axum::http::header::RETRY_AFTER)
+        .is_none());
+    let challenge_body: serde_json::Value = challenge_response.json().await.unwrap();
+    assert_eq!(challenge_body["code"], "desktop_unavailable");
+    assert_eq!(challenge_body["retryable"], false);
+
     let refused = tokio_tungstenite::connect_async(format!("ws://{address}/runtime/desktop"))
         .await
         .expect_err("failed desktop must reject upgrades");
@@ -423,6 +455,42 @@ async fn failed_initial_desktop_marks_desktop_route_terminal_while_control_stays
     assert_eq!(body["code"], "desktop_unavailable");
     assert_eq!(body["retryable"], false);
 
+    server.abort();
+    let _ = server.await;
+}
+
+#[tokio::test]
+async fn non_machine_runtime_refuses_desktop_challenge_with_not_found() {
+    let (_root, supervisor) = startup(false, false);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = crate::link::router(Arc::clone(&supervisor));
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let challenge = DesktopChallengeRequest {
+        sandbox_id: supervisor.config.sandbox_id.clone(),
+        runtime_id: "startup-fixture".into(),
+        previous: None,
+    };
+    let response = client
+        .post(format!(
+            "http://{address}/runtime/desktop/ownership/challenge"
+        ))
+        .json(&challenge)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::NOT_FOUND);
+    assert!(response
+        .headers()
+        .get(axum::http::header::RETRY_AFTER)
+        .is_none());
+    assert!(response.headers().get(DESKTOP_STATE_HEADER).is_none());
+    let body: serde_json::Value = response.json().await.unwrap();
+    assert_eq!(body["code"], "desktop_unavailable");
+    assert_eq!(body["retryable"], false);
     server.abort();
     let _ = server.await;
 }

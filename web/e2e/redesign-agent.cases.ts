@@ -186,6 +186,7 @@ export function registerComputerSkillsRedesignCases() {
           else
             await route.fulfill({
               status: 503,
+              headers: { 'Retry-After': '1' },
               json: { code: 'desktop_runtime_unavailable', detail: 'Synthetic unavailable' },
             });
           settled++;

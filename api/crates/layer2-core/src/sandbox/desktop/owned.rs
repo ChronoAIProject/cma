@@ -160,19 +160,24 @@ impl DesktopService {
         .await?;
         let opened = timing::observe_runtime_open(
             deadline,
-            self.adapter
-                .open_desktop_owned(&handle, &authority, &challenge),
+            layer3_adapter::desktop_ownership::open_adapter_fenced(
+                self.adapter.as_ref(),
+                &handle,
+                &authority,
+                &challenge,
+            ),
         )
         .await;
         let connection = match opened {
             Ok(connection) => connection,
-            Err(layer3_adapter::AdapterError::Unsupported(_)) => {
-                // Unsupported is a definite no-effect outcome. A timeout or
-                // transport error may have installed authority at the receiver.
-                release(&store, &authority).await;
-                return Err(DesktopError::RuntimeUnavailable);
+            Err(failure) => {
+                // Only release the durable claim when the adapter proved zero
+                // receiver effect or acknowledged exact-claim revocation.
+                if failure.claim_released() {
+                    release(&store, &authority).await;
+                }
+                return Err(DesktopError::adapter(failure.error));
             }
-            Err(error) => return Err(DesktopError::adapter(error)),
         };
         let control = connection
             .ownership_control()
@@ -190,21 +195,14 @@ impl DesktopService {
         if !matches!(current, Ok(Ok((ref sandbox_id, ref runtime)))
             if sandbox_id == &request.sandbox_id && runtime == &request.runtime)
         {
-            if matches!(
-                tokio::time::timeout(Duration::from_secs(2), control.revoke_ownership(&authority))
-                    .await,
-                Ok(Ok(()))
-            ) {
-                release(&store, &authority).await;
-            } else {
-                tracing::warn!("desktop post-open revocation uncertain; retaining claim");
-            }
+            revoke_and_release(&control, &store, &authority, "post-open").await;
             return Err(DesktopError::Unavailable);
         }
         if let Some(guard) = &migration_guard {
-            guard
-                .opened()
-                .map_err(|_| DesktopError::AuthorityUnavailable)?;
+            if guard.opened().is_err() {
+                revoke_and_release(&control, &store, &authority, "migration-guard").await;
+                return Err(DesktopError::AuthorityUnavailable);
+            }
         }
         let authority = Arc::new(Mutex::new(authority));
         let (validity, receiver) = watch::channel(Some(deadline));
@@ -337,6 +335,22 @@ fn deadline(
         return Err(DesktopError::Unavailable);
     }
     Ok(deadline)
+}
+
+async fn revoke_and_release(
+    control: &Arc<dyn DesktopOwnershipControl>,
+    store: &Arc<dyn SandboxSessionStore>,
+    authority: &DesktopOwnership,
+    context: &'static str,
+) {
+    if matches!(
+        tokio::time::timeout(Duration::from_secs(2), control.revoke_ownership(authority)).await,
+        Ok(Ok(()))
+    ) {
+        release(store, authority).await;
+    } else {
+        tracing::warn!(context, "desktop revocation uncertain; retaining claim");
+    }
 }
 
 async fn release(store: &Arc<dyn SandboxSessionStore>, authority: &DesktopOwnership) {

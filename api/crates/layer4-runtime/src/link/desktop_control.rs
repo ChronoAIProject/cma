@@ -25,15 +25,27 @@ pub(super) async fn challenge(
 ) -> Result<Json<layer3_adapter::DesktopOwnershipChallenge>, Response> {
     let _permit = capacity(&supervisor).map_err(runtime_failure)?;
     // A new viewer would acquire its durable claim after this challenge.
-    // Defer that claim during startup so retries cannot contend with a viewer
-    // that the display relay was never able to open.
-    if request.previous.is_none()
-        && matches!(
-            supervisor.desktop_state(),
-            Some(DesktopState::Starting | DesktopState::Restarting)
-        )
-    {
-        return Err(super::desktop::unavailable(true));
+    // Refuse or defer before issuing a challenge whenever the display is not
+    // ready so retries cannot acquire an exclusive claim against a starting,
+    // failed, or unprovisioned desktop.
+    if request.previous.is_none() {
+        match supervisor.desktop_state() {
+            Some(DesktopState::Ready) => {}
+            Some(DesktopState::Starting | DesktopState::Restarting) => {
+                return Err(super::desktop::unavailable(true));
+            }
+            Some(DesktopState::Failed) => {
+                return Err(super::desktop::unavailable(false));
+            }
+            None => {
+                return Err(super::protocol_failure(
+                    axum::http::StatusCode::NOT_FOUND,
+                    "desktop_unavailable",
+                    "this Sandbox was not provisioned with a desktop machine",
+                    false,
+                ));
+            }
+        }
     }
     supervisor
         .desktop_ownership
