@@ -182,3 +182,35 @@ async fn deletion_retry_requires_complete_fresh_absence_after_a_lingering_origin
         assert_eq!(reads.order(), expected);
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn wait_ready_fails_fast_on_terminal_container_waiting_reasons() {
+    for reason in [
+        "CrashLoopBackOff",
+        "ImagePullBackOff",
+        "ErrImagePull",
+        "CreateContainerConfigError",
+        "InvalidImageName",
+    ] {
+        let (handle, mut object, mut pods) = pod_read_tests::ready();
+        object["status"]["conditions"][0]["status"] = json!("False");
+        pods["items"][0]["status"]["conditions"][0]["status"] = json!("False");
+        pods["items"][0]["status"]["containerStatuses"][0]["ready"] = json!(false);
+        pods["items"][0]["status"]["containerStatuses"][0]["state"] =
+            json!({"waiting": {"reason": reason}});
+        let reads = Observations::new(vec![(200, object)], vec![(200, pods)]);
+        let started = tokio::time::Instant::now();
+        let error = reads
+            .client
+            .wait_ready(&handle, Duration::from_secs(180))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error,
+            AdapterError::Unavailable(format!("Sandbox runtime container is stuck in {reason}")),
+            "{reason}"
+        );
+        assert_eq!(started.elapsed(), Duration::ZERO, "{reason}");
+        assert_eq!(reads.calls.lock().unwrap().len(), 2, "{reason}");
+    }
+}
