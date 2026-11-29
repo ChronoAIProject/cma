@@ -4,11 +4,22 @@ use super::{
     AgentSandboxPools, NativePoolBinding, NativePoolClaim, Result, API_VERSION,
     NATIVE_HOME_ANNOTATION, RUNTIME_REQUEST_ANNOTATION,
 };
-use kube::{api::DynamicObject, ResourceExt};
+use k8s_openapi::api::core::v1::PersistentVolumeClaim;
+use kube::{api::DynamicObject, Resource, ResourceExt};
+use std::collections::{BTreeMap, BTreeSet};
 
 const POOL_LABEL: &str = "agents.x-k8s.io/warm-pool-sandbox";
 const ASSIGNMENT: &str = "agents.x-k8s.io/sandbox-name";
 const CLAIM_UID_LABEL: &str = "agents.x-k8s.io/claim-uid";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct UnclaimedSpare {
+    pub(super) name: String,
+    pub(super) uid: String,
+    pub(super) resource_version: String,
+    pub(super) deleting: bool,
+    pub(super) has_pool_label: bool,
+}
 
 impl AgentSandboxPools {
     pub(super) fn prove_drain_assignment(
@@ -72,19 +83,20 @@ pub(super) fn prove_detached_from_pool(
 }
 
 /// Proves every other Sandbox associated with this pool is strictly an
-/// unclaimed spare with no Claim owner or retained-home authority.
+/// unclaimed spare with no Claim owner or retained-home authority, returning
+/// its UID and resourceVersion for fenced deletion once the pool is removed.
 pub(super) fn prove_unclaimed_spare(
     binding: &NativePoolBinding,
     member: &DynamicObject,
-) -> Result<()> {
+) -> Result<Option<UnclaimedSpare>> {
     let pool_hash = super::super::pods::name_hash(&binding.name);
-    let pool_associated = associated(member, binding)
-        || member
-            .labels()
-            .get(POOL_LABEL)
-            .is_some_and(|value| value == &pool_hash || value == &binding.name);
+    let has_pool_label = member
+        .labels()
+        .get(POOL_LABEL)
+        .is_some_and(|value| value == &pool_hash || value == &binding.name);
+    let pool_associated = associated(member, binding) || has_pool_label;
     if !pool_associated {
-        return Ok(());
+        return Ok(None);
     }
     let foreign_owner = owners(member).iter().any(|owner| {
         owner.api_version != API_VERSION
@@ -97,6 +109,9 @@ pub(super) fn prove_unclaimed_spare(
         || member
             .annotations()
             .contains_key(RUNTIME_REQUEST_ANNOTATION)
+        || member
+            .annotations()
+            .contains_key(super::super::SPEC_ANNOTATION)
         || member.labels().contains_key(CLAIM_UID_LABEL)
         || member
             .data
@@ -107,7 +122,111 @@ pub(super) fn prove_unclaimed_spare(
             "native drain found a claimed or unrecorded Sandbox attached to the pool",
         ));
     }
-    Ok(())
+    let uid = member
+        .uid()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| rejected("native drain spare Sandbox has no UID"))?;
+    let resource_version = member
+        .resource_version()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| rejected("native drain spare Sandbox has no resource version"))?;
+    Ok(Some(UnclaimedSpare {
+        name: member.name_any(),
+        uid,
+        resource_version,
+        deleting: member.metadata.deletion_timestamp.is_some(),
+        has_pool_label,
+    }))
+}
+
+/// Checks whether any unowned Pod or PVC belonging to this pool or to a
+/// missing spare Sandbox is still terminating.
+pub(super) fn has_spare_dependents(
+    binding: &NativePoolBinding,
+    members: &[DynamicObject],
+    volumes: &[PersistentVolumeClaim],
+    pods: &[DynamicObject],
+    owned_member_uids: &BTreeMap<String, String>,
+    adopted_member_uids: &BTreeMap<String, String>,
+    owned_volume_uids: &BTreeSet<String>,
+) -> Result<bool> {
+    let pool_hash = super::super::pods::name_hash(&binding.name);
+    for volume in volumes {
+        if volume
+            .uid()
+            .as_deref()
+            .is_some_and(|uid| owned_volume_uids.contains(uid))
+        {
+            continue;
+        }
+        if owners(volume).iter().any(|owner| {
+            adopted_member_uids
+                .get(&owner.uid)
+                .is_some_and(|name| name == &owner.name && owner.kind == "Sandbox")
+        }) {
+            continue;
+        }
+        if associated(volume, binding)
+            || dependent_spare(volume, members, owned_member_uids, binding, &pool_hash)?
+        {
+            return Ok(true);
+        }
+    }
+    for pod in pods {
+        let pod_owners = owners(pod);
+        let owned_pod = pod_owners.len() == 1
+            && pod_owners.iter().all(|owner| {
+                owned_member_uids.get(&owner.uid).is_some_and(|name| {
+                    name == &owner.name
+                        && owner.kind == "Sandbox"
+                        && owner.api_version == "agents.x-k8s.io/v1beta1"
+                        && owner.controller == Some(true)
+                })
+            });
+        if owned_pod {
+            continue;
+        }
+        if associated(pod, binding)
+            || dependent_spare(pod, members, owned_member_uids, binding, &pool_hash)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn dependent_spare<K: Resource>(
+    resource: &K,
+    members: &[DynamicObject],
+    owned_member_uids: &BTreeMap<String, String>,
+    binding: &NativePoolBinding,
+    pool_hash: &str,
+) -> Result<bool> {
+    for owner in owners(resource) {
+        if owner.kind != "Sandbox" || !owner.api_version.starts_with("agents.x-k8s.io/") {
+            continue;
+        }
+        if owned_member_uids.contains_key(&owner.uid) {
+            return Err(rejected(
+                "native drain found an unrecorded retained dependent",
+            ));
+        }
+        let Some(member) = members
+            .iter()
+            .find(|m| m.uid().as_deref() == Some(&owner.uid) && m.name_any() == owner.name)
+        else {
+            return Ok(true);
+        };
+        if associated(member, binding)
+            || member
+                .labels()
+                .get(POOL_LABEL)
+                .is_some_and(|value| value == pool_hash || value == &binding.name)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn assignment_names(claim: &DynamicObject) -> impl Iterator<Item = &str> {

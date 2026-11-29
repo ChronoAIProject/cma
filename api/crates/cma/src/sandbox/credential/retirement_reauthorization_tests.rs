@@ -239,6 +239,17 @@ async fn retirement_revalidates_a_legacy_admission_before_revoking_its_key() {
         version: current,
         consent_scope: admitted.scope,
     };
+    let replacement = RetirementAuthorityVersion {
+        grant: [8; 16],
+        granted_at_ms: current.granted_at_ms + 1,
+        ..current
+    };
+    *tokens.0.lock().unwrap() = Some(observe(replacement));
+    assert_eq!(
+        controller.revoke(&row, "original-key").await,
+        Err(CredentialError::RetirementAuthorityReplaced(replacement))
+    );
+
     *tokens.0.lock().unwrap() = Some(RetirementAuthorityObservation {
         version: RetirementAuthorityVersion {
             scope: [5; 32],

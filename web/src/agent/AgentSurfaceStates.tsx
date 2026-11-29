@@ -112,20 +112,25 @@ export function AgentCommandNotices({
   controller,
   unavailable,
   starting,
+  stopRetry,
 }: {
   readonly controller: AgentController;
   readonly unavailable: boolean;
   readonly starting: boolean;
+  readonly stopRetry?: AgentController['stopRetry'];
 }) {
   const pendingMessage = controller.initialSendPending ? undefined : controller.pendingMessage;
+  const showPendingControl =
+    controller.pendingControl && (stopRetry === undefined || stopRetry.phase === 'needs-recovery');
   return (
     <>
-      {pendingMessage === undefined && !controller.pendingControl ? null : (
+      {pendingMessage === undefined && !showPendingControl ? null : (
         <PendingRequestPanel
           key={pendingMessage}
           controller={{ ...controller, pendingMessage }}
           unavailable={unavailable}
           starting={starting}
+          stopRecovery={pendingMessage === undefined && stopRetry?.phase === 'needs-recovery'}
         />
       )}
       {controller.controlNotice === undefined ? null : (
