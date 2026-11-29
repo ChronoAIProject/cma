@@ -69,6 +69,7 @@ pub(crate) const COLLECTIONS: &[&str] = &[
     super::auth::PROXY_GRANTS,
     "auth_browser_logins",
     "auth_login_attempts",
+    super::retirement_wake::COLLECTION,
     "auth_subjects",
     "binding_conversations",
     super::media_uploads::COLLECTION,

@@ -122,6 +122,7 @@ pub(crate) const ERASURE: &[Entry] = &[
     entry!("auth_nyxid_proxy_grants", Sealed => false),
     entry!("auth_browser_logins", Custody(&["subject"]) => false),
     entry!("auth_login_attempts", Sealed => false),
+    entry!("auth_retirement_wakes", Custody(&["_id"]) => true),
     entry!("auth_subjects", Custody(&["_id"]) => true),
     entry!("binding_conversations", Linked(Bindings, &["binding_id"]) => true),
     entry!("binding_event_media_uploads", Linked(Agents, &["record.agent_id"]) => false),
