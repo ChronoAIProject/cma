@@ -1,4 +1,4 @@
-import { IconPaperclipOutline16 } from '../ui/icons';
+import { SentAttachmentPreview } from './SentAttachmentPreview';
 import { splitAttachmentMessage } from './attachments';
 import './ComposerAttachments.css';
 
@@ -11,8 +11,7 @@ export function UserMessage({ content }: { readonly content: string }) {
       <ul className="message-attachments" aria-label="Attached files">
         {message.files.map((file, index) => (
           <li key={`${String(index)}:${file.path}`} title={file.path}>
-            <IconPaperclipOutline16 />
-            <span>{file.name}</span>
+            <SentAttachmentPreview file={file} />
             <small>
               {file.size_bytes < 1024
                 ? `${String(file.size_bytes)} B`
