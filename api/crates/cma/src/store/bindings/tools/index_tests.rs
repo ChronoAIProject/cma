@@ -1,3 +1,4 @@
+use super::binding_evidence_tests::{attach_borrowed, borrowed_pair, insert_ordinary_agent};
 use super::*;
 use crate::auth::persistence::SecretValue;
 use crate::config::ProviderToolRelay;
@@ -5,9 +6,9 @@ use crate::sandbox::{CredentialMaterial, SandboxCredentialCustody};
 use crate::store::bindings::mongo_tests;
 use crate::store::{AuthEncryptionKey, MongoSandboxCredentialStore};
 use base64::Engine as _;
-use layer2_core::sandbox::binding::{BindingState, BindingWork, ExistingBindingAgent};
+use layer2_core::sandbox::binding::{BindingState, BindingWork};
 use layer2_core::sandbox::store::{AgentStore, SandboxStore};
-use layer2_core::{AgentId, WorktreeId};
+use layer2_core::AgentId;
 use mongodb::bson::Bson;
 use mongodb::event::{command::CommandEvent, EventHandler};
 use mongodb::options::ClientOptions;
@@ -62,34 +63,6 @@ fn stat_i64(stats: &Document, field: &str) -> i64 {
         Some(Bson::Int64(value)) => *value,
         other => panic!("expected integer explain counter for {field}, got {other:?}"),
     }
-}
-
-fn borrowed_pair(
-    template: &ProviderBinding,
-    binding_id: &str,
-    agent_id: AgentId,
-    worktree_id: WorktreeId,
-) -> (ProviderBinding, BindingConversation) {
-    let mut borrowed = template.clone();
-    borrowed.binding_id = binding_id.into();
-    borrowed.key_sha256 = layer2_core::profiles::content_digest(&binding_id).unwrap();
-    borrowed.existing_agent = Some(ExistingBindingAgent {
-        agent_id,
-        worktree_id,
-    });
-    borrowed.tool_endpoint = None;
-    borrowed.profile.environment = None;
-    borrowed.level = 1;
-    borrowed.state = BindingState::Ready;
-    borrowed.work = BindingWork::Idle;
-    borrowed.revision = 1;
-    let conv = BindingConversation::new(
-        &borrowed,
-        "ignored_existing".into(),
-        mongo_tests::NOW.into(),
-    )
-    .unwrap();
-    (borrowed, conv)
 }
 
 #[test]
@@ -171,10 +144,18 @@ fn resolve_and_relay_queries_align_with_binding_conversations_indexes() {
 }
 
 #[test]
-fn agent_owner_projection_and_reader_fail_closed_on_corrupt_or_mismatched_rows() {
+fn agent_identity_projection_and_reader_fail_closed_on_corrupt_or_mismatched_rows() {
     assert_eq!(
-        agent_owner_projection(),
-        doc! {"document_schema_version": 1, "owner": 1, "record.owner": 1}
+        agent_identity_projection(),
+        doc! {
+            "document_schema_version": 1,
+            "owner": 1,
+            "sandbox_id": 1,
+            "creation_key": 1,
+            "record.owner": 1,
+            "record.sandbox_id": 1,
+            "record.creation_key": 1,
+        }
     );
     for version in [
         Bson::Int64(1),
@@ -184,23 +165,33 @@ fn agent_owner_projection_and_reader_fail_closed_on_corrupt_or_mismatched_rows()
     ] {
         let valid = doc! {
             "_id": "agt_1", "document_schema_version": version,
-            "owner": "owner-1", "record": {"owner": "owner-1"},
+            "owner": "owner-1", "sandbox_id": "sbx_1", "creation_key": "manual:1",
+            "record": {"owner": "owner-1", "sandbox_id": "sbx_1", "creation_key": "manual:1"},
         };
-        assert_eq!(agent_owner(&valid, "agt_1").unwrap(), "owner-1");
+        assert_eq!(
+            agent_identity(&valid, "agt_1").unwrap(),
+            AgentIdentity {
+                agent_id: "agt_1",
+                owner: "owner-1",
+                sandbox_id: "sbx_1",
+                creation_key: "manual:1",
+            }
+        );
     }
     for invalid in [
-        doc! {"_id": "agt_1", "owner": "owner-1", "record": {"owner": "owner-1"}},
-        doc! {"_id": "agt_1", "document_schema_version": 3_i64, "owner": "owner-1", "record": {"owner": "owner-1"}},
-        doc! {"_id": "agt_1", "document_schema_version": 0_i64, "owner": "owner-1", "record": {"owner": "owner-1"}},
-        doc! {"_id": "agt_other", "document_schema_version": 1_i64, "owner": "owner-1", "record": {"owner": "owner-1"}},
-        doc! {"_id": "agt_1", "document_schema_version": 1_i64, "owner": "", "record": {"owner": ""}},
-        doc! {"_id": "agt_1", "document_schema_version": 1_i64, "owner": "owner-1", "record": {"owner": "owner-2"}},
-        doc! {"_id": "agt_1", "document_schema_version": 1_i64, "owner": "owner-1"},
-        doc! {"_id": "agt_1", "document_schema_version": 1_i64, "record": {"owner": "owner-1"}},
+        doc! {"_id": "agt_1", "owner": "owner-1", "sandbox_id": "sbx_1", "creation_key": "k", "record": {"owner": "owner-1", "sandbox_id": "sbx_1", "creation_key": "k"}},
+        doc! {"_id": "agt_1", "document_schema_version": 3_i64, "owner": "owner-1", "sandbox_id": "sbx_1", "creation_key": "k", "record": {"owner": "owner-1", "sandbox_id": "sbx_1", "creation_key": "k"}},
+        doc! {"_id": "agt_1", "document_schema_version": 0_i64, "owner": "owner-1", "sandbox_id": "sbx_1", "creation_key": "k", "record": {"owner": "owner-1", "sandbox_id": "sbx_1", "creation_key": "k"}},
+        doc! {"_id": "agt_other", "document_schema_version": 1_i64, "owner": "owner-1", "sandbox_id": "sbx_1", "creation_key": "k", "record": {"owner": "owner-1", "sandbox_id": "sbx_1", "creation_key": "k"}},
+        doc! {"_id": "agt_1", "document_schema_version": 1_i64, "owner": "", "sandbox_id": "sbx_1", "creation_key": "k", "record": {"owner": "", "sandbox_id": "sbx_1", "creation_key": "k"}},
+        doc! {"_id": "agt_1", "document_schema_version": 1_i64, "owner": "owner-1", "sandbox_id": "sbx_1", "creation_key": "k", "record": {"owner": "owner-2", "sandbox_id": "sbx_1", "creation_key": "k"}},
+        doc! {"_id": "agt_1", "document_schema_version": 1_i64, "owner": "owner-1", "sandbox_id": "sbx_1", "creation_key": "k", "record": {"owner": "owner-1", "sandbox_id": "sbx_2", "creation_key": "k"}},
+        doc! {"_id": "agt_1", "document_schema_version": 1_i64, "owner": "owner-1", "sandbox_id": "sbx_1", "creation_key": "k", "record": {"owner": "owner-1", "sandbox_id": "sbx_1", "creation_key": "other"}},
+        doc! {"_id": "agt_1", "document_schema_version": 1_i64, "owner": "owner-1", "sandbox_id": "sbx_1", "creation_key": "k"},
     ] {
         assert!(
             matches!(
-                agent_owner(&invalid, "agt_1"),
+                agent_identity(&invalid, "agt_1"),
                 Err(AdapterError::Unavailable(_))
             ),
             "expected fail-closed Unavailable for {invalid:?}"
@@ -237,38 +228,6 @@ async fn assert_indexed_plan(db: &Database, filter: Document, index: &str, max: 
     );
     assert!(stat_i64(&stats, "totalKeysExamined") <= max, "{stats:?}");
     assert!(stat_i64(&stats, "totalDocsExamined") <= max, "{stats:?}");
-}
-
-async fn attach_borrowed(
-    store: &MongoSandboxStore,
-    template: &ProviderBinding,
-    binding_id: &str,
-    agent_id: AgentId,
-    worktree_id: WorktreeId,
-) {
-    let (borrowed, conv) = borrowed_pair(template, binding_id, agent_id, worktree_id);
-    store.save_binding(None, borrowed.clone()).await.unwrap();
-    store
-        .save_binding_conversation(borrowed.revision, None, conv)
-        .await
-        .unwrap();
-}
-
-async fn insert_plain_agent(
-    store: &MongoSandboxStore,
-    template: &layer2_core::sandbox::Agent,
-    creation_key: &str,
-) -> layer2_core::sandbox::Agent {
-    let mut agent = template.clone();
-    agent.id = AgentId::generate();
-    agent.worktree_id = WorktreeId::generate();
-    agent.creation_key = creation_key.into();
-    store
-        .agents
-        .insert_one(crate::store::agents::agent_document(&agent).unwrap())
-        .await
-        .unwrap();
-    agent
 }
 
 async fn traced_relay_source(
@@ -366,8 +325,14 @@ async fn mongo_provider_tool_queries_use_declared_indexes_and_avoid_collscan() {
         .await
         .unwrap()
         .unwrap();
-    let plain = insert_plain_agent(&store, &managed, "manual-plain-agent").await;
-    let borrowed_only = insert_plain_agent(&store, &managed, "manual-borrowed-only").await;
+    let managed_sandbox = store
+        .get_sandbox(&binding.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let plain = insert_ordinary_agent(&store, &managed_sandbox, &managed, "manual-plain").await;
+    let borrowed_only =
+        insert_ordinary_agent(&store, &managed_sandbox, &managed, "manual-borrowed").await;
     attach_borrowed(
         &store,
         &binding,
