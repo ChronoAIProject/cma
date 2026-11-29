@@ -116,12 +116,7 @@ pub(super) async fn read_bound_prefix(
     if agent.id != binding.agent_id || binding.turn_sequence > through {
         return Err(SandboxStoreError::CommandOutputMismatch);
     }
-    let mut session = store
-        .client
-        .start_session()
-        .snapshot(true)
-        .await
-        .map_err(unavailable)?;
+    let mut session = snapshot_session(store).await?;
     let head = integrity::CapturedIntegrity(agent)
         .read_head(store, &agent.id, &mut session)
         .await?
@@ -144,12 +139,7 @@ pub(super) async fn read_with_integrity<P: LogReadIntegrity>(
     integrity: &P,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
     window.validate()?;
-    let mut session = store
-        .client
-        .start_session()
-        .snapshot(true)
-        .await
-        .map_err(unavailable)?;
+    let mut session = snapshot_session(store).await?;
     let Some(head) = integrity.read_head(store, agent_id, &mut session).await? else {
         window.bounds(0)?;
         return Ok(Vec::new());
@@ -268,6 +258,17 @@ pub(super) async fn read_bounded(
     }
     read.complete();
     Ok(Some(entries))
+}
+
+pub(super) async fn snapshot_session(
+    store: &MongoSandboxStore,
+) -> Result<ClientSession, SandboxStoreError> {
+    store
+        .client
+        .start_session()
+        .snapshot(true)
+        .await
+        .map_err(unavailable)
 }
 
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
