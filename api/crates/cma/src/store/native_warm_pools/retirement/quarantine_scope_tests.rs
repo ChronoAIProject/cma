@@ -3,7 +3,7 @@ use super::quarantine_scope::quarantined_blocks_target;
 use super::*;
 use layer2_core::sandbox::{
     RuntimeBinding, SandboxHomeRecovery, SandboxRecoveryPause, SandboxRuntimeUpdateRequest,
-    SandboxRuntimeUpdateState,
+    SandboxRuntimeUpdateState, TypedFailure,
 };
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
 use mongodb::bson::{deserialize_from_bson, serialize_to_bson, Bson};
@@ -18,6 +18,10 @@ fn lifecycle_mut(doc: &mut Document) -> &mut Document {
 
 fn home_mut(doc: &mut Document) -> &mut Document {
     lifecycle_mut(doc).get_document_mut("home").unwrap()
+}
+
+fn native_pool_mut(doc: &mut Document) -> &mut Document {
+    home_mut(doc).get_document_mut("native_pool").unwrap()
 }
 
 fn disjoint_target(old: &PoolTarget, machine: bool, digest_char: char) -> PoolTarget {
@@ -294,8 +298,7 @@ fn runtime_bindings_updates_profile_and_home_edge_cases_fail_closed() {
     let (marked, _, old, _, _) = quarantined_retirement_fixture();
     let other = disjoint_target(&old, false, 'c');
 
-    let mut update_targeting_other = marked.clone();
-    let state = SandboxRuntimeUpdateState {
+    let mut done_state = SandboxRuntimeUpdateState {
         checked_at: "2026-11-29T00:00:00Z".into(),
         observed_version: other.plan.spec.image.uri.clone(),
         request: Some(SandboxRuntimeUpdateRequest {
@@ -308,23 +311,36 @@ fn runtime_bindings_updates_profile_and_home_edge_cases_fail_closed() {
             retained_transition: None,
         }),
     };
-    lifecycle_mut(&mut update_targeting_other)
-        .insert("runtime_update", serialize_to_bson(&state).unwrap());
-    assert!(quarantined_blocks_target(&update_targeting_other, &other));
-    assert!(quarantined_blocks_target(
-        &update_targeting_other,
-        &disjoint_target(&old, false, 'd')
-    ));
+    let disjoint_d = disjoint_target(&old, false, 'd');
+    let mut row = marked.clone();
+    lifecycle_mut(&mut row).insert("runtime_update", serialize_to_bson(&done_state).unwrap());
+    assert!(quarantined_blocks_target(&row, &other));
+    assert!(quarantined_blocks_target(&row, &disjoint_d));
 
-    let mut completed_update = marked.clone();
-    let mut done_state = state;
+    // Completed without started_at is invalid and must keep the global hold.
     done_state.request.as_mut().unwrap().completed_at = Some("2026-11-29T00:05:00Z".into());
-    lifecycle_mut(&mut completed_update)
-        .insert("runtime_update", serialize_to_bson(&done_state).unwrap());
-    assert!(!quarantined_blocks_target(
-        &completed_update,
-        &disjoint_target(&old, false, 'd')
-    ));
+    lifecycle_mut(&mut row).insert("runtime_update", serialize_to_bson(&done_state).unwrap());
+    assert!(quarantined_blocks_target(&row, &disjoint_d));
+
+    // Completed with failure recorded is invalid and must keep the global hold.
+    done_state.request.as_mut().unwrap().started_at = Some("2026-11-29T00:01:00Z".into());
+    done_state.request.as_mut().unwrap().failure = Some(TypedFailure {
+        class: "update_failed".into(),
+        detail: "boom".into(),
+    });
+    lifecycle_mut(&mut row).insert("runtime_update", serialize_to_bson(&done_state).unwrap());
+    assert!(quarantined_blocks_target(&row, &disjoint_d));
+
+    // Valid completed update (started_at + completed_at, no failure) unblocks disjoint targets.
+    done_state.request.as_mut().unwrap().failure = None;
+    lifecycle_mut(&mut row).insert("runtime_update", serialize_to_bson(&done_state).unwrap());
+    assert!(quarantined_blocks_target(&row, &old));
+    assert!(!quarantined_blocks_target(&row, &disjoint_d));
+
+    // Invalid RFC3339 completed_at keeps the global hold.
+    done_state.request.as_mut().unwrap().completed_at = Some("not-a-timestamp".into());
+    lifecycle_mut(&mut row).insert("runtime_update", serialize_to_bson(&done_state).unwrap());
+    assert!(quarantined_blocks_target(&row, &disjoint_d));
 
     let mut corrupt_update = marked.clone();
     lifecycle_mut(&mut corrupt_update).insert("runtime_update", doc! {"unexpected": true});
@@ -361,23 +377,15 @@ fn runtime_bindings_updates_profile_and_home_edge_cases_fail_closed() {
     assert!(quarantined_blocks_target(&no_native_pool, &other));
 
     let mut unclaimed = marked.clone();
-    home_mut(&mut unclaimed)
-        .get_document_mut("native_pool")
-        .unwrap()
-        .insert("claim", Bson::Null);
+    native_pool_mut(&mut unclaimed).insert("claim", Bson::Null);
     assert!(quarantined_blocks_target(&unclaimed, &other));
 
     let mut cleaned_without_cleanup = unclaimed;
-    home_mut(&mut cleaned_without_cleanup)
-        .get_document_mut("native_pool")
-        .unwrap()
-        .insert("cleaned", true);
+    native_pool_mut(&mut cleaned_without_cleanup).insert("cleaned", true);
     assert!(quarantined_blocks_target(&cleaned_without_cleanup, &other));
 
     let mut tampered_claim = marked.clone();
-    home_mut(&mut tampered_claim)
-        .get_document_mut("native_pool")
-        .unwrap()
+    native_pool_mut(&mut tampered_claim)
         .get_document_mut("claim")
         .unwrap()
         .get_document_mut("request")
@@ -435,19 +443,36 @@ fn retired_released_sandboxes_unblock_unless_runtime_or_cleanup_remains() {
     assert!(quarantined_blocks_target(&released_with_runtime, &other));
 
     let mut released_uncleaned = retired_doc.clone();
-    home_mut(&mut released_uncleaned)
-        .get_document_mut("native_pool")
-        .unwrap()
-        .insert("cleaned", false);
+    native_pool_mut(&mut released_uncleaned).insert("cleaned", false);
     assert!(quarantined_blocks_target(&released_uncleaned, &other));
 
     let mut released_missing_cleanup = retired_doc.clone();
-    home_mut(&mut released_missing_cleanup)
-        .get_document_mut("native_pool")
-        .unwrap()
-        .insert("cleanup", Bson::Null);
+    native_pool_mut(&mut released_missing_cleanup).insert("cleanup", Bson::Null);
     assert!(quarantined_blocks_target(&released_missing_cleanup, &old));
     assert!(quarantined_blocks_target(&released_missing_cleanup, &other));
+
+    // Cleanup receipt with mismatched claim UID, mismatched name, or missing claim must hold.
+    for (field, value) in [
+        ("uid", Bson::String("wrong-claim-uid".into())),
+        ("name", Bson::String("wrong-claim-name".into())),
+    ] {
+        let mut wrong_claim = retired_doc.clone();
+        native_pool_mut(&mut wrong_claim)
+            .get_document_mut("cleanup")
+            .unwrap()
+            .get_document_mut("claim")
+            .unwrap()
+            .insert(field, value);
+        assert!(quarantined_blocks_target(&wrong_claim, &old), "{field}");
+        assert!(quarantined_blocks_target(&wrong_claim, &other), "{field}");
+    }
+    let mut cleanup_missing_claim = retired_doc.clone();
+    native_pool_mut(&mut cleanup_missing_claim)
+        .get_document_mut("cleanup")
+        .unwrap()
+        .insert("claim", Bson::Null);
+    assert!(quarantined_blocks_target(&cleanup_missing_claim, &old));
+    assert!(quarantined_blocks_target(&cleanup_missing_claim, &other));
 
     let mut retired_homeless = retired_doc;
     lifecycle_mut(&mut retired_homeless).insert("home", Bson::Null);

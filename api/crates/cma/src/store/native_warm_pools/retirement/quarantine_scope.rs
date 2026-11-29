@@ -11,7 +11,8 @@ use layer2_core::sandbox::{
     RuntimeBinding, SandboxCustomRuntimeState, SandboxHome, SandboxHomeRecovery, SandboxNativePool,
     SandboxRuntimeUpdateState, SandboxStatus,
 };
-use layer3_adapter::agent_sandbox::NativePoolBinding;
+use layer2_core::{seconds_from_rfc3339, SandboxId};
+use layer3_adapter::agent_sandbox::{NativePoolBinding, NativePoolClaim};
 use mongodb::bson::{deserialize_from_bson, Bson, Document};
 
 use crate::warm_pools::PoolTarget;
@@ -36,16 +37,16 @@ pub(super) fn quarantined_blocks_target(document: &Document, target: &PoolTarget
     let Some(sandbox_id) = consistent_non_empty_str(document, record, "_id", "id") else {
         return true;
     };
-    if consistent_non_empty_str(document, record, "owner", "owner").is_none() {
+    let Some(owner) = consistent_non_empty_str(document, record, "owner", "owner") else {
         return true;
-    }
+    };
     let Some(status) = consistent_settled_status(document, record) else {
         return true;
     };
     let Ok(lifecycle) = record.get_document("lifecycle") else {
         return true;
     };
-    if lifecycle_has_unresolved_state(lifecycle, target) {
+    if lifecycle_has_unresolved_state(record, lifecycle, sandbox_id, owner, target) {
         return true;
     }
     let Ok(runtime) = decode_optional_runtime(record, "runtime") else {
@@ -90,24 +91,21 @@ fn consistent_non_empty_str<'a>(
 
 fn consistent_settled_status(document: &Document, record: &Document) -> Option<SandboxStatus> {
     let status = decode_status(record.get("status")?)?;
-    if let Some(top) = document.get("status") {
-        if decode_status(top)? != status {
-            return None;
-        }
+    if document
+        .get("status")
+        .is_some_and(|top| decode_status(top) != Some(status))
+    {
+        return None;
     }
-    match status {
+    matches!(
+        status,
         SandboxStatus::Active
-        | SandboxStatus::Paused
-        | SandboxStatus::Failed
-        | SandboxStatus::Retiring
-        | SandboxStatus::Retired => Some(status),
-        SandboxStatus::Provisioning
-        | SandboxStatus::Installing
-        | SandboxStatus::Pausing
-        | SandboxStatus::Reviving
-        | SandboxStatus::CredentialRotating
-        | SandboxStatus::Rotating => None,
-    }
+            | SandboxStatus::Paused
+            | SandboxStatus::Failed
+            | SandboxStatus::Retiring
+            | SandboxStatus::Retired
+    )
+    .then_some(status)
 }
 
 fn decode_status(value: &Bson) -> Option<SandboxStatus> {
@@ -117,7 +115,13 @@ fn decode_status(value: &Bson) -> Option<SandboxStatus> {
     deserialize_from_bson::<SandboxStatus>(value.clone()).ok()
 }
 
-fn lifecycle_has_unresolved_state(lifecycle: &Document, target: &PoolTarget) -> bool {
+fn lifecycle_has_unresolved_state(
+    record: &Document,
+    lifecycle: &Document,
+    sandbox_id: &str,
+    owner: &str,
+    target: &PoolTarget,
+) -> bool {
     if BLOCKING_LIFECYCLE_FIELDS
         .iter()
         .any(|field| is_present_non_null(lifecycle, field))
@@ -134,31 +138,88 @@ fn lifecycle_has_unresolved_state(lifecycle: &Document, target: &PoolTarget) -> 
             return true;
         }
     }
-    runtime_update_blocks(lifecycle)
-        || custom_runtime_blocks(lifecycle, target)
+    runtime_update_blocks(record, lifecycle, sandbox_id, owner)
+        || custom_runtime_blocks(lifecycle, sandbox_id, owner, target)
         || migration_admission_blocks(lifecycle, target)
 }
 
-fn runtime_update_blocks(lifecycle: &Document) -> bool {
+fn valid_runtime_update_version(value: &str) -> bool {
+    !value.trim().is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
+}
+
+fn runtime_update_blocks(
+    record: &Document,
+    lifecycle: &Document,
+    sandbox_id: &str,
+    owner: &str,
+) -> bool {
     let Some(raw) = present_non_null(lifecycle, "runtime_update") else {
         return false;
     };
     let Ok(state) = deserialize_from_bson::<SandboxRuntimeUpdateState>(raw.clone()) else {
         return true;
     };
-    state
-        .request
-        .is_some_and(|request| request.completed_at.is_none())
+    if seconds_from_rfc3339(&state.checked_at).is_none()
+        || !valid_runtime_update_version(&state.observed_version)
+    {
+        return true;
+    }
+    let Some(request) = &state.request else {
+        return false;
+    };
+    let (Some(started_at), Some(completed_at)) = (&request.started_at, &request.completed_at)
+    else {
+        return true;
+    };
+    if !valid_runtime_update_version(&request.target_version)
+        || seconds_from_rfc3339(&request.requested_at).is_none()
+        || seconds_from_rfc3339(started_at).is_none()
+        || seconds_from_rfc3339(completed_at).is_none()
+        || request.failure.is_some()
+    {
+        return true;
+    }
+    if let Some(transition) = &request.retained_transition {
+        if transition.request.sandbox_id.as_str() != sandbox_id
+            || transition.request.owner.as_str() != owner
+            || request.automatic
+            || request.target_version != transition.request.target_image
+            || transition.successor_generation <= transition.request.predecessor.generation
+            || bson_u64(record.get("revision"))
+                .is_none_or(|revision| transition.request.expected_revision >= revision)
+            || bson_u64(lifecycle.get("runtime_generation_high_water"))
+                .is_none_or(|high_water| transition.successor_generation > high_water)
+        {
+            return true;
+        }
+    }
+    false
 }
 
-fn custom_runtime_blocks(lifecycle: &Document, target: &PoolTarget) -> bool {
+fn custom_runtime_blocks(
+    lifecycle: &Document,
+    sandbox_id: &str,
+    owner: &str,
+    target: &PoolTarget,
+) -> bool {
     let Some(raw) = present_non_null(lifecycle, "custom_runtime") else {
         return false;
     };
     let Ok(state) = deserialize_from_bson::<SandboxCustomRuntimeState>(raw.clone()) else {
         return true;
     };
-    if state.completed_at.is_none() {
+    if state
+        .completed_at
+        .as_deref()
+        .is_none_or(|at| seconds_from_rfc3339(at).is_none())
+        || state.source_generation == 0
+        || bson_u64(lifecycle.get("runtime_generation_high_water"))
+            .is_none_or(|high_water| state.source_generation > high_water)
+        || state.migration.expected_image == state.migration.target_image
+        || state.effective_image != state.migration.target_image
+        || state.migration.origin.sandbox_id.as_str() != sandbox_id
+        || state.migration.origin.owner.as_str() != owner
+    {
         return true;
     }
     let target_image = target.plan.spec.image.uri.as_str();
@@ -219,19 +280,16 @@ fn runtime_bindings_conflict_or_match(
     suspended_runtime: &Option<RuntimeBinding>,
     target: &PoolTarget,
 ) -> bool {
-    if runtime.is_some() && suspended_runtime.is_some() {
-        return true;
-    }
-    if status == SandboxStatus::Paused && runtime.is_some() {
+    if runtime.is_some() && (suspended_runtime.is_some() || status == SandboxStatus::Paused) {
         return true;
     }
     if let Some(top_rv) = document.get("runtime_version") {
-        let matches = match (top_rv, runtime.as_ref()) {
+        let valid = match (top_rv, runtime.as_ref()) {
             (Bson::Null, None) => true,
             (Bson::String(actual), Some(binding)) => actual == &binding.runtime_version,
             _ => false,
         };
-        if !matches {
+        if !valid {
             return true;
         }
     }
@@ -267,87 +325,98 @@ fn home_blocks_target(
     target: &PoolTarget,
 ) -> bool {
     let Some(raw_home) = present_non_null(lifecycle, "home") else {
-        if is_present_non_null(lifecycle, "home_recovery") {
-            return true;
-        }
-        return !(status == SandboxStatus::Retired && !has_runtime && !has_suspended_runtime);
+        return is_present_non_null(lifecycle, "home_recovery")
+            || !(status == SandboxStatus::Retired && !has_runtime && !has_suspended_runtime);
     };
     let Ok(home) = deserialize_from_bson::<SandboxHome>(raw_home.clone()) else {
         return true;
     };
-    if home.request.sandbox_id != sandbox_id {
+    if home.validate(&SandboxId(sandbox_id.to_owned())).is_err()
+        || (has_runtime && home.attachment().is_none())
+        || (home.released && !matches!(status, SandboxStatus::Retiring | SandboxStatus::Retired))
+        || (status == SandboxStatus::Retired && !home.released)
+    {
         return true;
     }
     if home.released {
-        if is_present_non_null(lifecycle, "home_recovery")
+        return has_runtime
+            || has_suspended_runtime
+            || is_present_non_null(lifecycle, "home_recovery")
             || home.native_pool.as_deref().is_some_and(|native| {
                 !native.cleaned
                     || native.cleanup.is_none()
                     || native_pool_allocation_unresolved(&home, native)
-            })
-        {
-            return true;
-        }
-        return has_runtime || has_suspended_runtime;
+            });
     }
     let Some(native) = home.native_pool.as_deref() else {
         return true;
     };
-    if native_pool_allocation_unresolved(&home, native) {
-        return true;
-    }
-    if home_recovery_blocks(lifecycle, status, &home) {
-        return true;
-    }
-    pool_blocks_target(&native.request.pool, target)
+    native.cleaned
+        || native.cleanup.is_some()
+        || native_pool_allocation_unresolved(&home, native)
+        || home_recovery_blocks(lifecycle, status, &home)
+        || pool_blocks_target(&native.request.pool, target)
+}
+
+fn claim_identity_invalid(claim: &NativePoolClaim, native: &SandboxNativePool) -> bool {
+    claim.request != native.request
+        || claim.name.trim().is_empty()
+        || claim.uid.trim().is_empty()
+        || claim.resource_version.trim().is_empty()
+        || claim
+            .sandbox_name
+            .as_deref()
+            .is_some_and(|name| name.trim().is_empty())
+}
+
+fn claims_disagree(expected: &NativePoolClaim, observed: &NativePoolClaim) -> bool {
+    observed.uid != expected.uid
+        || observed.name != expected.name
+        || (expected.sandbox_name.is_some() && observed.sandbox_name != expected.sandbox_name)
 }
 
 fn native_pool_allocation_unresolved(home: &SandboxHome, native: &SandboxNativePool) -> bool {
-    if native.request.home != home.request {
-        return true;
-    }
     if native.claim.is_none() && !native.cleaned {
         return true;
     }
-    if native.cleaned && native.cleanup.is_none() {
+    if native
+        .claim
+        .as_ref()
+        .is_some_and(|claim| claim_identity_invalid(claim, native))
+    {
         return true;
-    }
-    if let Some(claim) = &native.claim {
-        if claim.request != native.request
-            || claim.name.trim().is_empty()
-            || claim.uid.trim().is_empty()
-        {
-            return true;
-        }
     }
     if let Some(cleanup) = &native.cleanup {
-        if cleanup.request != native.request
-            || cleanup
-                .claim
-                .as_ref()
-                .is_some_and(|claim| claim.request != native.request)
+        if cleanup
+            .claim
+            .as_ref()
+            .is_some_and(|claim| claim_identity_invalid(claim, native))
+            || native.claim.as_ref().is_some_and(|claim| {
+                cleanup
+                    .claim
+                    .as_ref()
+                    .is_none_or(|observed| claims_disagree(claim, observed))
+            })
         {
             return true;
         }
     }
-    if home.request.policy.is_native_vct()
-        && home
-            .receipt
-            .as_ref()
-            .is_some_and(|receipt| receipt.native_authority.is_none())
-    {
-        return true;
-    }
-    if let Some(origin) = home
-        .receipt
+    home.receipt
         .as_ref()
         .and_then(|receipt| receipt.native_authority.as_deref())
-    {
-        if origin.claim.request != native.request {
-            return true;
-        }
-    }
-    false
+        .is_some_and(|origin| {
+            claim_identity_invalid(&origin.claim, native)
+                || native
+                    .claim
+                    .as_ref()
+                    .is_some_and(|claim| claims_disagree(claim, &origin.claim))
+                || native.cleanup.as_ref().is_some_and(|cleanup| {
+                    cleanup
+                        .claim
+                        .as_ref()
+                        .is_none_or(|observed| claims_disagree(&origin.claim, observed))
+                })
+        })
 }
 
 /// A settled `Paused` native-home Sandbox retains `home_recovery` pointing at
@@ -363,22 +432,18 @@ fn home_recovery_blocks(lifecycle: &Document, status: SandboxStatus, home: &Sand
     let Ok(recovery) = deserialize_from_bson::<SandboxHomeRecovery>(raw.clone()) else {
         return true;
     };
-    if recovery.resume_pause.is_some() || recovery.source_generation == 0 {
-        return true;
-    }
     let Some(high_water) = bson_u64(lifecycle.get("runtime_generation_high_water")) else {
         return true;
     };
-    if recovery.source_generation > high_water {
+    if recovery.resume_pause.is_some()
+        || recovery.source_generation == 0
+        || recovery.source_generation > high_water
+    {
         return true;
     }
-    let Some(attachment) = home.attachment() else {
-        return true;
-    };
-    let Ok(identity) = attachment.identity() else {
-        return true;
-    };
-    recovery.home_identity != identity
+    home.attachment()
+        .and_then(|attachment| attachment.identity().ok())
+        .is_none_or(|identity| recovery.home_identity != identity)
 }
 
 fn pool_blocks_target(pool: &NativePoolBinding, target: &PoolTarget) -> bool {
