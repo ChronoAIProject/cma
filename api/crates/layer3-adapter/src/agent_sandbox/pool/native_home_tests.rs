@@ -18,6 +18,8 @@ mod missing_allocation_tests;
 mod read_tests;
 #[path = "native_home_ready_tests.rs"]
 mod ready_tests;
+#[path = "native_resume_placement_tests.rs"]
+mod resume_placement_tests;
 #[path = "native_resume_read_tests.rs"]
 mod resume_read_tests;
 #[path = "native_runtime_render_read_tests.rs"]

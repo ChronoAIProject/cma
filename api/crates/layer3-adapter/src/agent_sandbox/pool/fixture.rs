@@ -481,7 +481,11 @@ pub(super) fn respond(
 fn merge(actual: &mut Value, patch: &Value) {
     if let Some(fields) = patch.as_object() {
         for (key, value) in fields {
-            merge(&mut actual[key], value);
+            if value.is_null() {
+                actual.as_object_mut().map(|fields| fields.remove(key));
+            } else {
+                merge(&mut actual[key], value);
+            }
         }
     } else {
         *actual = patch.clone();
