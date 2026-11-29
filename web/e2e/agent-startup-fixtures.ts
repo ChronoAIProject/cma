@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import type { Page } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
 import type { Agent, SandboxDetail, Workspace, WorkspaceDetail } from '../src/api-client/index';
 
 export function recorded<T>(file: string, id: string): T {
@@ -36,14 +36,37 @@ export class LocalStartup {
   loseCreationResponse = false;
   private creation?: unknown;
   private createdWorkspace?: WorkspaceDetail;
+  private readBodies?: WeakMap<Request, string>;
+
+  async waitForReadBody(page: Page, url: URL): Promise<unknown> {
+    const bodies = (this.readBodies ??= new WeakMap());
+    const response = await page.waitForResponse((response) => {
+      const received = new URL(response.url());
+      return (
+        received.origin === url.origin &&
+        received.pathname === url.pathname &&
+        response.request().method() === 'GET' &&
+        response.ok()
+      );
+    });
+    const body = bodies.get(response.request());
+    if (body === undefined) throw new Error(`Missing fixture response body for ${url.pathname}`);
+    const error = await response.finished();
+    if (error) throw error;
+    return JSON.parse(body);
+  }
 
   async route(page: Page, baseURL: string) {
     page.on('pageerror', (error) => this.errors.push(error.message));
     await page.route('**/*', async (route) => {
       const request = route.request();
       const url = new URL(request.url());
-      const reply = (body: unknown, status = 200) =>
-        route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+      const reply = (value: unknown, status = 200) => {
+        const body = JSON.stringify(value);
+        // Preserve the exact bytes sent to the browser before navigation can discard them.
+        if (request.method() === 'GET') this.readBodies?.set(request, body);
+        return route.fulfill({ status, contentType: 'application/json', body });
+      };
       if (url.origin !== baseURL) {
         this.unexpected.push('external_request');
         return route.abort();

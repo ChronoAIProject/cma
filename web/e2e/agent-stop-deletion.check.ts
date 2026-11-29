@@ -455,13 +455,12 @@ for (const { combined, uncertain, sharedDesktop } of [
     await expect(page.locator('.tree-row[data-node-id="agent:agt_sibling"]')).toBeVisible();
     expect(boundary.sandbox.status).toBe('active');
     if (sharedDesktop) {
-      const preservedSandbox = page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname === `/api/v1/sandboxes/${boundary.sandbox.id}` &&
-          response.ok(),
+      const preservedSandbox = boundary.waitForReadBody(
+        page,
+        new URL(`/api/v1/sandboxes/${boundary.sandbox.id}`, baseURL!),
       );
       await page.goto(`/sandboxes/${boundary.sandbox.id}`);
-      expect(await (await preservedSandbox).json()).toMatchObject({
+      expect(await preservedSandbox).toMatchObject({
         id: boundary.sandbox.id,
         status: 'active',
         workspaces: [expect.objectContaining({ id: boundary.workspace.id, status: 'ready' })],
@@ -470,13 +469,12 @@ for (const { combined, uncertain, sharedDesktop } of [
       const workspaceLink = page
         .locator('.sandbox-page')
         .locator(`a[href="/workspaces/${boundary.workspace.id}"]`);
-      const preservedWorkspace = page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname === `/api/v1/workspaces/${boundary.workspace.id}` &&
-          response.ok(),
+      const preservedWorkspace = boundary.waitForReadBody(
+        page,
+        new URL(`/api/v1/workspaces/${boundary.workspace.id}`, baseURL!),
       );
       await workspaceLink.click();
-      expect(await (await preservedWorkspace).json()).toMatchObject({
+      expect(await preservedWorkspace).toMatchObject({
         id: boundary.workspace.id,
         sandbox_id: boundary.sandbox.id,
         status: 'ready',
