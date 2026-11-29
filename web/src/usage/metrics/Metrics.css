@@ -326,4 +326,8 @@
   .usage-metric-filters[data-dropdowns='true'] {
     grid-template-columns: minmax(0, 1fr);
   }
+  .usage-metric-filters[data-admin='false'] > .usage-filter-discovery,
+  .usage-metric-filters[data-admin='false'] > .usage-filter-submit {
+    grid-column: 1 / -1;
+  }
 }
