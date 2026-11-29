@@ -27,6 +27,7 @@ export default defineConfig({
     'agent-draft-binding.check.ts',
     'agent-draft-identity-refresh.check.ts',
     'agent-v2-cjk.check.ts',
+    'agent-code-copy.check.ts',
     'agent-active-turn.check.ts',
     'agent-v2-queued.check.ts',
     'agent-v2-queued-edit.check.ts',
