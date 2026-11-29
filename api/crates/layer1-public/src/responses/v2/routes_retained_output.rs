@@ -21,7 +21,8 @@ pub(in crate::responses::v2) async fn read(
             "Use the returned retained-output cursor.",
         );
     };
-    let (authority, status) = match authorize(&state, &auth, &AgentResponseId(id), None).await {
+    let id = AgentResponseId(id);
+    let (authority, status) = match authorize(&state, &auth, &id, None).await {
         Ok(value) => value,
         Err(value) => return *value,
     };
@@ -38,14 +39,16 @@ pub(in crate::responses::v2) async fn read(
             "Use the returned retained-output cursor.",
         );
     }
-    if let Err(failure) = review::check(&state, &authority, &status.receipt, true).await {
-        return stream::http_error(failure);
-    }
-    let page = match status.turn_sequence {
-        Some(turn) => {
+    let binding =
+        match review::check_with_preflight(&state, &authority, &status.receipt, false).await {
+            Ok(binding) => binding,
+            Err(failure) => return stream::http_error(failure),
+        };
+    let page = match binding.as_ref() {
+        Some(binding) => {
             state
                 .reads
-                .retained_output_for_stream(&authority, Some(turn), query.cursor.as_deref())
+                .bound_retained_output_for_stream(&authority, binding, query.cursor.as_deref())
                 .await
         }
         None => state
@@ -62,7 +65,7 @@ pub(in crate::responses::v2) async fn read(
     };
     match page {
         Ok(page) => {
-            if let Err(failure) = review::check(&state, &authority, &status.receipt, false).await {
+            if let Err(failure) = review::check(&state, &authority, &status.receipt).await {
                 return stream::http_error(failure);
             }
             crate::rest::agent_retained_output::response(page)

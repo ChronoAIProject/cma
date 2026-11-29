@@ -139,7 +139,6 @@ async fn unbound_submit_switches_to_indexed_output_after_binding() {
         bind_after_response_reads: 2,
         bound: AtomicBool::new(false),
         review_required: AtomicBool::new(false),
-        source_matches: AtomicBool::new(true),
         response_reads: AtomicUsize::new(0),
     });
     let commands = layer2_core::sandbox::agent_io::AgentCommandService::new(
@@ -209,7 +208,6 @@ async fn unbound_submit_can_bind_before_first_snapshot_without_source_probe() {
         bind_after_response_reads: 1,
         bound: AtomicBool::new(false),
         review_required: AtomicBool::new(false),
-        source_matches: AtomicBool::new(true),
         response_reads: AtomicUsize::new(0),
     });
     let commands = layer2_core::sandbox::agent_io::AgentCommandService::new(
@@ -287,7 +285,6 @@ async fn check_indexed_handoff(answer: String, expected_error: Option<&'static s
         bind_after_response_reads: 1,
         bound: AtomicBool::new(false),
         review_required: AtomicBool::new(false),
-        source_matches: AtomicBool::new(true),
         response_reads: AtomicUsize::new(0),
     });
     let commands = layer2_core::sandbox::agent_io::AgentCommandService::new(

@@ -1,6 +1,7 @@
 //! Verified raw evidence is reusable; redaction and release authority are not.
 use super::*;
 use crate::sandbox::{
+    agent_io::CommandOutputBinding,
     agent_observation::output::OutputFlight,
     agent_output_index::{AgentOutputChange, AgentToolOutputState},
     store::{
@@ -12,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, serde::Serialize)]
 struct Memo {
+    binding: Option<CommandOutputBinding>,
     metadata: AgentOutputMetadata,
     changes: BTreeMap<String, Vec<AgentOutputChange>>,
     tools: BTreeMap<String, AgentToolOutputState>,
@@ -52,19 +54,31 @@ impl<'a> MemoReader<'a> {
         turn: Option<u64>,
         flight: &OutputFlight<'_>,
         mode: super::response::indexed::OutputCapture,
+        binding: Option<&CommandOutputBinding>,
     ) -> Result<Option<AgentResponseCapture<Self>>, AgentReadError> {
         let operation_key = mode.key();
         let mut source = None;
-        if let Some(memo) = flight.get::<Memo>(b"indexed") {
+        let memo_key: &[u8] = if binding.is_some() {
+            b"bound-indexed"
+        } else {
+            b"indexed"
+        };
+        // A bound read may reuse only a complete operation from a capture
+        // certified for this binding. Never extend it with another snapshot.
+        if let Some(memo) = flight.get::<Memo>(memo_key).filter(|memo| {
+            memo.binding.as_ref() == binding
+                && (binding.is_none()
+                    || operation_key.is_some_and(|key| memo.covered_reads.contains(&key)))
+        }) {
             if operation_key.is_some_and(|key| !memo.covered_reads.contains(&key)) {
                 let captured = mode
-                    .open(store, agent, turn)
+                    .open(store, agent, turn, binding)
                     .await
                     .map_err(capture_open_error)?
                     .ok_or_else(|| corrupt("indexed source disappeared"))?;
                 if captured.advanced.is_some() {
                     return Ok(Some(captured.map(|reader| {
-                        Self::new(store, agent, turn, reader, operation_key)
+                        Self::new(store, agent, turn, reader, operation_key, binding.cloned())
                     })));
                 }
                 if serde_json::to_vec(captured.source.metadata()).ok()
@@ -87,11 +101,13 @@ impl<'a> MemoReader<'a> {
             })));
         }
         Ok(mode
-            .open(store, agent, turn)
+            .open(store, agent, turn, binding)
             .await
             .map_err(capture_open_error)?
             .map(|capture| {
-                capture.map(|reader| Self::new(store, agent, turn, reader, operation_key))
+                capture.map(|reader| {
+                    Self::new(store, agent, turn, reader, operation_key, binding.cloned())
+                })
             }))
     }
 
@@ -101,6 +117,7 @@ impl<'a> MemoReader<'a> {
         turn: Option<u64>,
         reader: Box<dyn AgentOutputReader + 'a>,
         operation_key: Option<[u8; 32]>,
+        binding: Option<CommandOutputBinding>,
     ) -> Self {
         let metadata = reader.metadata().clone();
         Self {
@@ -110,6 +127,7 @@ impl<'a> MemoReader<'a> {
             reader: Some(reader),
             metadata: metadata.clone(),
             memo: Arc::new(std::sync::Mutex::new(Memo {
+                binding,
                 metadata,
                 changes: BTreeMap::new(),
                 tools: BTreeMap::new(),
@@ -129,7 +147,12 @@ impl<'a> MemoReader<'a> {
                 memo.covered_reads.insert(key);
             }
             if memo.bytes() <= crate::sandbox::agent_observation::MAX_PAGE_BYTES {
-                flight.insert(b"indexed", memo);
+                let memo_key: &[u8] = if memo.binding.is_some() {
+                    b"bound-indexed"
+                } else {
+                    b"indexed"
+                };
+                flight.insert(memo_key, memo);
             }
         }
     }
