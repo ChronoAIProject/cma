@@ -299,6 +299,7 @@ export function ActiveAgentSurface({
             unconfirmed={controller.pendingMessage !== undefined || controller.pendingControl}
             historyIncomplete={recoveryNotice}
             onRetry={connectionError && !readOnly ? connection.retry : undefined}
+            retryScheduled={connection.retryScheduled}
             onDismiss={() => {
               connection.clearError();
               connections.clearError();
