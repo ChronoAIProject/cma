@@ -23,12 +23,29 @@ test('LOCAL Stop passes fresh identity barriers while a background identity read
   const marks: Record<string, number> = {};
   let identities = 0;
   let heldIdentities = 0;
+  const readTerminalMarks = () =>
+    page.evaluate(() =>
+      performance
+        .getEntriesByType('mark')
+        .filter((entry) => entry.name.startsWith('cma-terminal:'))
+        .map((entry) => ({ stage: entry.name, atMs: entry.startTime })),
+    );
+  const reconnect = async () => {
+    await expect.poll(() => fixture.streams.size).toBe(1);
+    const [previous] = fixture.streams;
+    fixture.endTails();
+    await expect.poll(() => [...fixture.streams].some((stream) => stream !== previous)).toBe(true);
+  };
   try {
     await fixture.route(page, baseURL!);
     await page.goto('/agents/agt_contract');
     const stop = page.getByRole('button', { name: 'Stop response', exact: true });
     await expect(stop).toBeEnabled();
     await expect(page.locator('.agent-surface__history-notice')).toHaveCount(0);
+    if (!baseline) {
+      await reconnect();
+      expect(await readTerminalMarks()).toEqual([]);
+    }
     await page.route('**/auth/session', async (route) => {
       identities += 1;
       if (intercept) {
@@ -78,8 +95,9 @@ test('LOCAL Stop passes fresh identity barriers while a background identity read
       marks.backgroundReleased = performance.now();
       release();
     }
-    const observedInBrowser = process.env.VITE_TERMINAL_OBSERVATION_ENABLED === 'true';
-    if (observedInBrowser) {
+    if (!baseline) {
+      expect(await readTerminalMarks()).toEqual([]);
+      await page.evaluate(() => Object.assign(window, { __CMA_TERMINAL_OBSERVATION__: true }));
       await pendingStop.evaluate((button) => {
         const monitor = new MutationObserver(() => {
           if (button.isConnected) return;
@@ -97,14 +115,8 @@ test('LOCAL Stop passes fresh identity barriers while a background identity read
     fixture.append({ type: 'turn_cancelled', turn_sequence: 1 });
     await expect(pendingStop).toHaveCount(0);
     marks.syntheticTerminalReflected = performance.now();
-    const readTerminalMarks = () =>
-      page.evaluate(() =>
-        performance
-          .getEntriesByType('mark')
-          .filter((entry) => entry.name.startsWith('cma-terminal:'))
-          .map((entry) => ({ stage: entry.name, atMs: entry.startTime })),
-      );
-    if (observedInBrowser) {
+    if (!baseline) {
+      await reconnect();
       await expect
         .poll(async () => (await readTerminalMarks()).map(({ stage }) => stage))
         .toEqual(
@@ -114,10 +126,16 @@ test('LOCAL Stop passes fresh identity barriers while a background identity read
             'cma-terminal:terminal_applied',
             'cma-terminal:ui_observed',
             'cma-terminal:ui_painted',
+            'cma-terminal:replay_wait',
           ]),
         );
     }
-    const terminalMarks = observedInBrowser ? await readTerminalMarks() : undefined;
+    const terminalMarks = await readTerminalMarks();
+    if (!baseline) {
+      await page.evaluate(() => Object.assign(window, { __CMA_TERMINAL_OBSERVATION__: false }));
+      await reconnect();
+      expect(await readTerminalMarks()).toEqual(terminalMarks);
+    }
     expect(fixture.errors).toEqual([]);
     expect(fixture.boundary.errors).toEqual([]);
     await writeFile(
