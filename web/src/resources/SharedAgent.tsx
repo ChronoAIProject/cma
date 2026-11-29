@@ -24,6 +24,7 @@ import { routePath, type AppRoute } from '../routing/routes';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { Alert } from '../ui/Alert';
 import { SessionSettings } from '../agent/SessionSettings';
+import { settingsApplyBlock } from '../agent/settingsApplyBlock';
 import { agentInitialized } from '../agent/modelReadiness';
 import type { UploadAttachment } from '../agent/attachments';
 import type { ApprovalDecision } from '../agent/controller';
@@ -457,7 +458,7 @@ export function SharedAgent({
                   viewerId={viewerId}
                   active
                   runtimeReady={agentInitialized(status, detail.ready_at)}
-                  busy={busy || status !== 'ready'}
+                  applyBlockedBy={settingsApplyBlock(status, !!conversation?.activeRunId, busy)}
                   authorizeUpdate={authorizeSettings}
                 />
               ) : undefined
