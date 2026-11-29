@@ -42,6 +42,7 @@ pub(crate) const CREDENTIAL_EXPIRY_MARGIN: Duration = Duration::from_secs(5 * 60
 const DEFAULT_LEASE: Duration = Duration::from_secs(15 * 60);
 const DEFAULT_RETRY: Duration = Duration::from_secs(30);
 const WORK_BATCH_SIZE: u16 = 50;
+pub(crate) const AGENTS_STOPPING_DETAIL: &str = "sandbox agents are still stopping";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum SandboxDependencyError {

@@ -158,17 +158,11 @@ impl DesktopService {
                 })
         })
         .await?;
-        let opened = timing::observe("runtime_open", async {
-            tokio::time::timeout_at(
-                deadline,
-                self.adapter
-                    .open_desktop_owned(&handle, &authority, &challenge),
-            )
-            .await
-            .map_err(|_| {
-                layer3_adapter::AdapterError::Unavailable("desktop open deadline elapsed".into())
-            })?
-        })
+        let opened = timing::observe_runtime_open(
+            deadline,
+            self.adapter
+                .open_desktop_owned(&handle, &authority, &challenge),
+        )
         .await;
         let connection = match opened {
             Ok(connection) => connection,

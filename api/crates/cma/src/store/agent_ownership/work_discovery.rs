@@ -40,27 +40,27 @@ impl MongoSandboxStore {
         let mut assigned_elsewhere = 0;
         let mut scanned = 0;
         loop {
-            let mut pipeline =
-                super::super::agent_failure_pacing::discovery::filtered_owned_pipeline_scoped(
+            let pipeline =
+                super::super::agent_failure_pacing::discovery::filtered_owned_candidates_pipeline_scoped(
                     self,
                     now,
                     100,
                     last.as_deref(),
                     filter,
                     scope,
+                    doc! {
+                        "_id": 1,
+                        "work_lease_expires_at": 1,
+                        effects::WORK_EPOCH: 1,
+                        "record.work.step": 1,
+                    },
                 );
-            // Fetch claim metadata only for the bounded, paced candidate page.
-            // Claims still revalidate the complete current row and exact epoch.
-            pipeline.extend([
-                doc! {"$lookup": {"from": self.agents.name(), "localField": "_id", "foreignField": "_id",
-                    "pipeline": [{"$project": {"_id": 1, "work_lease_expires_at": 1, effects::WORK_EPOCH: 1, "record.work.step": 1}}],
-                    "as": "owned_candidate"}},
-                doc! {"$unwind": "$owned_candidate"},
-                doc! {"$replaceWith": "$owned_candidate"},
-            ]);
-            let rows: Vec<Document> = self
-                .agents
-                .aggregate(pipeline)
+            let mut aggregate = self.agents.aggregate(pipeline);
+            if let Some(hint) = super::super::agent_failure_pacing::discovery::pipeline_hint(scope)
+            {
+                aggregate = aggregate.hint(hint);
+            }
+            let rows: Vec<Document> = aggregate
                 .await
                 .map_err(failure)?
                 .try_collect()

@@ -160,9 +160,10 @@ export function ConsoleContent({
   const showAgentPanel = !accessUncertain && !agent.retained && Boolean(personalAgentId ?? shared);
   useConsoleTitle(route, (personalAgentId ?? shared) !== undefined);
   const taskPreparation = useTaskPreparationHandoff(
-    { client, viewerId: user.id, authEpoch, agentId: selectedAgent, visible },
+    { client, viewerId: user.id, authEpoch, agentId: selectedAgent },
     { accessUncertain, access: agentAccess.state, agent },
   );
+  const pendingAccess = client.resourceViews && !personalAgentId && !taskPreparation.operation;
   const content =
     route.kind === 'artifacts' || route.kind === 'document' ? (
       <Suspense fallback={<SkeletonRows rows={3} label="Opening Artifacts" />}>
@@ -214,7 +215,7 @@ export function ConsoleContent({
         onDetailsOpenChange={setDetailsOpen}
         onNavigate={onNavigate}
       />
-    ) : selectedAgent !== undefined && client.resourceViews && personalAgentId === undefined ? (
+    ) : selectedAgent !== undefined && pendingAccess ? (
       <AgentAccessPending state={agentAccess.state} onRetry={agentAccess.reload} />
     ) : route.kind === 'agent' ? (
       <CharacterColorContext value={located?.sandbox.color}>
@@ -224,6 +225,7 @@ export function ConsoleContent({
           key={route.agentId}
           user={user}
           lifecycleClient={client}
+          openingSetupOperation={taskPreparation.operation}
           draft={draft}
           agentId={route.agentId}
           viewerId={user.id}
@@ -489,7 +491,7 @@ export function ConsoleContent({
               </Button>
             ) : null}
             <ConsoleNotices error={actions.error} fileDownload={fileDownload} />
-            {taskPreparation.view ?? content}
+            {content}
           </main>
         }
       />

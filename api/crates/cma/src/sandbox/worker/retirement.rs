@@ -118,7 +118,7 @@ impl SandboxWorker {
         let reason = match result {
             Ok(RetirementOutcome::Settled | RetirementOutcome::Superseded) => return Ok(()),
             Ok(RetirementOutcome::GracefulPending | RetirementOutcome::GracefulWithCustody) => {
-                "sandbox agents are still stopping"
+                super::AGENTS_STOPPING_DETAIL
             }
             Ok(RetirementOutcome::ProviderPending(reason)) => reason,
             Err(SandboxStoreError::Conflict) => "native retirement authority changed",

@@ -24,12 +24,12 @@ function AttachmentRow({
 }) {
   const { uploaded, file } = item;
   const description = describeAttachment(item);
-  const name = uploaded?.name ?? description.name;
+  const name = description.name;
   const type = uploaded?.mediaType ?? description.mediaType;
   const preview = useAttachmentImage(
     access,
     file === undefined && item.status === 'ready' && uploaded !== undefined
-      ? { name, path: uploaded.path, media_type: type, size_bytes: uploaded.size }
+      ? { path: uploaded.path, media_type: type, size_bytes: uploaded.size }
       : undefined,
   );
   const source = file ?? preview;

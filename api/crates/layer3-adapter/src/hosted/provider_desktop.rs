@@ -1,7 +1,7 @@
 //! A challenge pins the original endpoint and assignment through confirmation.
 //! No ambiguous desktop mutation is retried or rediscovered on another receiver.
 use super::*;
-use crate::desktop_ownership::{wire::*, DesktopOwnedRuntime};
+use crate::desktop_ownership::{diagnostics, wire::*, DesktopOwnedRuntime};
 use crate::{DesktopOwnership, DesktopOwnershipChallenge, DesktopOwnershipControl};
 use tokio::time::Instant;
 
@@ -90,14 +90,18 @@ impl DesktopOwnedRuntime for ProviderHostedControlTransport {
                 ownership: owner.clone(),
                 nonce: challenge.nonce.clone(),
             };
-            let reply: DesktopAcknowledgement = observe(
-                "runtime_confirm",
-                pending.captured.exchange(self, "confirm", &request),
-            )
+            diagnostics::observe("receiver_confirmation", async {
+                let reply: DesktopAcknowledgement = observe(
+                    "runtime_confirm",
+                    pending.captured.exchange(self, "confirm", &request),
+                )
+                .await?;
+                if reply.ownership != *owner {
+                    return Err(refused());
+                }
+                Ok(())
+            })
             .await?;
-            if reply.ownership != *owner {
-                return Err(refused());
-            }
             let control = Arc::new(control::Control::new(
                 self.clone(),
                 pending.captured.clone(),

@@ -20,6 +20,7 @@ use mongodb::options::ReadConcern;
 mod channel_reuse;
 mod command_revival;
 mod commit;
+mod missing_runtime_stop_wake;
 mod repository_failure;
 mod sandbox_save;
 mod workspace_ready;
@@ -65,7 +66,7 @@ enum Receipt {
         SandboxEvent,
         Option<command_revival::Receipt>,
         bool,
-        Option<String>,
+        Option<Box<super::retirement_stop_wake::RetryWake>>,
     ),
     SaveWorkspace(SandboxEvent),
 }
@@ -338,8 +339,8 @@ async fn reconcile(
                 expected.to_mut().lifecycle.runtime_image_origin =
                     Some(layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedMachine);
             }
-            if let Some(ready_at) = retirement_due {
-                expected.to_mut().work.ready_at.clone_from(ready_at);
+            if let Some(wake) = retirement_due {
+                wake.apply(expected.to_mut());
             }
             Ok(
                 command_revival::matches(store, &mut session, revival.as_ref()).await?
