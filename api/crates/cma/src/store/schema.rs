@@ -49,7 +49,10 @@ pub(super) async fn ensure_collections(
     let existing: HashSet<_> = database
         .list_collection_names()
         .await
-        .map_err(|error| StoreError::Unavailable(format!("list schema-v1 collections: {error}")))?
+        .map_err(|error| {
+            crate::startup::observe_mongo_startup_error(&error);
+            StoreError::Unavailable(format!("list schema-v1 collections: {error}"))
+        })?
         .into_iter()
         .collect();
     for name in collections.iter().filter(|name| !existing.contains(**name)) {
@@ -58,6 +61,7 @@ pub(super) async fn ensure_collections(
                 .list_collection_names()
                 .await
                 .map_err(|list_error| {
+                    crate::startup::observe_mongo_startup_error(&list_error);
                     StoreError::Unavailable(format!(
                         "recheck schema-v1 collection after create failure: {list_error}"
                     ))
@@ -65,6 +69,7 @@ pub(super) async fn ensure_collections(
                 .iter()
                 .any(|candidate| candidate == name);
             if !appeared {
+                crate::startup::observe_mongo_startup_error(&error);
                 return Err(StoreError::Unavailable(format!(
                     "create schema-v1 collection {name}: {error}"
                 )));
