@@ -110,7 +110,7 @@ pub(super) async fn request_for_browser_cookie_with_receipt(
     state: &SubjectAuthState,
     timeout: Duration,
     receipt: &mut Option<BrowserVerification>,
-) -> Result<Option<RequestAuth>, StoreError> {
+) -> Result<Option<RequestAuth>, CustodyError> {
     verify(auth, owner, state, timeout, receipt).await
 }
 
@@ -132,7 +132,9 @@ pub async fn verify_with_timeout(
     timeout: Duration,
 ) -> Result<Option<RequestAuth>, StoreError> {
     let mut receipt = None;
-    let request = verify(auth, owner, &state, timeout, &mut receipt).await?;
+    let request = verify(auth, owner, &state, timeout, &mut receipt)
+        .await
+        .map_err(CustodyError::into_store)?;
     if request.is_none() || receipt.is_some() {
         require_current_custody(auth, &state).await?;
     }
@@ -149,9 +151,9 @@ async fn verify(
     state: &SubjectAuthState,
     timeout: Duration,
     receipt: &mut Option<BrowserVerification>,
-) -> Result<Option<RequestAuth>, StoreError> {
+) -> Result<Option<RequestAuth>, CustodyError> {
     if &state.subject != owner {
-        return Err(unavailable());
+        return Err(unavailable().into());
     }
     let Some(tokens) = state.usable_tokens(SystemTime::now()) else {
         return Ok(Some(RequestAuth {
@@ -214,31 +216,31 @@ async fn verify(
     if flight.initialized() {
         auth.cookie_verifications.release(&key, &flight).await;
     }
-    let verified = match verified
-        .inspect_err(|failure| {
-            failure.record_local_cause();
-            identity::verification_failure("cookie_evidence", failure.reason(), failure.status());
-        })
-        .map_err(|failure| failure.error)
-    {
+    let verified = match verified.inspect_err(|failure| {
+        failure.record_local_cause();
+        identity::verification_failure("cookie_evidence", failure.reason(), failure.status());
+    }) {
+        Err(failure) if failure.cause == VerificationCause::PublicationEpochChanged => {
+            return Err(CustodyError::PublicationChanged(failure.error));
+        }
         Ok(verified) => verified,
-        Err(ProviderVerificationError::Rejected(_)) => return Ok(None),
-        Err(
+        Err(failure) => match failure.error {
+            ProviderVerificationError::Rejected(_) => return Ok(None),
             error @ (ProviderVerificationError::RateLimited(_)
-            | ProviderVerificationError::Transient(_)),
-        ) => {
-            error.record_unavailable();
-            return Err(super::identity_retry::unavailable());
-        }
-        Err(error @ ProviderVerificationError::Unavailable(_)) => {
-            error.record_unavailable();
-            return Err(unavailable());
-        }
+            | ProviderVerificationError::Transient(_)) => {
+                error.record_unavailable();
+                return Err(super::identity_retry::unavailable().into());
+            }
+            error @ ProviderVerificationError::Unavailable(_) => {
+                error.record_unavailable();
+                return Err(unavailable().into());
+            }
+        },
     };
     if &verified.subject != owner {
         auth.identity_store
             .invalidate_token(tokens.access_token.expose());
-        return Err(unavailable());
+        return Err(unavailable().into());
     }
 
     let (authorization, delegated_credential) = match &verified.permissions {
@@ -276,6 +278,7 @@ pub(super) async fn require_current_custody(
 
 pub(super) enum CustodyError {
     Changed,
+    PublicationChanged(ProviderVerificationError),
     Store(StoreError),
 }
 
@@ -283,6 +286,10 @@ impl CustodyError {
     fn into_store(self) -> StoreError {
         match self {
             Self::Changed => unavailable(),
+            Self::PublicationChanged(error) => {
+                error.record_unavailable();
+                unavailable()
+            }
             Self::Store(error) => error,
         }
     }

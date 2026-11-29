@@ -18,6 +18,10 @@ struct Browser {
 
 impl Browser {
     async fn new(joined: bool) -> (Self, SubjectAuthState) {
+        Self::expecting(joined, true).await
+    }
+
+    async fn expecting(joined: bool, successor: bool) -> (Self, SubjectAuthState) {
         let mut fixture = Fixture::new().await;
         let observed = Arc::new(ObservedAuthStore::new(
             fixture.store.clone(),
@@ -39,13 +43,19 @@ impl Browser {
         let login = SecretDigest::identify(crate::auth::AUTH_COOKIE_DOMAIN, &session);
         let effects = Arc::new(AtomicUsize::new(0));
         let count = effects.clone();
+        let expected_token = if successor {
+            SUCCESSOR
+        } else {
+            state.tokens.as_ref().unwrap().access_token.expose()
+        }
+        .to_owned();
         let protected =
             move |AuthenticatedCaller(caller): AuthenticatedCaller,
                   delegated: Option<Extension<DelegatedCredential>>| async move {
                 if !caller.authorization.allows(Capability::UseOwnSandboxes) {
                     return StatusCode::FORBIDDEN;
                 }
-                assert_eq!(delegated.unwrap().0.value(), SUCCESSOR);
+                assert_eq!(delegated.unwrap().0.value(), expected_token);
                 count.fetch_add(1, Ordering::SeqCst);
                 StatusCode::NO_CONTENT
             };
@@ -73,7 +83,16 @@ impl Browser {
         path: &'static str,
         method: &'static str,
     ) -> tokio::task::JoinHandle<Response> {
-        let app = self.app.clone();
+        self.request_on(&self.app, path, method)
+    }
+
+    fn request_on(
+        &self,
+        app: &Router,
+        path: &'static str,
+        method: &'static str,
+    ) -> tokio::task::JoinHandle<Response> {
+        let app = app.clone();
         let request = Request::builder()
             .uri(path)
             .method(method)
@@ -101,6 +120,118 @@ impl Browser {
 
     async fn store(&self, state: &SubjectAuthState) {
         self.fixture.store.put_subject(state.clone()).await.unwrap();
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum PublicationCase {
+    SameCredential,
+    LocalRefresh,
+    RemoteRefresh,
+    LocalLogout,
+    RemoteLogout,
+    NewIncarnation,
+    SecondPublicationChange,
+}
+
+#[tokio::test]
+async fn browser_publication_change_reverifies_only_the_original_live_login() {
+    use PublicationCase::*;
+    let permissions = &["cma:sandbox:use"];
+    for joined in [false, true] {
+        for case in [
+            SameCredential,
+            LocalRefresh,
+            RemoteRefresh,
+            LocalLogout,
+            RemoteLogout,
+            NewIncarnation,
+            SecondPublicationChange,
+        ] {
+            let refresh = matches!(case, LocalRefresh | RemoteRefresh);
+            let retry = refresh || matches!(case, SameCredential | SecondPublicationChange);
+            let (browser, mut state) = Browser::expecting(joined, refresh).await;
+            let original_token = state.tokens.as_ref().unwrap().access_token.clone();
+            let provider = browser.hold_provider(StatusCode::OK, permissions).await;
+            let pending = browser.request(EFFECT, "POST");
+            reached(&provider).await;
+
+            if refresh || matches!(case, NewIncarnation) {
+                advance(&mut state, SUCCESSOR);
+                if matches!(case, NewIncarnation) {
+                    state.incarnation = "fixture-new-sign-in".into();
+                }
+                browser.store(&state).await;
+            }
+            match case {
+                LocalLogout | RemoteLogout => {
+                    let app = if matches!(case, LocalLogout) {
+                        browser.app.clone()
+                    } else {
+                        crate::auth::router(AuthState::with_store(
+                            AuthMode::Trusted {
+                                subject: "fixture-peer".into(),
+                            },
+                            None,
+                            browser.fixture.store.clone(),
+                        ))
+                    };
+                    assert_eq!(
+                        browser
+                            .request_on(&app, "/auth/logout", "GET")
+                            .await
+                            .unwrap()
+                            .status(),
+                        StatusCode::SEE_OTHER
+                    );
+                }
+                RemoteRefresh => {}
+                _ => browser
+                    .fixture
+                    .auth
+                    .invalidate_fixture_token(original_token.expose()),
+            }
+            let next = browser.hold_provider(StatusCode::OK, permissions).await;
+            provider.release.notify_one();
+            if retry {
+                reached(&next).await;
+                assert_eq!(browser.effects.load(Ordering::SeqCst), 0);
+                if matches!(case, SecondPublicationChange) {
+                    browser
+                        .fixture
+                        .auth
+                        .invalidate_fixture_token(original_token.expose());
+                }
+                browser.unhold_provider(permissions).await;
+                next.release.notify_one();
+            }
+
+            let accepted = retry && !matches!(case, SecondPublicationChange);
+            let response = pending.await.unwrap();
+            let expected = if accepted {
+                StatusCode::NO_CONTENT
+            } else {
+                StatusCode::UNAUTHORIZED
+            };
+            assert_eq!(response.status(), expected, "joined={joined} case={case:?}");
+            if !accepted {
+                let body = axum::body::to_bytes(response.into_body(), 4096)
+                    .await
+                    .unwrap();
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["code"], "not_authenticated");
+            }
+            assert_eq!(
+                browser.effects.load(Ordering::SeqCst),
+                usize::from(accepted)
+            );
+            assert_eq!(
+                browser.fixture.control.requests.load(Ordering::SeqCst),
+                if retry { 4 } else { 2 },
+                "joined={joined} case={case:?}"
+            );
+            browser.fixture.assert_unchanged(&state).await;
+        }
     }
 }
 

@@ -216,7 +216,10 @@ impl RelayCaller {
                 .await
                 .map_err(|error| match error {
                     cookie_authorization::CustodyError::Changed => StatusCode::UNAUTHORIZED,
-                    cookie_authorization::CustodyError::Store(_) => StatusCode::SERVICE_UNAVAILABLE,
+                    cookie_authorization::CustodyError::Store(_)
+                    | cookie_authorization::CustodyError::PublicationChanged(_) => {
+                        StatusCode::SERVICE_UNAVAILABLE
+                    }
                 })?;
             require_login(&self.auth, login, &self.context).await?;
         }
