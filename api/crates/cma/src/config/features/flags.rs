@@ -122,6 +122,7 @@ pub(crate) struct FeatureFlags {
     pub work_retry_policy_enabled: bool,
     pub native_create_retry_enabled: bool,
     pub native_home_readiness_recheck_enabled: bool,
+    pub native_install_fallback_enabled: bool,
     pub native_prepared_guidance_alignment_enabled: bool,
     pub reopen_output_refusal_enabled: bool,
     pub cleanup_continuation_enabled: bool,
