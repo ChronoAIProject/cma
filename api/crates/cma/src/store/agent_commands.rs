@@ -179,6 +179,15 @@ impl AgentCommandStore for MongoSandboxStore {
             .transpose()
     }
 
+    async fn read_control_receipt(
+        &self,
+        scope: &str,
+        key_sha256: &str,
+    ) -> Result<Option<layer2_core::sandbox::agent_io::AdmittedTargetedControl>, CommandLedgerError>
+    {
+        targeted_control::read_receipt(self, scope, key_sha256).await
+    }
+
     async fn get_external_event_command(
         &self,
         key: &str,

@@ -302,6 +302,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
         signal: options?.signal,
         ...(options?.cache === undefined ? {} : { cache: options.cache }),
         toolOutput: true,
+        toolExitCodes: true,
       });
       return {
         items: page.items.map((event) => ({

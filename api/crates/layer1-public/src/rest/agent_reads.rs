@@ -8,7 +8,7 @@ use crate::{AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredentia
 use axum::{
     body::Body,
     extract::{Path, Query, State},
-    http::{header, HeaderValue},
+    http::{header, HeaderMap, HeaderValue},
     response::Response,
     routing::get,
     Json, Router,
@@ -64,6 +64,7 @@ pub(crate) async fn events(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     params: Result<Query<EventParams>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<AgentEventPageView>, InstanceProblem> {
     let params = params.map_err(|_| InstanceProblem::InvalidQuery)?.0;
@@ -94,9 +95,15 @@ pub(crate) async fn events(
             .collect();
         (entries, next)
     };
+    let tool_exit_codes = crate::agent_v2::tool_exit_codes(&headers);
     let items = entries
         .into_iter()
         .map(|mut entry| {
+            if !tool_exit_codes
+                && matches!(entry.kind, Some(AgentLogKind::ToolExitCodeReported { .. }))
+            {
+                entry.kind = None;
+            }
             if !params.tool_output {
                 match &mut entry.kind {
                     Some(AgentLogKind::ToolOutputReported { .. }) => entry.kind = None,

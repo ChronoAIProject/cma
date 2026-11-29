@@ -439,36 +439,8 @@ pub(super) fn retirement_sandbox_filter() -> Document {
     }
 }
 
-/// Exclude settled terminal prepared reservations ONLY when top-level `state`
-/// and payload `record.payload.state` agree on `claimed` or `retired`.
-/// Each `$or` branch aligns with `(kind, state, record.payload.state)` so valid
-/// terminal rows are never fetched while active, missing, unknown, or
-/// disagreeing rows (e.g. top-level `retired` with payload `retiring`) remain
-/// read and hold retirement fail-closed.
-pub(super) fn retirement_prepared_filter() -> Document {
-    doc! {
-        "$or": [
-            { "kind": "reservation", "state": { "$nin": ["claimed", "retired"] } },
-            { "kind": "reservation", "state": "claimed", "record.payload.state": { "$ne": "claimed" } },
-            { "kind": "reservation", "state": "retired", "record.payload.state": { "$ne": "retired" } },
-        ],
-    }
-}
-
-/// Exclude settled terminal legacy warm sandboxes ONLY when top-level `state`
-/// and payload `record.state` agree on `claimed` or `retired`.
-/// Each `$or` branch aligns with `(state, record.state)` so valid terminal rows
-/// are never fetched while active, missing, unknown, or disagreeing rows remain
-/// read and hold retirement fail-closed.
-pub(super) fn retirement_warm_filter() -> Document {
-    doc! {
-        "$or": [
-            { "state": { "$nin": ["claimed", "retired"] } },
-            { "state": "claimed", "record.state": { "$ne": "claimed" } },
-            { "state": "retired", "record.state": { "$ne": "retired" } },
-        ],
-    }
-}
+mod scan_filters;
+use scan_filters::{retirement_prepared_filter, retirement_warm_filter};
 
 #[cfg(test)]
 pub(super) mod eligibility_tests;
@@ -476,5 +448,7 @@ pub(super) mod eligibility_tests;
 mod quarantine_scope_tests;
 #[cfg(test)]
 mod resilience_tests;
+#[cfg(test)]
+mod scan_filter_tests;
 #[cfg(test)]
 mod tests;

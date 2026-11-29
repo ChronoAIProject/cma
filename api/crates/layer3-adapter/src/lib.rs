@@ -134,14 +134,15 @@ pub use checkpoint::{
     RestoreBootstrapRequest, RestoreRequest, WriterState,
 };
 pub use conversation::{
-    has_reported_initial_output, reported_tool_call_text, reported_tool_text, AvailableCommand,
-    AvailableCommandsUpdate, ContentBlock, ContentChunk, ConversationChannel, ConversationId,
-    ConversationInput, ConversationInputGuard, ConversationInputSender, ConversationSendOutcome,
-    ConversationSettingsSupport, ConversationUpdate, MessageId, PermissionDecision,
-    PermissionLocator, PermissionOption, PermissionOptionId, PermissionOptionKind,
-    PermissionRequest, PromptResponse, RequestPermissionRequest, SessionUpdate, ToolCall,
-    ToolCallContent, ToolCallId, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
-    TurnEvidence, TurnScopedEvidence, TurnStopReason, TurnUsage, UsageUpdate,
+    has_reported_initial_output, reported_tool_call_text, reported_tool_exit_code,
+    reported_tool_text, AvailableCommand, AvailableCommandsUpdate, ContentBlock, ContentChunk,
+    ConversationChannel, ConversationId, ConversationInput, ConversationInputGuard,
+    ConversationInputSender, ConversationSendOutcome, ConversationSettingsSupport,
+    ConversationUpdate, MessageId, PermissionDecision, PermissionLocator, PermissionOption,
+    PermissionOptionId, PermissionOptionKind, PermissionRequest, PromptResponse,
+    RequestPermissionRequest, SessionUpdate, ToolCall, ToolCallContent, ToolCallId, ToolCallStatus,
+    ToolCallUpdate, ToolCallUpdateFields, ToolKind, TurnEvidence, TurnScopedEvidence,
+    TurnStopReason, TurnUsage, UsageUpdate,
 };
 pub use error::RuntimeCapacityKind;
 pub use error::{AdapterError, Result, RuntimeContractMismatch};

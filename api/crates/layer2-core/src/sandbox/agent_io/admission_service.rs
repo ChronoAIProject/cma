@@ -67,7 +67,7 @@ pub enum CommandAdmissionError {
 pub struct AgentCommandService {
     pub(super) store: Arc<dyn AgentCommandStore>,
     pub(super) access: Arc<ResourceAccessService>,
-    authority: Arc<dyn AgentCommandAdmissionAuthority>,
+    pub(super) authority: Arc<dyn AgentCommandAdmissionAuthority>,
     task_experience: Arc<crate::sandbox::task_experience::TaskExperiencePolicy>,
     ownership: Option<Arc<crate::agent_ownership::OwnershipCoordinator>>,
     cancel_wake: Option<Arc<tokio::sync::Notify>>,

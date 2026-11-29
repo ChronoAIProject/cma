@@ -9,6 +9,8 @@ use mongodb::ClientSession;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+#[cfg(test)]
+mod index_tests;
 mod relay;
 mod relay_auth;
 #[cfg(test)]
@@ -56,13 +58,25 @@ impl MongoProviderToolSource {
         fence: u64,
         session: &mut ClientSession,
     ) -> transaction::Result<Option<(HostedProviderToolBinding, Scope)>> {
+        // Resolve the Agent owner via _id first so binding_conversations uses
+        // the existing owner_agent_association index instead of a COLLSCAN.
+        let agent_row = self
+            .store
+            .agents
+            .find_one(doc! {"_id": &request.options.slot.0})
+            .projection(agent_owner_projection())
+            .session(&mut *session)
+            .await?
+            .ok_or_else(refused)?;
+        let owner = agent_owner(&agent_row, &request.options.slot.0)?;
         let Some(document) = self
             .store
             .bindings
             .conversations
-            .find_one(
-                doc! {"record.agent_id": &request.options.slot.0, "record.borrowed": {"$ne": true}},
-            )
+            .find_one(owner_agent_conversation_query(
+                owner,
+                &request.options.slot.0,
+            ))
             .session(&mut *session)
             .await?
         else {
@@ -309,6 +323,47 @@ fn read(document: &Document, scope: &Scope) -> layer3_adapter::Result<OpenRecord
         return Err(refused());
     }
     Ok(record)
+}
+
+fn agent_owner_projection() -> Document {
+    doc! {"document_schema_version": 1, "owner": 1, "record.owner": 1}
+}
+
+fn agent_owner<'a>(document: &'a Document, agent_id: &str) -> layer3_adapter::Result<&'a str> {
+    crate::store::agent_log_segments::require_agent_version(document).map_err(unavailable)?;
+    if document.get_str("_id").ok() != Some(agent_id) {
+        return Err(unavailable(()));
+    }
+    let owner = document.get_str("owner").map_err(unavailable)?;
+    let record_owner = document
+        .get_document("record")
+        .and_then(|record| record.get_str("owner"))
+        .map_err(unavailable)?;
+    if owner.is_empty() || owner != record_owner {
+        return Err(unavailable(()));
+    }
+    Ok(owner)
+}
+
+fn owner_agent_conversation_query(owner: &str, agent_id: &str) -> Document {
+    doc! {
+        "record.owner": owner,
+        "record.agent_id": agent_id,
+        "record.borrowed": {"$ne": true},
+    }
+}
+
+fn binding_generation_agent_query(
+    binding_id: &str,
+    generation: u64,
+    agent_id: &str,
+) -> layer3_adapter::Result<Document> {
+    Ok(doc! {
+        "binding_id": binding_id,
+        "generation": integer(generation).map_err(unavailable)?,
+        "record.agent_id": agent_id,
+        "record.borrowed": {"$ne": true},
+    })
 }
 
 fn refused() -> AdapterError {

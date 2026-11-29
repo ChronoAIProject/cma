@@ -36,9 +36,12 @@ impl AuthState {
         login: BrowserLogin,
         state: Option<SubjectAuthState>,
         browser_proof: Option<&mut Option<relay::BrowserRelayProof>>,
+        read_only: bool,
     ) -> Result<Option<RequestAuth>, StoreError> {
         if login.expires_at <= SystemTime::now() {
-            let _ = self.store.delete_browser_login(&id).await;
+            if !read_only {
+                let _ = self.store.delete_browser_login(&id).await;
+            }
             return Ok(None);
         }
         let Some(mut state) = self.browser_subject(&login, state).await? else {
@@ -58,7 +61,9 @@ impl AuthState {
         }
         let had_tokens = state.tokens.is_some();
         let incarnation = state.incarnation.clone();
-        refresh::refresh_if_needed(self, &mut state).await?;
+        if !read_only {
+            refresh::refresh_if_needed(self, &mut state).await?;
+        }
         if state.incarnation != incarnation || (had_tokens && state.tokens.is_none()) {
             return Ok(None);
         }

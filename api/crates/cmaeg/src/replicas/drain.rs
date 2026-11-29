@@ -76,6 +76,10 @@ impl Control {
         self.tracker.is_draining()
     }
 
+    pub(super) fn while_running<T>(&self, operation: impl FnOnce() -> T) -> Option<T> {
+        self.tracker.while_running(operation)
+    }
+
     pub async fn requested(&self) {
         let mut receiver = self.requested.subscribe();
         while !*receiver.borrow_and_update() {
