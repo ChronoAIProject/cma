@@ -7,6 +7,8 @@ mod page_tests;
 mod replay_tests;
 #[path = "shared_tests.rs"]
 mod shared_tests;
+#[path = "submission_admission_tests.rs"]
+mod submission_admission_tests;
 #[path = "submission_tests.rs"]
 mod submission_tests;
 
