@@ -1,6 +1,6 @@
 //! Filter held IDs before the page limit; optional ownership hints join their parent.
 use super::discovery_probe::pacing_latest;
-pub(in crate::store) use super::discovery_probe::{probe_scope, DiscoveryScope};
+pub(in crate::store) use super::discovery_probe::{pipeline_hint, probe_scope, DiscoveryScope};
 use super::*;
 use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter};
 
@@ -78,6 +78,42 @@ pub(in crate::store) fn filtered_owned_pipeline_scoped(
     scope: DiscoveryScope,
 ) -> Vec<Document> {
     build_scoped(store, now, limit, after, true, filter, scope)
+}
+
+/// Owned discovery needs claim metadata (`work_lease_expires_at`, work epoch,
+/// and step). On single-arm ordinary sweeps, project those fields directly from
+/// the scanned Agent document instead of self-joining `agents` via `$lookup`.
+pub(in crate::store) fn filtered_owned_candidates_pipeline_scoped(
+    store: &MongoSandboxStore,
+    now: &str,
+    limit: u16,
+    after: Option<&str>,
+    filter: AgentWorkDiscovery<'_>,
+    scope: DiscoveryScope,
+    projection: Document,
+) -> Vec<Document> {
+    let mut pipeline = filtered_owned_pipeline_scoped(store, now, limit, after, filter, scope);
+    if scope.is_empty() {
+        return pipeline;
+    }
+    if scope.ordinary && !scope.paced {
+        if let Some(last) = pipeline.last_mut() {
+            *last = doc! {"$project": projection};
+        }
+        return pipeline;
+    }
+    pipeline.extend([
+        doc! {"$lookup": {
+            "from": store.agents.name(),
+            "localField": "_id",
+            "foreignField": "_id",
+            "pipeline": [{"$project": projection}],
+            "as": "owned_candidate",
+        }},
+        doc! {"$unwind": "$owned_candidate"},
+        doc! {"$replaceWith": "$owned_candidate"},
+    ]);
+    pipeline
 }
 
 fn build_scoped(
@@ -190,7 +226,10 @@ fn build_scoped(
     // Only future paced work needs the three exact parent-index probes. Both
     // arms have their own LIMIT before their bounded union is sorted again.
     let mut paced = available;
-    paced.insert(format!("{FIELD}.until"), doc! {"$gt": now, "$lte": latest});
+    paced.insert(
+        format!("{FIELD}.until"),
+        doc! {"$exists": true, "$gt": now, "$lte": latest},
+    );
     paced.insert("$expr", candidate);
     let projection = if include_ownership_hints {
         doc! {"_id": 1, "revision": 1, FIELD: 1, "agent_command_admission_fence": 1,

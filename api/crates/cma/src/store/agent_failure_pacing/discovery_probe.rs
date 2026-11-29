@@ -1,5 +1,9 @@
 //! Bounded indexed pre-probes that narrow Agent work discovery to active arms and filters.
 use super::*;
+use mongodb::options::Hint;
+
+pub(super) const DUE_WORK_INDEX: &str = "agents_due_work";
+pub(super) const PACED_WORK_INDEX: &str = "agents_paced_work";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::store) struct DiscoveryScope {
@@ -21,6 +25,18 @@ impl DiscoveryScope {
 
     pub(in crate::store) fn is_empty(self) -> bool {
         !self.ordinary && !self.paced
+    }
+}
+
+/// Pin the outer discovery scan to the exact matching work index so MongoDB's
+/// planner never falls back to `_id_` ordering or multi-index enumeration.
+pub(in crate::store) fn pipeline_hint(scope: DiscoveryScope) -> Option<Hint> {
+    if scope.ordinary {
+        Some(Hint::Name(DUE_WORK_INDEX.into()))
+    } else if scope.paced {
+        Some(Hint::Name(PACED_WORK_INDEX.into()))
+    } else {
+        None
     }
 }
 
@@ -59,7 +75,10 @@ pub(super) fn ordinary_probe_filter(now: &str, include_claimed: bool) -> Documen
 
 pub(super) fn paced_probe_filter(now: &str, latest: &str, include_claimed: bool) -> Document {
     let mut filter = probe_base(now, include_claimed);
-    filter.insert(format!("{FIELD}.until"), doc! {"$gt": now, "$lte": latest});
+    filter.insert(
+        format!("{FIELD}.until"),
+        doc! {"$exists": true, "$gt": now, "$lte": latest},
+    );
     filter
 }
 
@@ -73,9 +92,11 @@ pub(super) fn marker_probe_filter(field: &str) -> Document {
 async fn exists(
     collection: &mongodb::Collection<Document>,
     filter: Document,
+    index: &str,
 ) -> Result<bool, SandboxStoreError> {
     collection
         .find_one(filter)
+        .hint(Hint::Name(index.into()))
         .projection(doc! {"_id": 1})
         .await
         .map(|row| row.is_some())
@@ -90,7 +111,7 @@ async fn optional_marker_exists(
     if !enabled {
         return Ok(false);
     }
-    exists(collection, marker_probe_filter(field)).await
+    exists(collection, marker_probe_filter(field), DUE_WORK_INDEX).await
 }
 
 /// Probe the indexed candidate arms first, then advisory marker presence only
@@ -103,10 +124,15 @@ pub(in crate::store) async fn probe_scope(
 ) -> Result<DiscoveryScope, SandboxStoreError> {
     let latest = pacing_latest(now);
     let (ordinary, paced) = tokio::try_join!(
-        exists(&store.agents, ordinary_probe_filter(now, include_claimed)),
+        exists(
+            &store.agents,
+            ordinary_probe_filter(now, include_claimed),
+            DUE_WORK_INDEX,
+        ),
         exists(
             &store.agents,
             paced_probe_filter(now, &latest, include_claimed),
+            PACED_WORK_INDEX,
         ),
     )?;
     if !ordinary && !paced {
