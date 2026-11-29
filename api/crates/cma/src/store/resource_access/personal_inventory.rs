@@ -1,10 +1,14 @@
 //! One fresh snapshot fences every selected Agent before release.
 use layer2_core::resource_access::{
-    ResourceAccessSnapshot, ResourceAccessStoreError, ResourceTarget, MAX_ACTIVE_RESOURCE_SHARES,
+    PersonalAgentOrphanFence, ResourceAccessSnapshot, ResourceAccessStoreError, ResourceTarget,
+    MAX_ACTIVE_RESOURCE_SHARES,
 };
 use layer2_core::sandbox::store::MAX_PAGE_SIZE;
 use layer2_core::sandbox::Agent;
-use mongodb::bson::{doc, Document};
+use mongodb::{
+    bson::{doc, Document},
+    Client, Collection,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -147,6 +151,39 @@ async fn read(
     .await
 }
 
+pub(in crate::store) async fn orphan_fence(
+    client: &Client,
+    collections: super::snapshot_lineage::LineageCollections<'_>,
+    shares: &str,
+    agents: &[Agent],
+) -> Result<PersonalAgentOrphanFence, ResourceAccessStoreError> {
+    if agents.len() > usize::from(MAX_PAGE_SIZE)
+        || agents.windows(2).any(|pair| pair[0].id >= pair[1].id)
+    {
+        return Err(ResourceAccessStoreError::Invalid);
+    }
+    let mut session = client
+        .start_session()
+        .snapshot(true)
+        .await
+        .map_err(|_| ResourceAccessStoreError::Unavailable)?;
+    let mut orphaned = Vec::new();
+    let agents_collection = collections.agents;
+    let pipeline = query::plan_from(collections, shares, agents, false);
+    let complete = read_sources(
+        agents_collection,
+        agents,
+        &mut session,
+        false,
+        pipeline,
+        |_, _| Err(ResourceAccessStoreError::Corrupt),
+        Some(&mut orphaned),
+    )
+    .await
+    .map_err(error)?;
+    Ok(PersonalAgentOrphanFence { complete, orphaned })
+}
+
 #[tracing::instrument(
     level = "debug",
     target = "cma.agent_inventory",
@@ -160,7 +197,18 @@ pub(in crate::store) async fn read_with_sources(
     extra: Vec<Document>,
     consume: impl FnMut(&str, Document) -> Result<(), ResourceAccessStoreError>,
 ) -> Result<Vec<ResourceAccessSnapshot>, ReadError> {
-    read_sources(store, agents, session, false, extra, consume).await
+    let mut pipeline = query::plan(store, agents, false);
+    pipeline.extend(extra);
+    read_sources(
+        &store.agents,
+        agents,
+        session,
+        false,
+        pipeline,
+        consume,
+        None,
+    )
+    .await
 }
 
 /// Reuse only Agents decoded from a prior query in the supplied snapshot.
@@ -178,7 +226,18 @@ pub(in crate::store) async fn read_captured_sources(
     extra: Vec<Document>,
     consume: impl FnMut(&str, Document) -> Result<(), ResourceAccessStoreError>,
 ) -> Result<Vec<ResourceAccessSnapshot>, ReadError> {
-    read_sources(store, agents, session, true, extra, consume).await
+    let mut pipeline = query::plan(store, agents, true);
+    pipeline.extend(extra);
+    read_sources(
+        &store.agents,
+        agents,
+        session,
+        true,
+        pipeline,
+        consume,
+        None,
+    )
+    .await
 }
 
 #[tracing::instrument(
@@ -188,17 +247,16 @@ pub(in crate::store) async fn read_captured_sources(
     skip_all
 )]
 async fn read_sources(
-    store: &MongoSandboxStore,
+    agents_collection: &Collection<Document>,
     agents: &[Agent],
     session: &mut mongodb::ClientSession,
     captured: bool,
-    extra: Vec<Document>,
+    pipeline: Vec<Document>,
     mut consume: impl FnMut(&str, Document) -> Result<(), ResourceAccessStoreError>,
+    orphaned: Option<&mut Vec<Agent>>,
 ) -> Result<Vec<ResourceAccessSnapshot>, ReadError> {
     let max_rows = agents.len();
-    let collection = crate::store::snapshot_collection::collection(&store.agents, true);
-    let mut pipeline = query::plan(store, agents, captured);
-    pipeline.extend(extra);
+    let collection = crate::store::snapshot_collection::collection(agents_collection, true);
     let mut cursor = collection
         .aggregate(pipeline)
         // A full small-record page fits in the initial reply. Mongo still
@@ -245,7 +303,7 @@ async fn read_sources(
     if kind.is_some() {
         return Err(ResourceAccessStoreError::Corrupt.into());
     }
-    let result = sources.page()?;
+    let result = sources.page(orphaned)?;
     telemetry.complete();
     Ok(result)
 }

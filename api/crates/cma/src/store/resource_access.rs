@@ -89,6 +89,23 @@ impl ResourceAccessStore for MongoSandboxStore {
         personal_inventory::fence(self, agents).await.map(Some)
     }
 
+    async fn personal_agent_orphan_fence(
+        &self,
+        agents: &[layer2_core::sandbox::Agent],
+    ) -> Result<
+        Option<layer2_core::resource_access::PersonalAgentOrphanFence>,
+        ResourceAccessStoreError,
+    > {
+        personal_inventory::orphan_fence(
+            &self.client,
+            self.into(),
+            self.resource_shares.name(),
+            agents,
+        )
+        .await
+        .map(Some)
+    }
+
     async fn organization_agent_page_fence(
         &self,
         agents: &[layer2_core::sandbox::Agent],
