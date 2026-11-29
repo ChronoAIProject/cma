@@ -75,7 +75,11 @@ impl AgentSandboxPools {
             .as_ref()
             .is_some_and(|pool| pool.metadata.deletion_timestamp.is_some());
         if let Some(pool) = &pool {
-            if !retirement_target(pool)? {
+            let zero = retirement_target(pool)?;
+            if pool_deleting {
+                return Ok(NativePoolRetirement::PendingDeletion);
+            }
+            if !zero {
                 return Ok(NativePoolRetirement::PendingDrain);
             }
         }
