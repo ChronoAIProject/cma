@@ -23,6 +23,8 @@ pub struct AgentReadService {
     response_logs: Option<Arc<dyn super::store::AgentResponseLogStore>>,
 }
 
+#[path = "agent_reads/authority.rs"]
+mod authority;
 #[path = "agent_reads/authorized.rs"]
 mod authorized;
 #[path = "agent_reads/composition.rs"]
