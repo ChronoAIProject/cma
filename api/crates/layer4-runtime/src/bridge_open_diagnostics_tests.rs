@@ -193,7 +193,7 @@ async fn unresolved_load_suppresses_the_later_new_calls_stderr_tail() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn resolved_load_allows_an_isolated_new_call_to_capture_stderr() {
+async fn resolved_load_allows_an_isolated_new_rejection_without_stderr_attribution() {
     let log = Log::default();
     let _guard = log.install();
     let diagnostics = Arc::new(OpenDiagnostics::new("agent"));
@@ -206,7 +206,9 @@ async fn resolved_load_allows_an_isolated_new_call_to_capture_stderr() {
     tokio::time::sleep(STDERR_DRAIN_WINDOW + Duration::from_millis(1)).await;
     let text = log.text();
     assert_eq!(text.matches("ACP session/new rejected").count(), 1);
-    assert!(text.contains("EACCES"));
+    assert!(text.contains("stderr_tail=[]"));
+    assert!(text.contains("stderr_source=\"previous_open_on_bridge\""));
+    assert!(!text.contains("EACCES"));
     assert!(!text.contains("ENOENT"));
 }
 
@@ -249,6 +251,13 @@ async fn expect_reply(
 }
 
 #[cfg(unix)]
+async fn expect_exit(bridge: &crate::bridge::Bridge) {
+    tokio::time::timeout(Duration::from_secs(2), bridge.ended())
+        .await
+        .expect("fixture child should exit after its final reply");
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn bridge_relays_the_original_response_and_logs_the_redacted_stderr() {
     let open = br#"{"jsonrpc":"2.0","id":"cma-rpc-fixture-3","method":"session/new"}"#;
@@ -265,7 +274,7 @@ printf '%s\n' "$1""#,
     assert!(bridge.send(open.to_vec()).await);
     expect_reply(&mut output, failure).await;
     let text = log.wait_for("ACP session/new rejected").await;
-    bridge.terminate().await.unwrap();
+    expect_exit(&bridge).await;
 
     let expected_id = Sha256::digest(b"string:cma-rpc-fixture-3");
     assert!(
@@ -304,10 +313,11 @@ printf '%s\n' "$2""#,
     assert!(bridge.send(CONTINUE.to_vec()).await);
     expect_reply(&mut output, FAILURE).await;
     let text = log.wait_for("ACP session/new rejected").await;
-    bridge.terminate().await.unwrap();
+    expect_exit(&bridge).await;
 
     let id = Sha256::digest([b"integer:".as_slice(), &3_i64.to_be_bytes()].concat());
     assert!(text.contains(&format!("rpc_id_sha256={id:x}")), "{text}");
+    assert!(text.contains("stderr_tail=[]"), "{text}");
     assert!(!text.contains("ENOENT"), "{text}");
 }
 
@@ -340,8 +350,14 @@ printf '%s\n' "$3""#,
 
     let id = Sha256::digest([b"integer:".as_slice(), &4_i64.to_be_bytes()].concat());
     let text = log.wait_for(&format!("rpc_id_sha256={id:x}")).await;
-    bridge.terminate().await.unwrap();
-    assert!(text.contains("EACCES"), "{text}");
+    expect_exit(&bridge).await;
+    assert!(text.contains("rpc_error=-32603"), "{text}");
+    assert!(text.contains("stderr_tail=[]"), "{text}");
+    assert!(
+        text.contains("stderr_source=\"previous_open_on_bridge\""),
+        "{text}"
+    );
+    assert!(!text.contains("EACCES"), "{text}");
     assert_eq!(
         text.matches("ACP session/new rejected").count(),
         1,
