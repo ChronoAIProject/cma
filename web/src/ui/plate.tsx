@@ -76,6 +76,7 @@ export function usePlateFocus(
   enabled = true,
   getReturnFocus?: () => HTMLElement | null,
   layer: 'drawer' | 'modal' = 'drawer',
+  recoverFocusOnContentChange = false,
 ): void {
   const closeRef = useRef(onClose);
 
@@ -92,6 +93,27 @@ export function usePlateFocus(
     const plate = { panel, layer };
     activePlates.push(plate);
     if (topPlate() === plate) focusInitial(panel);
+
+    // A state change can remove or disable the focused control without a Tab
+    // event. Only the active plate may recover focus after the DOM update.
+    const observer = recoverFocusOnContentChange
+      ? new MutationObserver(() => {
+          if (
+            topPlate() === plate &&
+            document.activeElement === document.body &&
+            panel.isConnected &&
+            panel.closest('[hidden], [inert]') === null
+          ) {
+            focusInitial(panel);
+          }
+        })
+      : undefined;
+    observer?.observe(panel, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['disabled', 'hidden', 'inert'],
+    });
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || topPlate() !== plate) return;
@@ -127,6 +149,7 @@ export function usePlateFocus(
 
     document.addEventListener('keydown', onKeyDown);
     return () => {
+      observer?.disconnect();
       document.removeEventListener('keydown', onKeyDown);
       const wasTop = topPlate() === plate;
       activePlates.splice(activePlates.indexOf(plate), 1);
@@ -136,5 +159,5 @@ export function usePlateFocus(
       if (remaining && !remaining.panel.contains(target)) focusInitial(remaining.panel);
       else target?.focus();
     };
-  }, [panelRef, enabled, getReturnFocus, layer]);
+  }, [panelRef, enabled, getReturnFocus, layer, recoverFocusOnContentChange]);
 }
