@@ -1,6 +1,6 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use axum::http::StatusCode;
 use base64::Engine as _;
@@ -11,8 +11,8 @@ use layer2_core::sandbox::control::*;
 use layer2_core::{SandboxId, SubjectId};
 use serde_json::{json, Value};
 
-use super::cookie_authorization;
 use super::test_fixture::*;
+use super::{cookie_authorization, custody::CommandCustody};
 use crate::auth::persistence::SecretValue;
 
 #[tokio::test]
@@ -68,6 +68,87 @@ async fn same_incarnation_rotation_recovers_command_admission_and_deferred_execu
             "admission old_status={old_status}"
         );
     }
+}
+
+#[tokio::test]
+async fn deferred_command_recovers_durable_successor_after_local_publication_change() {
+    let f = DeferredFixture::new().await;
+    let mut due = f.seed().await;
+    due.tokens.as_mut().unwrap().expires_at = SystemTime::now() + Duration::from_secs(30);
+    f.store.put_subject(due.clone()).await.unwrap();
+    let mut custody = CommandCustody::Personal(due.clone());
+    let original = f
+        .hold_introspection(StatusCode::OK, &["cma:sandbox:use"])
+        .await;
+    let auth = f.auth.clone();
+    let pending = tokio::spawn(async move {
+        let request = auth.verify_command_custody(&mut custody).await?;
+        auth.require_command_custody(&custody).await?;
+        Ok::<_, CommandAuthorizationError>((request, custody))
+    });
+    reached(&original).await;
+
+    crate::auth::refresh::refresh_if_needed(&f.auth, &mut due)
+        .await
+        .unwrap();
+    assert_eq!(f.provider.exchange_requests.load(Ordering::SeqCst), 1);
+    let successor = f
+        .hold_introspection(StatusCode::OK, &["cma:sandbox:use"])
+        .await;
+    original.release.notify_one();
+    reached(&successor).await;
+    assert!(!pending.is_finished());
+    f.set_introspection(StatusCode::OK, &["cma:sandbox:use"])
+        .await;
+    successor.release.notify_one();
+
+    let (request, CommandCustody::Personal(custody)) = pending.await.unwrap().unwrap() else {
+        panic!("the command must keep personal custody");
+    };
+    assert_eq!(request.subject, caller().subject);
+    assert_eq!(request.authorization, caller().authorization);
+    assert_eq!(request.delegated_credential.as_deref(), Some(ROTATED));
+    assert_eq!(custody.incarnation, due.incarnation);
+    assert_eq!(custody.token_generation, due.token_generation);
+    assert_eq!(
+        custody.tokens.as_ref().unwrap().access_token.expose(),
+        ROTATED
+    );
+    assert_eq!(f.provider.requests.load(Ordering::SeqCst), 5);
+}
+
+#[tokio::test]
+async fn deferred_command_publication_change_without_successor_is_unavailable() {
+    let f = DeferredFixture::new().await;
+    f.seed().await;
+    let authority = f
+        .auth
+        .personal_command_authority(&caller(), INITIAL)
+        .await
+        .unwrap();
+    let command = envelope(
+        authority,
+        AgentOwner::Person {
+            subject: caller().subject,
+        },
+    );
+    let before = f.provider.requests.load(Ordering::SeqCst);
+    let original = f
+        .hold_introspection(StatusCode::OK, &["cma:sandbox:use"])
+        .await;
+    let auth = f.auth.clone();
+    let pending = tokio::spawn(async move { auth.authorize_command(&command).await });
+    reached(&original).await;
+    f.auth.identity_store.invalidate_token(INITIAL);
+    f.set_introspection(StatusCode::OK, &["cma:sandbox:use"])
+        .await;
+    original.release.notify_one();
+
+    assert_eq!(
+        pending.await.unwrap(),
+        Err(CommandAuthorizationError::Unavailable)
+    );
+    assert_eq!(f.provider.requests.load(Ordering::SeqCst) - before, 2);
 }
 
 #[tokio::test]
