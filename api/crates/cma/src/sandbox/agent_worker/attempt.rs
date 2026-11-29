@@ -302,7 +302,7 @@ impl AgentWorker {
             self.dependencies.store.get_agent(id),
         )
         .await;
-        matches!(observed, Ok(Ok(agent)) if agent.is_none_or(|agent| agent.revision > revision))
+        matches!(observed, Ok(Ok(agent)) if agent.as_ref().is_none_or(|agent| agent.revision > revision))
     }
 
     async fn run_unpaced(
