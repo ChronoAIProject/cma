@@ -3,6 +3,7 @@ import { LocalStartup } from './agent-startup-fixtures';
 import { LocalAgentV2, binding } from './agent-v2.fixture';
 import { LocalSandboxFilters } from './sandbox-status-filter.fixture';
 import { insideViewport, rail, routeHead, routePolicy, settleShell } from './shell-layout.fixture';
+import './shell-skip-navigation.cases';
 
 for (const width of [390, 360, 320]) {
   for (const running of [false, true]) {

@@ -2,6 +2,7 @@ import { DragHandle } from './ColumnDragHandle';
 import { SidebarContext } from './sidebarContext';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import {
   CENTER_MIN,
   SIDEBAR_AUTO_COLLAPSE,
@@ -45,6 +46,7 @@ interface AppFrameProps {
         readonly onNavigate: () => void;
       }) => ReactNode);
   readonly center: ReactNode;
+  readonly mainContentId?: string;
   /** Always rendered. A closed details column is zero-wide, never unmounted. */
   readonly details?: ReactNode;
   /** Whether the details column is asked for. */
@@ -76,6 +78,7 @@ interface AppFrameProps {
 export function AppFrame({
   sidebar,
   center,
+  mainContentId,
   details,
   detailsOpen,
   detailsExpanded = false,
@@ -312,6 +315,24 @@ export function AppFrame({
           : `${String(columns.sidebar)}px ${String(columns.center)}px ${String(columns.details)}px`,
       }}
     >
+      {mainContentId && !detailsModal ? (
+        <a
+          className="frame__skip-link sr-only"
+          href={`#${mainContentId}`}
+          onClick={(event) => {
+            const main = frameRef.current?.querySelector<HTMLElement>(
+              `#${CSS.escape(mainContentId)}`,
+            );
+            if (!main) return;
+            event.preventDefault();
+            // The phone drawer makes the center inert until its close commits.
+            if (sidebarOverlay) flushSync(toggleSidebar);
+            main.focus();
+          }}
+        >
+          Skip to main content
+        </a>
+      ) : null}
       <div
         className="frame__sidebar"
         inert={detailsModal || undefined}
