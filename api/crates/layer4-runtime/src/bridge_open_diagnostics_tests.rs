@@ -29,13 +29,33 @@ impl Log {
     }
 
     fn install(&self) -> tracing::subscriber::DefaultGuard {
+        self.install_at(tracing::Level::INFO)
+    }
+
+    fn install_at(&self, level: tracing::Level) -> tracing::subscriber::DefaultGuard {
         let log = self.clone();
         tracing::subscriber::set_default(
             tracing_subscriber::fmt()
                 .with_ansi(false)
+                .with_max_level(level)
                 .with_writer(move || log.clone())
                 .finish(),
         )
+    }
+
+    #[cfg(unix)]
+    async fn wait_for(&self, message: &str) -> String {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let text = self.text();
+                if text.contains(message) {
+                    return text;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("missing {message} in Runtime log:\n{}", self.text()))
     }
 }
 
@@ -191,16 +211,16 @@ async fn resolved_load_allows_an_isolated_new_call_to_capture_stderr() {
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn bridge_relays_the_original_response_and_logs_the_redacted_stderr() {
-    use crate::bridge::{Bridge, Outbound};
+fn start_subprocess(script: &str, replies: &[&[u8]]) -> crate::bridge::Bridge {
     use layer3_adapter::{AgentLaunch, AgentSlot};
     use std::collections::BTreeMap;
 
-    let open = br#"{"jsonrpc":"2.0","id":"cma-rpc-fixture-3","method":"session/new"}"#;
-    let failure = br#"{"jsonrpc":"2.0","id":"cma\u002drpc-fixture-3","error":{"code":-32603,"message":"private fixture message"}}"#;
-    let log = Log::default();
-    let _guard = log.install();
+    let mut args = vec!["-c".into(), script.into(), "fixture".into()];
+    args.extend(
+        replies
+            .iter()
+            .map(|reply| std::str::from_utf8(reply).unwrap().to_owned()),
+    );
     let launch = AgentLaunch {
         operation_id: "agent:startup-fixture:open:v1".into(),
         request_sha256: "a".repeat(64),
@@ -208,37 +228,45 @@ async fn bridge_relays_the_original_response_and_logs_the_redacted_stderr() {
         cwd: "/tmp".into(),
         home: "/tmp".into(),
         program: "/bin/sh".into(),
-        args: vec![
-            "-c".into(),
-            r#"IFS= read -r request
-printf '%s\n' 'Error: spawn /private/fixture/tool ENOENT' >&2
-printf '%s\n' "$1""#
-                .into(),
-            "fixture".into(),
-            String::from_utf8(failure.to_vec()).unwrap(),
-        ],
+        args,
         env: BTreeMap::new(),
     };
-    let bridge = Bridge::start(&launch, &BTreeMap::new()).unwrap();
-    let mut output = bridge.subscribe();
-    assert!(bridge.send(open.to_vec()).await);
+    crate::bridge::Bridge::start(&launch, &BTreeMap::new()).unwrap()
+}
+
+#[cfg(unix)]
+async fn expect_reply(
+    output: &mut tokio::sync::broadcast::Receiver<crate::bridge::Outbound>,
+    reply: &[u8],
+) {
     assert_eq!(
         tokio::time::timeout(Duration::from_secs(2), output.recv())
             .await
             .unwrap()
             .unwrap(),
-        Outbound::Frame(failure.to_vec()),
+        crate::bridge::Outbound::Frame(reply.to_vec()),
     );
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while !log.text().contains("ACP session/new rejected") {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bridge_relays_the_original_response_and_logs_the_redacted_stderr() {
+    let open = br#"{"jsonrpc":"2.0","id":"cma-rpc-fixture-3","method":"session/new"}"#;
+    let failure = br#"{"jsonrpc":"2.0","id":"cma\u002drpc-fixture-3","error":{"code":-32603,"message":"private fixture message"}}"#;
+    let log = Log::default();
+    let _guard = log.install();
+    let bridge = start_subprocess(
+        r#"IFS= read -r request
+printf '%s\n' 'Error: spawn /private/fixture/tool ENOENT' >&2
+printf '%s\n' "$1""#,
+        &[failure],
+    );
+    let mut output = bridge.subscribe();
+    assert!(bridge.send(open.to_vec()).await);
+    expect_reply(&mut output, failure).await;
+    let text = log.wait_for("ACP session/new rejected").await;
     bridge.terminate().await.unwrap();
 
-    let text = log.text();
     let expected_id = Sha256::digest(b"string:cma-rpc-fixture-3");
     assert!(
         text.contains(&format!("rpc_id_sha256={expected_id:x}")),
@@ -248,4 +276,75 @@ printf '%s\n' "$1""#
     assert!(!text.contains("rpc-fixture-3"), "{text}");
     assert!(!text.contains("/private/fixture/tool"), "{text}");
     assert!(!text.contains("private fixture message"), "{text}");
+}
+
+#[cfg(unix)]
+const CONTINUE: &[u8] = br#"{"jsonrpc":"2.0","method":"fixture/continue"}"#;
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bridge_does_not_attribute_delayed_load_stderr_to_a_later_new_failure() {
+    let log = Log::default();
+    let _guard = log.install_at(tracing::Level::DEBUG);
+    let bridge = start_subprocess(
+        r#"IFS= read -r load
+printf '%s\n' "$1"
+IFS= read -r new
+printf '%s\n' 'ENOENT from the previous load' >&2
+IFS= read -r continue_fixture
+printf '%s\n' "$2""#,
+        &[LOAD_FAILURE, FAILURE],
+    );
+    let mut output = bridge.subscribe();
+    assert!(bridge.send(LOAD.to_vec()).await);
+    expect_reply(&mut output, LOAD_FAILURE).await;
+    assert!(bridge.send(OPEN.to_vec()).await);
+    // The stderr reader observed the delayed load bytes while the new request was pending.
+    log.wait_for("agent bridge wrote diagnostics").await;
+    assert!(bridge.send(CONTINUE.to_vec()).await);
+    expect_reply(&mut output, FAILURE).await;
+    let text = log.wait_for("ACP session/new rejected").await;
+    bridge.terminate().await.unwrap();
+
+    let id = Sha256::digest([b"integer:".as_slice(), &3_i64.to_be_bytes()].concat());
+    assert!(text.contains(&format!("rpc_id_sha256={id:x}")), "{text}");
+    assert!(!text.contains("ENOENT"), "{text}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bridge_resumes_diagnostics_after_both_overlapping_opens_resolve() {
+    let second_failure = br#"{"jsonrpc":"2.0","id":4,"error":{"code":-32603}}"#;
+    let log = Log::default();
+    let _guard = log.install_at(tracing::Level::DEBUG);
+    let bridge = start_subprocess(
+        r#"IFS= read -r load
+IFS= read -r first_new
+printf '%s\n' "$1" "$2"
+IFS= read -r second_new
+printf '%s\n' 'EACCES from the isolated new session' >&2
+IFS= read -r continue_fixture
+printf '%s\n' "$3""#,
+        &[LOAD_FAILURE, FAILURE, second_failure],
+    );
+    let mut output = bridge.subscribe();
+    assert!(bridge.send(LOAD.to_vec()).await);
+    assert!(bridge.send(OPEN.to_vec()).await);
+    expect_reply(&mut output, LOAD_FAILURE).await;
+    expect_reply(&mut output, FAILURE).await;
+
+    assert!(bridge.send(SECOND_OPEN.to_vec()).await);
+    log.wait_for("agent bridge wrote diagnostics").await;
+    assert!(bridge.send(CONTINUE.to_vec()).await);
+    expect_reply(&mut output, second_failure).await;
+
+    let id = Sha256::digest([b"integer:".as_slice(), &4_i64.to_be_bytes()].concat());
+    let text = log.wait_for(&format!("rpc_id_sha256={id:x}")).await;
+    bridge.terminate().await.unwrap();
+    assert!(text.contains("EACCES"), "{text}");
+    assert_eq!(
+        text.matches("ACP session/new rejected").count(),
+        1,
+        "{text}"
+    );
 }
