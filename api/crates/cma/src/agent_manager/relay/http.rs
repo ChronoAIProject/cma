@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures_util::StreamExt;
-use relay_diagnostics::RelayDiagnostic;
+use relay_diagnostics::{peer_live_forbidden, peer_live_refusal, RelayDiagnostic};
 
 pub(super) use public_access::authorize_public;
 
@@ -42,12 +42,13 @@ async fn route_request(
     let file_read = !private && file_read::eligible(request.uri().path(), request.method());
     let cancellation = queued_cancellation::agent_id(&request);
     let is_cancellation = cancellation.is_some();
+    let mut diagnostic = RelayDiagnostic::from_request(&request);
     if let Some(id) = cancellation.as_ref().filter(|_| proof.is_none()) {
         return queued_cancellation::try_local(&relay, id, request, next).await;
     }
     let Some(id) = cancellation.or_else(|| agent_path(request.uri().path(), private)) else {
         return if private || proof.is_some() {
-            StatusCode::FORBIDDEN.into_response()
+            peer_live_forbidden(diagnostic.as_ref(), Refusal::InvalidAgent)
         } else {
             next.run(request).await
         };
@@ -76,14 +77,14 @@ async fn route_request(
     {
         return layer1_public::auth::NotAuthenticated.into_response();
     }
-    let mut diagnostic = RelayDiagnostic::from_request(&request);
-    let observer = request
-        .uri()
-        .path()
-        .starts_with("/internal/agent-manager/v1/live/");
     let class = capacity::class(request.uri().path(), request.method());
+    let observer = class == capacity::Class::Observer;
     let Ok(slot) = relay.acquire(class) else {
-        return capacity::refused(observer);
+        return peer_live_refusal(
+            diagnostic.as_ref(),
+            Refusal::ObserverSlotsExhausted,
+            capacity::refused(observer),
+        );
     };
     // A draining receiver must authenticate the signed hop before reporting
     // handoff. Public ingress and unrelated coordinator failures still refuse.
@@ -110,13 +111,23 @@ async fn route_request(
         .try_acquire_many_owned(body_limit as u32)
     else {
         metrics::counter!("cma_relay_refusals_total", "class" => "ordinary", "reason" => "body_budget").increment(1);
-        return capacity::refused(observer);
+        return peer_live_refusal(
+            diagnostic.as_ref(),
+            Refusal::BodyBudgetExhausted,
+            capacity::refused(observer),
+        );
     };
     let (parts, body) = request.into_parts();
     let bytes = match tokio::time::timeout(Duration::from_secs(5), to_bytes(body, body_limit)).await
     {
         Ok(Ok(bytes)) => bytes,
-        _ => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+        _ => {
+            return peer_live_refusal(
+                diagnostic.as_ref(),
+                Refusal::BodyTooLarge,
+                StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+            )
+        }
     };
     let mut request = Request::from_parts(parts, Body::from(bytes.clone()));
     // One public ingress can consume its own proof. A peer or handoff must independently verify.
@@ -273,7 +284,7 @@ async fn route_request(
         (destination, reports_handoff)
     } else {
         if private {
-            return StatusCode::FORBIDDEN.into_response();
+            return peer_live_forbidden(diagnostic.as_ref(), Refusal::PeerProofMissing);
         }
         match relay.destination(&id).await {
             Ok(value) => (value, false),
@@ -311,7 +322,7 @@ async fn route_request(
     }
     if private || local_settings {
         // A retryable typed refusal: the caller may land on the owner next.
-        return unavailable();
+        return peer_live_refusal(diagnostic.as_ref(), Refusal::OwnerNotLocal, unavailable());
     }
     let claim = match file_identity::project(&relay, &request, &bytes, browser_proof.as_ref()).await
     {

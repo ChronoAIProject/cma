@@ -166,7 +166,10 @@ impl Relay {
         })();
         async move {
             let Some((verified, for_receiver)) = proof else {
-                return Err(StatusCode::FORBIDDEN.into_response());
+                return Err(relay_diagnostics::peer_live_forbidden(
+                    diagnostic.as_deref(),
+                    Refusal::PeerSignature,
+                ));
             };
             if !for_receiver {
                 return Err(http::unavailable_with(
@@ -191,7 +194,7 @@ impl Relay {
                 })
             {
                 if let Some(diagnostic) = diagnostic {
-                    diagnostic.record(Refusal::MembershipUnavailable);
+                    diagnostic.record_status(Refusal::MembershipUnavailable, StatusCode::FORBIDDEN);
                 }
                 return Err(StatusCode::FORBIDDEN.into_response());
             }
