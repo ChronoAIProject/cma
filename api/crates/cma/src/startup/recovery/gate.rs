@@ -23,6 +23,10 @@ use tokio::{
 };
 use tower::ServiceExt as _;
 
+mod provenance;
+#[cfg(test)]
+mod provenance_tests;
+
 // Leave time for the response to reach a client with a two-second fault budget.
 const HEADER_BUDGET: Duration = Duration::from_millis(1500);
 const BOUNDED_REQUESTS: usize = 64;
@@ -34,6 +38,7 @@ pub(super) struct Gate {
     done: watch::Sender<Option<bool>>,
     stop: watch::Sender<Option<Stop>>,
     bounded: Arc<Semaphore>,
+    provenance: Arc<Semaphore>,
 }
 
 #[derive(Clone, Copy)]
@@ -63,6 +68,7 @@ impl Gate {
             done: watch::channel(None).0,
             stop: watch::channel(None).0,
             bounded: Arc::new(Semaphore::new(BOUNDED_REQUESTS)),
+            provenance: Arc::new(Semaphore::new(provenance::REQUEST_LIMIT)),
         }
     }
 
@@ -210,25 +216,47 @@ impl Generation {
 }
 
 async fn dispatch(State(gate): State<Gate>, request: Request) -> Response {
-    let deadline = Instant::now() + HEADER_BUDGET;
+    let started = Instant::now();
+    let is_provenance = provenance::matches(&request);
     let (generation, permit) = match gate.admit() {
         Ok(admitted) => admitted,
-        Err(reason) => return gate.refuse(&request, reason),
+        Err(reason) => {
+            if is_provenance {
+                provenance::record_outcome(reason);
+            }
+            return gate.refuse(&request, reason);
+        }
     };
-    if generation.dependency.is_none() || !covered(&request) {
+    if generation.dependency.is_none() || !(is_provenance || covered(&request)) {
         return dispatch_admitted(generation, request, permit).await;
     }
+    let provenance_slot = if is_provenance {
+        let Ok(slot) = gate.provenance.clone().try_acquire_owned() else {
+            return provenance::refuse("capacity");
+        };
+        Some(slot)
+    } else {
+        None
+    };
     let Ok(slot) = gate.bounded.clone().try_acquire_owned() else {
+        if is_provenance {
+            return provenance::refuse("capacity");
+        }
         return unavailable("capacity");
     };
     // The response budget is independent of completion of an admitted call.
     // Keep its capacity and generation custody through a client disconnect or
     // deadline so an in-progress create can settle under its original key.
+    let provenance_generation = is_provenance.then(|| generation.clone());
     let mut request = tokio::spawn(async move {
         let _slot = slot;
+        let _provenance_slot = provenance_slot;
         dispatch_admitted(generation, request, permit).await
     });
-    match tokio::time::timeout_at(deadline, &mut request).await {
+    if let Some(generation) = provenance_generation {
+        return provenance::wait_for_headers(&gate, &generation, started, request).await;
+    }
+    match tokio::time::timeout_at(started + HEADER_BUDGET, &mut request).await {
         Ok(Ok(response)) => response,
         Ok(Err(_)) => unavailable("request"),
         Err(_) => unavailable("deadline"),
