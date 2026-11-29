@@ -25,6 +25,7 @@ async fn retirement_reauthorization_wakes_only_the_owners_parked_retirement() {
     ] {
         let mut original = sandbox(id);
         original.owner = SubjectId::new(owner);
+        original.name = id.into();
         original.status = SandboxStatus::Paused;
         original.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
         original.lifecycle.checkpoints.latest = Some(checkpoint(7));
