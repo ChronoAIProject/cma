@@ -26,6 +26,52 @@ pub enum ObservedResponseReadError {
 }
 
 impl AgentCommandService {
+    /// Recheck the durable record before releasing a Response or buffered frame.
+    pub async fn response_requires_review(
+        &self,
+        authorization: &AgentEventStreamAuthorization,
+        receipt: &CommandReceiptView,
+        verify_source: bool,
+    ) -> Result<bool, CommandAdmissionError> {
+        let (authorized, agent_id, _) = authorization.resource();
+        let capability = ResourceCapability::ViewHistory;
+        let target = ResourceTarget::Agent {
+            agent_id: agent_id.clone(),
+        };
+        let result = self
+            .with_authority_bound(authorized, capability, async {
+                let (record, review_required) = self
+                    .store
+                    .get_command_for_read(&receipt.command_id)
+                    .await?
+                    .ok_or(CommandLedgerError::NotFound)?;
+                let response_id = receipt
+                    .response_id
+                    .as_ref()
+                    .ok_or(CommandLedgerError::Corrupt)?;
+                if Self::reading(authorization, response_id, &record)?
+                    .command
+                    .receipt
+                    != *receipt
+                {
+                    return Err(CommandLedgerError::Corrupt.into());
+                }
+                Ok::<_, CommandAdmissionError>(
+                    review_required
+                        || (verify_source && !self.store.response_source_matches(&record).await?),
+                )
+            })
+            .await;
+        self.with_authority_bound(
+            authorized,
+            capability,
+            self.access
+                .validate_read_result(authorized, &target, capability),
+        )
+        .await??;
+        result?
+    }
+
     /// Observe under an existing nonrenewing history authorization. No request
     /// credential is retained by a stream and no poll renews its membership.
     pub async fn response_for_stream(

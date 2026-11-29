@@ -3,6 +3,7 @@
 use std::time::{Duration, SystemTime};
 
 use super::SandboxStoreError;
+use crate::sandbox::{SandboxWorkState, SandboxWorkStep};
 
 /// A retained reader/writer floor, independent of deployment feature switches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -43,6 +44,26 @@ impl WorkLeaseGrant {
             .and_then(|millis| i64::try_from(millis).ok())
             .ok_or(SandboxStoreError::Conflict)?;
         Self::new(expires_at, remaining)
+    }
+}
+
+impl SandboxWorkState {
+    /// Select the protocol from the same work snapshot used by the claim CAS.
+    pub fn claim_expiry(
+        &mut self,
+        renewable: bool,
+        now: &str,
+        requested_until: String,
+    ) -> Result<String, SandboxStoreError> {
+        if renewable
+            || self.authority_protocol.is_some()
+            || self.step == SandboxWorkStep::ProvisionRuntime
+        {
+            self.authority_protocol = Some(WorkAuthorityProtocol::RenewedV1);
+            renewal_deadline(now, &requested_until)
+        } else {
+            Ok(requested_until)
+        }
     }
 }
 

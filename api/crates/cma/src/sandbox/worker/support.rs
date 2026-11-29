@@ -1,7 +1,8 @@
 use std::time::{Duration, SystemTime};
 
 use layer2_core::sandbox::store::{
-    SandboxLifecycleStore, SandboxStoreError, SandboxTransaction, SandboxTransactionOutcome,
+    SandboxLifecycleStore, SandboxStoreError, SandboxTransaction, SandboxTransactionError,
+    SandboxTransactionOutcome,
 };
 use layer2_core::sandbox::work_retry::WorkRetryFailure;
 use layer2_core::sandbox::{
@@ -56,8 +57,8 @@ impl SandboxWorker {
             event_at,
             event,
         )
-        .await
-        .map(|_| ())
+        .await?;
+        Ok(())
     }
 
     pub(super) async fn advance_status(
@@ -73,12 +74,25 @@ impl SandboxWorker {
 
     pub(super) async fn advance_status_at(
         &self,
-        mut sandbox: Sandbox,
+        sandbox: Sandbox,
         status: SandboxStatus,
         next: SandboxWorkStep,
         now: SystemTime,
         ready_at: SystemTime,
     ) -> Result<(), SandboxStoreError> {
+        Ok(self
+            .advance_status_with_outcome(sandbox, status, next, now, ready_at)
+            .await?)
+    }
+
+    pub(super) async fn advance_status_with_outcome(
+        &self,
+        mut sandbox: Sandbox,
+        status: SandboxStatus,
+        next: SandboxWorkStep,
+        now: SystemTime,
+        ready_at: SystemTime,
+    ) -> Result<(), SandboxTransactionError> {
         let expected_revision = sandbox.revision;
         let previous = sandbox.status;
         let fence = self.claimed_fence(&sandbox)?;
@@ -136,8 +150,8 @@ impl SandboxWorker {
             event_at,
             SandboxEventKind::Failed { failure: typed },
         )
-        .await
-        .map(|_| ())
+        .await?;
+        Ok(())
     }
 
     pub(super) async fn retry_failure(
@@ -234,7 +248,7 @@ async fn commit_advance(
     sandbox: Sandbox,
     event_at: String,
     event: SandboxEventKind,
-) -> Result<SandboxTransactionOutcome, SandboxStoreError> {
+) -> Result<SandboxTransactionOutcome, SandboxTransactionError> {
     sandbox.validate().map_err(|error| {
         SandboxStoreError::Corrupt(format!("advanced sandbox is invalid: {error}"))
     })?;
@@ -257,7 +271,6 @@ fn record_retirement_exhaustion(outcome: SandboxTransactionOutcome) {
 }
 
 #[cfg(test)]
-#[path = "support/retirement_metrics_tests.rs"]
 mod retirement_metrics_tests;
 
 pub(super) fn runtime(sandbox: &Sandbox) -> Option<RuntimeHandle> {

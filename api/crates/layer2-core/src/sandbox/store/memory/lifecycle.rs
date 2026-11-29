@@ -162,9 +162,10 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             return Ok(None);
         }
         let mut claimed = current.clone();
+        let expires_at = claimed.work.claim_expiry(false, &now, lease_expires_at)?;
         claimed
             .work
-            .claim(holder.to_string(), &now, lease_expires_at)
+            .claim(holder.to_string(), &now, expires_at)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         claimed.revision = claimed
             .revision

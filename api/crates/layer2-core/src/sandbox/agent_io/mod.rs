@@ -33,6 +33,7 @@ mod retained_input;
 pub use interruption::*;
 mod lane;
 mod ledger;
+mod ledger_store;
 mod queued_cancellation;
 mod queued_input;
 pub use queued_input::*;
@@ -84,9 +85,10 @@ pub use preparation_diagnostics::{command_access_error_kind, observe_command_pre
 
 pub use lane::{command_ready_for_claim, CommandLane};
 pub use ledger::{
-    command_key_digest, validate_command_reservation, AdmittedAgentCommand, AgentCommandStore,
-    CommandLedgerError, CommandReservation, CommandReservationResult, MAX_COMMAND_QUEUE_CAPACITY,
+    command_key_digest, validate_command_reservation, AdmittedAgentCommand, CommandLedgerError,
+    CommandReservation, CommandReservationResult, MAX_COMMAND_QUEUE_CAPACITY,
 };
+pub use ledger_store::AgentCommandStore;
 pub use queued_cancellation::{
     queued_cancellation_eligible, AdmittedQueuedCancellation, QueuedCancellationBinding,
     QueuedCancellationError, QueuedCancellationObservation, QueuedCancellationOutcome,

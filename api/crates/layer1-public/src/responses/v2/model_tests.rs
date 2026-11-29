@@ -108,6 +108,7 @@ fn reading(turn: Option<u64>) -> AgentResponseReading {
     AgentResponseReading {
         deferred_failure_detail: None,
         command: CommandStatusView {
+            review_required: false,
             receipt: CommandReceiptView {
                 command_id: AgentCommandId("cmd_models".into()),
                 response_id: Some(AgentResponseId("resp_models".into())),

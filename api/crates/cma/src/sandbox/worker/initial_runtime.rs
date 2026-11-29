@@ -1,7 +1,7 @@
 //! Transfer an exact installation proof while adopting the initial runtime.
 use std::time::SystemTime;
 
-use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxStoreError, SandboxWorkStep};
+use layer2_core::sandbox::{Sandbox, SandboxStoreError, SandboxWorkStep};
 use layer3_adapter::{AdapterError, InstallRequest, RuntimeAdoptionRequest, RuntimeHandle};
 
 use super::{support::adapter_failure, SandboxWorker};
@@ -104,7 +104,6 @@ impl SandboxWorker {
         completed_digest: Option<&str>,
         now: SystemTime,
     ) -> Result<Option<Sandbox>, SandboxStoreError> {
-        let prepared_installation = sandbox.work.prepared_installation_digest.is_some();
         let binding = sandbox
             .runtime
             .as_ref()
@@ -139,10 +138,8 @@ impl SandboxWorker {
         );
         match next {
             Ok(Some(step)) => {
-                if prepared_installation {
-                    sandbox.work.prepared_installation_digest = None;
-                }
-                self.advance_status(sandbox, SandboxStatus::Installing, step, now)
+                let binding = binding.clone();
+                self.publish_installing(sandbox, binding, step, now + inspection_started.elapsed())
                     .await?;
                 Ok(None)
             }

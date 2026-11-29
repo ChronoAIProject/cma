@@ -344,6 +344,25 @@ pub enum SandboxTransactionOutcome {
     RetirementMadeDue,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum SandboxTransactionError {
+    #[error("sandbox transaction did not commit: {0}")]
+    Aborted(String),
+    #[error("sandbox transaction commit is unresolved: {0}")]
+    Unresolved(String),
+    #[error(transparent)]
+    Store(#[from] SandboxStoreError),
+}
+
+impl From<SandboxTransactionError> for SandboxStoreError {
+    fn from(error: SandboxTransactionError) -> Self {
+        match error {
+            SandboxTransactionError::Store(error) => error,
+            error => Self::Unavailable(error.to_string()),
+        }
+    }
+}
+
 #[async_trait]
 pub trait SandboxTransactionStore: Send + Sync {
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError>;
@@ -351,7 +370,7 @@ pub trait SandboxTransactionStore: Send + Sync {
     async fn commit_with_outcome(
         &self,
         transaction: SandboxTransaction,
-    ) -> Result<SandboxTransactionOutcome, SandboxStoreError> {
+    ) -> Result<SandboxTransactionOutcome, SandboxTransactionError> {
         self.commit(transaction).await?;
         Ok(SandboxTransactionOutcome::Applied)
     }

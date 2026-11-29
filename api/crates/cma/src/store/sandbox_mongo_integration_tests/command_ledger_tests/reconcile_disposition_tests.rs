@@ -280,6 +280,12 @@ async fn legacy_replaced_dispatch_event_parks_without_settling_or_reissuing() {
     let (client, name) = database("reconcile_legacy_fence").await;
     let (store, agent, command, _) = working(&client, &name, 40, false).await;
     let dispatch = command.work.dispatch.as_ref().unwrap();
+    let id = &command.receipt.envelope.command_id;
+    assert_eq!(
+        store.get_command_for_read(id).await.unwrap(),
+        Some((command.clone(), false))
+    );
+    assert!(store.response_source_matches(&command).await.unwrap());
     let filter = doc! {"agent_id":agent.id.as_str(), "seq":dispatch.operation_sequence as i64};
     let raw = store
         .agent_log
@@ -297,7 +303,6 @@ async fn legacy_replaced_dispatch_event_parks_without_settling_or_reissuing() {
         .replace_one(filter.clone(), replacement.clone())
         .await
         .unwrap();
-    let id = &command.receipt.envelope.command_id;
     assert_eq!(store.reconcile_command(id).await.unwrap(), command);
     assert_eq!(store.reconcile_command(id).await.unwrap(), command);
     let row = store
@@ -309,10 +314,66 @@ async fn legacy_replaced_dispatch_event_parks_without_settling_or_reissuing() {
     let block = row.get_document(FIELD).unwrap();
     assert_eq!(block.get_str("reason").unwrap(), "invalid_evidence");
     assert!(block.get_bool("parked").unwrap());
+    let budget: Vec<Document> = store
+        .model_budget
+        .find(doc! {})
+        .await
+        .unwrap()
+        .try_collect()
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            store.get_command_for_read(id).await.unwrap(),
+            Some((command.clone(), true))
+        );
+        assert!(!store.response_source_matches(&command).await.unwrap());
+    }
     assert_eq!(
-        store.agent_log.find_one(filter).await.unwrap(),
+        store
+            .agent_commands
+            .find_one(doc! {"_id": id.as_str()})
+            .await
+            .unwrap(),
+        Some(row)
+    );
+    let after_budget: Vec<Document> = store
+        .model_budget
+        .find(doc! {})
+        .await
+        .unwrap()
+        .try_collect()
+        .await
+        .unwrap();
+    assert_eq!(after_budget, budget);
+    assert_eq!(
+        store.agent_log.find_one(filter.clone()).await.unwrap(),
         Some(replacement)
     );
+    let db = client.database(&name);
+    let receipt = command_reconciliation_recovery::run(&client, &db, id.as_str(), None)
+        .await
+        .unwrap();
+    let token = receipt["retry_token"].as_str().unwrap();
+    assert_eq!(
+        command_reconciliation_recovery::run(&client, &db, id.as_str(), Some(token))
+            .await
+            .unwrap()["requeued"],
+        true
+    );
+    assert_eq!(
+        store.get_command_for_read(id).await.unwrap(),
+        Some((command.clone(), false))
+    );
+    assert!(!store.response_source_matches(&command).await.unwrap());
+    store.agent_log.replace_one(filter, raw).await.unwrap();
+    assert!(store.response_source_matches(&command).await.unwrap());
+    store
+        .agent_log
+        .delete_one(doc! {"agent_id": agent.id.as_str(), "seq": dispatch.turn_sequence as i64})
+        .await
+        .unwrap();
+    assert!(!store.response_source_matches(&command).await.unwrap());
     client.database(&name).drop().await.unwrap();
 }
 
