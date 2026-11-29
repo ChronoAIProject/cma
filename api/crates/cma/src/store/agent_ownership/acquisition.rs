@@ -1,3 +1,4 @@
+use super::renewal_diagnostics::RenewalDiagnostic;
 use super::*;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::agent_ownership::{candidates, STORE_DEADLINE_MS};
@@ -6,8 +7,29 @@ use std::time::Duration;
 
 enum Change<'a> {
     Acquire(&'a AgentId, &'a str, &'a Membership),
-    Renew(&'a OwnershipToken),
+    Renew(RenewalDiagnostic<'a>),
     Release(&'a OwnershipToken),
+}
+
+impl<'a> Change<'a> {
+    fn renewal(&mut self) -> Option<&mut RenewalDiagnostic<'a>> {
+        match self {
+            Self::Renew(diagnostic) => Some(diagnostic),
+            _ => None,
+        }
+    }
+
+    fn phase(&mut self, phase: &'static str) {
+        if let Some(diagnostic) = self.renewal() {
+            diagnostic.phase(phase);
+        }
+    }
+
+    fn driver_error(&mut self, error: &mongodb::error::Error) {
+        if let Some(diagnostic) = self.renewal() {
+            diagnostic.driver_error(error);
+        }
+    }
 }
 
 enum AttemptError {
@@ -86,7 +108,7 @@ impl MongoAgentOwnership {
         &self,
         token: &OwnershipToken,
     ) -> Result<OwnershipLease, OwnershipError> {
-        self.change(Change::Renew(token))
+        self.change(Change::Renew(RenewalDiagnostic::new(token)))
             .await?
             .ok_or(OwnershipError::Stale)
     }
@@ -95,14 +117,28 @@ impl MongoAgentOwnership {
         self.change(Change::Release(token)).await.map(|_| ())
     }
 
-    async fn change(&self, change: Change<'_>) -> Result<Option<OwnershipLease>, OwnershipError> {
+    async fn change(
+        &self,
+        mut change: Change<'_>,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
         let mut last_conflict = None;
-        match tokio::time::timeout(
+        let result = tokio::time::timeout(
             Duration::from_millis(STORE_DEADLINE_MS),
-            self.change_with_retry(change, &mut last_conflict),
+            self.change_with_retry(&mut change, &mut last_conflict),
         )
-        .await
-        {
+        .await;
+        if let Some(diagnostic) = change.renewal() {
+            let outcome = match &result {
+                Ok(Ok(Some(_))) => None,
+                Ok(Ok(None) | Err(OwnershipError::Stale)) => Some("stale"),
+                Ok(Err(OwnershipError::IncompatibleProtocol)) => Some("incompatible_protocol"),
+                Ok(Err(OwnershipError::Invalid(_))) => Some("invalid_record"),
+                Ok(Err(OwnershipError::Unavailable(_))) => Some("store_unavailable"),
+                Err(_) => Some("transaction_deadline"),
+            };
+            diagnostic.finish(outcome);
+        }
+        match result {
             Ok(result) => result,
             Err(_) => Err(unavailable(match last_conflict {
                 Some(error) => format!(
@@ -115,13 +151,21 @@ impl MongoAgentOwnership {
 
     async fn change_with_retry(
         &self,
-        change: Change<'_>,
+        change: &mut Change<'_>,
         last_conflict: &mut Option<String>,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
         let mut delay = Duration::from_millis(5);
         loop {
-            let mut session = self.client.start_session().await.map_err(unavailable)?;
+            change.phase("start_session");
+            let mut session = self
+                .client
+                .start_session()
+                .await
+                .inspect_err(|error| change.driver_error(error))
+                .map_err(unavailable)?;
+            change.phase("start_transaction");
             if let Err(error) = start_transaction(&mut session).await {
+                change.driver_error(&error);
                 let _ = session.abort_guarded().await;
                 if known_aborted(&error) {
                     wait_after_abort(error, &mut delay, last_conflict).await;
@@ -134,7 +178,7 @@ impl MongoAgentOwnership {
                     self.acquire_attempt(id, instance, membership, &mut session)
                         .await
                 }
-                Change::Renew(token) => self.renew_attempt(token, &mut session).await,
+                Change::Renew(diagnostic) => self.renew_attempt(diagnostic, &mut session).await,
                 Change::Release(token) => self.release_attempt(token, &mut session).await,
             };
             let result = match result {
@@ -144,6 +188,7 @@ impl MongoAgentOwnership {
                     return Err(error);
                 }
                 Err(AttemptError::Driver(error)) => {
+                    change.driver_error(&error);
                     let _ = session.abort_guarded().await;
                     if known_aborted(&error) {
                         wait_after_abort(error, &mut delay, last_conflict).await;
@@ -152,13 +197,16 @@ impl MongoAgentOwnership {
                     return Err(unavailable(error));
                 }
             };
+            change.phase("commit");
             match commit_transaction(&mut session).await {
                 CommitOutcome::Committed => return Ok(result),
                 CommitOutcome::Retry(error) => {
+                    change.driver_error(&error);
                     wait_after_abort(error, &mut delay, last_conflict).await;
                 }
                 // Never expose a token whose majority commit is uncertain.
                 CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
+                    change.driver_error(&error);
                     return Err(unavailable(error));
                 }
             }
@@ -255,10 +303,13 @@ impl MongoAgentOwnership {
 
     async fn renew_attempt(
         &self,
-        token: &OwnershipToken,
+        diagnostic: &mut RenewalDiagnostic<'_>,
         session: &mut ClientSession,
     ) -> Result<Option<OwnershipLease>, AttemptError> {
+        let token = diagnostic.token();
+        diagnostic.phase("read_member");
         self.open_with_read(&token.instance_id, session).await?;
+        diagnostic.phase("fence_member");
         // Writing the member row conflicts with drain and prevents renewing an
         // owner from a stale snapshot of membership.
         let member = self
@@ -276,6 +327,7 @@ impl MongoAgentOwnership {
         if member.matched_count != 1 {
             return Err(OwnershipError::Stale.into());
         }
+        diagnostic.phase("renew_owner");
         let row = self
             .owners
             .find_one_and_update(

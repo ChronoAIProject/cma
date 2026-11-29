@@ -67,8 +67,9 @@ pub use pool::{
     NativePoolStatus,
 };
 pub use pool::{
-    ColdPoolHold, NativePoolConfiguration, NativePoolControl, NativePoolDrain,
-    NativePoolDrainStatus, NativePoolRetirement, NativePoolTarget,
+    ColdPoolHold, NativePoolAdmissionFence, NativePoolAllocation, NativePoolConfiguration,
+    NativePoolControl, NativePoolDrain, NativePoolDrainStatus, NativePoolRetirement,
+    NativePoolTarget,
 };
 pub use pool::{NativeFsGroupChangePolicy, NativePoolPodPolicy};
 pub use pool::{
@@ -195,6 +196,14 @@ impl AgentSandboxClient {
 
     pub fn warm_pools(&self) -> &AgentSandboxPools {
         &self.pools
+    }
+
+    pub fn with_native_pool_admission(
+        mut self,
+        admission: std::sync::Arc<dyn NativePoolAdmissionFence>,
+    ) -> Self {
+        std::sync::Arc::make_mut(&mut self.pools).set_admission(admission);
+        self
     }
 
     fn selector(&self) -> String {

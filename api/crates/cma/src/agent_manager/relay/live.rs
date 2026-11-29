@@ -373,7 +373,7 @@ pub(super) async fn serve(
         return refused(Refusal::ExecutionAuthorityMissing);
     };
     if authority.token.agent_id.as_str() != agent {
-        return refused(Refusal::AuthorityChanged);
+        return refused(Refusal::AuthorityChanged(AuthorityCheck::ExecutionAgent));
     }
     let Some(updates) = relay.updates.upgrade() else {
         return refused(Refusal::LiveUpdatesUnavailable);

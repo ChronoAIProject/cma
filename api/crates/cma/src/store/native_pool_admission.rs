@@ -1,0 +1,341 @@
+//! The allocation writer and collector serialize on one configuration document.
+use layer3_adapter::{
+    agent_sandbox::{NativePoolAdmissionFence, NativePoolAllocation, NativePoolBinding},
+    AdapterError, HomeVolumeScope,
+};
+use mongodb::{
+    bson::{doc, Document},
+    ClientSession, Collection, Database,
+};
+
+use super::{
+    commit_transaction, durability::majority_collection, schema::DOCUMENT_SCHEMA_VERSION,
+    settings::SETTINGS, start_transaction, transaction_terminal::GuardedTerminal as _,
+    CommitOutcome,
+};
+
+const KIND: &str = "native_pool_admission";
+
+pub(crate) struct MongoNativePoolAdmission {
+    rows: Collection<Document>,
+    database: Database,
+    scope: HomeVolumeScope,
+}
+
+struct Intent {
+    gate: String,
+    prefix: String,
+}
+
+impl MongoNativePoolAdmission {
+    pub(crate) fn for_sandbox_store(
+        store: &super::MongoSandboxStore,
+        authority: &str,
+        namespace: &str,
+        deployment: &str,
+    ) -> layer3_adapter::Result<Self> {
+        // Work publication can write the Sandbox lease in this transaction.
+        // The session must come from the client that owns that collection.
+        let database = store.client.database(&store.sandboxes.namespace().db);
+        Self::open(&database, authority, namespace, deployment)
+    }
+
+    fn open(
+        database: &Database,
+        authority: &str,
+        namespace: &str,
+        deployment: &str,
+    ) -> layer3_adapter::Result<Self> {
+        let scope = HomeVolumeScope::from_authority(
+            "native-pool-admission-v1",
+            &[authority, namespace, deployment],
+        )?;
+        Ok(Self {
+            rows: majority_collection(database, SETTINGS),
+            database: database.clone(),
+            scope,
+        })
+    }
+
+    fn gate(&self, sha256: &str) -> layer3_adapter::Result<String> {
+        if sha256.len() != 64
+            || !sha256
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            return Err(invalid());
+        }
+        let digest =
+            layer2_core::profiles::content_digest(&(&self.scope, sha256)).map_err(|_| invalid())?;
+        Ok(format!("{KIND}:{digest}"))
+    }
+
+    fn intent(&self, allocation: &NativePoolAllocation<'_>) -> layer3_adapter::Result<Intent> {
+        let generation = i64::try_from(allocation.generation).map_err(|_| invalid())?;
+        if generation < 1
+            || allocation.sandbox_id.is_empty()
+            || allocation.sandbox_id.len() > 256
+            || allocation.sandbox_id.chars().any(char::is_control)
+        {
+            return Err(invalid());
+        }
+        let gate = self.gate(allocation.config_sha256)?;
+        let identity =
+            layer2_core::profiles::content_digest(&(&gate, allocation.sandbox_id, generation))
+                .map_err(|_| invalid())?;
+        Ok(Intent {
+            gate,
+            prefix: format!("{KIND}:dispatch:{identity}"),
+        })
+    }
+
+    async fn session(&self) -> layer3_adapter::Result<ClientSession> {
+        let mut session = self
+            .database
+            .client()
+            .start_session()
+            .await
+            .map_err(|_| unavailable())?;
+        start_transaction(&mut session)
+            .await
+            .map_err(|_| unavailable())?;
+        Ok(session)
+    }
+
+    async fn register(
+        &self,
+        intent: &Intent,
+        permit: &str,
+        session: &mut ClientSession,
+    ) -> layer3_adapter::Result<()> {
+        // A close and a reservation must write the same document, including on
+        // first insertion. A majority-committed intent is required before I/O.
+        let mut gate = open_gate(&intent.gate);
+        gate.insert(
+            "active",
+            doc! {"$type":"long","$gte":0_i64,"$not":{"$type":"array"}},
+        );
+        self.rows.update_one(gate, doc! {
+            "$setOnInsert": {"document_schema_version":DOCUMENT_SCHEMA_VERSION,"state":"open"},
+            "$inc":{"active":1_i64},
+        }).upsert(true).session(&mut *session).await.map_err(|error| {
+            if super::sandbox_mongo::is_duplicate_key(&error) {
+                AdapterError::Unavailable("native pool admission is held or changed concurrently".into())
+            } else {
+                unavailable()
+            }
+        })?;
+        self.rows
+            .insert_one(doc! {
+                "_id":permit, "document_schema_version":DOCUMENT_SCHEMA_VERSION,
+                "kind":KIND, "gate":&intent.gate,"state":"dispatched",
+            })
+            .session(session)
+            .await
+            .map_err(|_| unavailable())?;
+        Ok(())
+    }
+
+    async fn decrement(
+        &self,
+        gate: &str,
+        removed: u64,
+        session: &mut ClientSession,
+    ) -> layer3_adapter::Result<()> {
+        let removed = i64::try_from(removed).map_err(|_| invalid())?;
+        if removed == 0 {
+            return Ok(());
+        }
+        let mut filter = open_gate(gate);
+        filter.insert(
+            "active",
+            doc! {"$gte":removed,"$type":"long","$not":{"$type":"array"}},
+        );
+        let result = self
+            .rows
+            .update_one(filter, doc! {"$inc":{"active":-removed}})
+            .session(session)
+            .await
+            .map_err(|_| unavailable())?;
+        if result.matched_count != 1 {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    async fn remove_permit(
+        &self,
+        permit: &str,
+        session: &mut ClientSession,
+    ) -> layer3_adapter::Result<()> {
+        let row = self.rows.find_one_and_delete(doc! {
+            "_id":permit,"kind":KIND,"state":"dispatched","document_schema_version":DOCUMENT_SCHEMA_VERSION,
+        }).session(&mut *session).await.map_err(|_| unavailable())?;
+        if let Some(row) = row {
+            self.decrement(row.get_str("gate").map_err(|_| invalid())?, 1, session)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn finish_claim(
+        &self,
+        intent: &Intent,
+        binding: &NativePoolBinding,
+        permit: Option<&str>,
+        session: &mut ClientSession,
+    ) -> layer3_adapter::Result<()> {
+        if let Some(permit) = permit {
+            self.remove_permit(permit, session).await?;
+        }
+        // Only the selected observations can be released by a Claim readback.
+        // Another attempt that may still dispatch survives a successful retry.
+        let selected = self
+            .rows
+            .delete_many(doc! {
+                // The two delimiters bound one allocation's attempts in the _id index.
+                "_id":{"$gte":format!("{}:", intent.prefix),"$lt":format!("{};", intent.prefix)},
+                "kind":KIND, "gate":&intent.gate,"state":"selected",
+                "pool_uid":&binding.uid, "template_uid":&binding.template_uid,
+                "document_schema_version":DOCUMENT_SCHEMA_VERSION,
+            })
+            .session(&mut *session)
+            .await
+            .map_err(|_| unavailable())?;
+        self.decrement(&intent.gate, selected.deleted_count, session)
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl NativePoolAdmissionFence for MongoNativePoolAdmission {
+    async fn reserve(
+        &self,
+        allocation: &NativePoolAllocation<'_>,
+    ) -> layer3_adapter::Result<String> {
+        let intent = self.intent(allocation)?;
+        let permit = format!("{}:{}", intent.prefix, uuid::Uuid::new_v4().simple());
+        let mut session = self.session().await?;
+        let outcome = self.register(&intent, &permit, &mut session).await;
+        finish(&mut session, outcome).await?;
+        Ok(permit)
+    }
+
+    async fn selected(
+        &self,
+        permit: &str,
+        binding: &NativePoolBinding,
+    ) -> layer3_adapter::Result<()> {
+        let result = self.rows.update_one(doc! {
+            "_id":permit,"kind":KIND,"gate":self.gate(&binding.config_sha256)?,
+            "state":"dispatched","document_schema_version":DOCUMENT_SCHEMA_VERSION,
+        }, doc! {"$set":{"state":"selected","pool_uid":&binding.uid,"template_uid":&binding.template_uid}})
+            .await.map_err(|_| unavailable())?;
+        if result.matched_count != 1 {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    async fn release(&self, permit: &str) -> layer3_adapter::Result<()> {
+        let mut session = self.session().await?;
+        let outcome = self.remove_permit(permit, &mut session).await;
+        finish(&mut session, outcome).await
+    }
+
+    async fn claimed(
+        &self,
+        allocation: &NativePoolAllocation<'_>,
+        binding: &NativePoolBinding,
+        permit: Option<&str>,
+    ) -> layer3_adapter::Result<()> {
+        let intent = self.intent(allocation)?;
+        if allocation.config_sha256 != binding.config_sha256 {
+            return Err(invalid());
+        }
+        let mut session = self.session().await?;
+        let outcome = self
+            .finish_claim(&intent, binding, permit, &mut session)
+            .await;
+        finish(&mut session, outcome).await
+    }
+
+    async fn close_for_retirement(
+        &self,
+        binding: &NativePoolBinding,
+    ) -> layer3_adapter::Result<bool> {
+        let gate = self.gate(&binding.config_sha256)?;
+        let pool = doc! {"pool_uid":&binding.uid,"template_uid":&binding.template_uid};
+        let result = self
+            .rows
+            .update_one(
+                doc! {
+                    "_id":&gate,
+                    "document_schema_version":exact(DOCUMENT_SCHEMA_VERSION),
+                    "active":exact(0_i64),
+                    "$or":[
+                        {"state":exact("open")},
+                        {"state":exact("retiring"),"binding":exact(pool.clone())},
+                    ],
+                },
+                doc! {
+                    "$set":{"state":"retiring","binding":pool},
+                    "$setOnInsert":{"document_schema_version":DOCUMENT_SCHEMA_VERSION,"active":0_i64},
+                },
+            )
+            .upsert(true)
+            .await;
+        match result {
+            Ok(result) => Ok(result.matched_count == 1 || result.upserted_id.is_some()),
+            Err(error) if super::sandbox_mongo::is_duplicate_key(&error) => Ok(false),
+            Err(_) => Err(unavailable()),
+        }
+    }
+
+    async fn retirement_closed(&self, binding: &NativePoolBinding) -> layer3_adapter::Result<bool> {
+        self.rows
+            .find_one(doc! {
+                "_id":self.gate(&binding.config_sha256)?,
+                "document_schema_version":exact(DOCUMENT_SCHEMA_VERSION),
+                "state":exact("retiring"), "active":exact(0_i64),
+                "binding":exact(doc! {"pool_uid":&binding.uid,"template_uid":&binding.template_uid}),
+            })
+            .projection(doc! {"_id":1})
+            .await
+            .map(|row| row.is_some())
+            .map_err(|_| unavailable())
+    }
+}
+
+fn open_gate(gate: &str) -> Document {
+    doc! {"_id":gate, "document_schema_version":exact(DOCUMENT_SCHEMA_VERSION),"state":exact("open")}
+}
+
+fn exact(value: impl Into<mongodb::bson::Bson>) -> Document {
+    doc! {"$eq":value.into(),"$not":{"$type":"array"}}
+}
+
+async fn finish(
+    session: &mut ClientSession,
+    outcome: layer3_adapter::Result<()>,
+) -> layer3_adapter::Result<()> {
+    if let Err(error) = outcome {
+        session.abort_guarded().await.map_err(|_| unavailable())?;
+        return Err(error);
+    }
+    match commit_transaction(session).await {
+        CommitOutcome::Committed => Ok(()),
+        _ => Err(unavailable()),
+    }
+}
+
+fn invalid() -> AdapterError {
+    AdapterError::Rejected("native pool admission authority is invalid".into())
+}
+
+fn unavailable() -> AdapterError {
+    AdapterError::Unavailable("native pool admission store is unavailable".into())
+}
+
+#[cfg(test)]
+mod tests;

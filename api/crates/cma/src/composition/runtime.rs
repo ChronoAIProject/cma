@@ -185,6 +185,7 @@ pub(super) fn lifecycle_config(
         native_home_readiness_recheck_enabled: config
             .features
             .native_home_readiness_recheck_enabled,
+        native_install_fallback_enabled: config.features.native_install_fallback_enabled,
         reopen_output_refusal_enabled: config.features.reopen_output_refusal_enabled,
         park_runtime_update_sandbox: config.runtime.staging_sandbox.park_runtime_update.clone(),
         log_recovery_refusal_sandbox: config.runtime.staging_sandbox.log_recovery_refusal.clone(),

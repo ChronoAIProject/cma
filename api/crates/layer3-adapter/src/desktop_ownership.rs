@@ -48,19 +48,17 @@ pub trait DesktopOwnedRuntime: Send + Sync {
         owner: &DesktopOwnership,
         challenge: &DesktopOwnershipChallenge,
     ) -> crate::Result<crate::DesktopConnectionHandle>;
+
+    /// The default open can fail after the receiver installs ownership.
     async fn open_fenced(
         &self,
         handle: &crate::RuntimeHandle,
         owner: &DesktopOwnership,
         challenge: &DesktopOwnershipChallenge,
     ) -> std::result::Result<crate::DesktopConnectionHandle, DesktopOpenError> {
-        self.open(handle, owner, challenge).await.map_err(|error| {
-            if matches!(error, crate::AdapterError::Unsupported(_)) {
-                DesktopOpenError::released(error)
-            } else {
-                DesktopOpenError::uncertain(error)
-            }
-        })
+        self.open(handle, owner, challenge)
+            .await
+            .map_err(DesktopOpenError::uncertain)
     }
 }
 
@@ -76,13 +74,7 @@ pub async fn open_adapter_fenced(
     adapter
         .open_desktop_owned(handle, owner, challenge)
         .await
-        .map_err(|error| {
-            if matches!(error, crate::AdapterError::Unsupported(_)) {
-                DesktopOpenError::released(error)
-            } else {
-                DesktopOpenError::uncertain(error)
-            }
-        })
+        .map_err(DesktopOpenError::uncertain)
 }
 
 pub(crate) fn required(
