@@ -2,7 +2,8 @@ import { useState } from 'react';
 import type { AgentSettingsView } from '../api/client';
 import { Menu } from '../ui/Menu';
 import { IconShieldOutline16 } from '../ui/glyphs';
-import { PERMISSION_CHOICES, permissionLabel } from './settingsChoices';
+import { PERMISSION_CHOICES } from './permissionModes';
+import { permissionLabel } from './settingsChoices';
 
 type Permission = AgentSettingsView['permission_mode'];
 
@@ -27,7 +28,12 @@ export function PermissionChip({
       dense
       label="Permission mode"
       selectedId={value}
-      items={PERMISSION_CHOICES.map((choice) => ({ id: choice.value, label: choice.label }))}
+      items={PERMISSION_CHOICES.map(({ value, label, description }) => ({
+        id: value,
+        label,
+        role: 'menuitemradio',
+        reason: description,
+      }))}
       onClose={() => setOpen(false)}
       onSelect={(id) => {
         const chosen = PERMISSION_CHOICES.find((choice) => choice.value === id);
@@ -39,6 +45,7 @@ export function PermissionChip({
           type="button"
           className="composer-chip"
           aria-label="Permission mode"
+          aria-description={`Current mode: ${label}`}
           aria-haspopup="menu"
           aria-expanded={open && !disabled}
           title={`Permission mode: ${label}`}

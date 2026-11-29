@@ -1,4 +1,4 @@
-import { chooseOptionValue, openedOptions } from '../test/select';
+import { chooseOptionValue } from '../test/select';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
@@ -337,7 +337,7 @@ it('refreshes capability after a turn and preserves reasoning edits when a model
   expect(readModels.mock.calls.length).toBeGreaterThanOrEqual(3);
 });
 
-it('names the permission modes Guarded and Autonomous while sending the unchanged wire values', async () => {
+it('describes both permission modes before applying the selected wire value', async () => {
   const update = vi.fn().mockResolvedValue({ ...defaults, permission_mode: 'guarded' });
   render(
     draw(
@@ -350,7 +350,13 @@ it('names the permission modes Guarded and Autonomous while sending the unchange
   );
   await expandSettings();
   const actor = userEvent.setup();
-  expect(await openedOptions(actor, 'Permission mode')).toEqual(['Guarded', 'Autonomous']);
+  await actor.click(screen.getByRole('button', { name: 'Permission mode' }));
+  const options = within(screen.getByRole('menu', { name: 'Permission mode' }));
+  expect(options.getAllByRole('menuitemradio')).toHaveLength(2);
+  const guarded = options.getByRole('menuitemradio', { name: 'Guarded', checked: false });
+  const autonomous = options.getByRole('menuitemradio', { name: 'Autonomous', checked: true });
+  expect(guarded).toHaveAccessibleDescription('Asks before sensitive actions.');
+  expect(autonomous).toHaveAccessibleDescription('Acts without routine approval.');
   await actor.keyboard('{Escape}');
   await chooseOptionValue(
     actor,
@@ -358,6 +364,7 @@ it('names the permission modes Guarded and Autonomous while sending the unchange
     'guarded',
   );
   expect(screen.getByRole('button', { name: 'Permission mode' })).toHaveTextContent('Guarded');
+  expect(update).not.toHaveBeenCalled();
   await actor.click(screen.getByRole('button', { name: 'Apply settings' }));
   await screen.findByText('Settings applied to this Agent.');
   expect(update.mock.calls[0]?.[1]).toEqual({ ...defaults, permission_mode: 'guarded' });
