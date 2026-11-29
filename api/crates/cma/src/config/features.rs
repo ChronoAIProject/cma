@@ -196,6 +196,7 @@ impl FeatureFlags {
                 "CHRONO_AGENT_LOG_SCAN_COOPERATIVE_ENABLED",
             )?,
             retained_context_lookup: flag(lookup, "CHRONO_CMAEG_RETAINED_CONTEXT_LOOKUP_ENABLED")?,
+            control_receipt_lookup: flag(lookup, "CHRONO_RESPONSE_CONTROL_RECEIPT_LOOKUP_ENABLED")?,
             context_diagnostics: flag(lookup, "CHRONO_CMAEG_CONTEXT_DIAGNOSTICS_ENABLED")?,
             event_driven_reconciliation: flag(
                 lookup,

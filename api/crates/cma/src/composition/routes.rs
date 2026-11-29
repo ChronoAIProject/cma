@@ -136,6 +136,9 @@ pub(super) fn compose(
         ))
         .layer(DefaultBodyLimit::max(REQUEST_BODY_LIMIT_BYTES))
         .layer(axum::middleware::from_fn(creation_outcome_cache_policy))
+        .layer(axum::middleware::from_fn(
+            layer1_public::responses::v2::bound_control_receipt_request,
+        ))
 }
 
 async fn creation_outcome_cache_policy(

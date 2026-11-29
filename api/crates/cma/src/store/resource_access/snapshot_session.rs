@@ -21,7 +21,14 @@ pub(super) async fn read(
     store: &MongoSandboxStore,
     target: &ResourceTarget,
 ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
-    let snapshot_session = store.access_snapshot_session;
+    read_with_snapshot_session(store, target, store.access_snapshot_session).await
+}
+
+pub(super) async fn read_with_snapshot_session(
+    store: &MongoSandboxStore,
+    target: &ResourceTarget,
+    snapshot_session: bool,
+) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
     tracing::debug!(parent: None, snapshot_session, "reading resource authorization snapshot");
     for _ in 0..TRANSACTION_ATTEMPTS {
         let mut session = store

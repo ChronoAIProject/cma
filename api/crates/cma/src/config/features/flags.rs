@@ -127,6 +127,7 @@ pub(crate) struct FeatureFlags {
     pub owner_agent_restart_enabled: bool,
     pub agent_log_scan_cooperative_enabled: bool,
     pub retained_context_lookup: bool,
+    pub control_receipt_lookup: bool,
     pub context_diagnostics: bool,
     pub event_driven_reconciliation: bool,
     pub resume_agent_reconciliation: bool,

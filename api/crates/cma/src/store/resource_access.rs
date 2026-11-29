@@ -217,6 +217,13 @@ impl ResourceAccessStore for MongoSandboxStore {
         snapshot_session::read(self, target).await
     }
 
+    async fn resource_access_observation_snapshot(
+        &self,
+        target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+        snapshot_session::read_with_snapshot_session(self, target, true).await
+    }
+
     async fn resource_access_snapshots(
         &self,
         targets: &[ResourceTarget],

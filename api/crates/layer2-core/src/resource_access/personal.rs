@@ -52,7 +52,7 @@ impl ResourceAccessService {
         capability: ResourceCapability,
     ) -> Result<ResourceAccessSnapshot, ResourceAccessError> {
         authorized.decision.require(capability)?;
-        let current = self.store.resource_access_snapshot(target).await?;
+        let current = self.read_snapshot(target).await?;
         self.validate_current_read_snapshot(authorized, target, capability, &current)
             .await?;
         Ok(current)

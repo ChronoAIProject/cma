@@ -52,6 +52,21 @@ impl BrowserRelayProof {
         *method == Method::GET && self.target.as_ref() == Some(&Self::target_digest(uri))
     }
 
+    pub(super) async fn current_for_receipt(
+        &self,
+        auth: &AuthState,
+        context: &CallerContext,
+    ) -> Result<(), StatusCode> {
+        valid(context)?;
+        require_login(auth, &self.login, context).await?;
+        if self.key.expires_at <= SystemTime::now()
+            || !identity_lifetime::current(auth, &self.verification)
+        {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        Ok(())
+    }
+
     fn target_digest(uri: &Uri) -> SecretDigest {
         SecretDigest::identify("file-preview-relay-target", &uri.to_string())
     }

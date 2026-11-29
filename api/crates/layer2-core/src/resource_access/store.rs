@@ -299,6 +299,14 @@ pub trait ResourceAccessStore: Send + Sync {
         target: &ResourceTarget,
     ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError>;
 
+    /// Read a coherent authority snapshot using a cancellation-safe read.
+    async fn resource_access_observation_snapshot(
+        &self,
+        _target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+        Err(ResourceAccessStoreError::Unavailable)
+    }
+
     /// Read several current snapshots under one store transaction. Implementors
     /// should keep the reads in one session so inventory release validation does
     /// not open one connection checkout per row. The default preserves the

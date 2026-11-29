@@ -13,6 +13,7 @@ mod activity_tests;
 #[cfg(test)]
 pub(crate) mod binding_tests;
 mod bindings;
+mod control_receipt;
 pub(crate) mod controls;
 mod conversation;
 mod error;
@@ -45,6 +46,8 @@ mod stream_pages;
 #[cfg(test)]
 pub(crate) mod tests;
 
+pub use control_receipt::control_receipt_unavailable;
+pub use control_receipt::{bound_control_receipt_request, CONTROL_RECEIPT_PATH};
 pub use error::{missing as resource_not_found, unauthenticated as authentication_required};
 pub use output::{ActivityItem, V2OutputItem};
 pub use projection::{ResponseConversation, V2ResponseObject, V2ResponseStatus};
@@ -59,11 +62,17 @@ pub struct ResponsesV2State {
     event_router: Option<Arc<dyn BindingEventRouter>>,
     paged_events: bool,
     retained_context_lookup: bool,
+    control_receipt_lookup: bool,
     durable_recovery_slots: Arc<Semaphore>,
     #[cfg(any(test, feature = "test-support"))]
     replay_refresh_barrier: Option<(u64, tokio::sync::watch::Receiver<bool>)>,
 }
 impl ResponsesV2State {
+    pub fn with_control_receipt_lookup(mut self, enabled: bool) -> Self {
+        self.control_receipt_lookup = enabled;
+        self
+    }
+
     pub fn with_paged_events(mut self, enabled: bool) -> Self {
         self.paged_events = enabled;
         self
@@ -125,6 +134,7 @@ impl ResponsesV2State {
             event_router: None,
             paged_events: false,
             retained_context_lookup: false,
+            control_receipt_lookup: false,
             // Independent polling costs more than a shared observation.
             durable_recovery_slots: Arc::new(Semaphore::new(16)),
             #[cfg(any(test, feature = "test-support"))]
@@ -168,6 +178,7 @@ pub fn router(state: ResponsesV2State) -> Router {
             get(routes::output::output_page),
         )
         .route("/api/v2/commands/{command_id}", get(controls::status))
+        .route(CONTROL_RECEIPT_PATH, post(control_receipt::lookup))
         .route(
             "/api/v2/agents/{agent_id}/responses/{response_id}/controls",
             get(controls::observe).post(controls::submit),
@@ -210,6 +221,7 @@ pub(super) fn document() -> utoipa::openapi::OpenApi {
             routes::replay,
             controls::observe,
             controls::submit,
+            control_receipt::lookup,
             interruption::submit,
             controls::status,
             queued_cancellation::observe,
