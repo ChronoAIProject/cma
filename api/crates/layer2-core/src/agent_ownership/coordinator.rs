@@ -78,6 +78,7 @@ pub struct OwnershipCoordinator {
     cancelled_cursor: AtomicUsize,
     member_deadline: std::sync::Mutex<Instant>,
     skipped_heartbeats: AtomicU32,
+    dependency_hold: AtomicBool,
     draining: AtomicBool,
     lifecycle: watch::Sender<Lifecycle>,
     retry: Mutex<super::heartbeat_retry::RetryState>,
@@ -123,6 +124,16 @@ impl OwnershipCoordinator {
         !self.draining.load(Ordering::Acquire)
             && !*self.failed.borrow()
             && Instant::now() < *self.member_deadline.lock().unwrap()
+    }
+
+    /// Expiry applies only to a previously confirmed membership.
+    pub fn membership_expired(&self) -> bool {
+        self.is_registered() && Instant::now() >= *self.member_deadline.lock().unwrap()
+    }
+
+    pub fn hold_new_ownership(&self, hold: bool) {
+        let _deadline = self.member_deadline.lock().unwrap();
+        self.dependency_hold.store(hold, Ordering::Release);
     }
 
     pub fn is_draining(&self) -> bool {

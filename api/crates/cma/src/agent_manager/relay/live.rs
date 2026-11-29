@@ -86,13 +86,23 @@ impl AgentLiveSource for LiveSource {
         let (ready, admission) = tokio::sync::oneshot::channel();
         let relay = self.0.clone();
         let id = id.clone();
-        tokio::spawn(async move {
+        let follow = async move {
             let _permit = permit;
             tokio::select! {
                 _ = publisher.closed() => (),
                 _ = relay.follow(id, &publisher, Some(ready)) => (),
             }
-        });
+        };
+        match &self.0.generation_tasks {
+            Some(tasks) => {
+                if !tasks.spawn(follow) {
+                    return Err(AgentLiveError::Capacity);
+                }
+            }
+            None => {
+                tokio::spawn(follow);
+            }
+        }
         Ok(Some(subscription.with_admission_deadline(
             admission,
             LIVE_ADMISSION_DEADLINE,

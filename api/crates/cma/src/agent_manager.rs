@@ -35,6 +35,8 @@ pub(crate) struct AgentManager {
     store: Arc<dyn AgentStore>,
     registry: Arc<LiveAgentRegistry>,
     serving: AtomicBool,
+    confirmed_ownership: Mutex<Instant>,
+    failed_by_expiry: AtomicBool,
     retired_cursor: std::sync::atomic::AtomicUsize,
     unconfirmed_cursor: std::sync::atomic::AtomicUsize,
     retired_since: Mutex<BTreeMap<AgentId, Instant>>,
@@ -128,6 +130,8 @@ impl AgentManager {
             store,
             registry,
             serving: AtomicBool::new(false),
+            confirmed_ownership: Mutex::new(Instant::now()),
+            failed_by_expiry: AtomicBool::new(false),
             retired_cursor: std::sync::atomic::AtomicUsize::new(0),
             unconfirmed_cursor: std::sync::atomic::AtomicUsize::new(0),
             retired_since: Mutex::default(),
@@ -153,6 +157,8 @@ impl AgentManager {
         registry.install_ownership(coordinator.clone());
         Arc::new(Self {
             serving: AtomicBool::new(coordinator.is_ready()),
+            confirmed_ownership: Mutex::new(Instant::now()),
+            failed_by_expiry: AtomicBool::new(false),
             coordinator,
             store,
             registry,
@@ -192,6 +198,7 @@ impl AgentManager {
             return Err("Agent Manager lifecycle drain is missing".into());
         }
         let mut supervisor = self.supervisor.lock().await;
+        let confirmation_started = Instant::now();
         self.coordinator
             .activate()
             .await
@@ -202,12 +209,25 @@ impl AgentManager {
         if supervisor.is_none() {
             *supervisor = Some(renewal::spawn(self));
         }
+        self.confirm_ownership(confirmation_started);
         self.serving.store(true, Ordering::Release);
         Ok(())
     }
 
     pub fn is_ready(&self) -> bool {
         self.serving.load(Ordering::Acquire) && self.coordinator.is_ready()
+    }
+
+    fn confirm_ownership(&self, started: Instant) {
+        *self.confirmed_ownership.lock().unwrap() = started;
+    }
+
+    pub(crate) fn confirmed_since(&self, loss: Instant) -> bool {
+        self.is_ready() && *self.confirmed_ownership.lock().unwrap() >= loss
+    }
+
+    pub(crate) fn failed_by_expiry(&self) -> bool {
+        self.failed_by_expiry.load(Ordering::Acquire)
     }
 
     pub async fn failed(&self) {

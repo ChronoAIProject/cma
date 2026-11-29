@@ -70,16 +70,6 @@ impl FenceError {
 }
 
 impl MongoAgentOwnership {
-    async fn server_now(&self) -> Result<i64, OwnershipError> {
-        self.database
-            .run_command(doc! {"hello": 1})
-            .await
-            .map_err(unavailable)?
-            .get_datetime("localTime")
-            .map(|time| time.timestamp_millis())
-            .map_err(invalid)
-    }
-
     /// The driver aborts a dropped session only after its transaction's first
     /// command has returned. A caller cancelled while a first-command write is
     /// in flight would leave that write's locks on the server until the session
@@ -204,37 +194,7 @@ impl OwnershipStore for MongoAgentOwnership {
     }
 
     async fn membership(&self) -> Result<Membership, OwnershipError> {
-        let now_ms = self.server_now().await?;
-        let rows: Vec<Document> = self
-            .members
-            .find(doc! {"$expr": {"$gt": ["$expires_at", "$$NOW"]}})
-            .await
-            .map_err(unavailable)?
-            .try_collect()
-            .await
-            .map_err(unavailable)?;
-        let mut members = Vec::with_capacity(rows.len());
-        for row in &rows {
-            match member_from(row) {
-                Ok(member) => members.push(member),
-                Err(OwnershipError::Invalid(_)) if self.startup_document_containment => {
-                    // A malformed relay is never selected, but its identifiable
-                    // live protocol still participates in the compatibility fence.
-                    let protocol = row
-                        .get_i64("protocol")
-                        .ok()
-                        .or_else(|| row.get_i32("protocol").ok().map(i64::from));
-                    if protocol.is_some_and(|version| version != i64::from(PROTOCOL_VERSION)) {
-                        return Err(OwnershipError::IncompatibleProtocol);
-                    }
-                    super::schema::log_held_document(MEMBERS, row.get("_id"));
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        let membership = Membership { now_ms, members };
-        membership.require_compatible()?;
-        Ok(membership)
+        self.current_membership().await
     }
 
     async fn owner(&self, id: &AgentId) -> Result<Option<OwnershipLease>, OwnershipError> {
