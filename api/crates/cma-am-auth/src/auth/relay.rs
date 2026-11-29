@@ -58,13 +58,21 @@ impl BrowserRelayProof {
         context: &CallerContext,
     ) -> Result<(), StatusCode> {
         valid(context)?;
-        require_login(auth, &self.login, context).await?;
-        if self.key.expires_at <= SystemTime::now()
+        let subject = &context.caller.subject;
+        let expiry = login_expiry(auth, &self.login, subject).await?;
+        // The final resource permission read can overlap a credential change
+        // committed by another replica while this browser login is still valid.
+        subject_custody(auth, subject, &self.key)
+            .await
+            .inspect_err(|status| {
+                tracing::debug!(%status, "Control receipt credential recheck refused");
+            })?;
+        if expiry.min(self.key.expires_at) <= SystemTime::now()
             || !identity_lifetime::current(auth, &self.verification)
         {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        Ok(())
+        valid(context)
     }
 
     fn target_digest(uri: &Uri) -> SecretDigest {
@@ -260,6 +268,29 @@ async fn login_expiry(
         })
         .map(|current| current.expires_at)
         .ok_or(StatusCode::UNAUTHORIZED)
+}
+
+async fn subject_custody(
+    auth: &AuthState,
+    subject: &layer2_core::SubjectId,
+    key: &cookie_authorization::VerificationKey,
+) -> Result<SubjectAuthState, StatusCode> {
+    let state = auth
+        .store
+        .subject(subject)
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    if &state.subject != subject
+        || !state
+            .usable_tokens(SystemTime::now())
+            .is_some_and(|tokens| {
+                &cookie_authorization::VerificationKey::new(&state, tokens) == key
+            })
+    {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    Ok(state)
 }
 
 #[cfg(any(test, feature = "test-support"))]

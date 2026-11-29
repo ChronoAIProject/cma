@@ -13,6 +13,9 @@ use std::{
 };
 use tokio::sync::Notify;
 
+#[cfg(test)]
+mod control_receipt;
+
 #[derive(Default)]
 struct Provider {
     block: AtomicBool,
