@@ -1,6 +1,8 @@
 use layer2_core::agent_ownership::OwnershipToken;
 use mongodb::error::{Error, ErrorKind, WriteFailure, TRANSIENT_TRANSACTION_ERROR};
 use sha2::{Digest, Sha256};
+use std::time::Duration;
+use tokio::time::Instant;
 
 pub(super) struct RenewalDiagnostic<'a> {
     token: &'a OwnershipToken,
@@ -8,6 +10,14 @@ pub(super) struct RenewalDiagnostic<'a> {
     phase: &'static str,
     last_driver_error: Option<DriverFailure>,
     finished: bool,
+    timing: Option<RenewalTiming>,
+}
+
+struct RenewalTiming {
+    started: Instant,
+    deadline: Instant,
+    attempts: usize,
+    backoff: Duration,
 }
 
 impl<'a> RenewalDiagnostic<'a> {
@@ -18,6 +28,7 @@ impl<'a> RenewalDiagnostic<'a> {
             phase: "start_session",
             last_driver_error: None,
             finished: false,
+            timing: None,
         }
     }
 
@@ -34,6 +45,27 @@ impl<'a> RenewalDiagnostic<'a> {
 
     pub(super) fn phase(&mut self, phase: &'static str) {
         self.phase = phase;
+    }
+
+    pub(super) fn observe_admission(&mut self, started: Instant, deadline: Instant) {
+        self.timing = Some(RenewalTiming {
+            started,
+            deadline,
+            attempts: 0,
+            backoff: Duration::ZERO,
+        });
+    }
+
+    pub(super) fn start_attempt(&mut self) {
+        if let Some(timing) = &mut self.timing {
+            timing.attempts += 1;
+        }
+    }
+
+    pub(super) fn backoff_completed(&mut self, elapsed: Duration) {
+        if let Some(timing) = &mut self.timing {
+            timing.backoff += elapsed;
+        }
     }
 
     pub(super) fn driver_error(&mut self, error: &Error) {
@@ -71,8 +103,37 @@ impl<'a> RenewalDiagnostic<'a> {
 
     pub(super) fn finish(&mut self, outcome: Option<&'static str>) {
         self.finished = true;
+        self.emit_timing(outcome.unwrap_or("completed"));
         if let Some(outcome) = outcome {
             self.emit(outcome);
+        }
+    }
+
+    fn emit_timing(&self, outcome: &'static str) {
+        if let Some(timing) = &self.timing {
+            let now = Instant::now();
+            let operation = if self.batch.is_some() {
+                "renew_batch"
+            } else {
+                "renew"
+            };
+            let headroom = timing.deadline.saturating_duration_since(now);
+            metrics::histogram!(
+                "cma_member_renewal_store_headroom_seconds",
+                "operation" => operation, "outcome" => outcome
+            )
+            .record(headroom.as_secs_f64());
+            tracing::debug!(
+                target: "cma::store::agent_ownership::renewal",
+                parent: None,
+                operation,
+                outcome,
+                transaction_attempts = timing.attempts,
+                completed_backoff_ms = timing.backoff.as_millis() as u64,
+                elapsed_ms = (now - timing.started).as_millis() as u64,
+                store_headroom_ms = headroom.as_millis() as u64,
+                "Agent ownership renewal timing"
+            );
         }
     }
 
@@ -121,6 +182,7 @@ fn agent_hash(token: &OwnershipToken) -> String {
 impl Drop for RenewalDiagnostic<'_> {
     fn drop(&mut self) {
         if !self.finished {
+            self.emit_timing("caller_cancelled");
             self.emit("caller_cancelled");
         }
     }
