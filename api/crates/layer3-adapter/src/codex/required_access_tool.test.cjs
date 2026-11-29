@@ -17,6 +17,7 @@ function sources() {
   const base = installed.includes(after) ? installed.replace(after, before) : installed;
   const digest = (source) => createHash("sha256").update(source).digest("hex");
   const compositions = {
+    "70fc34d673293e53fd58af8a4653b0017071f404d2ddea12c37c860c0377b673": "4056a860644f8cdfc889ab6926e92d66d9ceaf9e93bcdbbbd1e36d1b315343cd",
     "11c84d6c37f3b2e15020405a2301df3ed8c16ed2d9b05c3a3a43620bba78a7d4": "27d888d0fc2c2a7ae6e2b5fc0c6695a3b765528373abf247fba322b39701cae7",
     "ddb625f66a5a14d94df3512a525c4a674a359e564602c09085769c8b61e2bca1": "87b4f06de7c6e4da1eb818b591697acab63c0722735c36994bdb7fe1c9247273",
     e26bce27dbdcf4d665e081b4a81762542795e2af6453da2a2f050fab5110f484: "9fbf59d5c94c2c6d47912e6f9ab024b92b538e78a35c16985e2ad66e0cc8fdae",
