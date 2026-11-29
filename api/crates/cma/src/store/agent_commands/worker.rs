@@ -11,7 +11,7 @@ use super::ApplyError;
 use crate::store::agent_log_segments::{
     command_worker, terminal, transaction_scope::TransactionScope,
 };
-use crate::telemetry::command_reconcile::{self, Outcome};
+use crate::telemetry::command_reconcile::{self, Outcome, SettlementConfirmation};
 
 pub(in crate::store) enum Change {
     Reconcile(layer2_core::ids::AgentCommandId),
@@ -143,7 +143,12 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
             outcome.record();
             match (outcome, command.as_ref()) {
                 (Outcome::Settled, Some(command)) => {
-                    command_reconcile::settled(id, transaction_attempt, command.status);
+                    command_reconcile::settled(
+                        id,
+                        transaction_attempt,
+                        command.status,
+                        SettlementConfirmation::CommitAcknowledged,
+                    );
                 }
                 (Outcome::Blocked(block), command) => block.log(
                     id.as_str(),
@@ -316,6 +321,15 @@ async fn transaction_observed(
                 }
                 if terminal::reconcile(store, receipt.as_ref(), session.operation_time()).await? {
                     return Ok((result, attempt));
+                }
+                if let (Some(command), Some(Outcome::Settled)) = &result {
+                    Box::pin(super::reconcile_readback::observe(
+                        store,
+                        command,
+                        attempt,
+                        session.operation_time(),
+                    ))
+                    .await;
                 }
                 return Err(CommandLedgerError::Unavailable);
             }

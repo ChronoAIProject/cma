@@ -33,6 +33,7 @@ import { useAgentProvenance, useOwnerCreationLabel } from './provenance';
 import { AgentInputQueue } from './AgentInputQueue';
 import type { AgentTransportJournal } from './transport/journal';
 import { agentAttachmentUploader } from './attachmentUpload';
+import { conversationMedia } from './mediaSources';
 import { AgentAccessRequests } from './AccessRequestDialog';
 import { reconnectAgentSubscription, useAgentConnectionReadiness } from './connectionReadiness';
 import { useOptimisticMessages } from './optimisticMessages';
@@ -158,7 +159,6 @@ export function ActiveAgentSurface({
   useEffect(() => {
     if (state.status !== 'ready') headingRef.current?.focus({ preventScroll: true });
   }, [agentId, state.status]);
-
   if (state.status === 'idle' || state.status === 'loading')
     return <AgentOpening headingRef={headingRef} />;
   if (state.status === 'error')
@@ -242,6 +242,7 @@ export function ActiveAgentSurface({
   });
   const signInAgain =
     !readOnly && verified?.services.some((service) => service.service === subscriptionService);
+  const canReadFiles = accessAuthorized && !readOnly;
   const uploadAttachment = agentAttachmentUploader(
     agentId,
     readOnly || verified === undefined ? undefined : lifecycleClient,
@@ -316,7 +317,6 @@ export function ActiveAgentSurface({
               controller.clearActionError();
             }}
           />
-
           {lifecycleFeedback}
         </div>
         <div className="agent-surface__conversation">
@@ -465,6 +465,7 @@ export function ActiveAgentSurface({
             acceptedSteeringMessage={controller.acceptedSteeringMessage}
             acceptedInterruptionMessage={controller.acceptedInterruptionMessage}
             uploadAttachment={uploadAttachment}
+            attachmentMedia={conversationMedia(agentId, lifecycleClient?.files, canReadFiles)}
             firstTextSend={firstTextSend}
             inputAvailability={
               readOnly || !verified

@@ -4,6 +4,9 @@ use crate::store::command_reconciliation_recovery;
 use crate::store::sandbox_mongo::start_transaction;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 
+#[path = "reconcile_readback_tests.rs"]
+mod readback;
+
 async fn finish(store: &MongoSandboxStore, agent: &Agent) {
     // A durable runtime loss supplies a terminal outcome for the old dispatch.
     let mut changed = store.get_agent(&agent.id).await.unwrap().unwrap();
