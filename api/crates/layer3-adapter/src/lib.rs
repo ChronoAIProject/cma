@@ -62,6 +62,8 @@ mod prompt_identity;
 mod provider_finality;
 pub mod recovery_diagnostics;
 mod released_runtime;
+#[doc(hidden)]
+pub mod reopen_diagnostics;
 pub mod resource_execution_protocol;
 mod runtime;
 pub mod runtime_bootstrap;

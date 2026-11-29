@@ -8,6 +8,7 @@ import type { AgentResourceState } from './controller';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { Composer } from './Composer';
 import { SessionSettings } from './SessionSettings';
+import { settingsApplyBlock } from './settingsApplyBlock';
 import { modelCatalogReady } from './modelReadiness';
 import { useMessageFeedback } from './useMessageFeedback';
 import { OwnerMessageStream } from './OwnerMessageStream';
@@ -32,6 +33,7 @@ import { useAgentProvenance, useOwnerCreationLabel } from './provenance';
 import { AgentInputQueue } from './AgentInputQueue';
 import type { AgentTransportJournal } from './transport/journal';
 import { agentAttachmentUploader } from './attachmentUpload';
+import { conversationMedia } from './mediaSources';
 import { AgentAccessRequests } from './AccessRequestDialog';
 import { reconnectAgentSubscription, useAgentConnectionReadiness } from './connectionReadiness';
 import { useOptimisticMessages } from './optimisticMessages';
@@ -43,7 +45,6 @@ import { useFirstTextSend } from './useFirstTextSend';
 import { composerInputAvailability } from './composerPresentation';
 import { turnRetryAvailable } from './turnRetryAvailability';
 import { agentHistoryIssue, WORKSPACE_READ_RECONNECTING } from './controllerError';
-
 const SIGN_IN_AGAIN = 'subscription-sign-in';
 const SIGN_IN_AGAIN_LABEL = 'Sign in to your ChatGPT subscription again';
 export function ActiveAgentSurface({
@@ -158,7 +159,6 @@ export function ActiveAgentSurface({
   useEffect(() => {
     if (state.status !== 'ready') headingRef.current?.focus({ preventScroll: true });
   }, [agentId, state.status]);
-
   if (state.status === 'idle' || state.status === 'loading')
     return <AgentOpening headingRef={headingRef} />;
   if (state.status === 'error')
@@ -181,6 +181,7 @@ export function ActiveAgentSurface({
   const stopping = controller.pending === 'interrupt' && !controller.stopRetryElsewhere;
   const starting = controller.pending === 'send' && !running;
   const historyIncomplete = state.historyLoading === true || state.historyUnavailable === true;
+  const settingsPending = controller.pending !== undefined || historyIncomplete;
   const controlReady = controller.controlBaselineReady ?? !historyIncomplete;
   const submitMessage = messageSubmission({
     controller,
@@ -241,6 +242,7 @@ export function ActiveAgentSurface({
   });
   const signInAgain =
     !readOnly && verified?.services.some((service) => service.service === subscriptionService);
+  const canReadFiles = accessAuthorized && !readOnly;
   const uploadAttachment = agentAttachmentUploader(
     agentId,
     readOnly || verified === undefined ? undefined : lifecycleClient,
@@ -315,7 +317,6 @@ export function ActiveAgentSurface({
               controller.clearActionError();
             }}
           />
-
           {lifecycleFeedback}
         </div>
         <div className="agent-surface__conversation">
@@ -416,7 +417,7 @@ export function ActiveAgentSurface({
                   viewerId={viewerId}
                   active={!accessUncertain}
                   runtimeReady={modelCatalogReady(detail, observed, state.sandboxEvents)}
-                  busy={status !== 'ready' || controller.pending !== undefined || historyIncomplete}
+                  applyBlockedBy={settingsApplyBlock(status, running, settingsPending)}
                 />
               )
             }
@@ -464,6 +465,7 @@ export function ActiveAgentSurface({
             acceptedSteeringMessage={controller.acceptedSteeringMessage}
             acceptedInterruptionMessage={controller.acceptedInterruptionMessage}
             uploadAttachment={uploadAttachment}
+            attachmentMedia={conversationMedia(agentId, lifecycleClient?.files, canReadFiles)}
             firstTextSend={firstTextSend}
             inputAvailability={
               readOnly || !verified

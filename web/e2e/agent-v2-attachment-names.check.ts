@@ -79,6 +79,8 @@ for (const theme of ['light', 'dark']) {
         fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
         fixture.append({ type: 'message', role: 'user', content: input });
         fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+        // Reload recorded history after the optimistic receipt has reconciled.
+        await expect(page.locator('.message__delivery')).toHaveCount(0);
         await page.route(`**/api/v1/agents/${agent}/transcript`, (route) =>
           route.fulfill({
             json: {
@@ -100,6 +102,7 @@ for (const theme of ['light', 'dark']) {
           }),
         );
         await page.reload();
+        await expect(sent).toHaveCount(1);
         await expect(sent.getByRole('listitem')).toHaveCount(2);
         for (const name of names) await expect(sent.getByText(name, { exact: true })).toBeVisible();
         await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(

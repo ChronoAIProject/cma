@@ -16,7 +16,13 @@ export function focusable(root: HTMLElement): HTMLElement[] {
     root.querySelectorAll<HTMLElement>(
       'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
     ),
-  ).filter((element) => element.closest('[hidden], [inert]') === null);
+  ).filter(
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.matches(':disabled') &&
+      element.closest('[hidden], [inert]') === null &&
+      element.checkVisibility?.({ visibilityProperty: true }) !== false,
+  );
 }
 
 /**
@@ -54,6 +60,7 @@ export function usePlateFocus(
   panelRef: RefObject<HTMLElement | null>,
   onClose: () => void,
   enabled = true,
+  getReturnFocus?: () => HTMLElement | null,
 ): void {
   const closeRef = useRef(onClose);
 
@@ -73,7 +80,12 @@ export function usePlateFocus(
     first?.focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const dialog =
+        event.target instanceof Element ? event.target.closest('[role="dialog"]') : null;
+      if (dialog !== null && dialog !== panel && !dialog.contains(panel)) return;
       if (event.key === 'Escape') {
+        event.preventDefault();
         event.stopPropagation();
         closeRef.current();
         return;
@@ -86,7 +98,11 @@ export function usePlateFocus(
       const reachable = focusable(panel);
       const edge = event.shiftKey ? reachable[0] : reachable[reachable.length - 1];
       const wrap = event.shiftKey ? reachable[reachable.length - 1] : reachable[0];
-      if (document.activeElement === edge && wrap !== undefined) {
+      const active = document.activeElement;
+      if (
+        wrap !== undefined &&
+        (active === edge || (getReturnFocus !== undefined && !panel.contains(active)))
+      ) {
         event.preventDefault();
         wrap.focus();
       }
@@ -95,7 +111,7 @@ export function usePlateFocus(
     document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('keydown', onKeyDown);
-      opener?.focus();
+      (getReturnFocus?.() ?? opener)?.focus();
     };
-  }, [panelRef, enabled]);
+  }, [panelRef, enabled, getReturnFocus]);
 }
