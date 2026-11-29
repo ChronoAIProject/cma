@@ -213,3 +213,14 @@ async fn native_provisioning_takeover_preserves_claim_and_reaches_active() {
     assert_eq!(active.runtime, installing.runtime);
     assert_eq!(h.backend.inventory().await.unwrap(), runtimes);
 }
+
+pub(super) async fn hold_runtime_status(pools: &Pools) {
+    let hold = {
+        let mut failures = pools.failures.lock().unwrap();
+        failures.front() == Some(&"status") && failures.pop_front().is_some()
+    };
+    if hold {
+        pools.entered.notify_one();
+        pools.resume.notified().await;
+    }
+}
