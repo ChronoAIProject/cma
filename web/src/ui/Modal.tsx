@@ -190,6 +190,7 @@ function ModalBody({
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        tabIndex={-1}
         ref={panelRef}
       >
         {headless ? (

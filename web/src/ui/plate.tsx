@@ -74,10 +74,37 @@ export function usePlateFocus(
     // control they opened this from rather than the top of the document.
     const opener = document.activeElement as HTMLElement | null;
     const panel = panelRef.current;
-    const reachable = panel === null ? [] : focusable(panel);
-    const first =
-      reachable.find((element) => element.dataset.initialFocus === 'true') ?? reachable[0];
-    first?.focus();
+    const modal = panel?.getAttribute('aria-modal') === 'true';
+    const focusFirst = () => {
+      if (panel === null) return;
+      const reachable = focusable(panel);
+      const first =
+        reachable.find((element) => element.dataset.initialFocus === 'true') ?? reachable[0];
+      (first ?? (modal ? panel : undefined))?.focus();
+    };
+    focusFirst();
+
+    // A state change can remove or disable the focused control without a Tab
+    // event. Recover focus after the DOM update while this modal is still open.
+    const observer =
+      modal && panel !== null
+        ? new MutationObserver(() => {
+            if (
+              document.activeElement === document.body &&
+              panel.isConnected &&
+              panel.closest('[hidden], [inert]') === null
+            ) {
+              focusFirst();
+            }
+          })
+        : undefined;
+    if (panel !== null)
+      observer?.observe(panel, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ['disabled', 'hidden', 'inert'],
+      });
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
@@ -99,17 +126,21 @@ export function usePlateFocus(
       const edge = event.shiftKey ? reachable[0] : reachable[reachable.length - 1];
       const wrap = event.shiftKey ? reachable[reachable.length - 1] : reachable[0];
       const active = document.activeElement;
+      const outside = !panel.contains(active);
+      const target = wrap ?? (modal ? panel : undefined);
+      const recover = modal && (active === panel || outside);
       if (
-        wrap !== undefined &&
-        (active === edge || (getReturnFocus !== undefined && !panel.contains(active)))
+        target !== undefined &&
+        (active === edge || recover || (getReturnFocus !== undefined && outside))
       ) {
         event.preventDefault();
-        wrap.focus();
+        target.focus();
       }
     };
 
     document.addEventListener('keydown', onKeyDown);
     return () => {
+      observer?.disconnect();
       document.removeEventListener('keydown', onKeyDown);
       (getReturnFocus?.() ?? opener)?.focus();
     };
