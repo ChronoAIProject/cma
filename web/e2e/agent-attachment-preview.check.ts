@@ -3,9 +3,10 @@ import { expect, test, type Locator } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
 
 const agent = 'agt_contract';
-const filename = 'pasted_image.png';
+const filename = '截图.png';
+const storedName = '__.png';
 const attachmentId = `att_${'a'.repeat(64)}`;
-const path = `attachments/${agent}/${attachmentId}/${filename}`;
+const path = `attachments/${agent}/${attachmentId}/${storedName}`;
 const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=',
   'base64',
@@ -40,12 +41,13 @@ for (const width of [390, 1600]) {
         await page.route(`**/api/v1/agents/${agent}/attachments?*`, (route) => {
           uploads++;
           expect(route.request().method()).toBe('POST');
+          expect(new URL(route.request().url()).searchParams.get('name')).toBe(filename);
           return route.fulfill({
             status: 201,
             json: {
               id: attachmentId,
               agent_id: agent,
-              name: filename,
+              name: storedName,
               path: `/home/${path}`,
               size_bytes: png.length,
               media_type: 'image/png',
@@ -73,15 +75,18 @@ for (const width of [390, 1600]) {
               new ClipboardEvent('paste', { bubbles: true, clipboardData, cancelable: true }),
             );
           },
-          { bytes: [...png], name: 'pasted image.png' },
+          { bytes: [...png], name: filename },
         );
         const draft = page.getByRole('list', { name: 'Attachments', exact: true });
         await expect(draft).toContainText('Ready');
         await loaded(draft.locator('img'));
-        await expect(draft).toContainText(filename);
+        await expect(
+          draft.getByRole('button', { name: `Remove ${filename}`, exact: true }),
+        ).toBeVisible();
+        await expect(draft.getByText(filename, { exact: true })).toBeVisible();
         await page.reload();
         await theme();
-        await expect(draft).toContainText(filename);
+        await expect(draft.getByText(filename, { exact: true })).toBeVisible();
         await expect(draft).toContainText('Ready');
         await loaded(draft.locator('img'));
         expect(uploads).toBe(1);

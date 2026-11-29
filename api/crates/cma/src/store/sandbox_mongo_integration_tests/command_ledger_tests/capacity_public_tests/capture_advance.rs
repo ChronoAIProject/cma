@@ -9,6 +9,9 @@ use tokio::sync::{oneshot, Mutex};
 #[path = "capture_shared_tests.rs"]
 mod shared;
 
+#[path = "capture_live_replay.rs"]
+mod live_replay;
+
 struct CaptureBarrier {
     store: Arc<MongoSandboxStore>,
     indexed: bool,

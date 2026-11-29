@@ -24,34 +24,40 @@ pub(super) fn classify(
     }
 }
 
+pub(super) fn check(
+    before: &Agent,
+    after: &Agent,
+    path: &'static str,
+    disposition: &'static str,
+    proven: bool,
+    allow_advance: bool,
+) -> Result<(), SandboxStoreError> {
+    tracing::debug!(
+        path,
+        disposition,
+        before_seq = before.conversation.last_seq,
+        after_seq = after.conversation.last_seq,
+        before_revision = before.revision,
+        after_revision = after.revision,
+        "Responses v2 output capture changed"
+    );
+    match (proven, allow_advance) {
+        (true, true) => Ok(()),
+        (true, false) => Err(SandboxStoreError::CaptureAdvanced),
+        (false, _) => Err(SandboxStoreError::SequenceConflict),
+    }
+}
+
 pub(super) async fn legacy(
     store: &MongoSandboxStore,
     before: &Agent,
     after: &Agent,
     head: &ReadHead,
     turn: Option<u64>,
-    tail: Option<&AgentLogEntry>,
     session: &mut ClientSession,
 ) -> Result<SandboxStoreError, SandboxStoreError> {
     if !head.trusted || !may_have_advanced(before, after, turn) {
         return Ok(SandboxStoreError::SequenceConflict);
-    }
-    if let Some(tail) = tail {
-        let original = read_bounded(
-            store,
-            &before.id,
-            tail.seq - 1,
-            tail.seq,
-            head,
-            session,
-            MAX_BYTES,
-        )
-        .await?;
-        if original.as_deref() != Some(std::slice::from_ref(tail)) {
-            return Err(SandboxStoreError::Corrupt(
-                "retained output boundary changed".into(),
-            ));
-        }
     }
     let rows = read_bounded(
         store,
@@ -69,6 +75,35 @@ pub(super) async fn legacy(
         turn,
         rows.as_deref().unwrap_or_default(),
     ))
+}
+
+pub(super) async fn check_legacy(
+    store: &MongoSandboxStore,
+    before: &Agent,
+    after: &Agent,
+    head: &ReadHead,
+    turn: Option<u64>,
+    session: &mut ClientSession,
+    allow_advance: bool,
+) -> Result<bool, SandboxStoreError> {
+    if head.last_seq == before.conversation.last_seq {
+        if (after.revision == before.revision || allow_advance) && !same_output_head(before, after)
+        {
+            return Err(SandboxStoreError::SequenceConflict);
+        }
+        return Ok(false);
+    }
+    let outcome = legacy(store, before, after, head, turn, session).await?;
+    let proven = outcome == SandboxStoreError::CaptureAdvanced;
+    check(
+        before,
+        after,
+        "legacy_window",
+        if proven { "proved" } else { "unproved" },
+        proven,
+        allow_advance,
+    )?;
+    Ok(true)
 }
 
 #[cfg(test)]

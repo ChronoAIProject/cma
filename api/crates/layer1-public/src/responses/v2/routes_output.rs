@@ -25,7 +25,7 @@ pub(in crate::responses::v2) async fn output_page(
         );
     };
     let (mut authorization, status) =
-        match authorize(&state, &auth, &AgentResponseId(id.clone())).await {
+        match authorize(&state, &auth, &AgentResponseId(id.clone()), None).await {
             Ok(value) => value,
             Err(value) => return *value,
         };

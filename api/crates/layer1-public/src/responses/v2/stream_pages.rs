@@ -2,8 +2,8 @@
 use super::{
     error, projection,
     read_cycle::{
-        acquire_durable_permit, acquire_durable_recovery, indexed_read_key, read_category,
-        read_cycle, FirstFailure, ReadFailure,
+        acquire_durable_permit, acquire_durable_recovery, custody, indexed_read_key, read_category,
+        read_cycle, ObservationFailures, ReadFailure,
     },
     stream, ResponsesV2State,
 };
@@ -21,6 +21,7 @@ use layer2_core::sandbox::{
 use serde_json::{json, Value};
 use std::{collections::VecDeque, convert::Infallible, time::Duration};
 use tokio::sync::OwnedSemaphorePermit;
+use tracing::Instrument;
 
 #[path = "indexed_stream.rs"]
 pub(super) mod indexed;
@@ -30,9 +31,8 @@ pub(super) async fn open(
     mut authorization: AgentEventStreamAuthorization,
     receipt: CommandReceiptView,
     after: Option<u64>,
-    post: bool,
+    mut failures: ObservationFailures,
 ) -> Response {
-    let mut first_failure = FirstFailure::new(&receipt, post);
     let Some(response_id) = receipt.response_id.as_ref().map(ToString::to_string) else {
         return error::unavailable();
     };
@@ -46,17 +46,19 @@ pub(super) async fn open(
     let mut observation = match state.reads.observe_output_stream(&mut authorization) {
         Ok(value) => value,
         Err(err) => {
-            first_failure.record(
+            failures.record(
                 "paged",
                 next,
                 ("subscription_open", read_category(&err)),
-                false,
                 "none",
+                None,
+                None,
             );
             return error::read(err);
         }
     };
     let mut durable_recovery = None;
+    let deadline = authorization.read_deadline();
     if let Err(err) = state.reads.validate_event_stream(&authorization).await {
         durable_recovery = acquire_durable_recovery(
             &state.durable_recovery_slots,
@@ -64,22 +66,28 @@ pub(super) async fn open(
             observation.as_ref(),
             &err,
         );
-        first_failure.record(
+        failures.record(
             "paged",
             next,
             ("header_read", read_category(&err)),
-            observation.is_some(),
-            if durable_recovery.is_some() {
-                "durable"
-            } else {
-                "none"
-            },
+            custody(observation.as_ref()),
+            durable_recovery.is_some().then_some("durable"),
+            Some((deadline, authorization.revalidation_deadline())),
         );
         if durable_recovery.is_none() {
             return error::read(err);
         }
         observation = None;
+        let deadline = authorization.read_deadline();
         if let Err(err) = state.reads.validate_event_stream(&authorization).await {
+            failures.record(
+                "paged",
+                next,
+                ("header_read", read_category(&err)),
+                "none",
+                None,
+                Some((deadline, authorization.revalidation_deadline())),
+            );
             return error::read(err);
         }
     }
@@ -87,7 +95,7 @@ pub(super) async fn open(
     let evidence = Contract::new(ContractKind::ResponsesV2);
     let open = Open {
         evidence: evidence.clone(),
-        first_failure,
+        failures,
         observation,
         durable_recovery,
         state,
@@ -118,13 +126,14 @@ pub(super) async fn open(
                         continue;
                     }
                     // Backpressure cannot extend or renew a captured grant.
+                    let read_deadline = open.authorization.read_deadline();
                     if let Err(error) = open
                         .state
                         .reads
                         .validate_event_stream(&open.authorization)
                         .await
                     {
-                        if open.recover_after("frame_authorization", &error) {
+                        if open.recover_after("frame_authorization", &error, read_deadline) {
                             continue;
                         }
                         open.evidence.record(CloseReason::read(&error));
@@ -157,7 +166,7 @@ pub(super) async fn open(
                         // Every notice checks current command state even if its
                         // durable log coordinate is unchanged.
                         if let Err(error) = observation.changed().await {
-                            if open.recover_after("subscription_notice", &error) {
+                            if open.recover_after("subscription_notice", &error, wake) {
                                 continue;
                             }
                             open.evidence.record(CloseReason::read(&error));
@@ -208,7 +217,7 @@ struct Seen {
 
 struct Open {
     evidence: Contract,
-    first_failure: FirstFailure,
+    failures: ObservationFailures,
     observation: Option<AgentObservationSubscription>,
     durable_recovery: Option<OwnedSemaphorePermit>,
     state: ResponsesV2State,
@@ -254,15 +263,21 @@ impl Open {
             && self.resume_from_durable_permit()
     }
 
-    fn recover_after(&mut self, stage: &'static str, error: &AgentReadError) -> bool {
-        let custody = self.observation.is_some();
+    fn recover_after(
+        &mut self,
+        stage: &'static str,
+        error: &AgentReadError,
+        read_deadline: tokio::time::Instant,
+    ) -> bool {
+        let custody = custody(self.observation.as_ref());
         let recovery = self.resume_from_durable_history(error);
-        self.first_failure.record(
+        self.failures.record(
             "paged",
             self.next,
             (stage, read_category(error)),
             custody,
-            if recovery { "durable" } else { "none" },
+            recovery.then_some("durable"),
+            Some((read_deadline, self.authorization.revalidation_deadline())),
         );
         recovery
     }
@@ -284,7 +299,7 @@ impl Open {
                 })
             },
             |open, failure, available| {
-                let custody = open.observation.is_some();
+                let custody = custody(open.observation.as_ref());
                 let retry = available
                     && match failure {
                         ReadFailure::Header(error) | ReadFailure::Release(error) => {
@@ -299,16 +314,27 @@ impl Open {
                         )) if open.observation.is_some() => open.resume_from_durable_permit(),
                         _ => failure.advanced(),
                     };
-                open.first_failure.record(
+                let diagnostic = failure.diagnostic();
+                #[cfg(feature = "test-support")]
+                if let (Some(starting_after), Some(failures)) =
+                    (open.after, &open.state.replay_read_failures)
+                {
+                    failures.lock().unwrap().push(super::ReplayReadFailure {
+                        request_id: open.failures.request_id(),
+                        starting_after,
+                        next: open.next,
+                        stage: diagnostic.stage,
+                        category: diagnostic.category,
+                        retry,
+                    });
+                }
+                open.failures.record(
                     "paged",
                     open.next,
-                    failure.diagnostic(),
+                    diagnostic,
                     custody,
-                    match (retry, failure.advanced()) {
-                        (true, true) => "recapture",
-                        (true, false) => "durable",
-                        _ => "none",
-                    },
+                    retry.then_some(if failure.advanced() { "recapture" } else { "durable" }),
+                    Some((deadline, grant_deadline)),
                 );
                 retry
             },
@@ -381,9 +407,10 @@ impl Open {
             let observation = self
                 .state
                 .reads
-                .read_response_observation(&self.authorization, turn, Some(key), move |source| {
+                .read_response_stream_page(&self.authorization, turn, key, move |source| {
                     Box::pin(async move { indexed::read(source, &origin, reading, next).await })
                 })
+                .instrument(self.failures.capture_span(next))
                 .await
                 .map_err(ReadFailure::from)?;
             match observation {
