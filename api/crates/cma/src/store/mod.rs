@@ -17,6 +17,8 @@ pub(crate) mod agent_capacity_recovery;
 mod agent_capacity_recovery_presence;
 mod agent_channel_usage;
 mod agent_commands;
+pub(crate) use agent_commands::reconcile_park::recovery as command_reconciliation_recovery;
+pub(crate) use agent_commands::reconcile_park::Block as CommandReconciliationBlock;
 mod agent_connection_observations;
 mod agent_control_lineage;
 mod agent_control_receipt;
@@ -193,6 +195,7 @@ pub(crate) mod request_limits;
 mod resource_access;
 mod retained_reopen;
 pub(crate) mod retirement_archive;
+mod retirement_wake;
 mod sandbox_admission;
 #[cfg(test)]
 pub(crate) mod sandbox_admission_mongo_integration_tests;
