@@ -46,16 +46,19 @@ impl OwnerTokenSource for ServiceAccessOwnerTokens {
         &self,
         sandbox: &Sandbox,
         token: &SecretValue,
-    ) -> Result<Option<RetirementAuthorityVersion>, CredentialError> {
+    ) -> Result<Option<RetirementAuthorityObservation>, CredentialError> {
         let required = retirement_services(sandbox);
         let observed = self
             .auth
             .retirement_authority_version(&sandbox.owner, token, &required)
             .await
             .map_err(|_| evidence_unavailable())?;
-        Ok(observed.map(|version| RetirementAuthorityVersion {
-            scope: retirement_scope(&required),
-            ..version
+        Ok(observed.map(|version| RetirementAuthorityObservation {
+            consent_scope: version.scope,
+            version: RetirementAuthorityVersion {
+                scope: retirement_scope(&required),
+                ..version
+            },
         }))
     }
 

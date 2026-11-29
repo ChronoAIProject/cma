@@ -15,7 +15,6 @@ export function turnStatus(
   const runId = conversation.activeRunId;
   if (runId === undefined || availability === 'covered' || conversation.turnOutcomes?.[runId])
     return 'covered';
-  if (stopping && availability === 'available') return 'stopping';
   if (
     currentExternalApproval(conversation) ||
     conversation.recovery.some(
@@ -26,6 +25,7 @@ export function turnStatus(
     )
   )
     return 'covered';
+  if (stopping && availability === 'available') return 'stopping';
   return availability === 'unconfirmed' ? 'unconfirmed' : 'activity';
 }
 
