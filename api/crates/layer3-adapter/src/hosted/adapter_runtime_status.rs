@@ -33,12 +33,14 @@ impl HostedAdapter {
             generation: state.provision.generation,
             home_identity: home.identity()?,
         };
-        let response = self
-            .exchange(
+        let response = crate::reopen_diagnostics::measure(
+            "status_exchange",
+            self.exchange(
                 handle,
                 crate::wire::RequestFrame::RuntimeStatus(request.clone()),
-            )
-            .await?;
+            ),
+        )
+        .await?;
         let crate::wire::ResponseFrame::RuntimeStatus(status) = response else {
             return Err(AdapterError::unexpected_reply("runtime status"));
         };

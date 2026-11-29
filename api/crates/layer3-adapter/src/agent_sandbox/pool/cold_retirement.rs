@@ -104,7 +104,7 @@ impl AgentSandboxPools {
             return Ok(false);
         }
         if pool.annotations().contains_key(RETIRING) {
-            return marked(&pool);
+            return Ok(marked(&pool)? && self.close_admission(binding).await?);
         }
         retirement::admitting(&pool)?;
         if pool.metadata.deletion_timestamp.is_some() {
@@ -114,6 +114,9 @@ impl AgentSandboxPools {
             .resource_version()
             .filter(|version| !version.is_empty())
             .ok_or_else(|| rejected("cold pool has no resource version"))?;
+        if !self.close_admission(binding).await? {
+            return Ok(false);
+        }
         let patch = json!({"metadata": {
             "uid": binding.uid,
             "resourceVersion": version,
@@ -140,6 +143,9 @@ impl AgentSandboxPools {
         &self,
         binding: &NativePoolBinding,
     ) -> Result<NativePoolRetirement> {
+        if !self.retirement_admitted(binding).await? {
+            return Ok(NativePoolRetirement::PendingDrain);
+        }
         self.retire_definitions(binding, &[], |binding, pool| {
             // The delete preconditions use the same version as this read. A
             // target can adopt zero replicas without changing spec.replicas.
