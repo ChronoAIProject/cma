@@ -32,10 +32,10 @@ import { useResourceActions } from './ResourceActions';
 import { Button } from './ui/Button';
 import { consoleLinks } from './ConsoleLinks';
 import { ShellCommandMenu } from './shell/ShellCommandMenu';
-import { ConsoleNotices, NotFoundView, UnavailableView } from './ConsoleViews';
+import { ConsoleNotices, NotFoundView, UnavailableView, useConsoleTitle } from './ConsoleViews';
 import { ConsoleLanding } from './ConsoleLanding';
 import { consoleCreationAccess } from './ConsoleCreationAccess';
-import { useDocumentTitle } from './ui/useDocumentTitle';
+import { useTaskPreparationHandoff } from './preparation/TaskPreparationHandoff';
 import './Console.css';
 import { useConsoleAgentAccess } from './resources/consoleAgentAccess';
 import { useNavigationOpeningPreparation } from './agent/useOpeningPreparation';
@@ -158,13 +158,10 @@ export function ConsoleContent({
   const [commandsOpen, setCommandsOpen] = useState(false);
   const newAgent = useCallback(() => onCreate?.({ kind: 'new_agent' }), [onCreate]);
   const showAgentPanel = !accessUncertain && !agent.retained && Boolean(personalAgentId ?? shared);
-  useDocumentTitle(
-    route.kind === 'home' || route.kind === 'agent_manager'
-      ? 'Agent Manager'
-      : route.kind === 'not_found'
-        ? 'Page not found'
-        : undefined,
-    route.kind === 'agent' && (personalAgentId ?? shared) !== undefined ? 'inherit' : 'product',
+  useConsoleTitle(route, (personalAgentId ?? shared) !== undefined);
+  const taskPreparation = useTaskPreparationHandoff(
+    { client, viewerId: user.id, authEpoch, agentId: selectedAgent, visible },
+    { accessUncertain, access: agentAccess.state, agent },
   );
   const content =
     route.kind === 'artifacts' || route.kind === 'document' ? (
@@ -333,6 +330,7 @@ export function ConsoleContent({
           scope: navigationScope,
           onRetry: refreshNavigation,
           onNavigate,
+          onSetupHandoff: taskPreparation.retain,
         }}
         onCreated={(target) => {
           setRevision((value) => value + 1);
@@ -491,7 +489,7 @@ export function ConsoleContent({
               </Button>
             ) : null}
             <ConsoleNotices error={actions.error} fileDownload={fileDownload} />
-            {content}
+            {taskPreparation.view ?? content}
           </main>
         }
       />
