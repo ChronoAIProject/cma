@@ -169,6 +169,18 @@ async fn route_request(
         };
         let reports_handoff = file_read && verified.reports_file_handoff();
         let reports_file_write = file_write && verified.reports_file_write_handoff();
+        let reopen_trace = private
+            && request
+                .uri()
+                .path()
+                .starts_with("/internal/agent-manager/v1/control/")
+            && request.uri().path().ends_with("/reopen")
+            && request.method() == axum::http::Method::POST;
+        let reopen_trace = reopen_trace
+            .then(|| layer1_public::rest::request_id_from_headers(request.headers()))
+            .flatten()
+            .and_then(|id| uuid::Uuid::parse_str(id).ok())
+            .map(|id| layer3_adapter::reopen_diagnostics::Trace::new(id, "owner"));
         if reports_file_write && relay.coordinator.is_draining() {
             return file_write::refusal(
                 &relay,
@@ -180,7 +192,10 @@ async fn route_request(
         if reports_handoff && relay.coordinator.is_draining() {
             return file_read::refusal(diagnostic.as_ref(), Refusal::CoordinatorNotReady);
         }
-        let destination = match if private
+        let owner_phase = reopen_trace
+            .as_ref()
+            .map(|trace| trace.phase("owner_destination"));
+        let destination = if private
             && request
                 .uri()
                 .path()
@@ -192,7 +207,15 @@ async fn route_request(
                 .map_err(|_| Refusal::AuthorityChanged)
         } else {
             relay.destination(&id).await
-        } {
+        };
+        if let Some(phase) = owner_phase {
+            phase.finish(if destination.is_ok() {
+                "ok"
+            } else {
+                "unavailable"
+            });
+        }
+        let destination = match destination {
             Ok(value) => value,
             Err(
                 reason @ (Refusal::OwnerMissing
@@ -239,6 +262,9 @@ async fn route_request(
         }
         request.headers_mut().remove(PROOF);
         request.extensions_mut().insert(VerifiedPeer);
+        if let Some(trace) = reopen_trace {
+            request.extensions_mut().insert(trace);
+        }
         if is_cancellation {
             request
                 .extensions_mut()
