@@ -365,6 +365,26 @@ async fn mongo_notification_retries_a_proved_runtime_pre_write_failure_within_bu
             });
             assert!(!proved_runtime_pre_write_failure(&command));
         }
+        if attempt == 0 {
+            for event_cursor in [1, 2] {
+                command.work.observation = Some(CommandObservation {
+                    event_cursor,
+                    delivery: AgentOperationDelivery::PreWriteFailed,
+                });
+                store
+                    .agent_commands
+                    .replace_one(
+                        doc! {"_id":command_id.as_str()},
+                        crate::store::agent_commands::command_document(&command).unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    store.prepare_access_notification(&lease).await.unwrap(),
+                    observed
+                );
+            }
+        }
         command.work.observation = Some(CommandObservation {
             event_cursor: 3,
             delivery: AgentOperationDelivery::PreWriteFailed,

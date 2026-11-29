@@ -336,6 +336,21 @@ fn proved_runtime_pre_write_failure(command: &AdmittedAgentCommand) -> bool {
             .as_ref()
             .is_some_and(|failure| failure.code == CommandFailureCode::RuntimeUnavailable)
         && command.work.dispatch.as_ref().is_some_and(|dispatch| {
+            let fence = match &command.receipt.envelope.command {
+                AgentCommand::Message { .. }
+                    if dispatch.operation_sequence.checked_add(1)
+                        == Some(dispatch.turn_sequence) =>
+                {
+                    dispatch.turn_sequence
+                }
+                AgentCommand::Steer { .. }
+                    if command.target_turn == Some(dispatch.turn_sequence)
+                        && dispatch.turn_sequence < dispatch.operation_sequence =>
+                {
+                    dispatch.operation_sequence
+                }
+                _ => return false,
+            };
             matches!(
                 dispatch.delivery,
                 AgentOperationDelivery::DispatchFenced
@@ -347,7 +362,7 @@ fn proved_runtime_pre_write_failure(command: &AdmittedAgentCommand) -> bool {
                 .as_ref()
                 .is_some_and(|observation| {
                     observation.delivery == AgentOperationDelivery::PreWriteFailed
-                        && observation.event_cursor >= dispatch.operation_sequence
+                        && observation.event_cursor > fence
                 })
         })
 }
