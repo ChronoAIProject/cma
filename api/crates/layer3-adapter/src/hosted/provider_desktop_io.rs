@@ -49,6 +49,11 @@ impl Captured {
                 )
                 .await?;
             if !response.status.is_success() {
+                if response.status == http::StatusCode::SERVICE_UNAVAILABLE
+                    && response.desktop_failed
+                {
+                    return Err(AdapterError::DesktopFailed);
+                }
                 return Err(refused());
             }
             response.recycle().await?
@@ -63,6 +68,11 @@ impl Captured {
                 .await
                 .map_err(|_| refused())?;
             if !response.status().is_success() {
+                if response.status() == http::StatusCode::SERVICE_UNAVAILABLE
+                    && failed_desktop_header(response.headers())
+                {
+                    return Err(AdapterError::DesktopFailed);
+                }
                 return Err(refused());
             }
             let mut bytes = Vec::new();
@@ -173,11 +183,7 @@ fn observe_handshake<T>(
 }
 
 fn failed_desktop_header(headers: &http::HeaderMap) -> bool {
-    let mut states = headers.get_all(DESKTOP_STATE_HEADER).iter();
-    states
-        .next()
-        .is_some_and(|state| state == DESKTOP_STATE_FAILED)
-        && states.next().is_none()
+    is_failed_desktop_header(headers)
 }
 
 fn redacted_refusal(response: &http::Response<Option<Vec<u8>>>) -> diagnostics::RuntimeRefusal {

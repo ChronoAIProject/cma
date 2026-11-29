@@ -114,6 +114,7 @@ pub(super) struct NativeHttpResponse {
     pub status: http::StatusCode,
     pub bytes: Vec<u8>,
     pub content_type: Option<http::HeaderValue>,
+    pub desktop_failed: bool,
     lease: NativeLease,
 }
 
@@ -401,12 +402,16 @@ impl ProviderHostedControlTransport {
         let status = response.status();
         let _ = HTTP_OBSERVATION.try_with(|observation| observation.record_status(status.as_u16()));
         if !status.is_success() {
+            let desktop_failed = status == http::StatusCode::SERVICE_UNAVAILABLE
+                && crate::desktop_ownership::wire::is_failed_desktop_header(response.headers());
             // A server may echo request credentials in an error body. Only status
-            // participates in error classification; never return that body to logs.
+            // and the exact desktop failure header participate in classification;
+            // never return the body to logs.
             return Ok(NativeHttpResponse {
                 status,
                 bytes: Vec::new(),
                 content_type: None,
+                desktop_failed,
                 lease,
             });
         }
@@ -447,6 +452,7 @@ impl ProviderHostedControlTransport {
             status,
             bytes,
             content_type,
+            desktop_failed: false,
             lease,
         })
     }

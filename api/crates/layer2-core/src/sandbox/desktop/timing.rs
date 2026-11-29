@@ -1,5 +1,8 @@
 //! Scalar timings keep connection setup and independent renewal costs distinct.
-use layer3_adapter::{desktop_ownership::diagnostics, AdapterError};
+use layer3_adapter::{
+    desktop_ownership::{diagnostics, DesktopOpenError},
+    AdapterError,
+};
 use std::{
     future::Future,
     time::{SystemTime, UNIX_EPOCH},
@@ -18,8 +21,8 @@ pub(super) async fn observe<T, E>(
 
 pub(super) async fn observe_runtime_open<T>(
     deadline: Instant,
-    operation: impl Future<Output = Result<T, AdapterError>>,
-) -> Result<T, AdapterError> {
+    operation: impl Future<Output = Result<T, DesktopOpenError>>,
+) -> Result<T, DesktopOpenError> {
     let mut timer = Timer::new("runtime_open");
     let attempt_id = uuid::Uuid::new_v4();
     timer.attempt_id = Some(attempt_id);
@@ -31,17 +34,17 @@ pub(super) async fn observe_runtime_open<T>(
             timer.failure_reason = None;
             Ok(value)
         }
-        Ok(Err(error)) => {
+        Ok(Err(failure)) => {
             timer.outcome = "failure";
-            timer.failure_reason = Some(diagnostics::adapter_reason(&error));
-            Err(error)
+            timer.failure_reason = Some(diagnostics::adapter_reason(&failure.error));
+            Err(failure)
         }
         Err(_) => {
             timer.outcome = "failure";
             timer.failure_reason = Some("deadline");
-            Err(AdapterError::Unavailable(
+            Err(DesktopOpenError::uncertain(AdapterError::Unavailable(
                 "desktop open deadline elapsed".into(),
-            ))
+            )))
         }
     }
 }

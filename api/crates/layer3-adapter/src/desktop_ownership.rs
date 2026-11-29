@@ -5,6 +5,35 @@ use serde::{Deserialize, Serialize};
 pub mod diagnostics;
 pub mod wire;
 
+/// Explicit receiver-fencing disposition for a failed owned desktop open.
+/// Fail closed (`claim_released == false`) unless the adapter explicitly proves
+/// zero receiver effect or an acknowledged exact-claim revocation.
+#[derive(Debug)]
+pub struct DesktopOpenError {
+    pub error: crate::AdapterError,
+    claim_released: bool,
+}
+
+impl DesktopOpenError {
+    pub fn uncertain(error: crate::AdapterError) -> Self {
+        Self {
+            error,
+            claim_released: false,
+        }
+    }
+
+    pub fn released(error: crate::AdapterError) -> Self {
+        Self {
+            error,
+            claim_released: true,
+        }
+    }
+
+    pub fn claim_released(&self) -> bool {
+        self.claim_released
+    }
+}
+
 /// Concrete transport reached through the existing adapter/backend selection.
 /// Absence is unsupported; it must never select a legacy stream as a fallback.
 #[async_trait::async_trait]
@@ -19,6 +48,41 @@ pub trait DesktopOwnedRuntime: Send + Sync {
         owner: &DesktopOwnership,
         challenge: &DesktopOwnershipChallenge,
     ) -> crate::Result<crate::DesktopConnectionHandle>;
+    async fn open_fenced(
+        &self,
+        handle: &crate::RuntimeHandle,
+        owner: &DesktopOwnership,
+        challenge: &DesktopOwnershipChallenge,
+    ) -> std::result::Result<crate::DesktopConnectionHandle, DesktopOpenError> {
+        self.open(handle, owner, challenge).await.map_err(|error| {
+            if matches!(error, crate::AdapterError::Unsupported(_)) {
+                DesktopOpenError::released(error)
+            } else {
+                DesktopOpenError::uncertain(error)
+            }
+        })
+    }
+}
+
+pub async fn open_adapter_fenced(
+    adapter: &dyn crate::SandboxAdapter,
+    handle: &crate::RuntimeHandle,
+    owner: &DesktopOwnership,
+    challenge: &DesktopOwnershipChallenge,
+) -> std::result::Result<crate::DesktopConnectionHandle, DesktopOpenError> {
+    if let Some(port) = adapter.desktop_ownership(handle) {
+        return port.open_fenced(handle, owner, challenge).await;
+    }
+    adapter
+        .open_desktop_owned(handle, owner, challenge)
+        .await
+        .map_err(|error| {
+            if matches!(error, crate::AdapterError::Unsupported(_)) {
+                DesktopOpenError::released(error)
+            } else {
+                DesktopOpenError::uncertain(error)
+            }
+        })
 }
 
 pub(crate) fn required(
