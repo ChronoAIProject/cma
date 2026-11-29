@@ -107,10 +107,11 @@ pub async fn request_for_browser_cookie(
 pub(super) async fn request_for_browser_cookie_with_receipt(
     auth: &AuthState,
     owner: &SubjectId,
-    state: SubjectAuthState,
-    receipt: Option<&mut Option<BrowserVerification>>,
+    state: &SubjectAuthState,
+    timeout: Duration,
+    receipt: &mut Option<BrowserVerification>,
 ) -> Result<Option<RequestAuth>, StoreError> {
-    verify(auth, owner, state, PROVIDER_VERIFICATION_TIMEOUT, receipt).await
+    verify(auth, owner, state, timeout, receipt).await
 }
 
 pub async fn request_with_timeout(
@@ -130,15 +131,24 @@ pub async fn verify_with_timeout(
     state: SubjectAuthState,
     timeout: Duration,
 ) -> Result<Option<RequestAuth>, StoreError> {
-    verify(auth, owner, state, timeout, None).await
+    let mut receipt = None;
+    let request = verify(auth, owner, &state, timeout, &mut receipt).await?;
+    if request.is_none() || receipt.is_some() {
+        require_current_custody(auth, &state).await?;
+    }
+    if let Some(receipt) = receipt {
+        check_evidence_lifetime(auth, &receipt.evidence)?;
+        super::identity_lifetime::retain(&receipt.evidence);
+    }
+    Ok(request)
 }
 
 async fn verify(
     auth: &AuthState,
     owner: &SubjectId,
-    state: SubjectAuthState,
+    state: &SubjectAuthState,
     timeout: Duration,
-    receipt: Option<&mut Option<BrowserVerification>>,
+    receipt: &mut Option<BrowserVerification>,
 ) -> Result<Option<RequestAuth>, StoreError> {
     if &state.subject != owner {
         return Err(unavailable());
@@ -147,13 +157,13 @@ async fn verify(
         return Ok(Some(RequestAuth {
             binding: None,
             credential_source: layer2_core::resource_access::CredentialSource::Retained,
-            subject: state.subject,
+            subject: state.subject.clone(),
             authorization: Authorization::none(),
-            profile: state.profile,
+            profile: state.profile.clone(),
             delegated_credential: None,
         }));
     };
-    let key = VerificationKey::new(&state, tokens);
+    let key = VerificationKey::new(state, tokens);
     let flight = auth.cookie_verifications.acquire(&key).await;
     // The whole retry sequence and its deadline belong to the shared flight.
     // Only callers admitted while it is unfinished can share this exact result.
@@ -205,16 +215,14 @@ async fn verify(
         auth.cookie_verifications.release(&key, &flight).await;
     }
     let verified = match verified
-        .inspect_err(VerificationFailure::record_local_cause)
+        .inspect_err(|failure| {
+            failure.record_local_cause();
+            identity::verification_failure("cookie_evidence", failure.reason(), failure.status());
+        })
         .map_err(|failure| failure.error)
     {
         Ok(verified) => verified,
-        Err(ProviderVerificationError::Rejected(_)) => {
-            // A refusal of a replaced token says nothing about the current login.
-            // Keep races retryable and never remove shared durable credentials.
-            require_current_custody(auth, &state).await?;
-            return Ok(None);
-        }
+        Err(ProviderVerificationError::Rejected(_)) => return Ok(None),
         Err(
             error @ (ProviderVerificationError::RateLimited(_)
             | ProviderVerificationError::Transient(_)),
@@ -233,12 +241,6 @@ async fn verify(
         return Err(unavailable());
     }
 
-    // Provider evidence describes exactly this token generation, not a later login.
-    require_current_custody(auth, &state).await?;
-    if !super::identity_lifetime::current(auth, &verified) {
-        return Err(unavailable());
-    }
-    super::identity_lifetime::retain(&verified);
     let (authorization, delegated_credential) = match &verified.permissions {
         PermissionEvidence::Active(permissions) => (
             crate::permissions::capabilities_from_permissions(permissions.iter().cloned()),
@@ -246,12 +248,10 @@ async fn verify(
         ),
         PermissionEvidence::Inactive => (Authorization::none(), None),
     };
-    if let Some(receipt) = receipt.filter(|_| delegated_credential.is_some()) {
-        *receipt = Some(BrowserVerification {
-            key,
-            evidence: verified.clone(),
-        });
-    }
+    *receipt = Some(BrowserVerification {
+        key,
+        evidence: verified.clone(),
+    });
     Ok(Some(RequestAuth {
         binding: None,
         credential_source: layer2_core::resource_access::CredentialSource::Retained,
@@ -271,15 +271,27 @@ pub(super) async fn require_current_custody(
 ) -> Result<(), StoreError> {
     current_custody(auth, state)
         .await
-        .map_err(|error| match error {
-            CustodyError::Changed => unavailable(),
-            CustodyError::Store(error) => error,
-        })
+        .map_err(CustodyError::into_store)
 }
 
 pub(super) enum CustodyError {
     Changed,
     Store(StoreError),
+}
+
+impl CustodyError {
+    fn into_store(self) -> StoreError {
+        match self {
+            Self::Changed => unavailable(),
+            Self::Store(error) => error,
+        }
+    }
+}
+
+impl From<StoreError> for CustodyError {
+    fn from(error: StoreError) -> Self {
+        Self::Store(error)
+    }
 }
 
 /// Keep confirmed credential changes distinct from an unreadable auth store.
@@ -294,16 +306,41 @@ pub(super) async fn current_custody(
         .await
         .map_err(CustodyError::Store)?
         .ok_or(CustodyError::Changed)?;
+    require_matching_custody(state, tokens, &current, false)
+}
+
+pub(super) fn require_matching_custody(
+    state: &SubjectAuthState,
+    tokens: &DurableSubjectTokens,
+    current: &SubjectAuthState,
+    exact_expiry: bool,
+) -> Result<(), CustodyError> {
     let unchanged = current.subject == state.subject
         && current.incarnation == state.incarnation
         && current.token_generation == state.token_generation
         && current.tokens.as_ref().is_some_and(|current_tokens| {
             current_tokens.access_token == tokens.access_token
                 && current_tokens.expires_at > SystemTime::now()
+                && (!exact_expiry || current_tokens.expires_at == tokens.expires_at)
         });
     if !unchanged {
         identity::verification_failure("cookie", "authority_changed", None);
         return Err(CustodyError::Changed);
+    }
+    Ok(())
+}
+
+pub(super) fn check_evidence_lifetime(
+    auth: &AuthState,
+    evidence: &identity::VerifiedSubject,
+) -> Result<(), StoreError> {
+    if let Some(cause) = super::identity_lifetime::failure(auth, evidence) {
+        let error = ProviderVerificationError::Unavailable(
+            "cookie identity evidence expired or changed".into(),
+        );
+        let failure = VerificationFailure::new(error, cause);
+        identity::verification_failure("cookie_evidence", failure.reason(), failure.status());
+        return Err(unavailable());
     }
     Ok(())
 }
