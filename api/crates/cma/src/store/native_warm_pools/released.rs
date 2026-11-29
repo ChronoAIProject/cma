@@ -182,7 +182,6 @@ impl MongoNativeWarmPools {
         }
         Ok(competing)
     }
-
     pub(crate) async fn prepare_candidate(
         &self,
         mut target: PoolTarget,
@@ -253,6 +252,7 @@ impl MongoNativeWarmPools {
                 let mut row = mongodb::bson::serialize_to_document(&target)
                     .map_err(|_| WarmPoolError::Unavailable)?;
                 row.insert("preparation", marker);
+                self.fence_target_publication(&target.plan, session).await?;
                 majority_collection::<Document>(&self.database, COLLECTION)
                     .insert_one(row)
                     .session(session)

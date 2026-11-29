@@ -56,6 +56,7 @@ pub(super) fn retained(pool: &DynamicObject) -> Result<Option<NativePoolTarget>>
 /// Participating configure/legacy callers cannot erase an adopted watermark.
 /// The permanent retirement marker permits only the terminal transition to zero.
 pub(super) fn allow_unversioned(pool: &DynamicObject, replicas: u32) -> Result<()> {
+    admit_cold_target(pool)?;
     if retained(pool)?.is_some()
         && management::target(pool)? != replicas
         && !(replicas == 0
@@ -76,6 +77,7 @@ pub(super) fn check_target_authority(
     target: &NativePoolTarget,
 ) -> Result<bool> {
     target.validate()?;
+    admit_cold_target(pool)?;
     if let Some(previous) = retained(pool)? {
         if previous.target_id != target.target_id
             || previous.revision > target.revision
@@ -95,6 +97,16 @@ pub(super) fn check_target_authority(
         return Ok(previous == *target && capacity == target.replicas);
     }
     Ok(false)
+}
+
+fn admit_cold_target(pool: &DynamicObject) -> Result<()> {
+    if pool
+        .annotations()
+        .contains_key(super::cold_retirement::RETIRING)
+    {
+        return Err(rejected("native pool is held for cold retirement"));
+    }
+    Ok(())
 }
 
 impl AgentSandboxPools {
@@ -136,6 +148,24 @@ impl AgentSandboxPools {
         let patch = json!({"metadata":{
             "uid":actual.uid(),"resourceVersion":actual.resource_version(),
             "annotations":{ANNOTATION:encoded}},"spec":{"replicas":target.replicas}});
+        let permit = self.reserve_target(&binding.config_sha256).await?;
+        let mut outcome = super::admission::DispatchOutcome::default();
+        let result = self
+            .patch_target(binding, target, &actual, &desired, patch, &mut outcome)
+            .await;
+        self.settle_target(permit, &outcome, result).await
+    }
+
+    async fn patch_target(
+        &self,
+        binding: &NativePoolBinding,
+        target: &NativePoolTarget,
+        actual: &DynamicObject,
+        desired: &DynamicObject,
+        patch: serde_json::Value,
+        outcome: &mut super::admission::DispatchOutcome,
+    ) -> Result<NativePoolStatus> {
+        outcome.issued = true;
         let updated = match self
             .pools
             .patch(&binding.name, &PatchParams::default(), &Patch::Merge(patch))
@@ -143,14 +173,15 @@ impl AgentSandboxPools {
         {
             Ok(updated) => updated,
             Err(error) => {
+                outcome.observe_error(&error);
                 let current = self.pools.get_opt(&binding.name).await.map_err(api_error)?;
                 match current {
-                    Some(current) if exact(&current, &actual, &desired, target)? => current,
+                    Some(current) if exact(&current, actual, desired, target)? => current,
                     _ => return Err(api_error(error)),
                 }
             }
         };
-        if !exact(&updated, &actual, &desired, target)? {
+        if !exact(&updated, actual, desired, target)? {
             return Err(rejected("native pool target acknowledgement is not exact"));
         }
         tracing::info!(
@@ -168,6 +199,7 @@ fn exact(
     desired: &DynamicObject,
     target: &NativePoolTarget,
 ) -> Result<bool> {
+    admit_cold_target(actual)?;
     if target.replicas > 0 {
         retirement::admitting(actual)?;
     }
