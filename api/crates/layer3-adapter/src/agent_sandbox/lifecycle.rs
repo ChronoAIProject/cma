@@ -92,7 +92,6 @@ impl AgentSandboxClient {
                 .any(|(k, v)| actual.annotations().get(k) != Some(v))
             || actual.annotations().get(SPEC_ANNOTATION)
                 != desired.annotations().get(SPEC_ANNOTATION)
-            || !super::resume_placement::matches(actual, desired)
         {
             return Err(rejected(
                 "Sandbox identity conflicts with its creation request",
@@ -107,6 +106,7 @@ impl AgentSandboxClient {
             object.remove("shutdownTime");
             object.remove("shutdownPolicy");
         }
+        super::resume_placement::verify_affinity(actual, desired, &mut admitted)?;
         if !super::pool::contains_spec(&actual.data["spec"], &admitted) {
             return Err(crate::AdapterError::AdmittedSandboxSpecDrift);
         }

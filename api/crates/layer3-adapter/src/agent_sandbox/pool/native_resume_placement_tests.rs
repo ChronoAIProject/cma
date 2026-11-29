@@ -10,6 +10,23 @@ const PREFERRED: &str =
 const PODS: &str = "/api/v1/namespaces/cma-test/pods";
 const PV: &str = "/api/v1/persistentvolumes/retained-pv";
 
+fn legacy_preferences() -> Value {
+    json!([
+        {"weight": 50, "preference": {"matchExpressions": [
+            {"key": "topology.kubernetes.io/zone", "operator": "In", "values": ["preferred-zone"]}
+        ]}},
+        {"weight": 100, "preference": {"matchFields": [
+            {"key": "metadata.name", "operator": "In", "values": ["provider-node"]}
+        ]}}
+    ])
+}
+
+fn install_preferences(fixture: &Fixture, preferred: &Value) {
+    fixture.state.lock().unwrap().rows.get_mut(MEMBER).unwrap()["spec"]["podTemplate"]["spec"]
+        ["affinity"]["nodeAffinity"]["preferredDuringSchedulingIgnoredDuringExecution"] =
+        preferred.clone();
+}
+
 fn runtime(fixture: &Fixture, enabled: bool) -> AgentSandboxClient {
     let mut config = fixture.client.config.clone();
     config.native_resume_placement_enabled = enabled;
@@ -48,6 +65,79 @@ fn attachment_path() -> String {
 }
 
 #[tokio::test]
+async fn flag_off_validates_and_resumes_a_member_with_existing_node_preferences() {
+    let fixture = Fixture::new().await;
+    let claim = assigned_spec(&fixture, &spec()).await;
+    let home = adopted(&fixture, &claim).await;
+    let previous = request(&home, 1);
+    let next = request(&home, 2);
+    let client = runtime(&fixture, false);
+    let handle = client
+        .admit_pool_runtime(&claim, &home, &previous)
+        .await
+        .unwrap();
+    let preferred = legacy_preferences();
+    install_preferences(&fixture, &preferred);
+    assert!(client
+        .validate_request(&handle, &previous)
+        .await
+        .unwrap()
+        .is_some());
+    client.suspend(&handle, &previous).await.unwrap();
+
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .lose
+        .push(format!("PATCH {MEMBER}"));
+    assert!(client
+        .resume_with_home(&handle, &previous, &next, &home)
+        .await
+        .is_err());
+    fixture.state.lock().unwrap().calls.clear();
+    client
+        .resume_with_home(&handle, &previous, &next, &home)
+        .await
+        .unwrap();
+    assert!(client
+        .validate_request(&handle, &next)
+        .await
+        .unwrap()
+        .is_some());
+    let state = fixture.state.lock().unwrap();
+    assert_eq!(state.rows[MEMBER].pointer(PREFERRED), Some(&preferred));
+    assert!(state.calls.iter().all(|(call, _)| call.starts_with("GET ")));
+}
+
+#[tokio::test]
+async fn matching_provider_term_stays_outside_cma_placement_ownership() {
+    let fixture = Fixture::new().await;
+    let claim = assigned_spec(&fixture, &spec()).await;
+    let home = adopted(&fixture, &claim).await;
+    let previous = request(&home, 1);
+    let next = request(&home, 2);
+    let client = runtime(&fixture, true);
+    let handle = client
+        .admit_pool_runtime(&claim, &home, &previous)
+        .await
+        .unwrap();
+    let mut preferred = legacy_preferences();
+    preferred[1]["preference"]["matchFields"][0]["values"] = json!(["prior-node"]);
+    install_preferences(&fixture, &preferred);
+    supply_predecessor(&fixture, &home.receipt.storage_reference);
+    client.suspend(&handle, &previous).await.unwrap();
+    client
+        .resume_with_home(&handle, &previous, &next, &home)
+        .await
+        .unwrap();
+    let state = fixture.state.lock().unwrap();
+    let member = &state.rows[MEMBER];
+    assert_eq!(member.pointer(PREFERRED), Some(&preferred));
+    assert!(member["metadata"]["annotations"].get(PLACEMENT).is_none());
+}
+
+#[tokio::test]
 async fn hinted_then_unhinted_resume_recovers_lost_ack_without_inheriting_placement() {
     let fixture = Fixture::new().await;
     let claim = assigned_spec(&fixture, &spec()).await;
@@ -60,6 +150,8 @@ async fn hinted_then_unhinted_resume_recovers_lost_ack_without_inheriting_placem
         .admit_pool_runtime(&claim, &home, &first)
         .await
         .unwrap();
+    let legacy_terms = legacy_preferences();
+    install_preferences(&fixture, &legacy_terms);
     supply_predecessor(&fixture, &home.receipt.storage_reference);
     client.suspend(&handle, &first).await.unwrap();
     assert!(
@@ -78,9 +170,11 @@ async fn hinted_then_unhinted_resume_recovers_lost_ack_without_inheriting_placem
     let hinted_row = fixture.state.lock().unwrap().rows[MEMBER].clone();
     let old_annotation = hinted_row["metadata"]["annotations"][PLACEMENT].clone();
     let old_terms = hinted_row.pointer(PREFERRED).unwrap().clone();
+    let original = legacy_terms.as_array().unwrap();
+    assert_eq!(&old_terms.as_array().unwrap()[..original.len()], original);
     assert!(old_annotation.is_string());
     assert_eq!(
-        old_terms[0]["preference"]["matchFields"][0]["values"],
+        old_terms[original.len()]["preference"]["matchFields"][0]["values"],
         json!(["prior-node"])
     );
     {
@@ -120,7 +214,7 @@ async fn hinted_then_unhinted_resume_recovers_lost_ack_without_inheriting_placem
     );
     assert!(clean["metadata"]["annotations"].get(PLACEMENT).is_none());
     assert!(clean["metadata"]["annotations"].get(PAUSE).is_none());
-    assert!(clean.pointer(PREFERRED).is_none());
+    assert_eq!(clean.pointer(PREFERRED), Some(&legacy_terms));
     {
         let state = fixture.state.lock().unwrap();
         let (_, patch) = state
@@ -132,7 +226,7 @@ async fn hinted_then_unhinted_resume_recovers_lost_ack_without_inheriting_placem
             patch["metadata"]["annotations"].get(PLACEMENT),
             Some(&Value::Null)
         );
-        assert_eq!(patch.pointer(PREFERRED), Some(&Value::Null));
+        assert_eq!(patch.pointer(PREFERRED), Some(&legacy_terms));
     }
     fixture.state.lock().unwrap().calls.clear();
     runtime(&fixture, false)

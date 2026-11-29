@@ -122,7 +122,7 @@ impl AgentSandboxClient {
             self.admit_resume_placement(&actual, origin, next, &mut desired)
                 .await?;
         }
-        let patch = resume_placement::generation_patch(&actual, &desired, &version);
+        let patch = resume_placement::generation_patch(&actual, &mut desired, &version)?;
         let updated = self
             .sandboxes
             .patch(name, &PatchParams::default(), &Patch::Merge(patch))

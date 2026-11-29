@@ -13,9 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const PAUSE_NODE: &str = "cma/native-resume-pause-node";
 const PLACEMENT: &str = "cma/native-resume-placement";
-const PREFERRED: &str = "preferredDuringSchedulingIgnoredDuringExecution";
-const PREFERRED_PATH: &str =
-    "/spec/podTemplate/spec/affinity/nodeAffinity/preferredDuringSchedulingIgnoredDuringExecution";
+mod affinity;
+pub(super) use affinity::{generation_patch, verify_affinity};
 const MAX_AGE: Duration = Duration::from_secs(60);
 const READ_TIMEOUT: Duration = Duration::from_millis(500);
 
@@ -131,6 +130,21 @@ impl RequestIdentity {
         })
     }
 
+    fn from_member(member: &DynamicObject) -> Result<Self> {
+        let generation = member
+            .annotations()
+            .get("cma/runtime-generation")
+            .and_then(|value| value.parse().ok())
+            .filter(|generation| *generation > 0)
+            .ok_or_else(|| rejected("native resume successor generation is absent"))?;
+        let sha256 = member
+            .annotations()
+            .get(super::pool::RUNTIME_REQUEST_ANNOTATION)
+            .ok_or_else(|| rejected("native resume successor request is absent"))?
+            .clone();
+        Ok(Self { generation, sha256 })
+    }
+
     fn matches_member(&self, member: &DynamicObject) -> bool {
         member
             .annotations()
@@ -163,6 +177,10 @@ pub(super) struct Placement {
 }
 
 impl Placement {
+    fn term(&self) -> Value {
+        prior_node_term(&self.prior.node)
+    }
+
     pub(super) fn from_member(
         member: &DynamicObject,
         origin: &NativePoolHomeOrigin,
@@ -189,14 +207,7 @@ impl Placement {
     }
 
     pub(super) fn apply(&self, desired: &mut DynamicObject) -> Result<()> {
-        let terms =
-            &mut desired.data["spec"]["podTemplate"]["spec"]["affinity"]["nodeAffinity"][PREFERRED];
-        if terms.is_null() {
-            *terms = json!([]);
-        }
-        terms.as_array_mut().ok_or_else(|| rejected("invalid native preferred node affinity"))?.push(json!({
-            "weight": 100, "preference": {"matchFields": [{"key": "metadata.name", "operator": "In", "values": [&self.prior.node]}]}
-        }));
+        affinity::append_term(desired, self.term())?;
         desired
             .annotations_mut()
             .insert(PLACEMENT.into(), encode(self)?);
@@ -211,6 +222,13 @@ impl Placement {
             .insert(super::SPEC_ANNOTATION.into(), digest);
         Ok(())
     }
+}
+
+fn prior_node_term(node: &str) -> Value {
+    json!({
+        "weight": 100,
+        "preference": {"matchFields": [{"key": "metadata.name", "operator": "In", "values": [node]}]}
+    })
 }
 
 impl PauseNode {
@@ -371,6 +389,9 @@ impl AgentSandboxClient {
                     successor: RequestIdentity::new(next)?,
                     attachment_uid,
                 };
+                if !affinity::can_admit(member, &placement)? {
+                    return Ok(());
+                }
                 placement.apply(desired)?;
                 tracing::debug!("native retained resume admitted a prior-node preference");
             }
@@ -395,46 +416,4 @@ pub(super) fn verify_predecessor(
         }
     }
     Ok(())
-}
-
-pub(super) fn matches(actual: &DynamicObject, desired: &DynamicObject) -> bool {
-    if !desired
-        .annotations()
-        .contains_key(super::NATIVE_HOME_ANNOTATION)
-    {
-        return true;
-    }
-    let actual_terms = actual.data.pointer(PREFERRED_PATH);
-    let desired_terms = desired.data.pointer(PREFERRED_PATH);
-    actual.annotations().get(PLACEMENT) == desired.annotations().get(PLACEMENT)
-        && (actual_terms == desired_terms
-            || (empty_terms(actual_terms) && empty_terms(desired_terms)))
-}
-
-fn empty_terms(terms: Option<&Value>) -> bool {
-    terms.is_none_or(|terms| terms.as_array().is_some_and(Vec::is_empty))
-}
-
-pub(super) fn generation_patch(
-    actual: &DynamicObject,
-    desired: &DynamicObject,
-    version: &str,
-) -> Value {
-    let mut patch = json!({
-        "metadata": {"uid": actual.uid(), "resourceVersion": version, "annotations": desired.annotations()},
-        "spec": desired.data["spec"],
-    });
-    if actual.annotations().contains_key(PAUSE_NODE) {
-        patch["metadata"]["annotations"][PAUSE_NODE] = Value::Null;
-    }
-    if actual.annotations().contains_key(PLACEMENT)
-        && !desired.annotations().contains_key(PLACEMENT)
-    {
-        patch["metadata"]["annotations"][PLACEMENT] = Value::Null;
-        if desired.data.pointer(PREFERRED_PATH).is_none() {
-            patch["spec"]["podTemplate"]["spec"]["affinity"]["nodeAffinity"][PREFERRED] =
-                Value::Null;
-        }
-    }
-    patch
 }
