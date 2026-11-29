@@ -43,7 +43,7 @@ export function MetricTable({
   readonly initialPage?: UsageMetricPage;
   readonly focusedMetric?: Metric;
   readonly onSort: (sort: UsageMetricSort) => void;
-  readonly onDetail: (row: UsageMetricRow) => void;
+  readonly onDetail: (row: UsageMetricRow, trigger?: HTMLElement | null) => void;
   readonly onFailure: (failure: MetricsFailure) => void;
   readonly actions?: (row: UsageMetricRow) => ReactNode;
 }) {

@@ -25,6 +25,7 @@ interface TreeRowProps {
   readonly level: 1 | 2 | 3;
   readonly label: string;
   readonly accessibleLabel?: string;
+  readonly actionTargetLabel?: string;
   readonly icon: ReactNode;
   readonly meta?: ReactNode;
   readonly route?: AppRoute;
@@ -55,6 +56,7 @@ export function TreeRow({
   level,
   label,
   accessibleLabel,
+  actionTargetLabel,
   icon,
   meta,
   route,
@@ -73,6 +75,7 @@ export function TreeRow({
   onAction,
 }: TreeRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const actionTarget = actionTargetLabel ?? label;
   const menuItems: MenuEntry[] = actions.map((action) => ({
     id: action.id,
     label: action.label,
@@ -178,7 +181,7 @@ export function TreeRow({
           open={menuOpen}
           align="end"
           items={menuItems}
-          label={`Actions for ${label}`}
+          label={`Actions for ${actionTarget}`}
           onClose={() => {
             setMenuOpen(false);
           }}
@@ -192,7 +195,7 @@ export function TreeRow({
             <button
               type="button"
               className="tree-row__menu"
-              aria-label={`Options for ${label}`}
+              aria-label={`Options for ${actionTarget}`}
               title={`Options for ${label}`}
               aria-haspopup="menu"
               aria-expanded={menuOpen}

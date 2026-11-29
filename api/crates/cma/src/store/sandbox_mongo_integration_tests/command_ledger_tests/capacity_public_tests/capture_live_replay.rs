@@ -1,7 +1,6 @@
 use super::*;
 use axum::{http::Method, Router};
 use layer1_public::responses::v2::ReplayReadFailure;
-use layer2_core::sandbox::store::AgentResponseCapture;
 use serde_json::{json, Value};
 use std::sync::Mutex as TraceMutex;
 
@@ -44,6 +43,36 @@ impl AgentResponseLogStore for ReplayCapture {
         }
     }
 
+    async fn agent_bound_output_capture(
+        &self,
+        agent: &Agent,
+        binding: &layer2_core::sandbox::agent_io::CommandOutputBinding,
+        live: bool,
+    ) -> Result<Option<AgentResponseCapture<Box<dyn AgentOutputReader + '_>>>, SandboxStoreError>
+    {
+        if self.gate.indexed {
+            self.gate.pause(agent).await;
+        }
+        self.gate
+            .store
+            .agent_bound_output_capture(agent, binding, live && self.allow_advance)
+            .await
+    }
+
+    async fn agent_bound_response_window(
+        &self,
+        agent: &Agent,
+        binding: &layer2_core::sandbox::agent_io::CommandOutputBinding,
+        live: bool,
+    ) -> Result<AgentResponseCapture<Option<AgentResponseLogWindow>>, SandboxStoreError> {
+        if !self.gate.indexed {
+            self.gate.pause(agent).await;
+        }
+        self.gate
+            .store
+            .agent_bound_response_window(agent, binding, live && self.allow_advance)
+            .await
+    }
     async fn agent_response_log_window(
         &self,
         agent: &Agent,

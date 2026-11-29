@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Modal } from './Modal';
-import { usePlateFocus } from './plate';
+import { useEscapeDismiss, usePlateFocus } from './plate';
 
 function open(onClose = vi.fn()) {
   render(
@@ -387,3 +387,38 @@ it.each([undefined, 'sections'] as const)(
     expect(document.body.style.overflow).not.toBe('hidden');
   },
 );
+
+it('dismisses an inline nested disclosure on first Escape before closing the enclosing dialog', async () => {
+  const user = userEvent.setup();
+  const onCloseModal = vi.fn();
+
+  function NestedDisclosure({ onClose }: { readonly onClose: () => void }) {
+    const ref = useRef<HTMLElement>(null);
+    useEscapeDismiss(ref, onClose, true);
+    return (
+      <section ref={ref} aria-label="Inline details">
+        <button type="button" onClick={onClose}>
+          Close details
+        </button>
+      </section>
+    );
+  }
+
+  function Subject() {
+    const [detailsOpen, setDetailsOpen] = useState(true);
+    return (
+      <Modal open title="Outer dialog" onClose={onCloseModal}>
+        <button type="button">Outer control</button>
+        {detailsOpen ? <NestedDisclosure onClose={() => setDetailsOpen(false)} /> : null}
+      </Modal>
+    );
+  }
+
+  render(<Subject />);
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('region', { name: 'Inline details' })).not.toBeInTheDocument();
+  expect(onCloseModal).not.toHaveBeenCalled();
+
+  await user.keyboard('{Escape}');
+  expect(onCloseModal).toHaveBeenCalledOnce();
+});

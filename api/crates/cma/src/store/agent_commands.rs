@@ -365,24 +365,14 @@ impl AgentCommandStore for MongoSandboxStore {
         &self,
         command: &AdmittedAgentCommand,
     ) -> Result<bool, CommandLedgerError> {
-        let Some(dispatch) = &command.work.dispatch else {
+        let Some(binding) =
+            layer2_core::sandbox::agent_io::CommandOutputBinding::from_record(command)
+        else {
             return Ok(true);
         };
-        let (fence, turn) = super::agent_log_store::command_points(self, dispatch)
+        let (fence, turn) = super::agent_log_store::command_points(self, &binding)
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
-        use layer2_core::sandbox::{AgentLogKind, AgentOperationDelivery};
-        Ok(fence.is_some_and(|entry| {
-            entry.appended_at == dispatch.fenced_at
-                && entry.kind == AgentLogKind::OperationDeliveryChanged {
-                    operation_sequence: dispatch.operation_sequence,
-                    operation: command.receipt.envelope.command.kind(),
-                    state: AgentOperationDelivery::DispatchFenced,
-                }
-        }) && turn.is_some_and(|entry| matches!(entry.kind,
-            AgentLogKind::TurnStarted {turn_sequence, origin_key, ..}
-            if turn_sequence == dispatch.turn_sequence
-                && origin_key.as_deref() == Some(&format!("command:{}", dispatch.claim.command_id))
-        )))
+        Ok(binding.verify(fence.as_ref(), turn.as_ref()).is_ok())
     }
 }

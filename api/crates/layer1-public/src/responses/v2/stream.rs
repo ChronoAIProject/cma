@@ -52,24 +52,31 @@ async fn snapshot_mode(
     if reading.command.receipt != *receipt {
         return Err(ReadFailure::Receipt);
     }
-    review::check(state, authorization, receipt, true).await?;
-    let history = if let Some(turn) = reading.command.turn_sequence {
+    review::check(state, authorization, receipt).await?;
+    let history = if let Some(binding) = reading.output_binding.as_ref() {
+        let turn = binding.turn_sequence;
         let origin = state.agent_page_origin.clone();
         let indexed_reading = reading.clone();
         let key = indexed_read_key(&reading, None, authorization.is_personal_owner())?;
         let observation = if indexed_allowed {
             state
                 .reads
-                .read_response_observation(authorization, turn, Some(key), move |source| {
-                    Box::pin(async move {
-                        projection::indexed::complete(source, &origin, indexed_reading).await
-                    })
-                })
+                .read_response_observation(
+                    authorization,
+                    turn,
+                    Some(key),
+                    Some(binding),
+                    move |source| {
+                        Box::pin(async move {
+                            projection::indexed::complete(source, &origin, indexed_reading).await
+                        })
+                    },
+                )
                 .await
         } else {
             state
                 .reads
-                .read_response_stream_page(authorization, turn, key, |_| {
+                .read_response_stream_page(authorization, turn, key, Some(binding), |_| {
                     Box::pin(async {
                         Err(layer2_core::sandbox::AgentReadError::Unavailable(
                             "source format changed; reconnect at the same durable cursor".into(),
@@ -81,7 +88,7 @@ async fn snapshot_mode(
         .map_err(ReadFailure::from)?;
         match observation {
             AgentResponseObservation::Indexed(result) => {
-                review::check(state, authorization, receipt, false).await?;
+                review::check(state, authorization, receipt).await?;
                 return result
                     .map(|response| (response, true))
                     .ok_or(ReadFailure::Pagination);
@@ -103,7 +110,7 @@ async fn snapshot_mode(
         .validate_event_stream(authorization)
         .await
         .map_err(ReadFailure::Release)?;
-    review::check(state, authorization, receipt, false).await?;
+    review::check(state, authorization, receipt).await?;
     Ok((response, bound))
 }
 
@@ -186,7 +193,10 @@ pub(super) async fn open(
     known_bound: Option<bool>,
     mut failures: ObservationFailures,
 ) -> Response {
-    if let Err(failure) = review::check(&state, &authorization, &receipt, true).await {
+    if let Err(failure) =
+        review::check_with_preflight(&state, &authorization, &receipt, known_bound != Some(false))
+            .await
+    {
         return http_error(failure);
     }
     // Queued responses are not bound to a runtime turn and cannot contain
@@ -288,7 +298,7 @@ fn open_legacy(
                     return open.fail("response_observation_unavailable");
                 }
                 if let Err(failure) =
-                    review::check(&open.state, &open.authorization, &open.receipt, false).await
+                    review::check(&open.state, &open.authorization, &open.receipt).await
                 {
                     open.evidence.record(failure.close_reason());
                     return open.fail(failure.stream_code());

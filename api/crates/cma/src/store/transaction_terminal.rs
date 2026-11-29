@@ -29,6 +29,7 @@ use std::{
     time::Duration,
 };
 
+use super::agent_ownership::admission::MemberPermit;
 use mongodb::{
     bson::{doc, Document},
     error::Result,
@@ -42,6 +43,38 @@ const KILL_DEADLINE: Duration = Duration::from_secs(10);
 
 tokio::task_local! {
     static TERMINAL_CLEANUP: Arc<Mutex<Vec<JoinHandle<()>>>>;
+    static ADMITTED_SESSION: Document;
+}
+
+/// An admitted attempt keeps its slot through session cleanup if its caller
+/// is cancelled during a transaction command, including commit and abort.
+pub(super) struct AdmittedTransaction {
+    session_id: Document,
+    guard: KillOnDrop,
+}
+
+impl AdmittedTransaction {
+    pub(super) fn new(permit: MemberPermit, session: &ClientSession) -> Self {
+        Self {
+            session_id: session.id().clone(),
+            guard: KillOnDrop {
+                armed: Some((session.client(), session.id().clone())),
+                permit: Some(permit),
+            },
+        }
+    }
+}
+
+pub(super) async fn with_member_permit<T>(
+    admission: Option<AdmittedTransaction>,
+    attempt: impl Future<Output = T>,
+) -> T {
+    let Some(AdmittedTransaction { session_id, guard }) = admission else {
+        return attempt.await;
+    };
+    let result = ADMITTED_SESSION.scope(session_id, attempt).await;
+    guard.disarm();
+    result
 }
 
 /// Hold the worker until the cleanup spawned by a cancelled terminal command
@@ -99,12 +132,18 @@ pub(crate) async fn kill_session(client: &Client, lsid: &Document) -> Result<()>
 
 pub(super) struct KillOnDrop {
     armed: Option<(Client, Document)>,
+    permit: Option<MemberPermit>,
 }
 
 impl KillOnDrop {
     pub(super) fn arm(session: &ClientSession) -> Self {
+        // The whole-attempt guard already owns cancellation for this session.
+        let covered = ADMITTED_SESSION
+            .try_with(|id| id == session.id())
+            .unwrap_or(false);
         Self {
-            armed: Some((session.client(), session.id().clone())),
+            armed: (!covered).then(|| (session.client(), session.id().clone())),
+            permit: None,
         }
     }
 
@@ -118,6 +157,7 @@ impl Drop for KillOnDrop {
         let Some((client, lsid)) = self.armed.take() else {
             return;
         };
+        let permit = self.permit.take();
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             tracing::warn!(
                 "cancelled transaction terminal command has no runtime to end its session"
@@ -126,6 +166,7 @@ impl Drop for KillOnDrop {
         };
         let cleanup = runtime.spawn(
             async move {
+                let _permit = permit;
                 match tokio::time::timeout(KILL_DEADLINE, kill_session(&client, &lsid)).await {
                     Ok(Ok(())) => {
                         tracing::debug!("ended the session of a cancelled terminal command")

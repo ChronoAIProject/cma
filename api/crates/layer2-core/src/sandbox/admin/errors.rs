@@ -16,6 +16,7 @@ impl OperatorError {
             | SandboxStoreError::CheckpointInProgress
             | SandboxStoreError::LifecycleBusy { .. }
             | SandboxStoreError::Duplicate
+            | SandboxStoreError::CommandOutputMismatch
             | SandboxStoreError::CaptureAdvanced
             | SandboxStoreError::SequenceConflict
             | SandboxStoreError::LimitReached { .. }

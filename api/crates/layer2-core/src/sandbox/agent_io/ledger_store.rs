@@ -117,7 +117,8 @@ pub trait AgentCommandStore: Send + Sync {
         Ok(self.get_command(id).await?.map(|command| (command, false)))
     }
 
-    /// Certify the original dispatch and turn before selecting Response output.
+    /// Detect an existing mismatch before opening replay. Output reads must
+    /// independently verify the binding in their own capture.
     async fn response_source_matches(
         &self,
         _command: &AdmittedAgentCommand,

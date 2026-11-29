@@ -148,6 +148,7 @@ impl From<AgentReadError> for InstanceProblem {
             AgentReadError::RuntimeCapacity(capacity) => Self::RuntimeCapacity(capacity),
             AgentReadError::Corrupt(_)
             | AgentReadError::Unavailable(_)
+            | AgentReadError::CommandOutputMismatch
             | AgentReadError::CaptureAdvanced => Self::Unavailable,
         }
     }

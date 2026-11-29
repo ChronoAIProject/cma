@@ -19,6 +19,9 @@ use std::{
 #[path = "indexed_tests/fixtures.rs"]
 mod fixtures;
 use fixtures::*;
+#[path = "indexed_tests/bound_fixture.rs"]
+mod bound_fixture;
+use bound_fixture::*;
 #[path = "indexed_tests/authority.rs"]
 mod authority;
 #[path = "indexed_tests/large_history.rs"]

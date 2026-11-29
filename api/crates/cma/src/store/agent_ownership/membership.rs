@@ -1,4 +1,8 @@
 use super::*;
+use crate::store::transaction_terminal::{with_member_permit, AdmittedTransaction};
+use layer2_core::agent_ownership::STORE_DEADLINE_MS;
+use std::time::Duration;
+use tokio::time::{timeout_at, Instant};
 
 impl MongoAgentOwnership {
     pub(super) async fn server_now(&self) -> Result<i64, OwnershipError> {
@@ -98,17 +102,42 @@ impl MongoAgentOwnership {
         if !draining {
             filter.insert("draining", false);
         }
-        let updated = self
-            .members
-            .update_one(
-                filter,
-                vec![doc! {"$set": {
-                    "expires_at": {"$add": ["$$NOW", DEFAULT_LEASE_MS as i64]},
-                    "draining": draining,
-                }}],
-            )
+        let change = vec![doc! {"$set": {
+            "expires_at": {"$add": ["$$NOW", DEFAULT_LEASE_MS as i64]},
+            "draining": draining,
+        }}];
+        let updated = if self.uses_member_admission(instance_id) {
+            let deadline = Instant::now() + Duration::from_millis(STORE_DEADLINE_MS);
+            timeout_at(deadline, async {
+                let permit = self
+                    .admit_member_write(
+                        instance_id,
+                        deadline,
+                        if draining { "drain" } else { "heartbeat" },
+                    )
+                    .await
+                    .map_err(unavailable)?;
+                let mut session = self.client.start_session().await.map_err(unavailable)?;
+                with_member_permit(
+                    permit.map(|permit| AdmittedTransaction::new(permit, &session)),
+                    async {
+                        self.members
+                            .update_one(filter, change)
+                            .session(&mut session)
+                            .await
+                    },
+                )
+                .await
+                .map_err(unavailable)
+            })
             .await
-            .map_err(unavailable)?;
+            .map_err(unavailable)??
+        } else {
+            self.members
+                .update_one(filter, change)
+                .await
+                .map_err(unavailable)?
+        };
         if updated.matched_count != 1 {
             return Err(OwnershipError::Stale);
         }

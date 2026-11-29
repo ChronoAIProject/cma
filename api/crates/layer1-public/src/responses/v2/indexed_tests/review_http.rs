@@ -14,7 +14,6 @@ async fn parked_response_reads_and_buffered_frames_require_review() {
         bind_after_response_reads: 1,
         bound: AtomicBool::new(true),
         review_required: AtomicBool::new(false),
-        source_matches: AtomicBool::new(true),
         response_reads: AtomicUsize::new(0),
     });
     let commands = layer2_core::sandbox::agent_io::AgentCommandService::new(
@@ -141,8 +140,12 @@ async fn parked_response_reads_and_buffered_frames_require_review() {
     ));
     assert_ne!(denied["error"]["code"], "response_review_required");
 
+    assert_eq!(data.source.counts.opens.load(Ordering::SeqCst), opens);
     command_store.review_required.store(false, Ordering::SeqCst);
-    command_store.source_matches.store(false, Ordering::SeqCst);
+    data.source
+        .counts
+        .fail_binding
+        .store(true, Ordering::SeqCst);
     let (status, problem) = crate::rest::agents_tests::json_response(
         &router,
         request(Method::GET, &response_path, "owner-a", None, None),
@@ -150,7 +153,7 @@ async fn parked_response_reads_and_buffered_frames_require_review() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(problem["error"]["code"], "response_review_required");
-    assert_eq!(data.source.counts.opens.load(Ordering::SeqCst), opens);
+    assert_eq!(data.source.counts.opens.load(Ordering::SeqCst), opens + 1);
     data.purge().await;
     let (status, denied) = crate::rest::agents_tests::json_response(
         &router,

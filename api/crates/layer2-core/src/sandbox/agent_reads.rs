@@ -445,6 +445,7 @@ fn store_error(error: SandboxStoreError) -> AgentReadError {
     match error {
         SandboxStoreError::NotFound => AgentReadError::NotFound,
         SandboxStoreError::InvalidPage => AgentReadError::InvalidPage,
+        SandboxStoreError::CommandOutputMismatch => AgentReadError::CommandOutputMismatch,
         SandboxStoreError::Corrupt(detail) => AgentReadError::Corrupt(detail),
         SandboxStoreError::InvalidTransaction(detail) => AgentReadError::Corrupt(detail.into()),
         SandboxStoreError::SequenceConflict => {
