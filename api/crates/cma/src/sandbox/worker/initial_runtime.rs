@@ -21,17 +21,22 @@ pub(super) fn installation_request(sandbox: &Sandbox) -> Option<InstallRequest> 
 }
 
 /// The immutable profile keeps the qualified image selected by this creation
-/// operation even after the Agent release advances.
+/// operation even after the released runtime advances.
 pub(super) fn managed_desktop_creation_release(
     sandbox: &Sandbox,
 ) -> Option<layer3_adapter::ReleasedRuntime> {
-    if !sandbox.has_managed_desktop_image() {
-        return None;
-    }
+    let image = sandbox.profile.content.runtime_image.clone()?;
+    let (agent, machine) = match sandbox.lifecycle.runtime_image_origin {
+        Some(layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedDesktop) => (image, None),
+        Some(layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedMachine) => {
+            (String::new(), Some(image))
+        }
+        _ => return None,
+    };
     Some(layer3_adapter::ReleasedRuntime {
         revision: 0,
-        agent: sandbox.profile.content.runtime_image.clone()?,
-        machine: None,
+        agent,
+        machine,
         lane_revisions: None,
     })
 }
@@ -45,7 +50,12 @@ impl SandboxWorker {
     ) -> Result<(Option<layer3_adapter::ReleasedRuntime>, String), SandboxStoreError> {
         let (mut released, mut runtime_version) = self.config.release_for(spec);
         if let Some(admitted) = managed_desktop_creation_release(sandbox) {
-            if spec.runtime_image.as_deref() == Some(admitted.agent.as_str()) {
+            if spec
+                .runtime_image
+                .as_deref()
+                .filter(|image| !image.is_empty())
+                .is_some_and(|image| admitted.image(image).is_some())
+            {
                 return Ok((Some(admitted), runtime_version));
             }
         }
@@ -176,5 +186,123 @@ impl SandboxWorker {
             ));
         }
         Ok(Some(SandboxWorkStep::MintInitialCredential))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer2_core::ids::{SandboxId, SandboxProfileId, SubjectId};
+    use layer2_core::profiles::{
+        content_digest, AgentProvider, ModelAccess, SandboxProfileContent, SandboxProfileSnapshot,
+    };
+    use layer2_core::sandbox::{
+        SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxRuntimeImageOrigin,
+        SandboxSignInState, SandboxWorkState,
+    };
+
+    fn lifecycle_sandbox(
+        image: Option<&str>,
+        origin: Option<SandboxRuntimeImageOrigin>,
+    ) -> Sandbox {
+        let content = SandboxProfileContent {
+            runtime_image: image.map(str::to_owned),
+            cpu_millis: 1_000,
+            memory_mib: 2_048,
+            nyxid_services: vec![],
+            agent_provider: AgentProvider::Codex,
+            model_access: ModelAccess::ChronoaiManaged,
+            max_workspaces: 4,
+            max_agents_per_workspace: 4,
+            workspace_profiles: vec![],
+            software_install_commands: vec![],
+            environment_variables: vec![],
+        };
+        let mut sandbox = Sandbox {
+            id: SandboxId("sbx_initial_runtime".into()),
+            owner: SubjectId("owner".into()),
+            name: "initial-runtime".into(),
+            origin: SandboxOrigin::Lifecycle {
+                operation_id: "op_1".into(),
+            },
+            profile: SandboxProfileSnapshot {
+                id: SandboxProfileId("sbp_1".into()),
+                revision: 1,
+                digest: content_digest(&content).unwrap(),
+                always_on: None,
+                content,
+            },
+            status: SandboxStatus::Provisioning,
+            failure: None,
+            runtime: None,
+            credential: SandboxCredentialState {
+                source: Default::default(),
+                service_grants: vec![],
+                service_scope: None,
+                key_generation: 0,
+                delivered: false,
+                current: None,
+                pending: None,
+                revoke_debt: vec![],
+                reaches: vec![],
+                sign_in: SandboxSignInState::NotRequired,
+            },
+            limits: SandboxLimits {
+                max_workspaces: 4,
+                max_agents_per_workspace: 4,
+            },
+            lifecycle: Default::default(),
+            work: SandboxWorkState::new(
+                SandboxWorkStep::ProvisionRuntime,
+                "2026-09-05T00:00:00Z".into(),
+            ),
+            revision: 1,
+            created_at: "2026-09-05T00:00:00Z".into(),
+            updated_at: "2026-09-05T00:00:00Z".into(),
+            last_activity_at: "2026-09-05T00:00:00Z".into(),
+            retired_at: None,
+            purge_after: None,
+        };
+        sandbox.lifecycle.runtime_image_origin = origin;
+        sandbox.validate().unwrap();
+        sandbox
+    }
+
+    #[test]
+    fn managed_creation_release_populates_the_lane_matching_image_origin() {
+        let desktop_image = format!("registry.example/agent@sha256:{}", "a".repeat(64));
+        let machine_image = format!("registry.example/omarchy@sha256:{}", "b".repeat(64));
+
+        let desktop = managed_desktop_creation_release(&lifecycle_sandbox(
+            Some(&desktop_image),
+            Some(SandboxRuntimeImageOrigin::ManagedDesktop),
+        ))
+        .expect("managed desktop creation release");
+        assert_eq!(desktop.agent, desktop_image);
+        assert_eq!(desktop.machine, None);
+        assert!(desktop.image(&desktop_image).is_some());
+        assert!(desktop.image(&machine_image).is_none());
+
+        let machine = managed_desktop_creation_release(&lifecycle_sandbox(
+            Some(&machine_image),
+            Some(SandboxRuntimeImageOrigin::ManagedMachine),
+        ))
+        .expect("managed machine creation release");
+        assert!(machine.agent.is_empty());
+        assert_eq!(machine.machine.as_deref(), Some(machine_image.as_str()));
+        assert!(machine.image(&machine_image).is_some());
+        assert!(machine.image(&desktop_image).is_none());
+
+        assert_eq!(
+            managed_desktop_creation_release(&lifecycle_sandbox(
+                Some(&machine_image),
+                Some(SandboxRuntimeImageOrigin::UserSelected),
+            )),
+            None
+        );
+        assert_eq!(
+            managed_desktop_creation_release(&lifecycle_sandbox(None, None)),
+            None
+        );
     }
 }

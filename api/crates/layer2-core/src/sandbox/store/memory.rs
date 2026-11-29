@@ -218,9 +218,13 @@ impl SandboxStore for InMemorySandboxStore {
         self.managed_runtime_version.clone()
     }
 
-    #[cfg(test)]
+    fn machine_runtime_update_scope_allows(&self, _id: &SandboxId) -> bool {
+        !self.machine_runtime_update_scope_blocked
+    }
+
     fn machine_runtime_target_is_qualified(&self, _id: &SandboxId, target: &str) -> bool {
-        self.managed_machine_runtime_version.as_deref() == Some(target)
+        !self.machine_runtime_update_scope_blocked
+            && self.managed_machine_runtime_version.as_deref() == Some(target)
     }
 
     #[cfg(test)]
@@ -453,6 +457,16 @@ mod sandbox_events;
 impl InMemorySandboxStore {
     pub fn with_managed_runtime_version(mut self, version: String) -> Self {
         self.managed_runtime_version = Some(version);
+        self
+    }
+
+    pub fn with_managed_machine_runtime_version(mut self, version: String) -> Self {
+        self.managed_machine_runtime_version = Some(version);
+        self
+    }
+
+    pub fn with_machine_runtime_update_scope_blocked(mut self, blocked: bool) -> Self {
+        self.machine_runtime_update_scope_blocked = blocked;
         self
     }
 }

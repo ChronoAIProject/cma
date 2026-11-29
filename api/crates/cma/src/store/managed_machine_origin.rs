@@ -9,7 +9,7 @@ use layer2_core::sandbox::{
 };
 use mongodb::{bson::doc, ClientSession};
 
-use super::agent_lifecycle_operations::{LifecycleRecord, COLLECTION};
+use super::agent_lifecycle_operations::{LifecycleBehavior, LifecycleRecord, COLLECTION};
 use super::sandbox_events::TransactionEventError::{self, Domain, Driver};
 use super::sandbox_mongo::MongoSandboxStore;
 
@@ -146,7 +146,22 @@ pub(super) fn verify_creation(
     {
         return Err(unproved());
     }
-    let expected = crate::agent_lifecycle::canary_sandbox_content(&row.input, reference.clone())
+    let mut input = row.input.clone();
+    if input.behavior == LifecycleBehavior::RepositoryChoice && row.public_repository.is_some() {
+        let selected_authority = input
+            .request
+            .repository
+            .as_ref()
+            .is_some_and(|repo| repo.operation.is_some() || repo.connection_id.is_some());
+        if row.repository_access_pin.is_some()
+            || row.repository_commit.is_some()
+            || selected_authority
+        {
+            return Err(unproved());
+        }
+        input.behavior = LifecycleBehavior::PublicRepository;
+    }
+    let expected = crate::agent_lifecycle::canary_sandbox_content(&input, reference.clone())
         .map_err(|_| unproved())?;
     if expected != sandbox.profile.content
         || content_digest(&expected).ok().as_ref() != Some(&sandbox.profile.digest)
@@ -159,3 +174,7 @@ pub(super) fn verify_creation(
 fn unproved() -> SandboxStoreError {
     SandboxStoreError::InvalidTransaction("retained Machine creation authority is unproved")
 }
+
+#[cfg(test)]
+#[path = "managed_machine_origin_tests.rs"]
+mod tests;
