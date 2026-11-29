@@ -354,6 +354,7 @@ pub(super) async fn make_turn(mut kinds: Vec<AgentLogKind>, target: u64) -> Inde
         deferred_failure_detail: None,
         metadata: BTreeMap::new(),
         command: CommandStatusView {
+            review_required: false,
             receipt: CommandReceiptView {
                 command_id: layer2_core::ids::AgentCommandId("cmd_indexed".into()),
                 response_id: Some(layer2_core::ids::AgentResponseId("resp_indexed".into())),

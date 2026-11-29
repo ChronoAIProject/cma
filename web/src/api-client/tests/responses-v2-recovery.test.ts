@@ -28,6 +28,27 @@ const methods = (fetch: ReturnType<typeof harness>['fetch']) =>
 afterEach(() => vi.useRealTimers());
 
 describe('Responses v2 admitted stream recovery', () => {
+  it('reports a review conflict after an acknowledged frame without reconnecting', async () => {
+    const t = harness();
+    const onRecovery = vi.fn();
+    const error = {
+      type: 'error',
+      sequence_number: 1,
+      code: 'response_review_required',
+      message: 'Needs review.',
+      param: null,
+    };
+    t.fetch.mockResolvedValueOnce(
+      sse(wire(events().slice(0, 1)) + `event: error\ndata: ${JSON.stringify(error)}\n\n`),
+    );
+    await expect(
+      t.client.responsesV2.create(request, { onEvent: t.onEvent, onRecovery }),
+    ).rejects.toMatchObject({ code: 'response_review_required' });
+    expect(t.onEvent.mock.calls.map(([event]) => event)).toEqual([events()[0], error]);
+    expect(onRecovery).not.toHaveBeenCalled();
+    expect(methods(t.fetch)).toEqual(['POST']);
+  });
+
   it('reports caller cancellation while acknowledging an initial POST frame', async () => {
     const t = harness();
     const caller = new AbortController();

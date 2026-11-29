@@ -134,6 +134,12 @@ impl AgentWorker {
                             .await
                     }
                     Some(_) => return Err(SandboxStoreError::Conflict),
+                    // A receiver capture needs a conversation. Startup that
+                    // never attempted Open uses ordinary Stop publication.
+                    None if no_open_process(&agent) => {
+                        self.close_process_effect(&agent, fence, Some(sandbox), true)
+                            .await
+                    }
                     None => {
                         let (bound, mut pending) = delivery.bind(&sandbox, &agent).await?;
                         let result = pending
@@ -191,7 +197,7 @@ impl AgentWorker {
         report_legacy: bool,
     ) -> Result<Option<AgentCloseRequest>, WorkerFailure> {
         let context = self.context_with_parent(agent, parent).await?;
-        if !has_startup_evidence(agent, AgentWorkStep::OpenConversation) {
+        if no_open_process(agent) {
             return Ok(None);
         }
         let request = agent
@@ -474,6 +480,13 @@ impl AgentWorker {
         self.handle_failure(agent, invalid_cleanup_failure(), now)
             .await
     }
+}
+
+fn no_open_process(agent: &Agent) -> bool {
+    agent.work.warm_conversation_id.is_none()
+        && agent.conversation.conversation_id.is_none()
+        && agent.conversation.runtime_generation.is_none()
+        && !has_startup_evidence(agent, AgentWorkStep::OpenConversation)
 }
 
 fn invalid_cleanup_failure() -> WorkerFailure {

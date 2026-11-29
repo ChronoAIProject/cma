@@ -96,6 +96,7 @@ pub(super) enum ReadFailure {
     Receipt,
     Projection,
     Pagination,
+    ReviewRequired,
     Deadline,
     Expired,
 }
@@ -122,6 +123,14 @@ impl From<AgentResponseObservationError> for ReadFailure {
     }
 }
 impl ReadFailure {
+    pub fn stream_code(&self) -> &'static str {
+        if matches!(self, Self::ReviewRequired) {
+            super::review::CODE
+        } else {
+            "response_observation_unavailable"
+        }
+    }
+
     pub fn advanced(&self) -> bool {
         matches!(self, Self::Source(AgentReadError::CaptureAdvanced))
     }
@@ -136,6 +145,7 @@ impl ReadFailure {
             Self::Deadline => CloseReason::DependencyError,
             Self::Expired => CloseReason::AuthorizationUnavailable,
             Self::Pagination => CloseReason::PaginationRequired,
+            Self::ReviewRequired => CloseReason::ServerError,
             Self::Receipt | Self::Projection => CloseReason::ServerError,
         }
     }
@@ -155,6 +165,7 @@ impl ReadFailure {
             Self::Receipt => ("receipt_check", "receipt_mismatch"),
             Self::Projection => ("source_projection", "invalid_projection"),
             Self::Pagination => ("source_projection", "pagination_required"),
+            Self::ReviewRequired => ("command_read", super::review::CODE),
             Self::Deadline => ("refresh", "deadline"),
             Self::Expired => ("refresh_authorization", "expired"),
         };

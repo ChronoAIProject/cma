@@ -113,6 +113,7 @@ fn project(kinds: &[AgentLogKind], turn: u64, active: bool) -> (ResponseObject, 
     let reading = AgentResponseReading {
         deferred_failure_detail: None,
         command: CommandStatusView {
+            review_required: false,
             receipt: CommandReceiptView {
                 command_id: AgentCommandId(format!("cmd_gap_{turn}")),
                 agent_id: agent.id,

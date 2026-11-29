@@ -24,6 +24,7 @@ mod execute;
 mod home;
 mod initial_runtime;
 mod install_failure;
+mod installing_publication;
 pub(super) mod lifecycle;
 mod provision_timing;
 mod provisioning;
@@ -294,12 +295,7 @@ impl SandboxWorker {
         let mut completed = 0;
         let mut first_error = None;
         for id in due {
-            let at = if self.config.renewable_work {
-                now + started.elapsed()
-            } else {
-                now
-            };
-            match self.run_scheduled(&id, at).await {
+            match self.run_scheduled(&id, now + started.elapsed()).await {
                 Ok(true) => completed += 1,
                 Ok(false) => {}
                 Err(error) => {
@@ -389,6 +385,16 @@ impl SandboxWorker {
             }
         }
         Ok(true)
+    }
+
+    #[cfg(test)]
+    pub(super) async fn run_renewable_claim_for_test(
+        &self,
+        sandbox: Sandbox,
+        now: SystemTime,
+    ) -> Result<bool, SandboxStoreError> {
+        self.run_renewable(sandbox, now, tokio::time::Instant::now())
+            .await
     }
 
     #[cfg(test)]
