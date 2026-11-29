@@ -145,8 +145,7 @@ async fn workspace_wait_claim_retry_preserves_the_lineage_and_refuses_a_peer_win
                 rfc3339_at(now + Duration::from_secs(15)),
             )
             .await
-            .err()
-            .expect("the parent fence must exhaust its write conflict budget");
+            .expect_err("the parent fence must exhaust its write conflict budget");
         fixture.disable().await;
         assert_eq!(
             failed.detail,
