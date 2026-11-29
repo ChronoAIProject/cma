@@ -3,6 +3,7 @@
 pub(crate) mod recovery;
 
 use layer2_core::sandbox::agent_io::CommandLedgerError;
+use layer2_core::AgentId;
 use mongodb::{
     bson::{doc, Bson, Document},
     ClientSession, Collection,
@@ -18,7 +19,6 @@ const RETRY_MINUTES: i32 = 1;
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Reason {
     MalformedEnvelope,
-    UnsupportedCommand,
     InvalidLane,
     InvalidFold,
     LaneRead,
@@ -39,7 +39,6 @@ impl Reason {
     pub(crate) const fn code(self) -> &'static str {
         match self {
             Self::MalformedEnvelope => "malformed_envelope",
-            Self::UnsupportedCommand => "unsupported_command",
             Self::InvalidLane => "invalid_lane",
             Self::InvalidFold => "invalid_fold",
             Self::LaneRead => "lane_read",
@@ -217,6 +216,45 @@ async fn fence_dependency(
     Ok(())
 }
 
+pub(super) async fn fence_legacy_evidence(
+    store: &MongoSandboxStore,
+    agent: &AgentId,
+    sequence: u64,
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    const FENCE: &str = "command_reconciliation_evidence_fence";
+    let id = super::super::agent_log::log_id(agent, sequence);
+    let row = store
+        .agent_log
+        .find_one(doc! {"_id": &id})
+        .session(&mut *session)
+        .await?
+        .ok_or(CommandLedgerError::Conflict)?;
+    let mut filter = exact(&row)?;
+    filter.insert(FENCE, doc! {"$exists": false});
+    // The read shares the fold's snapshot. A real write conflicts with a
+    // replacement of this row even when the repair leaves the Agent untouched.
+    let fenced = store
+        .agent_log
+        .update_one(filter, doc! {"$set": {FENCE: true}})
+        .session(&mut *session)
+        .await?;
+    if fenced.modified_count != 1 {
+        return Err(CommandLedgerError::Conflict.into());
+    }
+    // Keep the immutable evidence bytes, including any retained digest, intact
+    // when the transaction becomes visible.
+    let restored = store
+        .agent_log
+        .update_one(doc! {"_id": &id, FENCE: true}, doc! {"$unset": {FENCE: ""}})
+        .session(session)
+        .await?;
+    if restored.modified_count != 1 {
+        return Err(CommandLedgerError::Conflict.into());
+    }
+    Ok(())
+}
+
 pub(super) async fn block(
     store: &MongoSandboxStore,
     command: &Document,
@@ -262,12 +300,12 @@ pub(super) async fn malformed(
     store: &MongoSandboxStore,
     row: &Document,
 ) -> Result<(), CommandLedgerError> {
-    let reason = if super::super::sandbox_mongo::require_version(row).is_ok() {
-        Reason::MalformedEnvelope
-    } else {
-        Reason::UnsupportedCommand
-    };
-    let block = Block::new(reason);
+    // Only the supported command schema defines the reconciliation marker.
+    if super::super::sandbox_mongo::require_version(row).is_err() {
+        crate::telemetry::command_reconcile::Outcome::UnsupportedEnvelope.record();
+        return Ok(());
+    }
+    let block = Block::new(Reason::MalformedEnvelope);
     let filter = doc! {"$and": [exact(row)?, doc! {"$expr": {"$not": [active()]}}]};
     let changed = store
         .agent_commands

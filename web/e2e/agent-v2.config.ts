@@ -39,6 +39,7 @@ export default defineConfig({
     'agent-history-export.check.ts',
     'agent-recovery-consistency.check.ts',
     'file-preview.check.ts',
+    'file-upload-recovery.check.ts',
   ],
   workers: 1,
   retries: 0,

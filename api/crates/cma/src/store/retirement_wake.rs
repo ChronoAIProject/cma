@@ -9,7 +9,8 @@ use layer2_core::{
 };
 use mongodb::{
     bson::{doc, DateTime, Document},
-    options::ReturnDocument,
+    options::{IndexOptions, ReturnDocument},
+    ClientSession, Collection, IndexModel,
 };
 
 use super::{
@@ -23,29 +24,66 @@ const WAKE_CLAIM: Duration = Duration::from_secs(30);
 #[async_trait::async_trait]
 impl RetirementWake for MongoSandboxStore {
     async fn wake_retirement(&self, owner: &SubjectId) -> Result<(), StoreError> {
-        let durable = self
-            .retirement_wake_subjects
-            .update_one(
-                doc! { "_id": owner.as_str(), "document_schema_version": DOCUMENT_SCHEMA_VERSION },
-                doc! { "$set": { "retirement_wake": {
-                    "generation": uuid::Uuid::new_v4().to_string(),
-                    "due_at": DateTime::now(),
-                } } },
-            )
+        enqueue(&self.sandbox_admissions, owner, None)
             .await
             .map_err(|_| StoreError::Unavailable("retirement wake could not be recorded".into()))?;
-        if durable.matched_count != 1 {
-            return Err(StoreError::Unavailable(
-                "retirement wake subject is absent".into(),
-            ));
-        }
-        self.retirement_wake_admitted.notify_one();
+        self.notify_retirement_wake();
         Ok(())
+    }
+
+    fn notify_retirement_wake(&self) {
+        self.retirement_wake_admitted.notify_one();
     }
 }
 
-// Refresh and sign-in replace encrypted subject data under the existing CAS.
-// Keep the independent retirement wake even if it was admitted after that read.
+pub(super) fn due_index() -> IndexModel {
+    IndexModel::builder()
+        .keys(doc! { "retirement_wake.due_at": 1, "_id": 1 })
+        .options(
+            IndexOptions::builder()
+                .partial_filter_expression(doc! { "retirement_wake.due_at": { "$type": "date" } })
+                .build(),
+        )
+        .build()
+}
+
+pub(super) fn owner_intent_id(owner: &SubjectId) -> Document {
+    doc! { "retirement_wake_owner": owner.as_str() }
+}
+
+fn pass(due_at: impl Into<mongodb::bson::Bson>) -> Document {
+    doc! { "generation": uuid::Uuid::new_v4().to_string(), "due_at": due_at.into() }
+}
+
+pub(super) async fn enqueue(
+    collection: &Collection<Document>,
+    owner: &SubjectId,
+    session: Option<&mut ClientSession>,
+) -> mongodb::error::Result<()> {
+    let now = DateTime::now();
+    // Keep this intent in lifecycle admissions, outside subject refresh CAS.
+    // Its structured identity cannot collide with a Sandbox capacity admission.
+    let action = collection
+        .update_one(
+            doc! { "_id": owner_intent_id(owner), "document_schema_version": DOCUMENT_SCHEMA_VERSION },
+            vec![doc! { "$set": {
+                "retirement_wake": { "$ifNull": ["$retirement_wake", pass(now)] },
+                "retirement_wake_next_at": { "$cond": [
+                    { "$eq": [{ "$type": "$retirement_wake" }, "object"] },
+                    { "$ifNull": ["$retirement_wake_next_at", now] },
+                    "$$REMOVE",
+                ] },
+            }}],
+        )
+        .upsert(true);
+    match session {
+        Some(session) => action.session(session).await?,
+        None => action.await?,
+    };
+    Ok(())
+}
+
+// Preserve wakes written by the previous release while its callbacks are serving.
 pub(super) fn preserve_retirement_wake(subject: Document) -> Vec<Document> {
     vec![doc! { "$replaceWith": { "$mergeObjects": [
         { "$literal": subject },
@@ -70,9 +108,23 @@ impl MongoSandboxStore {
         now: SystemTime,
         limit: i64,
     ) -> Result<usize, SandboxStoreError> {
+        let current = self
+            .drain_retirement_wake(&self.sandbox_admissions, now, limit)
+            .await?;
+        let legacy = self
+            .drain_retirement_wake(&self.retirement_wake_subjects, now, limit)
+            .await?;
+        Ok(current + legacy)
+    }
+
+    async fn drain_retirement_wake(
+        &self,
+        collection: &Collection<Document>,
+        now: SystemTime,
+        limit: i64,
+    ) -> Result<usize, SandboxStoreError> {
         let claim = uuid::Uuid::new_v4().to_string();
-        let Some(subject) = self
-            .retirement_wake_subjects
+        let Some(subject) = collection
             .find_one_and_update(
                 doc! {
                     "document_schema_version": DOCUMENT_SCHEMA_VERSION,
@@ -92,12 +144,17 @@ impl MongoSandboxStore {
         else {
             return Ok(0);
         };
-        let owner = SubjectId::new(document_string(&subject, "_id")?);
+        let identity = subject.get("_id").ok_or_else(corrupt)?;
+        let owner = SubjectId::new(match identity {
+            mongodb::bson::Bson::Document(key) => document_string(key, "retirement_wake_owner")?,
+            mongodb::bson::Bson::String(owner) => owner.as_str(),
+            _ => return Err(corrupt()),
+        });
         let job = subject
             .get_document("retirement_wake")
             .map_err(|_| corrupt())?;
         let fence = doc! {
-            "_id": owner.as_str(),
+            "_id": identity,
             "document_schema_version": DOCUMENT_SCHEMA_VERSION,
             "retirement_wake.generation": document_string(job, "generation")?,
             "retirement_wake.claim": claim,
@@ -127,8 +184,7 @@ impl MongoSandboxStore {
         while let Some(row) = rows.try_next().await.map_err(unavailable)? {
             let after = row.get("_id").cloned().ok_or(SandboxStoreError::Conflict)?;
             self.wake_retirement_row(row, &owner, &now_stamp).await?;
-            let checkpoint = self
-                .retirement_wake_subjects
+            let checkpoint = collection
                 .update_one(
                     fence.clone(),
                     doc! { "$set": { "retirement_wake.after": after } },
@@ -140,16 +196,31 @@ impl MongoSandboxStore {
             }
             processed += 1;
         }
-        let update = if processed as i64 == limit {
-            doc! { "$set": { "retirement_wake.due_at": DateTime::from_system_time(now) },
-            "$unset": { "retirement_wake.claim": "" } }
+        if processed as i64 == limit {
+            collection
+                .update_one(
+                    fence,
+                    doc! { "$set": { "retirement_wake.due_at": DateTime::from_system_time(now) },
+                    "$unset": { "retirement_wake.claim": "" } },
+                )
+                .await
+                .map_err(unavailable)?;
         } else {
-            doc! { "$unset": { "retirement_wake": "" } }
-        };
-        self.retirement_wake_subjects
-            .update_one(fence, update)
-            .await
-            .map_err(unavailable)?;
+            collection
+                .update_one(
+                    fence,
+                    vec![doc! { "$set": {
+                        "retirement_wake": { "$cond": [
+                            { "$eq": [{ "$type": "$retirement_wake_next_at" }, "date"] },
+                            pass("$retirement_wake_next_at"),
+                            "$$REMOVE",
+                        ] },
+                        "retirement_wake_next_at": "$$REMOVE",
+                    } }],
+                )
+                .await
+                .map_err(unavailable)?;
+        }
         Ok(processed)
     }
 
