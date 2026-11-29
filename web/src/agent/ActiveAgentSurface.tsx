@@ -31,7 +31,7 @@ import { setupEnvironmentRoute } from './setupEnvironment';
 import { agentOriginEntries, useAgentSource } from './source';
 import { useAgentProvenance, useOwnerCreationLabel } from './provenance';
 import { AgentInputQueue } from './AgentInputQueue';
-import type { AgentTransportJournal } from './transport/journal';
+import { visibleDraftJournal } from './visibleDraftJournal';
 import { agentAttachmentUploader } from './attachmentUpload';
 import { conversationMedia } from './mediaSources';
 import { AgentAccessRequests } from './AccessRequestDialog';
@@ -93,26 +93,14 @@ export function ActiveAgentSurface({
     !readOnly && (state.status === 'ready' || (accessAuthorized && state.status !== 'error')),
   );
   const verified = connection.verified;
-  // A settled draft is local to this owner and Agent. Connection readiness
-  // governs message admission, while the journal's current epoch governs the
-  // display of the already saved local text.
-  let draftJournal: AgentTransportJournal | undefined;
-  if (
-    accessAuthorized &&
-    !connection.ownerMismatch &&
-    !readOnly &&
-    viewerId !== undefined &&
-    state.status === 'ready' &&
-    state.detail.id === agentId &&
-    state.v2?.owner === viewerId &&
-    state.v2.journal.agentId === agentId
-  ) {
-    try {
-      if (state.v2.journal.selected() === 'responses_v2') draftJournal = state.v2.journal;
-    } catch {
-      // An unavailable or superseded journal cannot supply a visible draft.
-    }
-  }
+  const draftJournal = visibleDraftJournal({
+    accessAuthorized,
+    ownerMismatch: connection.ownerMismatch,
+    readOnly,
+    viewerId,
+    state,
+    agentId,
+  });
   const connectionError = connection.error;
   const connections = useConnectionGate(!readOnly, connection.scope);
   const optimistic = useOptimisticMessages(
