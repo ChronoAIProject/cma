@@ -46,12 +46,13 @@ impl SandboxWorkerStore for MongoSandboxStore {
         &self,
         sandbox: &layer2_core::sandbox::Sandbox,
     ) -> Result<Option<layer3_adapter::ReleasedRuntime>, SandboxStoreError> {
-        let Some(lanes) = &self.released_lanes else {
-            return Ok(None);
-        };
         let database = self.client.database(&self.sandboxes.namespace().db);
-        super::agent_lifecycle_operations::released::admitted_release(&database, lanes, sandbox)
-            .await
+        super::agent_lifecycle_operations::released::admitted_release(
+            &database,
+            self.released_lanes.as_ref(),
+            sandbox,
+        )
+        .await
     }
 
     async fn due_sandbox_work(
