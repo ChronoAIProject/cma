@@ -47,9 +47,9 @@ pub use share_command::{
 };
 pub use sharing_service::ShareCommand;
 pub use store::{
-    OrganizationOwnershipEvidence, PersonalAgentInventoryFence, ResourceAccessSnapshot,
-    ResourceAccessStore, ResourceAccessStoreError, ResourcePolicyFence, ResourcePolicyRecord,
-    ResourceTarget,
+    OrganizationOwnershipEvidence, PersonalAgentInventoryFence, PersonalAgentOrphanFence,
+    ResourceAccessSnapshot, ResourceAccessStore, ResourceAccessStoreError, ResourcePolicyFence,
+    ResourcePolicyRecord, ResourceTarget,
 };
 
 #[cfg(test)]
