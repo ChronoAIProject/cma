@@ -5,6 +5,7 @@ import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { legalTermsFrom } from './nyxid';
 import type { LegalTerms } from './types';
+import './LegalConsentDialog.css';
 
 type LegalConsentClient = NonNullable<CmaWebClient['legalConsent']>;
 
@@ -175,7 +176,7 @@ export function LegalConsentDialog({
         </p>
       ) : (
         <>
-          <ul>
+          <ul className="legal-consent__documents">
             <li>
               <a ref={termsLink} href={terms.termsUrl} target="_blank" rel="noopener noreferrer">
                 Terms of Service

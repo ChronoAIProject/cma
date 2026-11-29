@@ -207,6 +207,25 @@ for (const width of [390, 1600]) {
       const termsLink = review.getByRole('link', { name: 'Terms of Service' });
       await expect(termsLink).toHaveAttribute('href', updatedTerms.terms_url);
       await expect(termsLink).toBeFocused();
+      await expect
+        .poll(() =>
+          termsLink.evaluate((link) => {
+            const bounds = link.getBoundingClientRect();
+            const body = link.closest('.modal__body')!.getBoundingClientRect();
+            return {
+              focusVisible: link.matches(':focus-visible'),
+              hasRing: getComputedStyle(link).boxShadow !== 'none',
+              ringFits:
+                Math.min(
+                  bounds.top - body.top,
+                  bounds.left - body.left,
+                  body.right - bounds.right,
+                  body.bottom - bounds.bottom,
+                ) >= 4,
+            };
+          }),
+        )
+        .toEqual({ focusVisible: true, hasRing: true, ringFits: true });
       await expect(review.getByRole('link', { name: 'Privacy Notice' })).toHaveAttribute(
         'href',
         updatedTerms.privacy_url,
