@@ -200,7 +200,7 @@ impl AgentSandboxPools {
         if binding.pod_policy.template_network_policy.is_some()
             || binding.pod_policy.fs_group_change_policy.is_some()
         {
-            self.bound_resources(binding).await?;
+            self.bound_template_policy(binding).await?;
         }
         Ok(())
     }
@@ -310,6 +310,9 @@ mod selection_read_tests;
 
 #[cfg(test)]
 mod drain_tests;
+
+#[cfg(test)]
+mod drain_fenced_tests;
 
 #[cfg(test)]
 mod drain_stock_controller_tests;

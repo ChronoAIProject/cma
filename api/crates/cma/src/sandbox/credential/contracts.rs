@@ -204,6 +204,8 @@ pub(crate) enum CredentialError {
         previous: layer2_core::sandbox::RetirementAuthorityVersion,
         missing: bool,
     },
+    #[error("verified owner authorization changed before retirement revocation")]
+    RetirementAuthorityReplaced(RetirementAuthorityVersion),
     #[error("credential issuance is uncertain; retry reconciliation")]
     Uncertain,
     #[error("service is not granted: {0}")]
