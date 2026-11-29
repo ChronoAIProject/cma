@@ -4,6 +4,7 @@ use layer2_core::sandbox::store::indexed::{OUTPUT_PAGE_BYTES, OUTPUT_PAGE_CHANGE
 use layer2_core::sandbox::{
     agent_io::AgentResponseReading, AgentOutputObservation, AgentReadError,
 };
+use serde_json::json;
 
 pub(in crate::responses::v2) struct Page {
     pub events: Vec<Value>,

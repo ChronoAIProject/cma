@@ -442,6 +442,13 @@ pub(super) async fn replay(
             Ok(value) => value,
             Err(value) => return *value,
         };
+    if after == Some(u64::MAX) {
+        return error::field(
+            "starting_after",
+            "invalid_replay_cursor",
+            "The replay cursor is out of range.",
+        );
+    }
     super::stream::open(
         state,
         authorization,

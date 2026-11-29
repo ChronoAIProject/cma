@@ -340,4 +340,49 @@ impl AgentCommandStore for MongoSandboxStore {
             .map(records::read)
             .transpose()
     }
+
+    async fn get_command_for_read(
+        &self,
+        id: &AgentCommandId,
+    ) -> Result<Option<(AdmittedAgentCommand, bool)>, CommandLedgerError> {
+        let row = self
+            .agent_commands
+            .find_one(doc! {"_id": id.as_str()})
+            .await
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        row.as_ref()
+            .map(|row| {
+                let command = records::read(row)?;
+                let needs_review = !command.status.is_terminal()
+                    && command.work.dispatch.is_some()
+                    && reconcile_park::requires_review(row);
+                Ok((command, needs_review))
+            })
+            .transpose()
+    }
+
+    async fn response_source_matches(
+        &self,
+        command: &AdmittedAgentCommand,
+    ) -> Result<bool, CommandLedgerError> {
+        let Some(dispatch) = &command.work.dispatch else {
+            return Ok(true);
+        };
+        let (fence, turn) = super::agent_log_store::command_points(self, dispatch)
+            .await
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        use layer2_core::sandbox::{AgentLogKind, AgentOperationDelivery};
+        Ok(fence.is_some_and(|entry| {
+            entry.appended_at == dispatch.fenced_at
+                && entry.kind == AgentLogKind::OperationDeliveryChanged {
+                    operation_sequence: dispatch.operation_sequence,
+                    operation: command.receipt.envelope.command.kind(),
+                    state: AgentOperationDelivery::DispatchFenced,
+                }
+        }) && turn.is_some_and(|entry| matches!(entry.kind,
+            AgentLogKind::TurnStarted {turn_sequence, origin_key, ..}
+            if turn_sequence == dispatch.turn_sequence
+                && origin_key.as_deref() == Some(&format!("command:{}", dispatch.claim.command_id))
+        )))
+    }
 }

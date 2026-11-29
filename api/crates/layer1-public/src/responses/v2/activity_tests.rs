@@ -42,6 +42,7 @@ fn response(kinds: &[AgentLogKind]) -> V2ResponseObject {
     let reading = AgentResponseReading {
         deferred_failure_detail: None,
         command: CommandStatusView {
+            review_required: false,
             receipt: CommandReceiptView {
                 command_id: AgentCommandId("cmd_tools".into()),
                 response_id: Some(AgentResponseId("resp_tools".into())),
