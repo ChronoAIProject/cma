@@ -71,7 +71,7 @@ impl NativePreparedWorker {
                         setup_commands: vec![],
                         agent_profiles: vec![],
                     },
-                    crate::agent_lifecycle::prepared_default_agent_profile()?,
+                    crate::agent_lifecycle::prepared_default_agent_profile_for(&config.features)?,
                     reaches,
                     released.agent.clone(),
                     config.execution,

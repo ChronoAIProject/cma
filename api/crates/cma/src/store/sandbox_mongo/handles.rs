@@ -131,6 +131,7 @@ impl MongoSandboxStore {
             fresh_machine_image_origin_enabled: false,
             managed_machine_updates: Default::default(),
             desktop_verified_runtime_image: None,
+            prepared_guidance: crate::agent_lifecycle::guidance::managed_v3(),
             released_lanes: None,
             managed_machine_runtime_version: None,
             released: None,

@@ -37,6 +37,7 @@ mod pods;
 mod pool;
 mod pool_runtime;
 pub(crate) mod provision_timing;
+mod resume_placement;
 pub(crate) mod resume_timing;
 mod runtime_recovery;
 mod runtime_stream;
@@ -65,16 +66,16 @@ pub use pool::{
     AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolSpec,
     NativePoolStatus,
 };
+pub use pool::{
+    ColdPoolHold, NativePoolConfiguration, NativePoolControl, NativePoolDrain,
+    NativePoolDrainStatus, NativePoolRetirement, NativePoolTarget,
+};
 pub use pool::{NativeFsGroupChangePolicy, NativePoolPodPolicy};
 pub use pool::{
     NativeHomeSnapshotObservation, NativeHomeSnapshotRequest, NativeHomeSnapshotSource,
 };
 pub use pool::{NativeHomeVolumes, NativePoolHomeOrigin};
 pub use pool::{NativePoolCleanup, NativePoolMember};
-pub use pool::{
-    NativePoolConfiguration, NativePoolControl, NativePoolDrain, NativePoolDrainStatus,
-    NativePoolRetirement, NativePoolTarget,
-};
 pub(crate) use pool::{NATIVE_HOME_ANNOTATION, NATIVE_HOME_REQUEST_LABEL};
 pub use relay_readiness_retry::with_initial_relay_readiness_retry;
 pub use runtime_stream::RuntimeStream;
@@ -95,6 +96,7 @@ pub(crate) enum WaitReadyOutcome {
 
 #[derive(Clone)]
 pub struct AgentSandboxClient {
+    resume_attachments: Option<resume_placement::AttachmentReader>,
     pools: std::sync::Arc<AgentSandboxPools>,
     sandboxes: Api<DynamicObject>,
     pods: Api<Pod>,
@@ -166,6 +168,9 @@ impl AgentSandboxClient {
             &[authority, &config.namespace, &config.deployment],
         )?;
         Ok(Self {
+            resume_attachments: config
+                .native_resume_placement_enabled
+                .then(|| resume_placement::AttachmentReader::new(client.clone())),
             pools: std::sync::Arc::new(AgentSandboxPools::new(client.clone(), config.clone())),
             sandboxes: Api::namespaced_with(client.clone(), &config.namespace, &resource),
             pods: Api::namespaced(client.clone(), &config.namespace),

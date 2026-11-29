@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 mod apply;
 use apply::{reconcile_claimed, PoolApply};
 mod candidate;
+mod cold_retirement;
 mod current;
 mod defaults;
 mod failure;
@@ -257,6 +258,7 @@ pub(crate) struct NativeWarmPools {
     fixed_prewarm_generation: Option<i64>,
     default_holds: Arc<DefaultPoolHolds>,
     versions: Option<Arc<versions::RuntimeVersions>>,
+    cold_retirements: Option<Arc<cold_retirement::Worker>>,
 }
 
 impl NativeWarmPools {
@@ -285,6 +287,7 @@ impl NativeWarmPools {
             fixed_prewarm_generation: None,
             default_holds: Arc::default(),
             versions: None,
+            cold_retirements: None,
         })
         .with_target_fencing(false)
     }

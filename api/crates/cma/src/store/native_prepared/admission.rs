@@ -69,7 +69,7 @@ pub(in crate::store) async fn claim_ready(
     // A target written by a process with an earlier home renderer names homes
     // whose replay the runtime would refuse. Provision normally until this
     // process's preparation worker replaces that target.
-    if !desired.renders_current_home() {
+    if !desired.renders_current_home_for(store.prepared_guidance) {
         return Ok(ClaimOutcome::Miss("miss_prepared_home_rendering"));
     }
     let database = store.client.database(&store.sandboxes.namespace().db);
