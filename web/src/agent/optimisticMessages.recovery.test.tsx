@@ -6,6 +6,42 @@ import { agentTransportJournal, clearAgentTransport } from './transport/journal'
 import type { AgentV2Session } from './transport/client';
 
 beforeEach(() => sessionStorage.clear());
+
+it('reconciles a restored receipt only with the exact transcript command', () => {
+  const agentId = 'agt_1';
+  const journal = agentTransportJournal(sessionStorage, 'alice', agentId);
+  journal.select(true);
+  const content = 'Review these files';
+  const intent = journal.retain(content);
+  journal.accepted(intent.key, { responseId: 'resp_1', commandId: 'cmd_1' });
+  const identity = {};
+  const at = '2026-01-01T00:00:00Z';
+  const transcript = (commandId: string) =>
+    conversationFromTranscript({
+      agentId,
+      throughSeq: 3,
+      turns: [
+        {
+          turnSequence: 1,
+          startedAt: at,
+          ownerMessage: content,
+          agentMessages: [],
+          messages: [{ sequence: 2, role: 'user', content, appendedAt: at, commandId }],
+          outcome: { type: 'completed', at },
+        },
+      ],
+    });
+  const { result, rerender } = renderHook(
+    ({ commandId }) =>
+      useOptimisticMessages(identity, true, transcript(commandId), { journal } as AgentV2Session),
+    { initialProps: { commandId: 'cmd_other' } },
+  );
+  expect(result.current.messages).toMatchObject([{ state: 'accepted', key: intent.key }]);
+  rerender({ commandId: 'cmd_1' });
+  expect(result.current.messages).toEqual([]);
+  expect(journal.read()).toMatchObject({ key: intent.key, state: 'accepted' });
+});
+
 function setup() {
   const journal = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
   journal.select(true);

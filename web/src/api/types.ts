@@ -302,6 +302,7 @@ export interface AgentDetail {
 
 export interface AgentTranscriptMessage {
   readonly sequence: number;
+  readonly commandId?: string;
   readonly role: 'user' | 'assistant';
   readonly content: string;
   readonly appendedAt: string;
