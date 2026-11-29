@@ -314,11 +314,15 @@ describe('silent sign-in', () => {
         ? opaqueRedirect()
         : jsonResponse(401, { authenticated: false, silent_sign_in: false });
     });
-    await provider.signOut();
+    const complete = await provider.signOut();
     expect(fetch).toHaveBeenCalledWith(
       '/auth/logout',
       expect.objectContaining({ mode: 'same-origin', redirect: 'manual' }),
     );
+    expect(localStorage.getItem(SIGN_OUT_NOTICE_KEY)).toBeNull();
+    expect(assign).not.toHaveBeenCalled();
+    expect(complete).toBeTypeOf('function');
+    complete?.();
     expect(localStorage.getItem(SIGN_OUT_NOTICE_KEY)).toMatch(/^[0-9a-f-]{36}$/);
     expect(assign).toHaveBeenCalledWith('/');
     expect(provider.signInSilently?.()).toBe(false);
