@@ -1,4 +1,5 @@
 use super::*;
+use crate::auth::persistence::test_observer::{ObservedAuthStore, ReadGate};
 use axum::{body::Body, http::Request, Extension};
 use layer1_public::{AuthenticatedCaller, DelegatedCredential};
 use tower::ServiceExt;
@@ -12,15 +13,20 @@ struct Browser {
     login: SecretDigest,
     app: Router,
     effects: Arc<AtomicUsize>,
+    observed: Arc<ObservedAuthStore>,
 }
 
 impl Browser {
     async fn new(joined: bool) -> (Self, SubjectAuthState) {
         let mut fixture = Fixture::new().await;
+        let observed = Arc::new(ObservedAuthStore::new(
+            fixture.store.clone(),
+            Duration::ZERO,
+        ));
+        let auth = Arc::get_mut(&mut fixture.auth).unwrap();
+        auth.set_fixture_store(observed.clone());
         if joined {
-            Arc::get_mut(&mut fixture.auth)
-                .unwrap()
-                .enable_fixture_browser_session_join();
+            auth.enable_fixture_browser_session_join();
         }
         let state = fixture.seed().await;
         fixture.auth.metadata().await.unwrap();
@@ -29,6 +35,7 @@ impl Browser {
             .issue_browser_login(state.subject.clone())
             .await
             .unwrap();
+        fixture.control.requests.store(0, Ordering::SeqCst);
         let login = SecretDigest::identify(crate::auth::AUTH_COOKIE_DOMAIN, &session);
         let effects = Arc::new(AtomicUsize::new(0));
         let count = effects.clone();
@@ -55,6 +62,7 @@ impl Browser {
                 login,
                 app,
                 effects,
+                observed,
             },
             state,
         )
@@ -259,6 +267,70 @@ async fn dependency_failure_keeps_the_browser_unavailable_response() {
                 assert_eq!(response.headers()[header::RETRY_AFTER], "5");
             }
             browser.fixture.store.set_unavailable(false);
+            browser.fixture.assert_unchanged(&state).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn final_browser_read_fences_the_verified_token_in_both_reader_modes() {
+    for joined in [false, true] {
+        for (during_retry, remove_tokens, expected) in [
+            (false, false, StatusCode::NO_CONTENT),
+            (false, true, StatusCode::UNAUTHORIZED),
+            (true, false, StatusCode::UNAUTHORIZED),
+        ] {
+            let (browser, mut state) = Browser::new(joined).await;
+            let provider = browser
+                .hold_provider(StatusCode::OK, &["cma:sandbox:use"])
+                .await;
+            let pending = browser.request(EFFECT, "POST");
+            reached(&provider).await;
+            let provider = if during_retry {
+                advance(&mut state, SUCCESSOR);
+                browser.store(&state).await;
+                let successor = browser
+                    .hold_provider(StatusCode::OK, &["cma:sandbox:use"])
+                    .await;
+                provider.release.notify_one();
+                reached(&successor).await;
+                successor
+            } else {
+                provider
+            };
+            let final_read = Arc::new(ReadGate::default());
+            *browser.observed.held_read.lock().unwrap() = Some(("join", final_read.clone()));
+            browser.unhold_provider(&["cma:sandbox:use"]).await;
+            provider.release.notify_one();
+            tokio::time::timeout(Duration::from_secs(2), final_read.reached.notified())
+                .await
+                .unwrap();
+            let token = if during_retry {
+                "fixture-second-successor"
+            } else {
+                SUCCESSOR
+            };
+            advance(&mut state, token);
+            if remove_tokens {
+                state.tokens = None;
+            }
+            browser.store(&state).await;
+            assert_eq!(browser.effects.load(Ordering::SeqCst), 0);
+            final_read.release.notify_one();
+
+            assert_eq!(
+                pending.await.unwrap().status(),
+                expected,
+                "joined={joined} during_retry={during_retry} remove_tokens={remove_tokens}"
+            );
+            assert_eq!(
+                browser.effects.load(Ordering::SeqCst),
+                usize::from(expected == StatusCode::NO_CONTENT)
+            );
+            assert_eq!(
+                browser.fixture.control.requests.load(Ordering::SeqCst),
+                if remove_tokens { 2 } else { 4 }
+            );
             browser.fixture.assert_unchanged(&state).await;
         }
     }

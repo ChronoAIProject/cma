@@ -110,7 +110,7 @@ pub(super) async fn request_for_browser_cookie_with_receipt(
     state: &SubjectAuthState,
     timeout: Duration,
     receipt: &mut Option<BrowserVerification>,
-) -> Result<Option<RequestAuth>, CustodyError> {
+) -> Result<Option<RequestAuth>, StoreError> {
     verify(auth, owner, state, timeout, receipt).await
 }
 
@@ -132,10 +132,12 @@ pub async fn verify_with_timeout(
     timeout: Duration,
 ) -> Result<Option<RequestAuth>, StoreError> {
     let mut receipt = None;
-    let request = verify(auth, owner, &state, timeout, &mut receipt)
-        .await
-        .map_err(CustodyError::into_store)?;
+    let request = verify(auth, owner, &state, timeout, &mut receipt).await?;
+    if request.is_none() || receipt.is_some() {
+        require_current_custody(auth, &state).await?;
+    }
     if let Some(receipt) = receipt {
+        check_evidence_lifetime(auth, &receipt.evidence)?;
         super::identity_lifetime::retain(&receipt.evidence);
     }
     Ok(request)
@@ -147,9 +149,9 @@ async fn verify(
     state: &SubjectAuthState,
     timeout: Duration,
     receipt: &mut Option<BrowserVerification>,
-) -> Result<Option<RequestAuth>, CustodyError> {
+) -> Result<Option<RequestAuth>, StoreError> {
     if &state.subject != owner {
-        return Err(unavailable().into());
+        return Err(unavailable());
     }
     let Some(tokens) = state.usable_tokens(SystemTime::now()) else {
         return Ok(Some(RequestAuth {
@@ -220,33 +222,25 @@ async fn verify(
         .map_err(|failure| failure.error)
     {
         Ok(verified) => verified,
-        Err(ProviderVerificationError::Rejected(_)) => {
-            // A refusal of a replaced token says nothing about the current login.
-            // Keep races retryable and never remove shared durable credentials.
-            current_custody(auth, state).await?;
-            return Ok(None);
-        }
+        Err(ProviderVerificationError::Rejected(_)) => return Ok(None),
         Err(
             error @ (ProviderVerificationError::RateLimited(_)
             | ProviderVerificationError::Transient(_)),
         ) => {
             error.record_unavailable();
-            return Err(super::identity_retry::unavailable().into());
+            return Err(super::identity_retry::unavailable());
         }
         Err(error @ ProviderVerificationError::Unavailable(_)) => {
             error.record_unavailable();
-            return Err(unavailable().into());
+            return Err(unavailable());
         }
     };
     if &verified.subject != owner {
         auth.identity_store
             .invalidate_token(tokens.access_token.expose());
-        return Err(unavailable().into());
+        return Err(unavailable());
     }
 
-    // Provider evidence describes exactly this token generation, not a later login.
-    current_custody(auth, state).await?;
-    check_evidence_lifetime(auth, &verified)?;
     let (authorization, delegated_credential) = match &verified.permissions {
         PermissionEvidence::Active(permissions) => (
             crate::permissions::capabilities_from_permissions(permissions.iter().cloned()),
@@ -312,12 +306,22 @@ pub(super) async fn current_custody(
         .await
         .map_err(CustodyError::Store)?
         .ok_or(CustodyError::Changed)?;
+    require_matching_custody(state, tokens, &current, false)
+}
+
+pub(super) fn require_matching_custody(
+    state: &SubjectAuthState,
+    tokens: &DurableSubjectTokens,
+    current: &SubjectAuthState,
+    exact_expiry: bool,
+) -> Result<(), CustodyError> {
     let unchanged = current.subject == state.subject
         && current.incarnation == state.incarnation
         && current.token_generation == state.token_generation
         && current.tokens.as_ref().is_some_and(|current_tokens| {
             current_tokens.access_token == tokens.access_token
                 && current_tokens.expires_at > SystemTime::now()
+                && (!exact_expiry || current_tokens.expires_at == tokens.expires_at)
         });
     if !unchanged {
         identity::verification_failure("cookie", "authority_changed", None);

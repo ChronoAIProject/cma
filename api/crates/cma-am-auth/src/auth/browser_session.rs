@@ -71,17 +71,15 @@ impl AuthState {
             Err(CustodyError::Store(error)) => return Err(error),
             Err(CustodyError::Changed) => {
                 // This is a restart of authentication. The handler has not been dispatched.
-                metrics::counter!("cma_browser_cookie_rotation_total", "outcome" => "retry")
-                    .increment(1);
                 let retried =
                     timeout_at(deadline, self.retry_browser_rotation(&id, &state, deadline)).await;
                 match retried {
-                    Ok(Ok(Some(result))) => {
+                    Ok(Ok(Some(result))) if Instant::now() < deadline => {
                         metrics::counter!("cma_browser_cookie_rotation_total", "outcome" => "recovered").increment(1);
                         Some(result)
                     }
                     Ok(Err(CustodyError::Store(error))) => return Err(error),
-                    Ok(Ok(None) | Err(CustodyError::Changed)) | Err(_) => {
+                    _ => {
                         metrics::counter!("cma_browser_cookie_rotation_total", "outcome" => "sign_in_required").increment(1);
                         None
                     }
@@ -121,19 +119,16 @@ impl AuthState {
         let Some((login, joined)) = self.read_browser_session(id).await? else {
             return Ok(None);
         };
-        if login.subject != previous.subject || login.expires_at <= SystemTime::now() {
+        if !live_login_matches(&login, id, &previous.subject) {
             return Ok(None);
         }
         let Some(state) = self.browser_subject(&login, joined).await? else {
             return Ok(None);
         };
-        if state.subject != previous.subject
-            || state.incarnation != previous.incarnation
-            || state.token_generation <= previous.token_generation
-            || state.usable_tokens(SystemTime::now()).is_none()
-        {
+        if !usable_successor(previous, &state) {
             return Ok(None);
         }
+        metrics::counter!("cma_browser_cookie_rotation_total", "outcome" => "retry").increment(1);
         // A token may expire between the generation check and verification.
         Ok(self
             .verify_browser_attempt(id, &login, &state, deadline)
@@ -161,10 +156,38 @@ impl AuthState {
             &mut receipt,
         )
         .await?;
-        // Logout may commit on another replica while provider verification runs.
-        if !self.store.browser_login(id).await?.is_some_and(|current| {
-            current.subject == login.subject && current.expires_at > SystemTime::now()
-        }) {
+        // Check the live login and selected token in the same final store read.
+        // A local provider receipt cannot see durable rotation on another replica.
+        if resolved.is_none() || receipt.is_some() {
+            let Some((current_login, current_subject)) = self.store.browser_session(id).await?
+            else {
+                return Ok(None);
+            };
+            if !live_login_matches(&current_login, id, &login.subject) {
+                return Ok(None);
+            }
+            let Some(current_subject) = current_subject else {
+                return Ok(None);
+            };
+            let custody = cookie_authorization::require_matching_custody(
+                state,
+                state.tokens.as_ref().ok_or(CustodyError::Changed)?,
+                &current_subject,
+                true,
+            );
+            if custody.is_err() {
+                return if usable_successor(state, &current_subject) {
+                    Err(CustodyError::Changed)
+                } else {
+                    Ok(None)
+                };
+            }
+        } else if !self
+            .store
+            .browser_login(id)
+            .await?
+            .is_some_and(|current| live_login_matches(&current, id, &login.subject))
+        {
             return Ok(None);
         }
         if let Some(receipt) = &receipt {
@@ -172,6 +195,17 @@ impl AuthState {
         }
         Ok(resolved.map(|request| (request, receipt)))
     }
+}
+
+fn live_login_matches(login: &BrowserLogin, id: &SecretDigest, subject: &SubjectId) -> bool {
+    &login.id == id && &login.subject == subject && login.expires_at > SystemTime::now()
+}
+
+fn usable_successor(previous: &SubjectAuthState, current: &SubjectAuthState) -> bool {
+    current.subject == previous.subject
+        && current.incarnation == previous.incarnation
+        && current.token_generation > previous.token_generation
+        && current.usable_tokens(SystemTime::now()).is_some()
 }
 
 #[cfg(test)]
