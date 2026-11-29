@@ -107,14 +107,37 @@ fn only_transient_statuses_retry_and_date_minima_are_respected() {
             Some(MIN_BACKOFF)
         );
     }
-    let date = httpdate::fmt_http_date(std::time::SystemTime::now() + Duration::from_secs(120));
-    let failure = ContextFailure::response(503, Some(&date.parse().unwrap()));
-    assert!(failure.retry_after.unwrap() >= Duration::from_secs(119));
-    assert!(
-        ContextFailure::response(503, Some(&"invalid".parse().unwrap()))
-            .retry_after
-            .is_none()
-    );
+    let now = SystemTime::UNIX_EPOCH + Duration::from_millis(1_700_000_000_999);
+    let date = httpdate::fmt_http_date(now + Duration::from_secs(120));
+    let header = date.parse().unwrap();
+    // HTTP-date omits fractional seconds, so this deadline is 119.001s away.
+    for (elapsed_ms, remaining) in [
+        (0, Duration::from_millis(119_001)),
+        (1, Duration::from_secs(119)),
+        (2, Duration::from_millis(118_999)),
+        (119_000, MIN_BACKOFF),
+        (119_001, MIN_BACKOFF),
+        (120_000, MIN_BACKOFF),
+    ] {
+        let failure = ContextFailure::response_with_clock(503, Some(&header), || {
+            now + Duration::from_millis(elapsed_ms)
+        });
+        assert_eq!(failure.retry_after, Some(remaining), "at {elapsed_ms}ms");
+    }
+}
+
+#[test]
+fn delay_seconds_and_invalid_retry_after_do_not_read_the_clock() {
+    let unused_clock = || panic!("only HTTP-date needs the wall clock");
+    for (header, expected) in [
+        ("0", Some(MIN_BACKOFF)),
+        ("2", Some(Duration::from_secs(2))),
+        ("invalid", None),
+    ] {
+        let failure =
+            ContextFailure::response_with_clock(503, Some(&header.parse().unwrap()), unused_clock);
+        assert_eq!(failure.retry_after, expected, "for {header:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

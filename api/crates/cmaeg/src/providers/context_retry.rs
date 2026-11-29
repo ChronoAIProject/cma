@@ -1,7 +1,10 @@
 //! Bounded read-only recovery; a failed lookup never proves absent admission.
 use super::{EventContextSnapshot, ProviderError};
 use ring::rand::{SecureRandom, SystemRandom};
-use std::{future::Future, time::Duration};
+use std::{
+    future::Future,
+    time::{Duration, SystemTime},
+};
 use tokio::time::Instant;
 
 #[path = "context_diagnostics.rs"]
@@ -55,6 +58,14 @@ impl ContextFailure {
     }
 
     pub fn response(status: u16, retry_after: Option<&reqwest::header::HeaderValue>) -> Self {
+        Self::response_with_clock(status, retry_after, SystemTime::now)
+    }
+
+    fn response_with_clock(
+        status: u16,
+        retry_after: Option<&reqwest::header::HeaderValue>,
+        now: impl FnOnce() -> SystemTime,
+    ) -> Self {
         let transient = status == 429 || (500..=599).contains(&status);
         // An unparseable minimum cannot authorize an earlier automatic retry.
         let minimum = match retry_after {
@@ -64,10 +75,9 @@ impl ContextFailure {
                 .ok()
                 .and_then(|v| {
                     v.parse::<u64>().ok().map(Duration::from_secs).or_else(|| {
-                        httpdate::parse_http_date(v).ok().map(|date| {
-                            date.duration_since(std::time::SystemTime::now())
-                                .unwrap_or_default()
-                        })
+                        httpdate::parse_http_date(v)
+                            .ok()
+                            .map(|date| date.duration_since(now()).unwrap_or_default())
                     })
                 })
                 .map(|v| v.max(MIN_BACKOFF)),
