@@ -29,13 +29,21 @@ pub trait NativePoolAdmissionFence: Send + Sync {
 
 #[derive(Default)]
 pub(super) struct DispatchOutcome {
-    pub issued: bool,
+    acknowledged: bool,
     pub uncertain: bool,
 }
 
 impl DispatchOutcome {
-    pub(super) fn observe_error(&mut self, error: &kube::Error) {
-        self.uncertain |= !matches!(error, kube::Error::Api(response) if response.code == 409);
+    pub(super) fn observe_write<T>(&mut self, result: &std::result::Result<T, kube::Error>) {
+        match result {
+            Ok(_) => self.acknowledged = true,
+            Err(kube::Error::Api(response)) if response.code == 409 => (),
+            Err(_) => self.uncertain = true,
+        }
+    }
+
+    fn can_release(&self, completed: bool) -> bool {
+        !self.uncertain && (completed || !self.acknowledged)
     }
 }
 
@@ -70,7 +78,7 @@ impl AgentSandboxPools {
         if let Some((admission, permit)) = self.admission.as_ref().zip(permit.as_deref()) {
             match &result {
                 Ok(binding) if !outcome.uncertain => admission.selected(permit, binding).await?,
-                Err(_) if !outcome.issued => admission.release(permit).await?,
+                Err(_) if outcome.can_release(false) => admission.release(permit).await?,
                 _ => (),
             }
         }
@@ -101,7 +109,7 @@ impl AgentSandboxPools {
         result: Result<T>,
     ) -> Result<T> {
         if let Some((admission, permit)) = self.admission.as_ref().zip(permit.as_deref()) {
-            if !outcome.issued || (result.is_ok() && !outcome.uncertain) {
+            if outcome.can_release(result.is_ok()) {
                 admission.release(permit).await?;
             }
         }
@@ -110,4 +118,4 @@ impl AgentSandboxPools {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

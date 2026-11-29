@@ -165,15 +165,14 @@ impl AgentSandboxPools {
         patch: serde_json::Value,
         outcome: &mut super::admission::DispatchOutcome,
     ) -> Result<NativePoolStatus> {
-        outcome.issued = true;
-        let updated = match self
+        let response = self
             .pools
             .patch(&binding.name, &PatchParams::default(), &Patch::Merge(patch))
-            .await
-        {
+            .await;
+        outcome.observe_write(&response);
+        let updated = match response {
             Ok(updated) => updated,
             Err(error) => {
-                outcome.observe_error(&error);
                 let current = self.pools.get_opt(&binding.name).await.map_err(api_error)?;
                 match current {
                     Some(current) if exact(&current, actual, desired, target)? => current,
