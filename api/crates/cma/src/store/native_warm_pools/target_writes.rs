@@ -4,6 +4,7 @@ use futures_util::TryStreamExt;
 use mongodb::{
     bson::{doc, DateTime, Document},
     options::{ReadConcern, ReturnDocument, WriteConcern},
+    Collection,
 };
 
 use super::{
