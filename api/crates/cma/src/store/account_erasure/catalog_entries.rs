@@ -216,7 +216,7 @@ pub(crate) const ERASURE: &[Entry] = &[
     entry!(OPERATIONS, Owner(&[OWNER, ACTOR]) => true, Linked(Sandboxes, &[SANDBOX]) => true, ProvenAbsentJson(&["record"]) => false),
     entry!("resource_share_commands", Linked(Sandboxes, &["sandbox_id"]) => false, Reference(ReferenceRule::ShareReceipts) => false, Reference(ReferenceRule::Identities) => false),
     entry!("resource_shares", Linked(Sandboxes, &["sandbox_id"]) => true, Reference(ReferenceRule::Shares) => true, Reference(ReferenceRule::Shares) => false, Reference(ReferenceRule::Identities) => false),
-    entry!("sandbox_admissions", OwnerKey(Subject) => true),
+    entry!("sandbox_admissions", OwnerKey(Subject) => true, Owner(&["_id.retirement_wake_owner"]) => true),
     entry!("sandbox_billing_state", Linked(Sandboxes, &["_id"]) => true, Owner(&["owner_id"]) => false),
     entry!("sandbox_colors", OwnerKey(Subject) => true),
     entry!("sandbox_controls", Linked(Sandboxes, &["sandbox_id"]) => false, Reference(ReferenceRule::Identities) => false),

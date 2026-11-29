@@ -2,7 +2,7 @@ use std::{collections::BTreeSet, time::SystemTime};
 
 use layer2_core::{
     rfc3339_at,
-    sandbox::{store::WorkAuthority, Sandbox, SandboxStoreError},
+    sandbox::{store::WorkAuthority, RetirementAuthorityVersion, Sandbox, SandboxStoreError},
 };
 
 use super::{
@@ -156,9 +156,12 @@ pub(super) fn custody_provider_ids(
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) struct OwnerReauthorization {
-    pub previous: layer2_core::sandbox::RetirementAuthorityVersion,
-    pub missing: bool,
+pub(super) enum OwnerReauthorization {
+    Required {
+        previous: RetirementAuthorityVersion,
+        missing: bool,
+    },
+    Replace(RetirementAuthorityVersion),
 }
 
 pub(super) fn park_reauthorization(
@@ -167,7 +170,9 @@ pub(super) fn park_reauthorization(
     exhausted: bool,
     now: SystemTime,
 ) -> Option<String> {
-    let OwnerReauthorization { previous, missing } = authority?;
+    let OwnerReauthorization::Required { previous, missing } = authority? else {
+        return None;
+    };
     if !(exhausted || sandbox.work.retirement_credential_recovery.is_some())
         || !sandbox.allows_retirement_credential_recovery()
     {
@@ -206,6 +211,34 @@ pub(super) fn park_reauthorization(
 }
 
 impl SandboxWorker {
+    pub(super) async fn replace_retirement_admission(
+        &self,
+        mut sandbox: Sandbox,
+        authority: RetirementAuthorityVersion,
+        now: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        use layer2_core::sandbox::{SandboxEventKind, SandboxStatus};
+
+        let recovery = sandbox
+            .work
+            .retirement_credential_recovery
+            .and_then(|recovery| recovery.replacement_admission(authority))
+            .filter(|_| sandbox.allows_retirement_credential_recovery())
+            .ok_or(SandboxStoreError::Conflict)?;
+        let step = sandbox.work.step;
+        sandbox.work.retirement_credential_recovery = Some(recovery);
+        self.advance(
+            sandbox,
+            step,
+            now,
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Retiring,
+                to: SandboxStatus::Retiring,
+            },
+        )
+        .await
+    }
+
     pub(super) fn retirement_reauthorization_disabled(&self, sandbox: &Sandbox) -> bool {
         sandbox.work.retirement_credential_recovery.is_some()
             && !self

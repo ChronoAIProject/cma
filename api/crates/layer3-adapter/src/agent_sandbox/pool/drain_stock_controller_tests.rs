@@ -1,7 +1,6 @@
 use super::{
     fixture::{prefix, Fixture},
     home_tests::{adopted, assigned_spec, MEMBER, VOLUME},
-    retirement::RETIRING,
     *,
 };
 use crate::{HomeVolumeAttachment, HomeVolumeMode};
@@ -62,7 +61,7 @@ fn no_writes(fixture: &Fixture) {
 }
 
 #[tokio::test]
-async fn zero_claims_retiring_pool_scales_to_zero_and_retires_definitions_on_stock_controller() {
+async fn zero_claims_retiring_pool_orphans_pool_fences_spare_deletes_and_retires_template() {
     let fixture = Fixture::new().await;
     let pool = fixture
         .client
@@ -79,16 +78,26 @@ async fn zero_claims_retiring_pool_scales_to_zero_and_retires_definitions_on_sto
             "readyReplicas": 2,
         });
     });
-    let spare_name = format!("{}-spare-0", pool.name);
-    let spare_path =
-        format!("/apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes/{spare_name}");
-    fixture
-        .state
-        .lock()
+    let pool_rv = fixture.row("sandboxwarmpools", &pool.name)["metadata"]["resourceVersion"]
+        .as_str()
         .unwrap()
-        .rows
-        .insert(spare_path.clone(), spare_sandbox(&pool, &spare_name));
-    fixture.state.lock().unwrap().calls.clear();
+        .to_owned();
+    let spare_0 = format!("{}-spare-0", pool.name);
+    let spare_1 = format!("{}-spare-1", pool.name);
+    let spare_0_path =
+        format!("/apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes/{spare_0}");
+    let spare_1_path =
+        format!("/apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes/{spare_1}");
+    {
+        let mut state = fixture.state.lock().unwrap();
+        state
+            .rows
+            .insert(spare_0_path.clone(), spare_sandbox(&pool, &spare_0));
+        state
+            .rows
+            .insert(spare_1_path.clone(), spare_sandbox(&pool, &spare_1));
+        state.calls.clear();
+    }
 
     assert_eq!(
         fixture
@@ -98,8 +107,9 @@ async fn zero_claims_retiring_pool_scales_to_zero_and_retires_definitions_on_sto
             .unwrap(),
         NativePoolRetirement::PendingDrain
     );
-    // First drain call patches spec.replicas = 0 with UID + resourceVersion CAS
-    // and awaits controller observation of the new generation.
+    // Drain orphan-deletes SandboxWarmPool with UID+RV preconditions (never
+    // patching spec.replicas = 0) and foreground-deletes each proven spare with
+    // UID+RV preconditions, returning Pending until absence is re-observed.
     assert_eq!(
         fixture
             .client
@@ -108,30 +118,54 @@ async fn zero_claims_retiring_pool_scales_to_zero_and_retires_definitions_on_sto
             .unwrap(),
         NativePoolDrainStatus::Pending
     );
-    let patched = fixture.row("sandboxwarmpools", &pool.name);
-    assert_eq!(patched["spec"]["replicas"], 0);
-    assert_eq!(
-        patched["metadata"]["annotations"]["cma/native-pool-spare-drain-v1"],
-        pool.uid
-    );
-    assert_eq!(patched["metadata"]["annotations"][RETIRING], "true");
-
-    // Simulate stock agent-sandbox-controller scaling down the spare and observing generation.
-    fixture.state.lock().unwrap().rows.remove(&spare_path);
-    fixture.edit("sandboxwarmpools", &pool.name, |row| {
-        row["status"] = json!({
-            "observedGeneration": row["metadata"]["generation"],
-            "readyReplicas": 0,
-        });
-    });
-    assert_eq!(
-        fixture
-            .client
-            .request_spare_drain(&pool, &[], &[])
-            .await
-            .unwrap(),
-        NativePoolDrainStatus::Confirmed
-    );
+    {
+        let state = fixture.state.lock().unwrap();
+        assert!(!state
+            .rows
+            .contains_key(&format!("{}/sandboxwarmpools/{}", prefix(), pool.name)));
+        assert!(!state.rows.contains_key(&spare_0_path));
+        assert!(!state.rows.contains_key(&spare_1_path));
+        assert!(state.rows.contains_key(&format!(
+            "{}/sandboxtemplates/{}",
+            prefix(),
+            pool.template_name
+        )));
+        let writes: Vec<_> = state
+            .calls
+            .iter()
+            .filter(|(call, _)| !call.starts_with("GET "))
+            .collect();
+        assert_eq!(
+            writes.len(),
+            3,
+            "expected 1 pool orphan delete + 2 spare deletes: {writes:?}"
+        );
+        assert!(
+            writes.iter().all(|(call, _)| !call.starts_with("PATCH ")),
+            "must never patch spec.replicas = 0 while spares exist"
+        );
+        assert_eq!(
+            writes[0].0,
+            format!("DELETE {}/sandboxwarmpools/{}", prefix(), pool.name)
+        );
+        assert_eq!(writes[0].1["propagationPolicy"], "Orphan");
+        assert_eq!(writes[0].1["preconditions"]["uid"], pool.uid);
+        assert_eq!(writes[0].1["preconditions"]["resourceVersion"], pool_rv);
+        for (index, spare_name) in [(1, &spare_0), (2, &spare_1)] {
+            assert_eq!(
+                writes[index].0,
+                format!(
+                    "DELETE /apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes/{spare_name}"
+                )
+            );
+            assert_eq!(writes[index].1["propagationPolicy"], "Foreground");
+            assert_eq!(
+                writes[index].1["preconditions"]["uid"],
+                format!("{spare_name}-uid")
+            );
+            assert_eq!(writes[index].1["preconditions"]["resourceVersion"], "210");
+        }
+    }
     assert_eq!(
         fixture
             .client
@@ -141,9 +175,6 @@ async fn zero_claims_retiring_pool_scales_to_zero_and_retires_definitions_on_sto
         NativePoolRetirement::Removed
     );
     let state = fixture.state.lock().unwrap();
-    assert!(!state
-        .rows
-        .contains_key(&format!("{}/sandboxwarmpools/{}", prefix(), pool.name)));
     assert!(!state.rows.contains_key(&format!(
         "{}/sandboxtemplates/{}",
         prefix(),
@@ -152,11 +183,23 @@ async fn zero_claims_retiring_pool_scales_to_zero_and_retires_definitions_on_sto
 }
 
 #[tokio::test]
-async fn retained_detached_claim_allows_spare_downscale_while_preserving_claim_graph() {
-    let fixture = Fixture::new().await;
+async fn retained_detached_claim_allows_orphan_pool_and_fenced_spare_delete_while_preserving_graph()
+{
+    let mut fixture = Fixture::new().await;
+    fixture.client.config.template_fs_group_change_policy =
+        Some(NativeFsGroupChangePolicy::OnRootMismatch);
+    fixture.client.config.template_network_policy =
+        Some(network_policy_tests::policy("10.254.0.0/16"));
     let claim = assigned_spec(&fixture, &native_vct_spec()).await;
     let home = adopted(&fixture, &claim).await;
     let pool = binding(&home).clone();
+    let previous = runtime_tests::request(&home, 1);
+    let runtime = runtime_tests::client(&fixture, false);
+    let handle = runtime
+        .admit_pool_runtime(&claim, &home, &previous)
+        .await
+        .unwrap();
+    runtime.suspend(&handle, &previous).await.unwrap();
     fixture.client.begin_retirement(&pool).await.unwrap();
     fixture.edit("sandboxwarmpools", &pool.name, |row| {
         row["spec"]["replicas"] = json!(2);
@@ -164,37 +207,19 @@ async fn retained_detached_claim_allows_spare_downscale_while_preserving_claim_g
     let spare_name = format!("{}-spare-1", pool.name);
     let spare_path =
         format!("/apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes/{spare_name}");
-    let retained_pod_path = "/api/v1/namespaces/cma-test/pods/retained-pod";
-    let retained_pod = json!({
-        "apiVersion": "v1",
-        "kind": "Pod",
-        "metadata": {
-            "name": "retained-pod",
-            "namespace": "cma-test",
-            "uid": "retained-pod-uid",
-            "resourceVersion": "210",
-            "ownerReferences": [{
-                "apiVersion": "agents.x-k8s.io/v1beta1",
-                "kind": "Sandbox",
-                "name": "warm-member",
-                "uid": "member-uid",
-                "controller": true,
-            }],
-        }
-    });
     {
         let mut state = fixture.state.lock().unwrap();
         state
             .rows
             .insert(spare_path.clone(), spare_sandbox(&pool, &spare_name));
-        state
-            .rows
-            .insert(retained_pod_path.into(), retained_pod.clone());
+        state.calls.clear();
     }
     let claim_path = format!("{}/sandboxclaims/{}", prefix(), claim.name);
+    let template_path = format!("{}/sandboxtemplates/{}", prefix(), pool.template_name);
     let before_claim = fixture.state.lock().unwrap().rows[&claim_path].clone();
     let before_member = fixture.state.lock().unwrap().rows[MEMBER].clone();
     let before_volume = fixture.state.lock().unwrap().rows[VOLUME].clone();
+    let before_template = fixture.state.lock().unwrap().rows[&template_path].clone();
 
     assert_eq!(
         fixture
@@ -204,18 +229,35 @@ async fn retained_detached_claim_allows_spare_downscale_while_preserving_claim_g
             .unwrap(),
         NativePoolDrainStatus::Pending
     );
-    assert_eq!(
-        fixture.row("sandboxwarmpools", &pool.name)["spec"]["replicas"],
-        0
-    );
-    // Retained Claim, Sandbox, Pod and PVC are untouched.
     {
         let state = fixture.state.lock().unwrap();
+        assert!(!state
+            .rows
+            .contains_key(&format!("{}/sandboxwarmpools/{}", prefix(), pool.name)));
+        assert!(!state.rows.contains_key(&spare_path));
+        // Retained Claim, Sandbox, PVC, and SandboxTemplate are untouched.
         assert_eq!(state.rows[&claim_path], before_claim);
         assert_eq!(state.rows[MEMBER], before_member);
         assert_eq!(state.rows[VOLUME], before_volume);
-        assert_eq!(state.rows[retained_pod_path], retained_pod);
+        assert_eq!(state.rows[&template_path], before_template);
     }
+    // Next tick observes zero spares and confirms drain without writing.
+    fixture.state.lock().unwrap().calls.clear();
+    assert_eq!(
+        fixture
+            .client
+            .request_spare_drain(&pool, std::slice::from_ref(&home), &[])
+            .await
+            .unwrap(),
+        NativePoolDrainStatus::Confirmed
+    );
+    no_writes(&fixture);
+    // Retained unupgraded home with explicit template policy still resumes cleanly.
+    let next = runtime_tests::request(&home, 2);
+    runtime_tests::client(&fixture, true)
+        .resume_with_home(&handle, &previous, &next, &home)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

@@ -1,6 +1,8 @@
 //! Resolve authority from the same owner scope that admitted the managed Sandbox.
 use super::*;
-use layer2_core::sandbox::{store::WorkAuthority, RetirementAuthorityVersion};
+use layer2_core::sandbox::{
+    store::WorkAuthority, RetirementAuthorityVersion, RetirementCredentialRecovery,
+};
 
 impl ManagedSandboxCredentials {
     pub(crate) fn with_retirement_reauthorization(mut self: Arc<Self>, enabled: bool) -> Arc<Self> {
@@ -241,7 +243,7 @@ impl ManagedSandboxCredentials {
             observed?
         };
         if let Some(recovery) = recovery {
-            verify_retirement_admission(recovery.admitted, issued_under, observed)?;
+            verify_retirement_admission(recovery, issued_under, observed)?;
         } else if !uses_original {
             let Some(previous) = issued_under else {
                 return Err(CredentialError::Security(
@@ -290,48 +292,52 @@ fn uses_legacy_consent_scope(
 }
 
 fn verify_retirement_admission(
-    admitted: Option<RetirementAuthorityVersion>,
+    recovery: RetirementCredentialRecovery,
     baseline: Option<RetirementAuthorityVersion>,
     observed: Option<RetirementAuthorityObservation>,
 ) -> Result<(), CredentialError> {
-    let (Some(admitted), Some(baseline)) = (admitted, baseline) else {
+    let (Some(admitted), Some(baseline)) = (recovery.admitted, baseline) else {
         return Err(CredentialError::Security(
             "retirement credential scope could not be verified".into(),
         ));
     };
-    if uses_legacy_consent_scope(&admitted, &baseline) {
-        // Older admissions stored the full provider consent digest. Verify that
-        // exact admission and the current required Sandbox scope at dispatch.
-        let observed = observed.filter(|proof| {
-            proof.version.scope == baseline.scope
-                && proof.version.token_generation >= baseline.token_generation
-        });
-        if observed.is_some_and(|proof| {
-            RetirementAuthorityVersion {
-                scope: proof.consent_scope,
-                token_generation: None,
-                ..proof.version
-            } == admitted
-        }) {
-            return Ok(());
-        }
-        return Err(CredentialError::OwnerReauthorization {
-            previous: observed.map_or(baseline, |proof| proof.version),
-            missing: observed.is_none(),
-        });
-    }
-    if baseline.scope != admitted.scope {
+    let legacy = uses_legacy_consent_scope(&admitted, &baseline);
+    if !legacy && baseline.scope != admitted.scope {
         return Err(CredentialError::Security(
             "retirement credential scope could not be verified".into(),
         ));
     }
-    if observed.is_none_or(|proof| proof.version != admitted) {
-        return Err(CredentialError::OwnerReauthorization {
-            previous: admitted,
-            missing: false,
-        });
+    if let Some(proof) = observed.filter(|proof| {
+        proof.version.scope == baseline.scope
+            && proof.version.token_generation >= baseline.token_generation
+    }) {
+        // Older admissions stored the full provider consent digest.
+        let current = if legacy {
+            RetirementAuthorityVersion {
+                scope: proof.consent_scope,
+                token_generation: None,
+                ..proof.version
+            }
+        } else {
+            proof.version
+        };
+        if current == admitted {
+            return Ok(());
+        }
+        if recovery.replacement_admission(proof.version).is_some() {
+            return Err(CredentialError::RetirementAuthorityReplaced(proof.version));
+        }
+        if legacy {
+            return Err(CredentialError::OwnerReauthorization {
+                previous: proof.version,
+                missing: false,
+            });
+        }
     }
-    Ok(())
+    Err(CredentialError::OwnerReauthorization {
+        previous: if legacy { baseline } else { admitted },
+        missing: legacy,
+    })
 }
 
 pub(in crate::sandbox) fn retain_strongest_refusal(
@@ -340,8 +346,9 @@ pub(in crate::sandbox) fn retain_strongest_refusal(
 ) {
     fn priority(error: &CredentialError) -> u8 {
         match error {
-            CredentialError::Security(_) | CredentialError::ServiceNotGranted(_) => 2,
-            CredentialError::Unavailable(_) | CredentialError::Uncertain => 1,
+            CredentialError::Security(_) | CredentialError::ServiceNotGranted(_) => 3,
+            CredentialError::Unavailable(_) | CredentialError::Uncertain => 2,
+            CredentialError::RetirementAuthorityReplaced(_) => 1,
             CredentialError::OwnerReauthorization { .. } => 0,
         }
     }
