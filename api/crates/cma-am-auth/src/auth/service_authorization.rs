@@ -64,6 +64,7 @@ pub struct ConsentIdentity {
 #[async_trait::async_trait]
 pub trait RetirementWake: Send + Sync {
     async fn wake_retirement(&self, owner: &SubjectId) -> Result<(), StoreError>;
+    fn notify_retirement_wake(&self);
 }
 
 /// Only a reviewed provider integration may implement a grant read or issue consent.
@@ -179,6 +180,12 @@ impl AuthState {
 
     pub fn retirement_wake_enabled(&self) -> bool {
         self.retirement_wake.is_some()
+    }
+
+    pub(super) fn notify_retirement_wake(&self) {
+        if let Some(wake) = &self.retirement_wake {
+            wake.notify_retirement_wake();
+        }
     }
 
     pub(super) async fn wake_retirement(&self, owner: &SubjectId) -> Result<(), StoreError> {

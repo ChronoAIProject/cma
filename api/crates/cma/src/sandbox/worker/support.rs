@@ -9,9 +9,10 @@ use layer2_core::{rfc3339_at, seconds_from_rfc3339};
 use layer3_adapter::{AdapterError, RuntimeHandle};
 
 use super::{retirement_credentials::OwnerReauthorization, SandboxDependencyError, SandboxWorker};
-use crate::sandbox::credential::CredentialError;
 use crate::sandbox::funding::FundingError;
+mod credential_failure;
 mod credential_policy;
+pub(super) use credential_failure::credential_failure;
 pub(super) use credential_policy::{
     credential_rotation_at, credential_valid_for_delivery, material_matches,
 };
@@ -140,6 +141,12 @@ impl SandboxWorker {
         failure: WorkerFailure,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
+        let reauthorization = failure.reauthorization.as_deref().copied();
+        if let Some(OwnerReauthorization::Replace(authority)) = reauthorization {
+            return self
+                .replace_retirement_admission(sandbox, authority, now)
+                .await;
+        }
         let decision = self.retry_decision(&sandbox, &failure, self.config.retry_delay);
         let telemetry = self.retry_telemetry(&sandbox, &failure, decision, now);
         let native_retry = self.native_retry_class(&sandbox, &failure);
@@ -150,7 +157,7 @@ impl SandboxWorker {
         let exhausted = self.retirement_retry_exhausted(&sandbox, &failure).await?;
         let recovery = super::retirement_credentials::park_reauthorization(
             &mut sandbox,
-            failure.reauthorization.as_deref().copied(),
+            reauthorization,
             exhausted,
             now,
         );
@@ -402,37 +409,6 @@ pub(super) fn adapter_failure(error: AdapterError) -> WorkerFailure {
 }
 
 pub(super) use super::install_failure::install_failure;
-
-pub(super) fn credential_failure(error: CredentialError) -> WorkerFailure {
-    match error {
-        CredentialError::OwnerReauthorization { previous, missing } => {
-            let mut failure = WorkerFailure::new(
-                "owner_reauthorization_required",
-                "verified owner reauthorization is required",
-                false,
-            );
-            failure.reauthorization = Some(Box::new(OwnerReauthorization { previous, missing }));
-            failure
-        }
-        CredentialError::Uncertain => {
-            let mut failure = WorkerFailure::waiting(
-                "credential issuance is uncertain; reconciliation will retry",
-            );
-            failure.credential_issuance_pending = true;
-            failure
-        }
-        CredentialError::ServiceNotGranted(service) => {
-            WorkerFailure::service_not_granted(service.as_str())
-        }
-        CredentialError::Unavailable(_) => {
-            WorkerFailure::retryable("credential dependency unavailable")
-        }
-
-        CredentialError::Security(_) => {
-            WorkerFailure::terminal_security("credential authority was refused")
-        }
-    }
-}
 
 pub(super) fn dependency_failure(error: SandboxDependencyError) -> WorkerFailure {
     match error {
