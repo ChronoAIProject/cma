@@ -114,6 +114,7 @@ pub(crate) trait PoolTargetStore: Send + Sync {
     ) -> Result<bool, WarmPoolError> {
         Ok(false)
     }
+    #[cfg(test)]
     async fn retirement_homes(
         &self,
         _target: &PoolTarget,

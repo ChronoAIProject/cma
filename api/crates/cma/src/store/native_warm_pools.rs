@@ -237,6 +237,7 @@ impl PoolTargetStore for MongoNativeWarmPools {
             Err(error) => Err(error),
         }
     }
+    #[cfg(test)]
     async fn retirement_homes(
         &self,
         target: &PoolTarget,
@@ -464,22 +465,7 @@ impl PoolTargetStore for MongoNativeWarmPools {
         target: &PoolTarget,
         binding: &NativePoolBinding,
     ) -> Result<(), WarmPoolError> {
-        if binding.spec != target.plan.spec
-            || binding.pod_policy != target.plan.pod_policy
-            || binding.config_sha256 != target.plan.config_sha256
-        {
-            return Err(WarmPoolError::Conflict);
-        }
-        let mut filter = fence(target);
-        filter.insert("binding", mongodb::bson::Bson::Null);
-        let value =
-            mongodb::bson::serialize_to_bson(binding).map_err(|_| WarmPoolError::Unavailable)?;
-        self.check_fenced_write(
-            self.targets
-                .update_one(filter, doc! {"$set":{"binding":value}})
-                .await,
-        )
-        .await
+        self.bind_target(target, binding).await
     }
 
     async fn finish(&self, target: &PoolTarget, success: bool) -> Result<(), WarmPoolError> {
@@ -489,7 +475,6 @@ impl PoolTargetStore for MongoNativeWarmPools {
         ));
         self.finish_attempt(target, failure).await
     }
-
     async fn finish_with_failure(
         &self,
         target: &PoolTarget,
