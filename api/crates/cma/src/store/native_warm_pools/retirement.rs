@@ -268,6 +268,23 @@ async fn scan(
     image: &str,
     draining: bool,
 ) -> Result<RetirementScan, WarmPoolError> {
+    scan_with_backfill_limit(
+        store,
+        target,
+        image,
+        draining,
+        settlement_backfill::SETTLEMENT_BACKFILL_LIMIT,
+    )
+    .await
+}
+
+pub(super) async fn scan_with_backfill_limit(
+    store: &MongoNativeWarmPools,
+    target: &PoolTarget,
+    image: &str,
+    draining: bool,
+    backfill_limit: usize,
+) -> Result<RetirementScan, WarmPoolError> {
     if !authorized(store, target, image).await? {
         return Ok(deferred(target, "release_settling", "The current release is not confirmed or is still settling. Verify its active image and allow the release to settle."));
     }
@@ -337,30 +354,15 @@ async fn scan(
             eligibility::Owned::Unrelated => (),
         }
     }
-    for document in documents_ordered(
-        store,
-        "native_prepared_sandboxes",
-        retirement_prepared_filter(),
-        None,
-    )
-    .await?
+    if let Some(blocked) =
+        settlement_backfill::scan_prepared(store, target, image, backfill_limit).await?
     {
-        if let Some(warm) = crate::store::native_prepared::unowned_for_retirement(&document)
-            .map_err(|_| WarmPoolError::Unavailable)?
-        {
-            if warm_blocks(&warm, target, image)? {
-                return Ok(deferred(target, "prepared_reservation", "A prepared Sandbox reservation still depends on this pool. Allow the reservation to settle."));
-            }
-        }
+        return Ok(blocked);
     }
-    for document in
-        documents_ordered(store, "warm_sandboxes", retirement_warm_filter(), None).await?
+    if let Some(blocked) =
+        settlement_backfill::scan_warm(store, target, image, backfill_limit).await?
     {
-        let warm = crate::store::warm_sandboxes::read(&document)
-            .map_err(|_| WarmPoolError::Unavailable)?;
-        if warm_blocks(&warm, target, image)? {
-            return Ok(deferred(target, "legacy_warm_sandbox", "A retained warm Sandbox still depends on this pool. Check the legacy allocation and let it settle."));
-        }
+        return Ok(blocked);
     }
     // This runs again after the provider's admission marker. Every allocation
     // persists its reservation before selection/Claim I/O; the fresh scan thus
@@ -440,6 +442,7 @@ pub(super) fn retirement_sandbox_filter() -> Document {
 }
 
 mod scan_filters;
+mod settlement_backfill;
 use scan_filters::{retirement_prepared_filter, retirement_warm_filter};
 
 #[cfg(test)]
@@ -450,5 +453,7 @@ mod quarantine_scope_tests;
 mod resilience_tests;
 #[cfg(test)]
 mod scan_filter_tests;
+#[cfg(test)]
+mod settlement_backfill_tests;
 #[cfg(test)]
 mod tests;
