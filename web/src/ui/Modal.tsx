@@ -166,7 +166,14 @@ function ModalBody({
   const close = () => {
     if (dismissible && !exiting) onClose();
   };
-  usePlateFocus(panelRef, close, !exiting && !hidden, undefined, recoverFocusOnContentChange);
+  usePlateFocus(
+    panelRef,
+    close,
+    !exiting && !hidden,
+    undefined,
+    'modal',
+    recoverFocusOnContentChange,
+  );
 
   useEffect(() => {
     if (exiting || hidden) return;
@@ -196,7 +203,7 @@ function ModalBody({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        tabIndex={recoverFocusOnContentChange ? -1 : undefined}
+        tabIndex={-1}
         ref={panelRef}
       >
         {headless ? (

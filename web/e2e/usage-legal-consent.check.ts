@@ -174,6 +174,11 @@ for (const width of [390, 1600]) {
         expect(route.request().method()).toBe('GET');
         checks += 1;
         if (checks === 1) return route.fulfill({ json: { ...terms, accepted_at: null } });
+        if (checks === 2)
+          return route.fulfill({
+            status: 503,
+            json: { status: 503, title: 'Temporarily unavailable', code: 'store_failed' },
+          });
         await reload;
         return route.fulfill({ json: { ...updatedTerms, accepted_at: null } });
       });
@@ -195,9 +200,33 @@ for (const width of [390, 1600]) {
       expect(acceptances).toEqual([oldAcceptance]);
       await page.screenshot({ path: info.outputPath('version-conflict.png') });
 
+      const signOut = review.getByRole('button', { name: 'Sign out' });
+      await page.keyboard.press('Shift+Tab');
+      await expect(load).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(signOut).toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      await expect(load).toBeFocused();
+      await page.keyboard.press('Enter');
+      const failed = review.getByRole('alert');
+      await expect(failed).toHaveText('We could not load the current terms. Try again.');
+      await expect(failed).toBeFocused();
+      await page.screenshot({ path: info.outputPath('reload-failed.png') });
+      await page.keyboard.press('Shift+Tab');
+      await expect(load).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(signOut).toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      await expect(load).toBeFocused();
+
       try {
-        await load.press('Enter');
+        await page.keyboard.press('Enter');
         await expect(review.getByRole('button', { name: 'Loading current terms…' })).toBeDisabled();
+        await expect(review.getByRole('status')).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(signOut).toBeFocused();
+        await page.keyboard.press('Shift+Tab');
+        await expect(signOut).toBeFocused();
         await expect(accept).toHaveCount(0);
         expect(acceptances).toEqual([oldAcceptance]);
       } finally {
@@ -232,15 +261,145 @@ for (const width of [390, 1600]) {
       );
       await expect(review.getByRole('alert')).toHaveCount(0);
       await expect(usage).toHaveCount(0);
-      expect(checks).toBe(2);
+      expect(checks).toBe(3);
       expect(acceptances).toEqual([oldAcceptance]);
       await page.screenshot({ path: info.outputPath('current-terms.png') });
 
-      await accept.click();
+      const privacyLink = review.getByRole('link', { name: 'Privacy Notice' });
+      for (const next of [privacyLink, signOut, accept, termsLink]) {
+        await page.keyboard.press('Tab');
+        await expect(next).toBeFocused();
+      }
+      await page.keyboard.press('Shift+Tab');
+      await expect(accept).toBeFocused();
+      await page.keyboard.press('Enter');
       await expect(usage).toBeVisible();
       await expect(review).toHaveCount(0);
       await expect(page).toHaveURL(`${baseURL}/usage`);
       expect(acceptances).toEqual([oldAcceptance, { version: updatedTerms.version }]);
+      expect(boundary.writes).toEqual([]);
+      expect(boundary.unexpected).toEqual([]);
+      expect(boundary.errors).toEqual([]);
+    });
+  }
+}
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL failed consent acceptance keeps keyboard focus inside the active dialog at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript(
+        (appearance) => localStorage.setItem('cma:appearance', appearance),
+        theme,
+      );
+      const boundary = new LocalStartup();
+      const metrics = new LocalUsageMetrics();
+      await boundary.route(page, baseURL!);
+      await metrics.route(page);
+      await page.route('**/auth/session', (route) =>
+        route.fulfill({
+          json: {
+            authenticated: true,
+            subject: 'local-owner',
+            display_name: 'Local owner',
+            capabilities: ['use_own_sandboxes'],
+            legal_terms: terms,
+          },
+        }),
+      );
+      const acceptances: unknown[] = [];
+      let release!: () => void;
+      let pending = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route('**/api/v1/account/legal-consent', async (route) => {
+        if (route.request().method() === 'GET')
+          return route.fulfill({ json: { ...terms, accepted_at: null } });
+        expect(route.request().method()).toBe('PUT');
+        acceptances.push(route.request().postDataJSON());
+        await pending;
+        if (acceptances.length === 1)
+          return route.fulfill({
+            status: 403,
+            json: {
+              status: 403,
+              title: 'Sign-in required',
+              code: 'legal_consent_sign_in_required',
+            },
+          });
+        if (acceptances.length === 2) return route.abort('failed');
+        return route.fulfill({ json: { ...terms, accepted_at: localTime } });
+      });
+
+      const usage = page.getByRole('dialog', { name: 'Your usage' });
+      const review = page.getByRole('dialog', { name: 'Review the terms' });
+      const accept = review.getByRole('button', { name: 'Accept and continue' });
+      const termsLink = review.getByRole('link', { name: 'Terms of Service' });
+      const privacyLink = review.getByRole('link', { name: 'Privacy Notice' });
+      const signOut = review.getByRole('button', { name: 'Sign out' });
+      await page.goto('/usage');
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      await expect(termsLink).toBeFocused();
+      for (const next of [privacyLink, signOut, accept]) {
+        await page.keyboard.press('Tab');
+        await expect(next).toBeFocused();
+      }
+      for (const [index, expected] of [
+        'Your sign-in could not be confirmed.',
+        'Your acceptance could not be recorded.',
+      ].entries()) {
+        await page.keyboard.press('Enter');
+        try {
+          await expect(review.getByRole('button', { name: 'Accepting…' })).toBeDisabled();
+          await expect(termsLink).toBeFocused();
+          for (const key of ['Tab', 'Shift+Tab', 'Shift+Tab', 'Tab']) {
+            await page.keyboard.press(key);
+            await expect
+              .poll(() => review.evaluate((dialog) => dialog.contains(document.activeElement)))
+              .toBe(true);
+          }
+          expect(acceptances).toHaveLength(index + 1);
+          await expect(usage).toHaveCount(0);
+        } finally {
+          release();
+        }
+        const alert = review.getByRole('alert');
+        await expect(alert).toContainText(expected);
+        await expect(alert).toBeFocused();
+        await expect(page.getByRole('dialog')).toHaveCount(1);
+        await expect(usage).toHaveCount(0);
+        await expect(accept).toBeEnabled();
+        await page.screenshot({ path: info.outputPath(`acceptance-failed-${index}.png`) });
+        // Start from the focused message and cycle in both directions.
+        for (const next of [accept, signOut, privacyLink, termsLink, accept]) {
+          await page.keyboard.press('Shift+Tab');
+          await expect(next).toBeFocused();
+        }
+        for (const next of [termsLink, privacyLink, signOut, accept]) {
+          await page.keyboard.press('Tab');
+          await expect(next).toBeFocused();
+        }
+        pending = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      }
+      try {
+        await page.keyboard.press('Enter');
+        await expect(review.getByRole('button', { name: 'Accepting…' })).toBeDisabled();
+        await expect(usage).toHaveCount(0);
+      } finally {
+        release();
+      }
+      await expect(usage).toBeVisible();
+      await expect(review).toHaveCount(0);
+      await expect
+        .poll(() => usage.evaluate((dialog) => dialog.contains(document.activeElement)))
+        .toBe(true);
+      expect(acceptances).toEqual(Array.from({ length: 3 }, () => ({ version: terms.version })));
       expect(boundary.writes).toEqual([]);
       expect(boundary.unexpected).toEqual([]);
       expect(boundary.errors).toEqual([]);
