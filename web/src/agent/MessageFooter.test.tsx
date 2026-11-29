@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
@@ -217,4 +217,66 @@ it('aborts old-account writes, hides old votes immediately, and refuses feedback
   view.rerender(wrapped(client, 'other', false));
   expect(first.getByRole('button', { name: 'Helpful' })).toBeDisabled();
   expect(first.getByRole('button', { name: 'Copy content' })).toBeEnabled();
+});
+
+it('coalesces foreground events and waits for an active vote write before refreshing', async () => {
+  const read = vi.fn().mockResolvedValueOnce([]);
+  let finishRead!: (value: MessageFeedback[]) => void;
+  read.mockImplementation(
+    () =>
+      new Promise<MessageFeedback[]>((resolve) => {
+        finishRead = resolve;
+      }),
+  );
+  let finishWrite!: (value: MessageFeedback) => void;
+  const set = vi.fn(
+    () =>
+      new Promise<MessageFeedback>((resolve) => {
+        finishWrite = resolve;
+      }),
+  );
+  render(wrapped(agentClient({ readMessageFeedback: read, setMessageFeedback: set })));
+  const button = (id: string) =>
+    within(screen.getByRole('article', { name: id })).getByRole('button', { name: 'Helpful' });
+  await waitFor(() => expect(button('event:12')).toBeEnabled());
+  await userEvent.click(button('event:12'));
+  expect(set).toHaveBeenCalledTimes(1);
+
+  fireEvent(window, new Event('focus'));
+  fireEvent(document, new Event('visibilitychange'));
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(button('event:16')).toBeDisabled();
+  await act(async () => finishWrite({ message_id: 'event:12', vote: 'up' }));
+  expect(read).toHaveBeenCalledTimes(2);
+  fireEvent(window, new Event('focus'));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(button('event:12')).toHaveAttribute('aria-pressed', 'true');
+  expect(button('event:12')).toBeDisabled();
+
+  await act(async () => finishRead([{ message_id: 'event:12', vote: 'up' }]));
+  expect(button('event:12')).toBeEnabled();
+  expect(button('event:12')).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('status', { name: 'Vote status' })).toHaveTextContent('Vote recorded');
+});
+
+it('requires a successful refresh before another vote after a foreground read fails', async () => {
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce([{ message_id: 'event:12', vote: 'up' }])
+    .mockRejectedValueOnce(new Error('Could not refresh votes'))
+    .mockResolvedValue([]);
+  const set = vi.fn();
+  render(wrapped(agentClient({ readMessageFeedback: read, setMessageFeedback: set })));
+  const first = within(screen.getByRole('article', { name: 'event:12' }));
+  const helpful = first.getByRole('button', { name: 'Helpful' });
+  await waitFor(() => expect(helpful).toHaveAttribute('aria-pressed', 'true'));
+
+  fireEvent(window, new Event('focus'));
+  expect(await first.findByText('Could not refresh votes')).toBeVisible();
+  expect(helpful).toBeDisabled();
+  await userEvent.click(helpful);
+  expect(set).not.toHaveBeenCalled();
+  await userEvent.click(first.getByRole('button', { name: 'Retry feedback' }));
+  expect(helpful).toBeEnabled();
+  expect(helpful).toHaveAttribute('aria-pressed', 'false');
 });
