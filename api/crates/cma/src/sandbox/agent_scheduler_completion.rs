@@ -37,11 +37,20 @@ impl ScheduledWork {
                     }
                     let (slot_result, wake, hint_id) = match &result {
                         Ok((_, Ok(TaskOutput::Agent(ScheduleOutcome::RediscoverDueWait)))) => {
+                            self.claim_retries.finish(id);
                             let (wake, hint_id) = self.submit_rediscovery(&task.attempt, admitted);
                             ("rediscover_due_wait", wake, hint_id)
                         }
                         Ok((_, Ok(TaskOutput::Agent(ScheduleOutcome::Completed)))) => {
+                            self.claim_retries.finish(id);
                             ("completed", "none", None)
+                        }
+                        Ok((
+                            _,
+                            Ok(TaskOutput::Agent(ScheduleOutcome::WorkspaceWaitRetrySuperseded)),
+                        )) => {
+                            self.claim_retries.finish(id);
+                            ("workspace_wait_retry_superseded", "none", None)
                         }
                         Ok((_, Ok(TaskOutput::Agent(ScheduleOutcome::Idle)))) => {
                             ("idle", "none", None)

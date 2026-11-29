@@ -28,17 +28,10 @@ impl ClaimRetries {
         {
             return;
         }
+        // Retain a spent revision even while its retry is running. Ordinary
+        // discovery remains available if every entry is occupied.
         if !self.0.contains_key(id) && self.0.len() == MAX_RETAINED {
-            let oldest_spent = self
-                .0
-                .iter()
-                .filter(|(_, entry)| !entry.pending)
-                .min_by_key(|(_, entry)| entry.retry.submitted_at)
-                .map(|(id, _)| id.clone());
-            let Some(oldest_spent) = oldest_spent else {
-                return;
-            };
-            self.0.remove(&oldest_spent);
+            return;
         }
         let submitted_at = Instant::now();
         let jitter = u64::from(failed_attempt_id.as_bytes()[0]) % 151;
@@ -55,6 +48,10 @@ impl ClaimRetries {
                 pending: true,
             },
         );
+    }
+
+    pub(super) fn finish(&mut self, id: &AgentId) {
+        self.0.remove(id);
     }
 
     pub(super) fn pending(&self, id: &AgentId) -> bool {
@@ -77,5 +74,36 @@ impl ClaimRetries {
             .min_by_key(|(_, entry)| entry.retry.ready_at)?;
         entry.pending = false;
         Some((id.clone(), entry.retry))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn workspace_wait_claim_retry_keeps_spent_revision_when_the_table_is_full() {
+        let first = AgentId("agt_first".into());
+        let extra = AgentId("agt_extra".into());
+        let mut retries = ClaimRetries::default();
+        retries.submit(&first, 7, Uuid::nil());
+        tokio::time::advance(Duration::from_millis(100)).await;
+        let (id, retry) = retries.take_due().unwrap();
+        assert_eq!((id, retry.revision), (first.clone(), 7));
+
+        for index in 1..MAX_RETAINED {
+            retries.submit(&AgentId(format!("agt_{index}")), 7, Uuid::nil());
+        }
+        retries.submit(&extra, 7, Uuid::nil());
+        assert!(!retries.pending(&extra));
+
+        // The ordinary sweep rediscovers the first Agent and exhausts its
+        // claim again. It still cannot schedule another retry at revision 7.
+        retries.submit(&first, 7, Uuid::nil());
+        assert!(!retries.pending(&first));
+
+        retries.finish(&first);
+        retries.submit(&extra, 7, Uuid::nil());
+        assert!(retries.pending(&extra));
     }
 }

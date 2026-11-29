@@ -248,3 +248,25 @@ fn every_closed_combination_fits_the_two_kib_field_budget() {
         }
     }
 }
+
+#[test]
+fn only_the_ordinary_workspace_wait_claim_can_request_an_exact_retry() {
+    let id = AgentId("agt_wait".into());
+    let attempt = LifecycleAttempt::new(Phase::Execution, Some(&id));
+    let failure = || {
+        AgentWorkClaimError::with_detail(
+            SandboxStoreError::Unavailable("synthetic parent conflict".into()),
+            AgentWorkClaimDetail::WorkspaceWaitParentFenceExhausted { revision: 7 },
+        )
+    };
+    assert_eq!(
+        attempt.claim(failure()).workspace_wait_retry_revision,
+        Some(7)
+    );
+    let retry_failure = attempt.with_workspace_wait_revision(7).claim(failure());
+    assert_eq!(retry_failure.workspace_wait_retry_revision, None);
+    assert_eq!(
+        retry_failure.observation.detail_code,
+        DetailCode::WorkspaceWaitParentFenceExhausted
+    );
+}

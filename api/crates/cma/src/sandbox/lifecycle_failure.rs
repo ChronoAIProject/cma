@@ -184,7 +184,8 @@ impl LifecycleAttempt {
                 SandboxStoreError::Unavailable(_),
                 Some(AgentWorkClaimDetail::WorkspaceWaitParentFenceExhausted { revision }),
             ) => {
-                workspace_wait_retry_revision = Some(revision);
+                workspace_wait_retry_revision =
+                    self.workspace_wait_revision.is_none().then_some(revision);
                 DetailCode::WorkspaceWaitParentFenceExhausted
             }
             (SandboxStoreError::Unavailable(_), Some(AgentWorkClaimDetail::RetryExhausted)) => {
