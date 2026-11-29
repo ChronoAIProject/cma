@@ -436,10 +436,11 @@ impl SandboxLifecycleComposition {
             );
         }
         if let Some(scheduler) = self.retirement_wakes {
-            shutdown.push(scheduler.spawn_supervised(
-                shutdown.subscribe(),
-                workers.get("sandbox_retirement_wakes"),
-            ));
+            let name = "sandbox_retirement_wakes";
+            shutdown.push(
+                name,
+                scheduler.spawn_supervised(shutdown.subscribe(), workers.get(name)),
+            );
         }
         if let Some(worker) = self.stale_turns {
             shutdown.push(
