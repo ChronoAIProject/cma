@@ -337,6 +337,13 @@ pub enum SandboxTransaction {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxTransactionOutcome {
+    Applied,
+    /// The last Agent stopped under this claim and the save made retirement due.
+    RetirementMadeDue,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SandboxTransactionError {
     #[error("sandbox transaction did not commit: {0}")]
@@ -360,12 +367,12 @@ impl From<SandboxTransactionError> for SandboxStoreError {
 pub trait SandboxTransactionStore: Send + Sync {
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError>;
 
-    /// Generic storage errors carry no evidence that a transaction aborted.
     async fn commit_with_outcome(
         &self,
         transaction: SandboxTransaction,
-    ) -> Result<(), SandboxTransactionError> {
-        Ok(self.commit(transaction).await?)
+    ) -> Result<SandboxTransactionOutcome, SandboxTransactionError> {
+        self.commit(transaction).await?;
+        Ok(SandboxTransactionOutcome::Applied)
     }
 }
 

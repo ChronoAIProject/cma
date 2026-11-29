@@ -1,17 +1,17 @@
 use super::*;
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use layer2_core::sandbox::store::SandboxTransactionError;
+use layer2_core::sandbox::store::{SandboxTransactionError, SandboxTransactionOutcome};
 
 #[async_trait::async_trait]
 impl SandboxTransactionStore for MongoSandboxStore {
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError> {
-        Ok(self.commit_with_outcome(transaction).await?)
+        Ok(self.commit_with_outcome(transaction).await.map(|_| ())?)
     }
 
     async fn commit_with_outcome(
         &self,
         transaction: SandboxTransaction,
-    ) -> Result<(), SandboxTransactionError> {
+    ) -> Result<SandboxTransactionOutcome, SandboxTransactionError> {
         let wake = matches!(&transaction,
             SandboxTransaction::SaveSandboxAndAppend { sandbox, event_at, .. }
             if sandbox.work.lease.is_none() && sandbox.work.attempts == 0
@@ -74,7 +74,11 @@ impl SandboxTransactionStore for MongoSandboxStore {
             self.agent_parent_ready.notify_waiters();
             self.access_admitted.notify_one();
         }
-        Ok(())
+        Ok(if stop_wake {
+            SandboxTransactionOutcome::RetirementMadeDue
+        } else {
+            SandboxTransactionOutcome::Applied
+        })
     }
 }
 
