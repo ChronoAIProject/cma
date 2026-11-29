@@ -16,6 +16,8 @@ mod public;
 #[path = "personal_inventory/fences.rs"]
 mod fences;
 
+#[path = "personal_inventory/agent_detail_orphan.rs"]
+mod agent_detail_orphan;
 #[path = "personal_inventory/failures.rs"]
 mod failures;
 

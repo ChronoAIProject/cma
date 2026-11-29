@@ -400,13 +400,19 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
     const resume = suspendRecoveryRef.current();
     const version = ++currentRead.current;
     signOutPending.current = true;
-    allowSessionReads(false);
-    setOutage(undefined);
-    try {
-      clearSignedOutTab();
+    flushSync(() => {
+      releaseNavigationGuard();
+      allowSessionReads(false);
+      setOutage(undefined);
       setState({ status: 'checking' });
-      await provider.signOut();
+    });
+    try {
+      const complete = await provider.signOut();
       if (version !== currentRead.current) return;
+      // A failed or ambiguous logout must retain the owner's recovery records.
+      // Confirmed logout clears them before the provider can leave this page.
+      clearSignedOutTab();
+      complete?.();
       signOutNotice.current = readSignOutNotice();
       signedOut.current = true;
       signOutPending.current = false;

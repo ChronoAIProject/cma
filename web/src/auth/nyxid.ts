@@ -310,7 +310,7 @@ export function createNyxidAuthProvider(): AuthProvider {
       window.location.assign(target);
     },
 
-    async signOut(): Promise<void> {
+    async signOut(): Promise<() => void> {
       const request: RequestInit = {
         credentials: 'same-origin',
         mode: 'same-origin',
@@ -326,12 +326,14 @@ export function createNyxidAuthProvider(): AuthProvider {
       if (identity.status !== 401) throw failed;
       const body: IdentityResponse | null = await identity.json().catch(() => null);
       if (body?.authenticated !== false || body.silent_sign_in === true) throw failed;
-      remember(() => {
-        sessionStorage.setItem(SILENT_ATTEMPT_KEY, '1');
-        return true;
-      });
-      publishSignOutNotice();
-      window.location.assign('/');
+      return () => {
+        remember(() => {
+          sessionStorage.setItem(SILENT_ATTEMPT_KEY, '1');
+          return true;
+        });
+        publishSignOutNotice();
+        window.location.assign('/');
+      };
     },
 
     signInSilently(): boolean {

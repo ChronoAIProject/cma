@@ -195,3 +195,30 @@ fn startup_prefers_standalone_settings_and_refuses_invalid_explicit_overrides() 
         );
     }
 }
+
+#[test]
+fn native_home_readiness_recheck_uses_the_same_boolean_gate_from_either_source() {
+    const SWITCH: &str = "CHRONO_SANDBOX_NATIVE_HOME_READINESS_RECHECK_ENABLED";
+    assert!(
+        !configured(&[])
+            .unwrap()
+            .features
+            .native_home_readiness_recheck_enabled
+    );
+    for (value, expected, override_value) in [("true", true, "false"), ("false", false, "true")] {
+        let bundle = format!("{INGRESS}=true,{SWITCH}={value}");
+        let bundled = configured(&[(BUNDLE, &bundle)]).unwrap();
+        let standalone = configured(&[(INGRESS, "true"), (SWITCH, value)]).unwrap();
+        assert_eq!(bundled.features, standalone.features);
+        assert_eq!(
+            bundled.features.native_home_readiness_recheck_enabled,
+            expected
+        );
+
+        let overridden = configured(&[(BUNDLE, &bundle), (SWITCH, override_value)]).unwrap();
+        assert_eq!(
+            overridden.features.native_home_readiness_recheck_enabled,
+            !expected
+        );
+    }
+}
