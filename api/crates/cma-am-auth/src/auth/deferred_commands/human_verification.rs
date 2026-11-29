@@ -4,7 +4,10 @@ use layer2_core::sandbox::agent_io::CommandAuthorizationError;
 use layer2_core::Capability;
 use tokio::time::{timeout_at, Instant};
 
-use super::{cookie_authorization, AuthState, RequestAuth, SubjectAuthState};
+use super::{
+    cookie_authorization::{self, CustodyError},
+    AuthState, RequestAuth, SubjectAuthState,
+};
 
 enum HumanVerifyError {
     Rotated(Box<SubjectAuthState>),
@@ -77,19 +80,23 @@ impl AuthState {
             return Err(HumanVerifyError::Unavailable);
         }
         let mut receipt = None;
-        let resolved = cookie_authorization::request_for_browser_cookie_with_receipt(
+        let verification = cookie_authorization::request_for_browser_cookie_with_receipt(
             self,
             &state.subject,
             state,
             budget,
             &mut receipt,
         )
-        .await
-        .map_err(|_| HumanVerifyError::Unavailable)?;
+        .await;
+        if verification
+            .as_ref()
+            .is_err_and(|error| !matches!(error, CustodyError::PublicationChanged(_)))
+        {
+            return Err(HumanVerifyError::Unavailable);
+        }
 
-        // Recheck exact durable custody after verification, even on rejection
-        // or expiry, so concurrent same-incarnation rotation recovers once
-        // while revocation or sign-in replacement fails closed as Revoked.
+        // Local refresh can invalidate the old evidence before it publishes.
+        // Only a durable successor can recover a publication failure.
         let Some(current) = self
             .store
             .subject(&state.subject)
@@ -101,6 +108,7 @@ impl AuthState {
         if cookie_authorization::require_matching_custody(state, tokens, &current, true).is_err() {
             return Err(classify_successor(state, current));
         }
+        let resolved = verification.map_err(|_| HumanVerifyError::Unavailable)?;
         if let Some(receipt) = &receipt {
             cookie_authorization::check_evidence_lifetime(self, &receipt.evidence)
                 .map_err(|_| HumanVerifyError::Unavailable)?;
