@@ -7,8 +7,8 @@ use mongodb::{
 };
 
 use super::{
-    decode_target, majority_collection, validate, MongoNativeWarmPools, PoolTarget, PoolTargetStore,
-    WarmPoolError, COLLECTION, MAX_TARGETS,
+    decode_target, majority_collection, validate, MongoNativeWarmPools, PoolTarget,
+    PoolTargetStore, WarmPoolError, COLLECTION, MAX_TARGETS,
 };
 
 use crate::store::sandbox_mongo::is_transient;

@@ -325,25 +325,31 @@ async fn startup_document_containment_holds_corrupt_reservations_and_leaves_abse
 #[tokio::test]
 #[ignore = "requires disposable CHRONO_TEST_MONGODB_URI"]
 async fn startup_document_containment_preserves_future_sandbox_envelopes() {
-    use layer2_core::sandbox::store::SandboxReconciliationStore;
+    use layer2_core::sandbox::store::{ReconciliationSandbox, SandboxReconciliationStore};
 
     let (client, name) = database().await;
     let db = client.database(&name);
     let mut store = MongoSandboxStore::open(&client, &name).await.unwrap();
     store.startup_document_containment = true;
-    let future = sandbox("sbx_future");
+    let future = sandbox("sbx_a_future");
     let mut row = sandbox_document(&future, 0).unwrap();
     row.insert("document_schema_version", 99_i64);
     let rows = db.collection::<Document>(SANDBOXES);
     rows.insert_one(row.clone()).await.unwrap();
+    let healthy = sandbox("sbx_b_healthy");
+    store.create_sandbox(healthy.clone()).await.unwrap();
 
-    assert!(store.reconciliation_sandbox(&future.id).await.is_err());
-    assert!(store
+    assert!(matches!(
+        store.reconciliation_sandbox(&future.id).await.unwrap(),
+        ReconciliationSandbox::Quarantined
+    ));
+    let page = store
         .sandbox_runtime_authority(&PageRequest::default())
         .await
-        .is_err());
+        .unwrap();
+    assert_eq!(page.items, [healthy]);
     assert!(
-        crate::store::schema::verify_sandbox_collections(&db, &[SANDBOXES], true)
+        crate::store::schema::refuse_unknown_versions_with_quarantine(&db, &[SANDBOXES], true)
             .await
             .is_err()
     );
