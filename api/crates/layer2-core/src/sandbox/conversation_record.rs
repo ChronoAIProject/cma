@@ -262,6 +262,10 @@ impl DurableAgentUpdateRecorder {
                         crate::sandbox::task_experience::TaskExperienceWriter::ToolOutput,
                     ),
                     self.incremental_text && guard.is_none(),
+                    self.writer_policy.allows_writer(
+                        &current.owner,
+                        crate::sandbox::task_experience::TaskExperienceWriter::ToolExitCodes,
+                    ),
                 )?,
                 None => FoldedConversationUpdate::Quiet(recovered.clone()),
             };
