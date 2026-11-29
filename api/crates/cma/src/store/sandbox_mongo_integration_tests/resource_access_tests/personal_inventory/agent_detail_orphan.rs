@@ -8,6 +8,16 @@ use tower::ServiceExt;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn owner_detail_reads_report_only_a_confirmed_missing_agent_sandbox() {
+    assert_owner_detail_read_contract(AgentStatus::Deleted).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn owner_detail_reads_report_only_a_confirmed_missing_agent_sandbox_for_paused_agent() {
+    assert_owner_detail_read_contract(AgentStatus::Paused).await;
+}
+
+async fn assert_owner_detail_read_contract(orphan_status: AgentStatus) {
     let f = fixture::Fixture::readers(2, 3, true).await;
     let root = f
         .store
@@ -25,13 +35,34 @@ async fn owner_detail_reads_report_only_a_confirmed_missing_agent_sandbox() {
             .unwrap()
             .unwrap();
         let mut agent = crate::store::agents::read_agent(&document).unwrap();
-        agent.status = AgentStatus::Deleted;
-        agent.deleted_at = Some(NOW.into());
+        agent.status = if id == "agt_list_0000" {
+            orphan_status
+        } else {
+            AgentStatus::Deleted
+        };
+        agent.deleted_at = (agent.status == AgentStatus::Deleted).then_some(NOW.into());
+        let mut events = vec![AgentLogKind::Created {
+            workspace_id: agent.workspace_id.clone(),
+            worktree_id: agent.worktree_id.clone(),
+        }];
+        if agent.status == AgentStatus::Paused {
+            let conversation_id = "retained-conversation".to_owned();
+            let runtime_generation = 1;
+            agent.conversation.conversation_id = Some(conversation_id.clone());
+            agent.conversation.runtime_generation = Some(runtime_generation);
+            agent.ready_at = Some(NOW.into());
+            agent.work.step = AgentWorkStep::None;
+            events.push(AgentLogKind::ConversationOpened {
+                conversation_id,
+                runtime_generation,
+            });
+        }
         agent.capabilities = layer2_core::RuntimeCapabilities::new([
             layer2_core::RuntimeCapability::Conversation,
             layer2_core::RuntimeCapability::Usage,
         ]);
-        agent.conversation.last_seq = 1;
+        agent.conversation.last_seq = events.len() as u64;
+        agent.validate_conversation().unwrap();
         f.store
             .agents
             .replace_one(
@@ -40,22 +71,20 @@ async fn owner_detail_reads_report_only_a_confirmed_missing_agent_sandbox() {
             )
             .await
             .unwrap();
-        f.store
-            .agent_log
-            .insert_one(
+        let logs = events
+            .into_iter()
+            .enumerate()
+            .map(|(index, kind)| {
                 log_document(&AgentLogEntry {
-                    agent_id: agent.id,
-                    seq: 1,
+                    agent_id: agent.id.clone(),
+                    seq: index as u64 + 1,
                     appended_at: NOW.into(),
-                    kind: AgentLogKind::Created {
-                        workspace_id: agent.workspace_id,
-                        worktree_id: agent.worktree_id,
-                    },
+                    kind,
                 })
-                .unwrap(),
-            )
-            .await
-            .unwrap();
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        f.store.agent_log.insert_many(logs).await.unwrap();
     }
     let shared = f
         .store
@@ -171,7 +200,22 @@ async fn owner_detail_reads_report_only_a_confirmed_missing_agent_sandbox() {
         )
         .await
         .unwrap();
-    f.store.sandboxes.insert_one(root).await.unwrap();
+    let mut malformed = root.clone();
+    malformed.remove("record");
+    f.store.sandboxes.insert_one(malformed).await.unwrap();
+    let (status, unreadable_parent) =
+        public::request(&app, "/api/v1/agents/agt_list_0000/transcript").await;
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{unreadable_parent}"
+    );
+    assert_eq!(unreadable_parent["code"], "resource_access_unavailable");
+    f.store
+        .sandboxes
+        .replace_one(doc! {"_id":"sbx_list_0000"}, root)
+        .await
+        .unwrap();
     let (status, repaired) = public::request(&app, "/api/v1/agents/agt_list_0000/transcript").await;
     assert_eq!(status, StatusCode::OK, "{repaired}");
     f.close().await;
