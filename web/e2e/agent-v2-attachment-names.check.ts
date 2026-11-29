@@ -10,11 +10,15 @@ const message = 'Compare the two attached files.';
 
 for (const theme of ['light', 'dark']) {
   for (const width of [390, 1600]) {
-    test(`LOCAL ${theme} ${width}px: distinct attachment names survive send and history reload`, async ({
+    test(`LOCAL ${theme} ${width}px: distinct attachment names survive immediate reload without a duplicate message`, async ({
       page,
       baseURL,
     }, info) => {
       const fixture = new LocalAgentV2();
+      let releaseActivity!: () => void;
+      const activity = new Promise<void>((resolve) => {
+        releaseActivity = resolve;
+      });
       try {
         await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
         await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -76,32 +80,56 @@ for (const theme of ['light', 'dark']) {
           await expect(entry).toBeVisible();
           await expect(entry).toHaveAttribute('title', paths[index]!);
         }
-        fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
-        fixture.append({ type: 'message', role: 'user', content: input });
-        fixture.append({ type: 'turn_completed', turn_sequence: 1 });
-        // Reload recorded history after the optimistic receipt has reconciled.
-        await expect(page.locator('.message__delivery')).toHaveCount(0);
-        await page.route(`**/api/v1/agents/${agent}/transcript`, (route) =>
-          route.fulfill({
-            json: {
-              agent_id: agent,
-              through_seq: 3,
-              turns: [
-                {
-                  turn_sequence: 1,
-                  started_at: fixture.started,
-                  owner_message: input,
-                  agent_messages: [],
-                  messages: [
-                    { sequence: 2, role: 'user', content: input, appended_at: fixture.started },
-                  ],
-                  outcome: { type: 'completed', at: fixture.started },
-                },
-              ],
-            },
-          }),
+        await page.route(`**/api/v2/agents/${agent}/events/snapshot?*`, async (route) => {
+          await activity;
+          await route.fallback();
+        });
+        await page.route(
+          `**/api/v1/agents/${agent}/transcript`,
+          async (route) => {
+            fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+            fixture.append({ type: 'message', role: 'user', content: input });
+            fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+            await route.fulfill({
+              json: {
+                agent_id: agent,
+                through_seq: 3,
+                turns: [
+                  {
+                    turn_sequence: 1,
+                    started_at: fixture.started,
+                    owner_message: input,
+                    agent_messages: [],
+                    messages: [
+                      {
+                        sequence: 2,
+                        role: 'user',
+                        content: input,
+                        appended_at: fixture.started,
+                        command_id: binding.command_id,
+                      },
+                    ],
+                    outcome: { type: 'completed', at: fixture.started },
+                  },
+                ],
+              },
+            });
+          },
+          { times: 1 },
         );
         await page.reload();
+        const loading = page.getByText('Loading conversation activity.', { exact: true });
+        await expect(loading).toBeVisible();
+        const bubbles = page.locator('.message--user').filter({ hasText: message });
+        await expect(page.locator('[data-message-key="message:event:2"]')).toContainText(message);
+        await expect(bubbles).toHaveCount(1);
+        await expect(sent).toHaveCount(1);
+        await expect(sent.getByRole('listitem')).toHaveCount(2);
+        for (const name of names) await expect(sent.getByText(name, { exact: true })).toBeVisible();
+
+        releaseActivity();
+        await expect(loading).toHaveCount(0);
+        await expect(bubbles).toHaveCount(1);
         await expect(sent).toHaveCount(1);
         await expect(sent.getByRole('listitem')).toHaveCount(2);
         for (const name of names) await expect(sent.getByText(name, { exact: true })).toBeVisible();
@@ -112,8 +140,10 @@ for (const theme of ['light', 'dark']) {
           true,
         );
         await page.screenshot({ path: info.outputPath('sent.png'), animations: 'disabled' });
+        expect(fixture.writes).toHaveLength(1);
         expect(fixture.errors).toEqual([]);
       } finally {
+        releaseActivity();
         await fixture.close(page);
       }
     });

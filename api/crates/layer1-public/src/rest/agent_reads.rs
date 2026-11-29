@@ -353,6 +353,21 @@ fn public_transcript(mut value: AgentTranscript) -> Result<AgentTranscriptView, 
         .turns
         .into_iter()
         .map(|turn| {
+            // A command-backed send records TurnStarted and its owner input
+            // consecutively. Shared transcripts have already erased the origin.
+            let command_id = turn
+                .origin_key
+                .as_deref()
+                .and_then(|origin| origin.strip_prefix("command:"))
+                .filter(|id| {
+                    id.strip_prefix("cmd_").is_some_and(|suffix| {
+                        suffix.len() == 32
+                            && suffix
+                                .bytes()
+                                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                    })
+                });
+            let input_sequence = turn.turn_sequence.checked_add(1);
             Ok::<_, InstanceProblem>(AgentTranscriptTurnView {
                 retained_output: turn.retained_output.map(Into::into),
                 turn_sequence: turn.turn_sequence,
@@ -364,6 +379,12 @@ fn public_transcript(mut value: AgentTranscript) -> Result<AgentTranscriptView, 
                     .into_iter()
                     .map(|message| AgentTranscriptMessageView {
                         sequence: message.sequence,
+                        command_id: command_id
+                            .filter(|_| {
+                                Some(message.sequence) == input_sequence
+                                    && message.role == AgentTranscriptRole::Owner
+                            })
+                            .map(str::to_owned),
                         role: match message.role {
                             AgentTranscriptRole::Owner => AgentTranscriptRoleView::User,
                             AgentTranscriptRole::Agent => AgentTranscriptRoleView::Assistant,
@@ -427,36 +448,44 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn transcript_preserves_ordered_steering_without_private_turn_metadata() {
+    fn transcript_correlates_only_the_original_command_input() {
         let at = "2026-09-07T00:00:00Z";
+        let command = layer2_core::ids::AgentCommandId::generate();
+        let origin = format!("command:{command}");
         let messages = json!([
             {"sequence":4,"role":"owner","content":"Review","appended_at":at},
             {"sequence":5,"role":"agent","content":"First answer","appended_at":at},
-            {"sequence":7,"role":"owner","content":"Check the boundary","appended_at":at}
+            {"sequence":7,"role":"owner","content":"Review","appended_at":at}
         ]);
-        let transcript = serde_json::from_value(json!({
+        let source = json!({
             "agent_id":"agt_steering","through_seq":7,"turns":[{
-                "turn_sequence":3,"started_at":at,"origin_key":"private-origin",
+                "turn_sequence":3,"started_at":at,
                 "metadata":{"private":"internal"},"owner_message":"Review",
                 "agent_messages":["First answer"],"messages":messages,
                 "outcome":{"type":"active"}
             }]
-        }))
-        .unwrap();
-        let result = serde_json::to_value(
-            public_transcript(transcript).unwrap_or_else(|_| panic!("valid transcript projection")),
-        )
-        .unwrap();
-        let turn = &result["turns"][0];
-        assert_eq!(
-            turn["messages"],
-            json!([
+        });
+        for key in [Some(origin.as_str()), Some("private-origin"), None] {
+            let mut source = source.clone();
+            source["turns"][0]["origin_key"] = json!(key);
+            let transcript = serde_json::from_value(source).unwrap();
+            let result = serde_json::to_value(
+                public_transcript(transcript)
+                    .unwrap_or_else(|_| panic!("valid transcript projection")),
+            )
+            .unwrap();
+            let turn = &result["turns"][0];
+            let mut expected = json!([
                 {"sequence":4,"role":"user","content":"Review","appended_at":at},
                 {"sequence":5,"role":"assistant","content":"First answer","appended_at":at},
-                {"sequence":7,"role":"user","content":"Check the boundary","appended_at":at}
-            ])
-        );
-        assert!(turn.get("origin_key").is_none());
-        assert!(turn.get("metadata").is_none());
+                {"sequence":7,"role":"user","content":"Review","appended_at":at}
+            ]);
+            if key == Some(origin.as_str()) {
+                expected[0]["command_id"] = json!(command.as_str());
+            }
+            assert_eq!(turn["messages"], expected);
+            assert!(turn.get("origin_key").is_none());
+            assert!(turn.get("metadata").is_none());
+        }
     }
 }

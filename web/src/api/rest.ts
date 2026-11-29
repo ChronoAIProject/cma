@@ -329,6 +329,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
           agentMessages: turn.agent_messages,
           messages: turn.messages.map((message) => ({
             sequence: message.sequence,
+            ...(message.command_id === undefined ? {} : { commandId: message.command_id }),
             role: message.role,
             content: message.content,
             appendedAt: message.appended_at,
