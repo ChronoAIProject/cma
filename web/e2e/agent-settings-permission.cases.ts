@@ -10,6 +10,27 @@ for (const width of [390, 1600]) {
     }, info) => {
       const boundary = new LocalStartup();
       await boundary.route(page, baseURL!);
+      const initialSettings = {
+        model: 'gpt-6',
+        reasoning_effort: 'high',
+        permission_mode: 'autonomous',
+      };
+      const selectedSettings = { ...initialSettings, permission_mode: 'guarded' };
+      const writes: unknown[] = [];
+      let confirmed = false;
+      await page.route('**/api/agent-manager/v1/agents/agt_contract/settings', (route) => {
+        const request = route.request();
+        if (request.method() !== 'GET') {
+          expect(request.method()).toBe('PATCH');
+          writes.push(request.postDataJSON());
+        }
+        return route.fulfill({
+          json: {
+            ...(writes.length ? selectedSettings : initialSettings),
+            pending: writes.length > 0 && !confirmed,
+          },
+        });
+      });
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
@@ -19,7 +40,7 @@ for (const width of [390, 1600]) {
       await composer.getByRole('button', { name: /^Agent settings:/ }).click();
       const permission = composer.getByRole('button', { name: 'Permission mode', exact: true });
       await expect(permission).toHaveText('Autonomous');
-      await expect(permission).toHaveAccessibleDescription('Current mode: Autonomous');
+      await expect(permission).toHaveAccessibleDescription('Current mode is Autonomous.');
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
       await permission.press('Enter');
 
@@ -45,7 +66,23 @@ for (const width of [390, 1600]) {
       await page.screenshot({ path: info.outputPath(`permission-mode-${width}-${theme}.png`) });
       await page.keyboard.press('Enter');
       await expect(permission).toHaveText('Guarded');
-      await expect(composer.getByRole('button', { name: 'Apply settings' })).toBeEnabled();
+      await expect(permission).toBeFocused();
+      await expect(permission).toHaveAccessibleDescription(
+        'Current mode is Autonomous. Guarded is selected. Use Apply settings to confirm.',
+      );
+      await expect(composer.getByText('Unapplied changes to permission mode.')).toBeVisible();
+      expect(writes).toEqual([]);
+      const apply = composer.getByRole('button', { name: 'Apply settings' });
+      await expect(apply).toBeEnabled();
+      await page.screenshot({ path: info.outputPath(`permission-draft-${width}-${theme}.png`) });
+      await apply.click();
+      await expect(permission).toHaveAccessibleDescription(
+        'Selected mode is Guarded. Settings confirmation is pending.',
+      );
+      confirmed = true;
+      await expect(composer.getByText('Settings applied to this Agent.')).toBeVisible();
+      await expect(permission).toHaveAccessibleDescription('Current mode is Guarded.');
+      expect(writes).toEqual([selectedSettings]);
       expect(boundary.writes).toEqual([]);
       expect(boundary.unexpected).toEqual([]);
       expect(boundary.errors).toEqual([]);

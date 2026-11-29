@@ -193,6 +193,9 @@ it('waits for runtime confirmation when the server reports pending settings', as
   expect(screen.getByRole('button', { name: 'Permission mode' })).toBeDisabled();
   fireEvent.click(chip());
   expect(model()).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Permission mode' })).toHaveAccessibleDescription(
+    'Selected mode is Autonomous. Settings confirmation is pending.',
+  );
   expect(screen.queryByText('Settings applied to this Agent.')).not.toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(
@@ -350,7 +353,9 @@ it('describes both permission modes before applying the selected wire value', as
   );
   await expandSettings();
   const actor = userEvent.setup();
-  await actor.click(screen.getByRole('button', { name: 'Permission mode' }));
+  const permission = screen.getByRole('button', { name: 'Permission mode' });
+  expect(permission).toHaveAccessibleDescription(/^Current mode.*Autonomous/);
+  await actor.click(permission);
   const options = within(screen.getByRole('menu', { name: 'Permission mode' }));
   expect(options.getAllByRole('menuitemradio')).toHaveLength(2);
   const guarded = options.getByRole('menuitemradio', { name: 'Guarded', checked: false });
@@ -358,15 +363,15 @@ it('describes both permission modes before applying the selected wire value', as
   expect(guarded).toHaveAccessibleDescription('Asks before sensitive actions.');
   expect(autonomous).toHaveAccessibleDescription('Acts without routine approval.');
   await actor.keyboard('{Escape}');
-  await chooseOptionValue(
-    actor,
-    screen.getByRole('button', { name: 'Permission mode' }),
-    'guarded',
+  await chooseOptionValue(actor, permission, 'guarded');
+  expect(permission).toHaveTextContent('Guarded');
+  expect(permission).toHaveAccessibleDescription(
+    'Current mode is Autonomous. Guarded is selected. Use Apply settings to confirm.',
   );
-  expect(screen.getByRole('button', { name: 'Permission mode' })).toHaveTextContent('Guarded');
   expect(update).not.toHaveBeenCalled();
   await actor.click(screen.getByRole('button', { name: 'Apply settings' }));
   await screen.findByText('Settings applied to this Agent.');
+  expect(permission).toHaveAccessibleDescription('Current mode is Guarded.');
   expect(update.mock.calls[0]?.[1]).toEqual({ ...defaults, permission_mode: 'guarded' });
 });
 

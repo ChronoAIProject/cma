@@ -10,15 +10,23 @@ type Permission = AgentSettingsView['permission_mode'];
 /** The composer's permission mode, as a quiet chip opening the shared dropdown (§13). */
 export function PermissionChip({
   value,
+  appliedValue,
   disabled,
   onChange,
 }: {
   readonly value: Permission;
+  readonly appliedValue: Permission | undefined;
   readonly disabled: boolean;
   readonly onChange: (value: Permission) => void;
 }) {
   const [open, setOpen] = useState(false);
   const label = permissionLabel(value);
+  let description = `Selected mode is ${label}. Settings confirmation is pending.`;
+  if (appliedValue !== undefined) {
+    description = `Current mode is ${permissionLabel(appliedValue)}.`;
+    if (appliedValue !== value)
+      description += ` ${label} is selected. Use Apply settings to confirm.`;
+  }
   return (
     <Menu
       open={open && !disabled}
@@ -45,10 +53,10 @@ export function PermissionChip({
           type="button"
           className="composer-chip"
           aria-label="Permission mode"
-          aria-description={`Current mode: ${label}`}
+          aria-description={description}
           aria-haspopup="menu"
           aria-expanded={open && !disabled}
-          title={`Permission mode: ${label}`}
+          title={description}
           disabled={disabled}
           onClick={() => setOpen((was) => !was)}
         >
