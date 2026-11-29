@@ -425,6 +425,12 @@ fn navigation_title(agent: &super::Agent) -> Option<String> {
     let setup_preview = metadata.description_source
         == Some(super::AgentDescriptionSource::PromptPreview)
         && metadata.description_is_setup_preview;
+    let configured = agent
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|title| !title.is_empty());
+    let custom_title = configured.filter(|title| !is_default_agent_title(agent, title));
     agent
         .conversation
         .preferences
@@ -432,6 +438,7 @@ fn navigation_title(agent: &super::Agent) -> Option<String> {
         .as_deref()
         .map(str::trim)
         .filter(|title| !title.is_empty())
+        .or(custom_title)
         .or_else(|| {
             (!setup_preview)
                 .then_some(metadata.description.as_deref())
@@ -439,14 +446,13 @@ fn navigation_title(agent: &super::Agent) -> Option<String> {
                 .map(str::trim)
                 .filter(|title| !title.is_empty())
         })
-        .or_else(|| {
-            agent
-                .title
-                .as_deref()
-                .map(str::trim)
-                .filter(|title| !title.is_empty())
-        })
+        .or(configured)
         .map(str::to_owned)
+}
+
+fn is_default_agent_title(agent: &super::Agent, title: &str) -> bool {
+    let id = agent.id.as_str();
+    title == id || title.strip_prefix("Agent ") == Some(id)
 }
 
 fn store_error(error: SandboxStoreError) -> ResourceAccessError {
