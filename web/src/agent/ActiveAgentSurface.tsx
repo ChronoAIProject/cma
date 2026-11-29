@@ -45,6 +45,7 @@ import { useFirstTextSend } from './useFirstTextSend';
 import { composerInputAvailability } from './composerPresentation';
 import { turnRetryAvailable } from './turnRetryAvailability';
 import { agentHistoryIssue, WORKSPACE_READ_RECONNECTING } from './controllerError';
+import { useComposerViewport } from './useComposerViewport';
 const SIGN_IN_AGAIN = 'subscription-sign-in';
 const SIGN_IN_AGAIN_LABEL = 'Sign in to your ChatGPT subscription again';
 export function ActiveAgentSurface({
@@ -73,6 +74,7 @@ export function ActiveAgentSurface({
 }: AgentSurfaceProps & { readonly lifecycleFeedback?: ReactNode }) {
   const [steeringMode, setSteeringMode] = useState<SteeringMode>('queue');
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const surfaceRef = useComposerViewport();
   const state: AgentResourceState =
     controller.state.status === 'ready' && controller.state.detail.id !== agentId
       ? { status: 'loading' }
@@ -238,7 +240,7 @@ export function ActiveAgentSurface({
   const commandPending = actionsBusy || controller.pending !== undefined;
   return (
     <ComputerContext value={computerObservation}>
-      <section className="agent-surface">
+      <section className="agent-surface agent-surface--active" ref={surfaceRef}>
         {connections.dialog}
         <OwnerAgentHeader
           onViewDeletionStatus={onViewDeletionStatus}
