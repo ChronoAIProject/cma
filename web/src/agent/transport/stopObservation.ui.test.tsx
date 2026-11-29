@@ -1,13 +1,17 @@
 import '../../test/connectedAccounts';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { ApiError } from '@cma/client';
 import { AgentSurface } from '../AgentSurface';
 import { useAgentController } from '../controller';
 import { CmaClientProvider } from '../../api/context';
 import { binding, harness, item, json, page } from './controller.fixture';
 import { commandStatus, observation } from './controls.fixture';
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 it.each([1, 3])(
   'keeps the original SSE and waits for the durable Stop of turn %i',
@@ -78,9 +82,25 @@ it.each([1, 3])(
     expect(h.command).toHaveBeenCalledTimes(2);
     expect(h.control).toHaveBeenCalledOnce();
     expect(screen.getByRole('button', { name: 'Stopping response' })).toBeVisible();
+    expect(
+      screen.getAllByRole('status').filter((row) => row.textContent === 'Stopping…'),
+    ).toHaveLength(1);
     expect(subscriptions()).toHaveLength(1);
     expect(h.cancel).not.toHaveBeenCalled();
-    await act(() => vi.advanceTimersByTimeAsync(1000));
+    await act(() => vi.advanceTimersByTimeAsync(29_749));
+    expect(screen.queryByRole('button', { name: 'Check status' })).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByRole('button', { name: 'Check status' })).toBeVisible();
+    expect(
+      screen.getByText('Interruption is not confirmed yet.').closest('[role="status"]'),
+    ).toBeVisible();
+    expect(
+      screen.getAllByRole('status').filter((row) => row.textContent === 'Stopping…'),
+    ).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
+    expect(
+      screen.getByText('The Stop request was delivered; the reply has not ended yet.'),
+    ).toBeVisible();
     expect(h.command).toHaveBeenCalledTimes(2);
     expect(screen.getByRole('button', { name: 'Stopping response' })).toBeVisible();
     await act(async () => h.durable(started + 1, { type: 'turn_cancelled', turn_sequence: turn }));
@@ -91,3 +111,163 @@ it.each([1, 3])(
     view.unmount();
   },
 );
+
+it('checks the full durable history once and leaves a previously selected action inert', async () => {
+  sessionStorage.clear();
+  const h = harness();
+  const start = item(1, { type: 'turn_started', turn_sequence: 1 }, binding);
+  h.snapshot.mockImplementation(async () => json(page([start], 1)));
+  h.command.mockImplementation(async () =>
+    json({ ...commandStatus(null), status: 'queued', turn_sequence: null, delivery: null }),
+  );
+  const view = renderHook(() => useAgentController(h.client, 'agt_1'));
+  await waitFor(() => expect(h.streaming).toBe(true));
+  vi.useFakeTimers();
+  await act(() => view.result.current.interrupt());
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(view.result.current.stopPresentation).toMatchObject({
+    phase: 'overdue',
+    delivered: false,
+  });
+  const check = view.result.current.stopPresentation!.onCheckStatus;
+  const snapshots = h.snapshot.mock.calls.length;
+  const visibility = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  act(check);
+  expect(h.snapshot).toHaveBeenCalledTimes(snapshots);
+  visibility.mockReturnValue(false);
+  h.snapshot.mockImplementation(async () =>
+    json(page([start, item(2, { type: 'turn_completed', turn_sequence: 1 })], 2)),
+  );
+  await act(async () => {
+    check();
+    check();
+  });
+  expect(h.snapshot).toHaveBeenCalledTimes(snapshots + 1);
+  expect(view.result.current.state).toMatchObject({
+    conversation: { activeRunId: undefined, turnOutcomes: { '1': 'completed' } },
+  });
+  expect(view.result.current.stopPresentation).toBeUndefined();
+  act(check);
+  expect(h.snapshot).toHaveBeenCalledTimes(snapshots + 1);
+  expect(h.control).toHaveBeenCalledOnce();
+  expect(h.post).not.toHaveBeenCalled();
+  view.unmount();
+});
+
+it('offers a read-only check after delivery failure and drops it when the sign-in changes', async () => {
+  sessionStorage.clear();
+  const h = harness();
+  h.snapshot.mockImplementation(async () =>
+    json(page([item(1, { type: 'turn_started', turn_sequence: 1 }, binding)], 1)),
+  );
+  h.command.mockImplementation(async () =>
+    json({
+      ...commandStatus(null),
+      status: 'failed',
+      failure: 'runtime_lost',
+      delivery: 'runtime_lost',
+    }),
+  );
+  const view = renderHook(() => useAgentController(h.client, 'agt_1'));
+  await waitFor(() => expect(h.streaming).toBe(true));
+  await act(() => view.result.current.interrupt());
+  await waitFor(() =>
+    expect(view.result.current.stopPresentation).toMatchObject({
+      phase: 'delivery-failed',
+      delivered: false,
+    }),
+  );
+  const check = view.result.current.stopPresentation!.onCheckStatus;
+  const snapshots = h.snapshot.mock.calls.length;
+  h.currentUser.mockResolvedValue('someone-else');
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'));
+  });
+  await waitFor(() => expect(view.result.current.state.status).toBe('error'));
+  expect(view.result.current.stopPresentation).toBeUndefined();
+  act(check);
+  expect(h.snapshot).toHaveBeenCalledTimes(snapshots);
+  expect(h.control).toHaveBeenCalledOnce();
+  view.unmount();
+});
+
+it('retains the deadline through a reload and gives a successor Stop its own window', async () => {
+  sessionStorage.clear();
+  const h = harness();
+  h.snapshot.mockImplementation(async () =>
+    json(page([item(1, { type: 'turn_started', turn_sequence: 1 }, binding)], 1)),
+  );
+  const view = renderHook(() => useAgentController(h.client, 'agt_1'));
+  await waitFor(() => expect(h.streaming).toBe(true));
+  vi.useFakeTimers();
+  await act(() => view.result.current.interrupt());
+  await act(() => vi.advanceTimersByTimeAsync(15_000));
+  await act(async () => view.result.current.reload());
+  expect(view.result.current.stopPresentation?.phase).toBe('waiting');
+  await act(() => vi.advanceTimersByTimeAsync(14_999));
+  expect(view.result.current.stopPresentation?.phase).toBe('waiting');
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(view.result.current.stopPresentation?.phase).toBe('overdue');
+  const oldCheck = view.result.current.stopPresentation!.onCheckStatus;
+  const newTarget = {
+    ...binding,
+    response_id: 'resp_followup',
+    command_id: 'cmd_followup',
+    turn_sequence: 3,
+  };
+  await act(async () => {
+    h.durable(2, {
+      type: 'turn_failed',
+      turn_sequence: 1,
+      failure: { class: 'runtime', detail: 'Fixture failure' },
+    });
+    h.durable(3, { type: 'turn_started', turn_sequence: 3 }, newTarget);
+  });
+  expect(view.result.current.state).toMatchObject({
+    conversation: { activeRunId: '3', responseBinding: { responseId: 'resp_followup' } },
+  });
+  expect(view.result.current.stopPresentation).toBeUndefined();
+  h.observe.mockImplementation(async (responseId) => json(observation(responseId, 3)));
+  await act(() => view.result.current.interrupt());
+  expect(view.result.current.stopPresentation?.phase).toBe('waiting');
+  const snapshots = h.snapshot.mock.calls.length;
+  act(oldCheck);
+  expect(h.snapshot).toHaveBeenCalledTimes(snapshots);
+  expect(h.control).toHaveBeenCalledTimes(2);
+  view.unmount();
+});
+
+it('honors Retry-After when an explicit Stop history check is throttled', async () => {
+  sessionStorage.clear();
+  const h = harness();
+  h.snapshot.mockImplementation(async () =>
+    json(page([item(1, { type: 'turn_started', turn_sequence: 1 }, binding)], 1)),
+  );
+  const view = renderHook(() => useAgentController(h.client, 'agt_1'));
+  await waitFor(() => expect(h.streaming).toBe(true));
+  vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  await act(() => view.result.current.interrupt());
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  const check = view.result.current.stopPresentation!.onCheckStatus;
+  const read = vi.spyOn(h.client, 'readAgent');
+  read.mockRejectedValueOnce(new ApiError(429, 'Busy', 'rate_limited', undefined, 10_000));
+  await act(async () => check());
+  expect(view.result.current.state).toMatchObject({
+    status: 'error',
+    retryAt: Date.now() + 10_000,
+  });
+  expect(view.result.current.stopPresentation).toBeUndefined();
+  const reads = read.mock.calls.length;
+  act(() => {
+    check();
+    view.result.current.reload();
+  });
+  await act(() => vi.advanceTimersByTimeAsync(9999));
+  expect(read).toHaveBeenCalledTimes(reads);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(read).toHaveBeenCalledTimes(reads + 1);
+  expect(view.result.current.stopPresentation?.phase).toBe('overdue');
+  expect(h.control).toHaveBeenCalledOnce();
+  view.unmount();
+});
