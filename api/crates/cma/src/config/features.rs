@@ -182,6 +182,10 @@ impl FeatureFlags {
                 lookup,
                 "CHRONO_SANDBOX_NATIVE_HOME_READINESS_RECHECK_ENABLED",
             )?,
+            native_prepared_guidance_alignment_enabled: flag(
+                lookup,
+                "CHRONO_NATIVE_PREPARED_GUIDANCE_ALIGNMENT_ENABLED",
+            )?,
             reopen_output_refusal_enabled: flag(
                 lookup,
                 "CHRONO_RUNTIME_UPDATE_REOPEN_OUTPUT_REFUSAL_ENABLED",
