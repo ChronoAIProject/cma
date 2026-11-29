@@ -7,7 +7,7 @@ import type { OperatorClient } from './client';
 import { operatorFailure, type OperatorFailure } from './failure';
 import { FailureNotice } from './records';
 import { usageSettingsChanged } from '../usage/metrics/useMeasuredUsage';
-import { reviewSettingsDraft } from './settingsDraft';
+import { reviewSettingsDraft, validateSettingsNumericFields } from './settingsDraft';
 import { spendEditors } from './SpendControls';
 import { SpendStatus } from './SpendStatus';
 import { budgetChanged, spendBudget, spendListConflict } from './spendBudget';
@@ -99,6 +99,8 @@ function SettingsEditor({
   const effectiveBudget = draft.model_budget === undefined ? base.model_budget : draft.model_budget;
   const { edit: writesAvailable, save: canSave } = spendAvailability(availability, effectiveBudget);
   const spendSaveBlocked = !canSave;
+  const numericErrors = validateSettingsNumericFields(draft);
+  const hasNumericErrors = Object.keys(numericErrors).length > 0;
   const update = (value: Settings) => {
     setDraft(value);
     setSaved(false);
@@ -145,7 +147,7 @@ function SettingsEditor({
     }
   };
   const save = async () => {
-    if (submitting.current || needsReview || spendSaveBlocked) return;
+    if (submitting.current || needsReview || spendSaveBlocked || hasNumericErrors) return;
     const budget = spendBudget(draft.model_budget);
     const errors = budget && writesAvailable ? validateSpendBudget(budget) : {};
     setSpendErrors(errors);
@@ -186,7 +188,8 @@ function SettingsEditor({
     spendListConflict(base.model_budget, draft.model_budget, current.settings.model_budget);
   const canReviewBudget = !current || !spendChanged || !!spendBudget(current.settings.model_budget);
   const fieldError = (path: string) =>
-    failure?.field?.replace(/^settings\./, '') === path ? failure.message : undefined;
+    numericErrors[path] ??
+    (failure?.field?.replace(/^settings\./, '') === path ? failure.message : undefined);
   const displayed = current ?? { revision, settings: base, setting_changes: changes };
   const inventory = settingsInventory(displayed.settings);
   const editors = settingEditors(draft, disabled, fieldError, update);
@@ -322,7 +325,7 @@ function SettingsEditor({
         <Button
           type="submit"
           variant="primary"
-          disabled={busy || needsReview !== undefined || spendSaveBlocked}
+          disabled={busy || needsReview !== undefined || spendSaveBlocked || hasNumericErrors}
           icon={<IconCheckOutline16 />}
         >
           {refreshing ? 'Refreshing' : busy ? 'Saving' : 'Save settings'}
