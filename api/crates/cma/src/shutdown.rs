@@ -12,7 +12,7 @@ const WORKER_DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(crate) struct ShutdownCoordinator {
     signal: watch::Sender<bool>,
-    workers: Vec<JoinHandle<()>>,
+    workers: Vec<(&'static str, JoinHandle<()>)>,
     drain_timeout: Duration,
     lifecycles: Vec<crate::agent_lifecycle::LifecycleDrain>,
 }
@@ -39,8 +39,8 @@ impl ShutdownCoordinator {
         self.signal.subscribe()
     }
 
-    pub(crate) fn push(&mut self, worker: JoinHandle<()>) {
-        self.workers.push(worker);
+    pub(crate) fn push(&mut self, name: &'static str, worker: JoinHandle<()>) {
+        self.workers.push((name, worker));
     }
 
     pub(crate) fn register_lifecycle(&mut self, lifecycle: crate::agent_lifecycle::LifecycleDrain) {
@@ -102,14 +102,14 @@ impl ShutdownCoordinator {
         let mut incomplete = usize::from(self.drain_lifecycles(self.drain_timeout).await.is_err());
         let mut workers = self.workers.into_iter();
         let mut overdue = Vec::new();
-        while let Some(mut worker) = workers.next() {
+        while let Some((name, mut worker)) = workers.next() {
             match timeout_at(deadline, &mut worker).await {
                 Ok(result) => {
                     incomplete += usize::from(result.is_err());
-                    report(result);
+                    report(name, result);
                 }
                 Err(_) => {
-                    overdue.push(worker);
+                    overdue.push((name, worker));
                     overdue.extend(workers);
                     break;
                 }
@@ -117,11 +117,11 @@ impl ShutdownCoordinator {
         }
 
         incomplete += overdue.len();
-        for worker in &overdue {
+        for (_, worker) in &overdue {
             worker.abort();
         }
-        for worker in overdue {
-            report(worker.await);
+        for (name, worker) in overdue {
+            report(name, worker.await);
         }
         // Joined workers have released their read guards, including cancellation
         // at the drain deadline. Export those final totals before returning.
@@ -132,12 +132,12 @@ impl ShutdownCoordinator {
 
 pub(crate) use cma_am_auth::shutdown::signalled;
 
-fn report(result: Result<(), tokio::task::JoinError>) {
+fn report(worker: &'static str, result: Result<(), tokio::task::JoinError>) {
     if let Err(error) = result {
         if error.is_cancelled() {
-            tracing::warn!("background worker exceeded its shutdown drain deadline");
+            tracing::warn!(worker, "background worker cancellation joined");
         } else {
-            tracing::error!(error = %error, "background worker terminated unexpectedly");
+            tracing::error!(worker, error = %error, "background worker terminated unexpectedly");
         }
     }
 }
@@ -150,7 +150,7 @@ mod tests {
     async fn cooperative_worker_is_signalled_and_joined() {
         let mut coordinator = ShutdownCoordinator::new();
         let signal = coordinator.subscribe();
-        coordinator.push(tokio::spawn(signalled(signal)));
+        coordinator.push("fixture", tokio::spawn(signalled(signal)));
 
         assert_eq!(coordinator.drain().await, 0);
     }
@@ -158,7 +158,10 @@ mod tests {
     #[tokio::test]
     async fn panicked_worker_counts_as_incomplete() {
         let mut coordinator = ShutdownCoordinator::new();
-        coordinator.push(tokio::spawn(async { panic!("fixture worker panic") }));
+        coordinator.push(
+            "fixture",
+            tokio::spawn(async { panic!("fixture worker panic") }),
+        );
 
         assert_eq!(coordinator.drain().await, 1);
     }
@@ -166,7 +169,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn uncooperative_worker_is_aborted_after_the_total_deadline() {
         let mut coordinator = ShutdownCoordinator::with_drain_timeout(Duration::from_secs(1));
-        coordinator.push(tokio::spawn(std::future::pending()));
+        coordinator.push("fixture", tokio::spawn(std::future::pending()));
         let draining = tokio::spawn(coordinator.drain());
         tokio::task::yield_now().await;
 

@@ -68,26 +68,38 @@ impl ShutdownCoordinator {
             .await
             .is_err();
         let mut overdue = Vec::new();
-        for (index, worker) in self.workers.iter_mut().enumerate() {
+        for (index, (name, worker)) in self.workers.iter_mut().enumerate() {
             match timeout_at(worker_until, worker).await {
                 Ok(result) => {
                     incomplete |= result.is_err();
-                    report(result);
+                    report(name, result);
                 }
                 Err(_) => {
+                    tracing::warn!(
+                        worker = *name,
+                        "background worker exceeded its shutdown drain deadline"
+                    );
                     overdue.push(index);
                     incomplete = true;
                 }
             }
         }
         for index in &overdue {
-            self.workers[*index].abort();
+            self.workers[*index].1.abort();
         }
         let mut unconfirmed = 0;
         for index in overdue {
-            match timeout_at(until, &mut self.workers[index]).await {
-                Ok(result) => report(result),
-                Err(_) => unconfirmed += 1,
+            let (name, worker) = &mut self.workers[index];
+            match timeout_at(until, worker).await {
+                Ok(Ok(())) => tracing::info!(worker = *name, "overdue background worker joined"),
+                Ok(result) => report(name, result),
+                Err(_) => {
+                    tracing::error!(
+                        worker = *name,
+                        "background worker termination could not be confirmed"
+                    );
+                    unconfirmed += 1;
+                }
             }
         }
         tracing::info!(parent: None,

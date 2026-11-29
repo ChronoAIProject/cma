@@ -75,13 +75,16 @@ pub(super) async fn serve(
         )
         .await??;
         let stop = shutdown.subscribe();
-        shutdown.push(tokio::spawn(async move {
-            signalled(stop).await;
-            server
-                .stop()
-                .await
-                .expect("qualification server terminated cleanly");
-        }));
+        shutdown.push(
+            "qualification",
+            tokio::spawn(async move {
+                signalled(stop).await;
+                server
+                    .stop()
+                    .await
+                    .expect("qualification server terminated cleanly");
+            }),
+        );
     }
     composition.worker_observations = composition
         .worker_observations

@@ -67,9 +67,12 @@ async fn assert_legacy_ack(worker_delay: Option<Duration>) {
         }
     });
     let handle = worker.abort_handle();
-    shutdown.push(tokio::spawn(async move {
-        let _ = (&mut worker).await;
-    }));
+    shutdown.push(
+        "fixture",
+        tokio::spawn(async move {
+            let _ = (&mut worker).await;
+        }),
+    );
     let owner = async {
         gate.stopped().await;
         let result = teardown(&config, &gate, service, None, shutdown).await;

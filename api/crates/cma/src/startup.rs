@@ -94,7 +94,10 @@ async fn warm_pools(
     let (writer_ready, booting) = watch::channel(false);
     if let Some(controller) = &composition.runtime_pointer {
         controller.register_boot().await?;
-        shutdown.push(controller.spawn_heartbeat(booting, shutdown.subscribe()));
+        shutdown.push(
+            "runtime_pointer_heartbeat",
+            controller.spawn_heartbeat(booting, shutdown.subscribe()),
+        );
         if !controller.following_configured() {
             controller
                 .set_following(false)
@@ -239,7 +242,10 @@ async fn activate_and_start_workers(
     }
     writer_ready.send_replace(true);
     if let Some(controller) = composition.runtime_pointer.clone() {
-        shutdown.push(controller.spawn(shutdown.subscribe()));
+        shutdown.push(
+            "runtime_pointer_reconciliation",
+            controller.spawn(shutdown.subscribe()),
+        );
     }
     start_workers(composition, shutdown);
     workers.finish("ok", None);
@@ -248,57 +254,87 @@ async fn activate_and_start_workers(
 
 fn start_workers(composition: ControlPlaneComposition, shutdown: &mut ShutdownCoordinator) {
     composition::activity::spawn(composition.activity_worker, shutdown);
-    shutdown.push(read_telemetry::spawn(shutdown.subscribe()));
     shutdown.push(
+        "read_telemetry",
+        read_telemetry::spawn(shutdown.subscribe()),
+    );
+    shutdown.push(
+        "actor_link_renewal",
         composition
             .auth
             .spawn_actor_link_renewal(shutdown.subscribe()),
     );
-    shutdown.push(composition.bindings.spawn(shutdown.subscribe()));
+    shutdown.push("bindings", composition.bindings.spawn(shutdown.subscribe()));
     if let Some(bots) = composition.bots {
-        shutdown.push(bots.spawn(shutdown.subscribe()));
+        shutdown.push("bots", bots.spawn(shutdown.subscribe()));
     }
     if let Some(continuations) = composition.actor_continuations {
-        shutdown.push(continuations.spawn(shutdown.subscribe()));
+        shutdown.push(
+            "actor_continuations",
+            continuations.spawn(shutdown.subscribe()),
+        );
     }
     let worker_signal = shutdown.subscribe();
     shutdown.push(
+        "launches",
         composition
             .launch_scheduler
             .spawn_supervised(worker_signal, composition.workers.get("launches")),
     );
-    shutdown.push(composition.command_scheduler.spawn_supervised(
-        shutdown.subscribe(),
-        composition.workers.get("agent_commands"),
-    ));
-    shutdown.push(composition.sandbox_control_scheduler.spawn_supervised(
-        shutdown.subscribe(),
-        composition.workers.get("sandbox_commands"),
-    ));
-    shutdown.push(composition.worker_observations.spawn(shutdown.subscribe()));
     shutdown.push(
+        "agent_commands",
+        composition.command_scheduler.spawn_supervised(
+            shutdown.subscribe(),
+            composition.workers.get("agent_commands"),
+        ),
+    );
+    shutdown.push(
+        "sandbox_commands",
+        composition.sandbox_control_scheduler.spawn_supervised(
+            shutdown.subscribe(),
+            composition.workers.get("sandbox_commands"),
+        ),
+    );
+    shutdown.push(
+        "worker_observations",
+        composition.worker_observations.spawn(shutdown.subscribe()),
+    );
+    shutdown.push(
+        "native_warm_pool_observations",
         composition
             .native_warm_pools
             .clone()
             .spawn_observations(shutdown.subscribe()),
     );
-    shutdown.push(composition.native_warm_pools.spawn_supervised(
-        shutdown.subscribe(),
-        composition.workers.get("native_warm_pools"),
-    ));
-    shutdown.push(composition.native_prepared.spawn(shutdown.subscribe()));
-    shutdown.push(composition.agent_access_worker.spawn(shutdown.subscribe()));
+    shutdown.push(
+        "native_warm_pools",
+        composition.native_warm_pools.spawn_supervised(
+            shutdown.subscribe(),
+            composition.workers.get("native_warm_pools"),
+        ),
+    );
+    shutdown.push(
+        "native_prepared",
+        composition.native_prepared.spawn(shutdown.subscribe()),
+    );
+    shutdown.push(
+        "agent_access",
+        composition.agent_access_worker.spawn(shutdown.subscribe()),
+    );
     composition
         .sandbox_lifecycle
         .spawn(shutdown, &composition.workers);
-    shutdown.push(composition.provenance_backfill.spawn(shutdown.subscribe()));
+    shutdown.push(
+        "agent_provenance_backfill",
+        composition.provenance_backfill.spawn(shutdown.subscribe()),
+    );
     if let Some(outcomes) = composition.creation_outcomes {
-        shutdown.push(outcomes.spawn(shutdown.subscribe()));
+        shutdown.push("creation_outcomes", outcomes.spawn(shutdown.subscribe()));
     }
     composition.usage.spawn(shutdown);
     composition.usage_metrics.spawn(shutdown);
     if let Some(worker) = composition.document_reclaimer {
-        shutdown.push(worker.spawn(shutdown.subscribe()));
+        shutdown.push("document_reclamation", worker.spawn(shutdown.subscribe()));
     }
 }
 
