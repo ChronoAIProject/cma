@@ -37,7 +37,6 @@ pub(super) const AUTH_COLLECTIONS: &[&str] = &[
     API_BEARERS,
     ACTOR_LINKS,
     PROXY_GRANTS,
-    super::retirement_wake::COLLECTION,
 ];
 const EXPIRY_INDEX: &str = "expires_at_ttl";
 const LOGIN_KIND: &str = "login-attempt";
@@ -121,7 +120,10 @@ impl MongoAuthStore {
             browser_logins: majority_collection(&database, BROWSER_LOGINS),
             login_attempts: majority_collection(&database, LOGIN_ATTEMPTS),
             subjects: majority_collection(&database, SUBJECTS),
-            retirement_wakes: majority_collection(&database, super::retirement_wake::COLLECTION),
+            retirement_wakes: majority_collection(
+                &database,
+                super::sandbox_mongo::SANDBOX_ADMISSIONS,
+            ),
             api_bearers: majority_collection(&database, API_BEARERS),
             actor_links: majority_collection(&database, ACTOR_LINKS),
             proxy_grants: majority_collection(&database, PROXY_GRANTS),
@@ -160,11 +162,6 @@ impl MongoAuthStore {
             .create_index(wake_index())
             .await
             .map_err(|_| StoreError::Unavailable("retirement wake index".into()))?;
-        store
-            .retirement_wakes
-            .create_index(wake_index())
-            .await
-            .map_err(|_| StoreError::Unavailable("durable retirement wake index".into()))?;
         store
             .actor_links
             .create_index(

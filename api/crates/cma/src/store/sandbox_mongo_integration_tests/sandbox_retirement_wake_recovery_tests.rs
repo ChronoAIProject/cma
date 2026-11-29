@@ -89,8 +89,8 @@ async fn retirement_reauthorization_wake_survives_consent_callback_loss_and_coal
         .into_iter()
         .collect::<std::collections::BTreeSet<_>>();
     auth.put_login_attempt(LoginAttempt {
-        id,
-        browser_binding: binding,
+        id: id.clone(),
+        browser_binding: binding.clone(),
         verifier: SecretValue::new("synthetic verifier".into()),
         return_to: None,
         actor_link_intent: None,
@@ -126,7 +126,7 @@ async fn retirement_reauthorization_wake_survives_consent_callback_loss_and_coal
         .unwrap()
         .is_none());
     auth.put_browser_login(cma_am_auth::BrowserLogin {
-        id: binding,
+        id: binding.clone(),
         subject: owner.subject.clone(),
         expires_at: SystemTime::now() + Duration::from_secs(120),
     })
@@ -150,8 +150,8 @@ async fn retirement_reauthorization_wake_survives_consent_callback_loss_and_coal
     let now = SystemTime::now();
     assert_eq!(store.run_retirement_wake_page(now, 1).await.unwrap(), 1);
     let phase = store
-        .retirement_wakes
-        .find_one(doc! { "_id": owner.subject.as_str() })
+        .sandbox_admissions
+        .find_one(doc! { "_id": crate::store::retirement_wake::owner_intent_id(&owner.subject) })
         .await
         .unwrap()
         .unwrap();
@@ -161,8 +161,8 @@ async fn retirement_reauthorization_wake_survives_consent_callback_loss_and_coal
         store.wake_retirement(&owner.subject).await.unwrap();
     }
     let updated = store
-        .retirement_wakes
-        .find_one(doc! { "_id": owner.subject.as_str() })
+        .sandbox_admissions
+        .find_one(doc! { "_id": crate::store::retirement_wake::owner_intent_id(&owner.subject) })
         .await
         .unwrap()
         .unwrap();
@@ -187,8 +187,8 @@ async fn retirement_reauthorization_wake_survives_consent_callback_loss_and_coal
             .authorization_updated
     );
     let promoted = store
-        .retirement_wakes
-        .find_one(doc! { "_id": owner.subject.as_str() })
+        .sandbox_admissions
+        .find_one(doc! { "_id": crate::store::retirement_wake::owner_intent_id(&owner.subject) })
         .await
         .unwrap()
         .unwrap();
@@ -200,8 +200,8 @@ async fn retirement_reauthorization_wake_survives_consent_callback_loss_and_coal
     assert!(promoted.get("retirement_wake_next_at").is_none());
     store.run_retirement_wake(SystemTime::now()).await.unwrap();
     let complete = store
-        .retirement_wakes
-        .find_one(doc! { "_id": owner.subject.as_str() })
+        .sandbox_admissions
+        .find_one(doc! { "_id": crate::store::retirement_wake::owner_intent_id(&owner.subject) })
         .await
         .unwrap()
         .unwrap();

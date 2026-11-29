@@ -82,7 +82,7 @@ pub use middleware::attach_subject;
 pub use records::SignInRecords;
 pub use tokens::ProviderMetadata;
 
-use persistence::{AuthStore, DurableSubjectTokens, SecretDigest, SubjectAuthState};
+use persistence::{AuthStore, SecretDigest, SubjectAuthState};
 use profile::Profile;
 
 pub const AUTH_COOKIE: &str = "cma_session";

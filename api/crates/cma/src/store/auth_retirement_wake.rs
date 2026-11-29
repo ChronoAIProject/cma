@@ -3,8 +3,8 @@
 use super::*;
 use crate::store::{
     sandbox_mongo::{
-        commit_transaction, is_duplicate_key, start_transaction, CommitOutcome,
-        TRANSACTION_ATTEMPTS,
+        commit_transaction, is_confirmed_body_retry, is_duplicate_key, start_transaction,
+        CommitOutcome, TRANSACTION_ATTEMPTS,
     },
     transaction_terminal::GuardedTerminal as _,
 };
@@ -86,12 +86,7 @@ impl MongoAuthStore {
                     session.abort_guarded().await.map_err(unavailable)?;
                     match result {
                         Ok(published) => return Ok(published),
-                        Err(Failure::Driver(error))
-                            if crate::store::sandbox_mongo::is_transient(&error)
-                                || is_duplicate_key(&error) =>
-                        {
-                            continue
-                        }
+                        Err(Failure::Driver(error)) if is_confirmed_body_retry(&error) => continue,
                         Err(Failure::Driver(error)) => return Err(unavailable(error)),
                         Err(Failure::Invalid(error)) => return Err(error),
                     }
@@ -195,7 +190,9 @@ impl MongoAuthStore {
                 };
                 return match result {
                     Ok(_) => Ok(true),
-                    Err(error) if is_duplicate_key(&error) => Ok(false),
+                    Err(error) if is_duplicate_key(&error) && is_confirmed_body_retry(&error) => {
+                        Ok(false)
+                    }
                     Err(error) => Err(error.into()),
                 };
             }

@@ -20,12 +20,11 @@ use super::{
 
 const WAKE_BATCH: i64 = 16;
 const WAKE_CLAIM: Duration = Duration::from_secs(30);
-pub(super) const COLLECTION: &str = "auth_retirement_wakes";
 
 #[async_trait::async_trait]
 impl RetirementWake for MongoSandboxStore {
     async fn wake_retirement(&self, owner: &SubjectId) -> Result<(), StoreError> {
-        enqueue(&self.retirement_wakes, owner, None)
+        enqueue(&self.sandbox_admissions, owner, None)
             .await
             .map_err(|_| StoreError::Unavailable("retirement wake could not be recorded".into()))?;
         self.notify_retirement_wake();
@@ -48,6 +47,10 @@ pub(super) fn due_index() -> IndexModel {
         .build()
 }
 
+pub(super) fn owner_intent_id(owner: &SubjectId) -> Document {
+    doc! { "retirement_wake_owner": owner.as_str() }
+}
+
 fn pass(due_at: impl Into<mongodb::bson::Bson>) -> Document {
     doc! { "generation": uuid::Uuid::new_v4().to_string(), "due_at": due_at.into() }
 }
@@ -58,10 +61,11 @@ pub(super) async fn enqueue(
     session: Option<&mut ClientSession>,
 ) -> mongodb::error::Result<()> {
     let now = DateTime::now();
-    // Preserve the active pass and coalesce arrivals into one more pass.
+    // Keep this intent in lifecycle admissions, outside subject refresh CAS.
+    // Its structured identity cannot collide with a Sandbox capacity admission.
     let action = collection
         .update_one(
-            doc! { "_id": owner.as_str(), "document_schema_version": DOCUMENT_SCHEMA_VERSION },
+            doc! { "_id": owner_intent_id(owner), "document_schema_version": DOCUMENT_SCHEMA_VERSION },
             vec![doc! { "$set": {
                 "retirement_wake": { "$ifNull": ["$retirement_wake", pass(now)] },
                 "retirement_wake_next_at": { "$cond": [
@@ -105,7 +109,7 @@ impl MongoSandboxStore {
         limit: i64,
     ) -> Result<usize, SandboxStoreError> {
         let current = self
-            .drain_retirement_wake(&self.retirement_wakes, now, limit)
+            .drain_retirement_wake(&self.sandbox_admissions, now, limit)
             .await?;
         let legacy = self
             .drain_retirement_wake(&self.retirement_wake_subjects, now, limit)
@@ -140,12 +144,17 @@ impl MongoSandboxStore {
         else {
             return Ok(0);
         };
-        let owner = SubjectId::new(document_string(&subject, "_id")?);
+        let identity = subject.get("_id").ok_or_else(corrupt)?;
+        let owner = SubjectId::new(match identity {
+            mongodb::bson::Bson::Document(key) => document_string(key, "retirement_wake_owner")?,
+            mongodb::bson::Bson::String(owner) => owner.as_str(),
+            _ => return Err(corrupt()),
+        });
         let job = subject
             .get_document("retirement_wake")
             .map_err(|_| corrupt())?;
         let fence = doc! {
-            "_id": owner.as_str(),
+            "_id": identity,
             "document_schema_version": DOCUMENT_SCHEMA_VERSION,
             "retirement_wake.generation": document_string(job, "generation")?,
             "retirement_wake.claim": claim,

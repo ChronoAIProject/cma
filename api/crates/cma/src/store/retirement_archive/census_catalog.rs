@@ -94,7 +94,6 @@ pub(super) const AUDIT: &[(&str, Policy)] = &[
     ("auth_nyxid_proxy_grants", Independent),
     ("auth_browser_logins", Independent),
     ("auth_login_attempts", Independent),
-    ("auth_retirement_wakes", Independent),
     ("auth_subjects", Independent),
     ("binding_conversations", Empty),
     ("binding_event_media_uploads", Empty),

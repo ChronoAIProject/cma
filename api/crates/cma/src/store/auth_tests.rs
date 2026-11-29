@@ -21,7 +21,7 @@ pub(super) async fn store() -> MongoAuthStore {
         subjects: client.database("test").collection(SUBJECTS),
         retirement_wakes: client
             .database("test")
-            .collection(crate::store::retirement_wake::COLLECTION),
+            .collection(crate::store::sandbox_mongo::SANDBOX_ADMISSIONS),
         api_bearers: client.database("test").collection(API_BEARERS),
         actor_links: client.database("test").collection(ACTOR_LINKS),
         proxy_grants: client.database("test").collection(PROXY_GRANTS),
