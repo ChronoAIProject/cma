@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::{
     api_error, management, model, rejected, AgentSandboxPools, NativePoolBinding,
-    NativePoolConfiguration, Result,
+    NativePoolConfiguration, NativePoolRetirement, Result,
 };
 use crate::HomeVolumeAttachment;
 
@@ -61,29 +61,45 @@ impl AgentSandboxPools {
         binding: &NativePoolBinding,
         retained_homes: &[HomeVolumeAttachment],
     ) -> Result<bool> {
+        Ok(self.retire_pool_outcome(binding, retained_homes).await?
+            == NativePoolRetirement::Removed)
+    }
+
+    pub(super) async fn retire_pool_outcome(
+        &self,
+        binding: &NativePoolBinding,
+        retained_homes: &[HomeVolumeAttachment],
+    ) -> Result<NativePoolRetirement> {
         let (_, pool) = self.retirement_definitions(binding).await?;
+        let pool_deleting = pool
+            .as_ref()
+            .is_some_and(|pool| pool.metadata.deletion_timestamp.is_some());
         if let Some(pool) = &pool {
             if !retirement_target(pool)? {
-                return Ok(false);
+                return Ok(NativePoolRetirement::PendingDrain);
             }
         }
         if !self.retirement_inventory(binding, retained_homes).await? {
-            return Ok(false);
+            return Ok(if pool_deleting {
+                NativePoolRetirement::PendingDeletion
+            } else {
+                NativePoolRetirement::PendingDrain
+            });
         }
         // Refresh definitions and all retained authority immediately before CAS.
         let (_, pool) = self.retirement_definitions(binding).await?;
         self.prove_retirement_homes(binding, retained_homes).await?;
         if let Some(pool) = pool {
             if !retirement_target(&pool)? {
-                return Ok(false);
+                return Ok(NativePoolRetirement::PendingDrain);
             }
             if !delete_definition(&self.pools, &pool).await? {
-                return Ok(false);
+                return Ok(NativePoolRetirement::PendingDeletion);
             }
         }
         // The second inventory also supports restart after the Pool disappeared.
         if !self.retirement_inventory(binding, retained_homes).await? {
-            return Ok(false);
+            return Ok(NativePoolRetirement::PendingDrain);
         }
         let (template, pool) = self.retirement_definitions(binding).await?;
         if pool.is_some() {
@@ -92,14 +108,18 @@ impl AgentSandboxPools {
         self.prove_retirement_homes(binding, retained_homes).await?;
         if let Some(template) = template {
             if !delete_definition(&self.templates, &template).await? {
-                return Ok(false);
+                return Ok(NativePoolRetirement::PendingDeletion);
             }
         }
         let (template, pool) = self.retirement_definitions(binding).await?;
         if template.is_some() || pool.is_some() {
-            return Ok(false);
+            return Ok(NativePoolRetirement::PendingDeletion);
         }
-        self.retirement_inventory(binding, retained_homes).await
+        if self.retirement_inventory(binding, retained_homes).await? {
+            Ok(NativePoolRetirement::Removed)
+        } else {
+            Ok(NativePoolRetirement::PendingDrain)
+        }
     }
 
     pub(super) async fn recover_retirement_binding(
