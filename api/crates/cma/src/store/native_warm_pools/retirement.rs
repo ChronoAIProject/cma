@@ -217,10 +217,21 @@ async fn documents(
     name: &str,
     filter: Document,
 ) -> Result<Vec<Document>, WarmPoolError> {
-    let rows: Vec<_> = majority_collection::<Document>(&store.database, name)
-        .find(filter)
-        .sort(doc! {"_id":1})
-        .limit(MAX_RECORDS + 1)
+    documents_ordered(store, name, filter, Some(doc! {"_id": 1})).await
+}
+
+async fn documents_ordered(
+    store: &MongoNativeWarmPools,
+    name: &str,
+    filter: Document,
+    sort: Option<Document>,
+) -> Result<Vec<Document>, WarmPoolError> {
+    let collection = majority_collection::<Document>(&store.database, name);
+    let mut find = collection.find(filter).limit(MAX_RECORDS + 1);
+    if let Some(sort) = sort {
+        find = find.sort(sort);
+    }
+    let rows: Vec<_> = find
         .await
         .map_err(|_| WarmPoolError::Unavailable)?
         .try_collect()
@@ -326,10 +337,11 @@ async fn scan(
             eligibility::Owned::Unrelated => (),
         }
     }
-    for document in documents(
+    for document in documents_ordered(
         store,
         "native_prepared_sandboxes",
-        doc! {"kind":"reservation"},
+        retirement_prepared_filter(),
+        None,
     )
     .await?
     {
@@ -341,7 +353,9 @@ async fn scan(
             }
         }
     }
-    for document in documents(store, "warm_sandboxes", doc! {}).await? {
+    for document in
+        documents_ordered(store, "warm_sandboxes", retirement_warm_filter(), None).await?
+    {
         let warm = crate::store::warm_sandboxes::read(&document)
             .map_err(|_| WarmPoolError::Unavailable)?;
         if warm_blocks(&warm, target, image)? {
@@ -422,6 +436,26 @@ pub(super) fn retirement_sandbox_filter() -> Document {
                 "record.lifecycle.runtime_update": mongodb::bson::Bson::Null,
             },
         ]
+    }
+}
+
+/// Exclude settled terminal prepared reservations so scans use the
+/// `(kind, state, check_after, lease_until)` index instead of reading every
+/// historical claimed/retired payload or hitting `MAX_RECORDS`. Missing,
+/// unknown, or active states remain included for strict corruption checks.
+pub(super) fn retirement_prepared_filter() -> Document {
+    doc! {
+        "kind": "reservation",
+        "state": { "$nin": ["claimed", "retired"] },
+    }
+}
+
+/// Exclude settled terminal legacy warm sandboxes so scans use the
+/// `(state, check_after, lease_until)` index and stay bounded as history
+/// grows. Missing, unknown, or active states remain included.
+pub(super) fn retirement_warm_filter() -> Document {
+    doc! {
+        "state": { "$nin": ["claimed", "retired"] },
     }
 }
 

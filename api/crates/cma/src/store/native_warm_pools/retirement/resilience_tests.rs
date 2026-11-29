@@ -27,6 +27,24 @@ fn retirement_sandbox_filter_excludes_settled_retired_and_keeps_quarantined_rows
 }
 
 #[test]
+fn retirement_prepared_and_warm_filters_exclude_only_terminal_states() {
+    let prepared = retirement_prepared_filter();
+    assert_eq!(prepared.get_str("kind").unwrap(), "reservation");
+    assert_eq!(
+        prepared.get_document("state").unwrap(),
+        &doc! {"$nin": ["claimed", "retired"]}
+    );
+    assert_eq!(prepared.len(), 2);
+
+    let warm = retirement_warm_filter();
+    assert_eq!(
+        warm.get_document("state").unwrap(),
+        &doc! {"$nin": ["claimed", "retired"]}
+    );
+    assert_eq!(warm.len(), 1);
+}
+
+#[test]
 fn release_order_prefers_live_targets_over_retired_same_timestamp_plans() {
     for machine in [false, true] {
         let order = release_order(machine);
