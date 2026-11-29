@@ -16,6 +16,9 @@ use tokio::sync::{mpsc, Notify};
 
 use super::*;
 
+#[path = "checkpoint_retry_takeover_tests.rs"]
+mod takeover;
+
 // Hold only the first returned error so an independent, valid publication can
 // advance the anchor before the live consumer retries its unchanged assembly.
 struct RetryBarrier {

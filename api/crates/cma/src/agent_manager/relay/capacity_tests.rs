@@ -241,6 +241,62 @@ async fn remote_saturation_is_typed_before_subscription_admission_and_recovers()
     .unwrap();
 }
 
+#[tokio::test]
+async fn signed_live_owner_token_mismatch_is_redacted_and_reports_the_check() {
+    use axum::http::{HeaderMap, Method, Uri};
+
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer({
+            let log = log.clone();
+            move || AdmissionLog(log.clone())
+        })
+        .finish();
+    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let (store, instances) = cluster(2).await;
+    let id = AgentId("agt-stale-observation".into());
+    let (owner, authority) = acquire(&store, &instances, &id).await;
+    let peer = &instances[1 - owner];
+    let mut token = authority.token.clone();
+    token.epoch += 1;
+    let uri: Uri = format!("{PREFIX}/live/{id}?live_control=1")
+        .parse()
+        .unwrap();
+    let headers = peer
+        .relay
+        .authentication
+        .signed_headers(
+            &peer.coordinator.instance_id,
+            &token,
+            &Method::GET,
+            &uri,
+            HeaderMap::new(),
+            &[],
+        )
+        .unwrap();
+
+    let response = reqwest::Client::new()
+        .get(format!("{}{uri}", instances[owner].address))
+        .headers(headers)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 503);
+    let text = log.lock().unwrap();
+    let text = std::str::from_utf8(&text).unwrap();
+    let refusal = text
+        .lines()
+        .find(|line| line.contains("INFO cma::agent_manager::peer_live_admission:"))
+        .unwrap();
+    assert!(refusal.contains(
+        "side=\"owner\" http_status=503 reason=\"authority_changed\" authority_check=\"signed_owner_token\""
+    ));
+    assert!(!refusal.contains(id.as_str()));
+    assert!(!refusal.contains(&instances[owner].address));
+}
+
 struct AdmissionLog(Arc<std::sync::Mutex<Vec<u8>>>);
 
 impl std::io::Write for AdmissionLog {

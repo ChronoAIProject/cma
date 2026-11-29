@@ -26,18 +26,13 @@ const _: () = {
 
 #[derive(Debug, Clone, Copy)]
 struct LeaseWindow {
-    confirmed_until: Instant,
     abort_at: Instant,
 }
 
 impl LeaseWindow {
     fn from_started(lease_started_at: Instant) -> Self {
-        let confirmed_until = lease_started_at + LEASE_LIFETIME;
         let abort_at = lease_started_at + LEASE_LIFETIME.saturating_sub(RENEW_SAFETY_MARGIN);
-        Self {
-            confirmed_until,
-            abort_at,
-        }
+        Self { abort_at }
     }
 
     fn next_scheduled_renew(self, lease_started_at: Instant) -> Instant {
@@ -45,14 +40,13 @@ impl LeaseWindow {
     }
 
     /// Advance the conservative window after a confirmed renewal started at
-    /// `attempt_started`. Fails closed if the previous confirmed lease already
+    /// `attempt_started`. Fails closed if the previous safety deadline already
     /// elapsed before the reply arrived or the refreshed safety deadline passed.
     fn record_renewal(&mut self, attempt_started: Instant, completed_at: Instant) -> bool {
-        if completed_at >= self.confirmed_until {
+        if completed_at >= self.abort_at {
             return false;
         }
         let next = Self::from_started(attempt_started);
-        self.confirmed_until = self.confirmed_until.max(next.confirmed_until);
         self.abort_at = self.abort_at.max(next.abort_at);
         completed_at < self.abort_at
     }
@@ -223,6 +217,9 @@ pub(super) async fn maintain_claim_lease(
     }
 }
 
+#[cfg(test)]
+#[path = "worker_renew_cutoff_tests.rs"]
+mod renew_cutoff_tests;
 #[cfg(test)]
 #[path = "worker_renew_tests.rs"]
 mod renew_tests;

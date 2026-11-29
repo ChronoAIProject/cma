@@ -106,6 +106,7 @@ impl AgentSandboxClient {
             object.remove("shutdownTime");
             object.remove("shutdownPolicy");
         }
+        super::resume_placement::verify_affinity(actual, desired, &mut admitted)?;
         if !super::pool::contains_spec(&actual.data["spec"], &admitted) {
             return Err(crate::AdapterError::AdmittedSandboxSpecDrift);
         }
