@@ -5,6 +5,71 @@ use tokio::process::Command;
 
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
+async fn compiled_binary_readiness_recovers_after_required_record_reads_fail() {
+    use mongodb::bson::doc;
+
+    let provider = FakeProvider::start(FakeProviderConfig::default()).await;
+    let cma = FakeCma::start(false).await;
+    let nyxid = FakeNyxid::start().await;
+    let files = MountedSecrets::new();
+    let mut database =
+        database::DatabaseFixture::new(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg"))).await;
+    let application = uuid::Uuid::new_v4().simple().to_string();
+    database.uri.push_str(&format!("&appName={application}"));
+    let mut command = files.command("127.0.0.1:0", &cma, &nyxid, &provider);
+    database.configure(&mut command);
+    let gateway = EphemeralGateway::start(command, &files.dir.join("trace.log")).await;
+    let client = reqwest::Client::new();
+    let admin = database.admin.database("admin");
+    admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": {"times": 2},
+            "data": {"failCommands": ["find"], "appName": application, "errorCode": 13}
+        })
+        .await
+        .unwrap();
+    let url = format!("{}/readyz", gateway.base);
+    for expected in [503, 200] {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let response = client.get(&url).send().await.unwrap();
+                if response.status() == expected {
+                    let report: serde_json::Value = response.json().await.unwrap();
+                    assert_eq!(report["ready"], expected == 200);
+                    assert_eq!(report["cma_reachable"], true);
+                    assert_eq!(
+                        report["reasons"],
+                        if expected == 503 {
+                            json!(["persistent_store_unavailable"])
+                        } else {
+                            json!([])
+                        }
+                    );
+                    assert_eq!(
+                        client
+                            .get(format!("{}/healthz", gateway.base))
+                            .send()
+                            .await
+                            .unwrap()
+                            .status(),
+                        200
+                    );
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("/readyz did not reach {expected}"));
+    }
+    gateway.shutdown().await;
+    provider.close().await;
+    cma.close().await;
+    nyxid.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn compiled_binary_loads_mounted_secrets_and_serves_curl_without_leaking_credentials() {
     binary_journey(false).await;
 }

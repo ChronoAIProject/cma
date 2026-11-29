@@ -87,16 +87,31 @@ pub(super) async fn ready_endpoints(
             Ok(Err(_)) => return Err("invalid listener report"),
             Err(_) => return Err("listener report stream failed"),
         };
-        let (ready, metrics) = tokio::try_join!(
-            reqwest::get(format!("http://{}/readyz", endpoints.http)),
-            reqwest::get(format!("http://{}/metrics", endpoints.metrics)),
-        )
-        .map_err(|_| "listener probe transport failed")?;
-        if ready.status() != reqwest::StatusCode::OK || metrics.status() != reqwest::StatusCode::OK
-        {
+        let client = reqwest::Client::new();
+        let metrics = client
+            .get(format!("http://{}/metrics", endpoints.metrics))
+            .send()
+            .await
+            .map_err(|_| "listener probe transport failed")?;
+        if metrics.status() != reqwest::StatusCode::OK {
             return Err("listener probe refused readiness");
         }
-        Ok(endpoints)
+        let url = format!("http://{}/readyz", endpoints.http);
+        loop {
+            let ready = client
+                .get(&url)
+                .send()
+                .await
+                .map_err(|_| "listener probe transport failed")?;
+            match ready.status() {
+                reqwest::StatusCode::OK => return Ok(endpoints),
+                reqwest::StatusCode::SERVICE_UNAVAILABLE => {
+                    // The listener can be live before its first store sample.
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                _ => return Err("listener probe refused readiness"),
+            }
+        }
     };
     let failure = match tokio::time::timeout(deadline, startup).await {
         Ok(Ok(endpoints)) => return Ok(endpoints),
