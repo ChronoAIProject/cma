@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 
 pub(super) struct RenewalDiagnostic<'a> {
     token: &'a OwnershipToken,
+    batch: Option<&'a [OwnershipToken]>,
     phase: &'static str,
     last_driver_error: Option<DriverFailure>,
     finished: bool,
@@ -13,10 +14,18 @@ impl<'a> RenewalDiagnostic<'a> {
     pub(super) fn new(token: &'a OwnershipToken) -> Self {
         Self {
             token,
+            batch: None,
             phase: "start_session",
             last_driver_error: None,
             finished: false,
         }
+    }
+
+    pub(super) fn for_batch(tokens: &'a [OwnershipToken]) -> Self {
+        // The batch has already passed Chunk::new's nonempty and member checks.
+        let mut diagnostic = Self::new(&tokens[0]);
+        diagnostic.batch = Some(tokens);
+        diagnostic
     }
 
     pub(super) fn token(&self) -> &'a OwnershipToken {
@@ -69,13 +78,28 @@ impl<'a> RenewalDiagnostic<'a> {
 
     fn emit(&self, outcome: &'static str) {
         let last = self.last_driver_error.as_ref();
+        let batch_owners = self.batch.map(|tokens| {
+            tokens
+                .iter()
+                .map(|token| (agent_hash(token), token.epoch))
+                .collect::<Vec<_>>()
+        });
+        let single = self.batch.is_none().then_some(self.token);
+        let single_hash = single.map(agent_hash);
+        let message = if self.batch.is_some() {
+            "Agent ownership batch renewal failed"
+        } else {
+            "Agent ownership renewal failed"
+        };
         // Driver messages can include endpoint names, document contents or credentials.
         tracing::warn!(
             target: "cma::store::agent_ownership::renewal",
             parent: None,
-            agent_sha256 = %format_args!("{:x}", Sha256::digest(self.token.agent_id.as_str())),
+            agent_sha256 = single_hash.as_ref().map(tracing::field::display),
             instance_sha256 = %format_args!("{:x}", Sha256::digest(&self.token.instance_id)),
-            epoch = self.token.epoch,
+            epoch = single.map(|token| token.epoch),
+            batch_size = self.batch.map(<[_]>::len),
+            batch_owners = batch_owners.as_ref().map(tracing::field::debug),
             phase = self.phase,
             outcome,
             last_driver_phase = last.map(|error| error.phase),
@@ -85,9 +109,13 @@ impl<'a> RenewalDiagnostic<'a> {
             last_driver_os_code = last.and_then(|error| error.os_code),
             last_driver_transient_transaction = last.map(|error| error.transient_transaction),
             last_driver_unknown_commit = last.map(|error| error.unknown_commit),
-            "Agent ownership renewal failed"
+            "{message}"
         );
     }
+}
+
+fn agent_hash(token: &OwnershipToken) -> String {
+    format!("{:x}", Sha256::digest(token.agent_id.as_str()))
 }
 
 impl Drop for RenewalDiagnostic<'_> {
@@ -129,7 +157,7 @@ mod tests {
     }
 
     #[test]
-    fn cancelled_renewal_logs_last_driver_error_without_its_message() {
+    fn renewal_logs_last_driver_error_without_raw_identifiers_or_message() {
         let output = Arc::new(Mutex::new(Vec::new()));
         let subscriber = tracing_subscriber::fmt()
             .without_time()
@@ -139,32 +167,70 @@ mod tests {
                 move || Log(output.clone())
             })
             .finish();
+        let token = OwnershipToken {
+            agent_id: AgentId("agt-renewal-fixture".into()),
+            instance_id: "instance-renewal-fixture".into(),
+            epoch: 132,
+            protocol: PROTOCOL_VERSION,
+        };
+        let batch = [
+            token.clone(),
+            OwnershipToken {
+                agent_id: AgentId("agt-other-renewal-fixture".into()),
+                epoch: 133,
+                ..token.clone()
+            },
+        ];
         tracing::subscriber::with_default(subscriber, || {
-            let token = OwnershipToken {
-                agent_id: AgentId("agt-renewal-fixture".into()),
-                instance_id: "instance-renewal-fixture".into(),
-                epoch: 132,
-                protocol: PROTOCOL_VERSION,
-            };
             let error = mongodb::bson::deserialize_from_document::<CommandError>(doc! {
                 "code": 112,
                 "codeName": "WriteConflict",
                 "errmsg": "synthetic driver message excluded from the event",
             })
             .unwrap();
-            let mut diagnostic = RenewalDiagnostic::new(&token);
-            diagnostic.phase("fence_member");
-            diagnostic.driver_error(&ErrorKind::Command(error).into());
-            diagnostic.phase("read_member");
+            let error = ErrorKind::Command(error).into();
+            {
+                let mut diagnostic = RenewalDiagnostic::new(&token);
+                diagnostic.phase("fence_member");
+                diagnostic.driver_error(&error);
+                diagnostic.phase("read_member");
+            }
+            {
+                let mut diagnostic = RenewalDiagnostic::for_batch(&batch);
+                diagnostic.phase("fence_member");
+                diagnostic.driver_error(&error);
+                diagnostic.phase("retry_backoff");
+                diagnostic.finish(Some("transaction_deadline"));
+            }
+            {
+                let mut diagnostic = RenewalDiagnostic::for_batch(&batch[..1]);
+                diagnostic.phase("commit");
+                diagnostic.finish(None);
+            }
         });
 
         let output = output.lock().unwrap();
         let output = std::str::from_utf8(&output).unwrap();
-        assert!(output.contains(
+        let mut lines = output.lines();
+        let single = lines.next().unwrap();
+        assert!(single.contains(&format!("agent_sha256={} ", agent_hash(&token))));
+        assert!(single.contains(
             "epoch=132 phase=\"read_member\" outcome=\"caller_cancelled\" last_driver_phase=\"fence_member\" last_driver_kind=\"command\" last_driver_code=112"
         ));
+        let batch_event = lines.next().unwrap();
+        assert!(batch_event.contains("Agent ownership batch renewal failed"));
+        assert!(batch_event.contains(&format!(
+            "batch_size=2 batch_owners=[(\"{}\", 132), (\"{}\", 133)]",
+            agent_hash(&batch[0]),
+            agent_hash(&batch[1]),
+        )));
+        assert!(batch_event.contains(
+            "phase=\"retry_backoff\" outcome=\"transaction_deadline\" last_driver_phase=\"fence_member\" last_driver_kind=\"command\" last_driver_code=112"
+        ));
+        assert!(lines.next().is_none());
         assert!(!output.contains("synthetic driver message"));
         assert!(!output.contains("agt-renewal-fixture"));
+        assert!(!output.contains("agt-other-renewal-fixture"));
         assert!(!output.contains("instance-renewal-fixture"));
     }
 }
