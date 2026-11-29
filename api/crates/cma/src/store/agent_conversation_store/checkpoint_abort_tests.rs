@@ -23,6 +23,7 @@ mod takeover;
 // advance the anchor before the live consumer retries its unchanged assembly.
 struct RetryBarrier {
     recorder: Arc<DurableAgentUpdateRecorder>,
+    lose_terminal_reply: bool,
     first: AtomicBool,
     errors: mpsc::UnboundedSender<String>,
     release: Notify,
@@ -66,6 +67,12 @@ impl AgentUpdateRecorder for RetryBarrier {
             .recorder
             .record_output(id, generation, assembly, update, at)
             .await;
+        let result = match result {
+            Ok(commit) if self.lose_terminal_reply && commit.outcome.turn_closed => Err(
+                AgentConversationError::Unavailable("lost terminal commit reply".into()),
+            ),
+            result => result,
+        };
         if let Err(error) = &result {
             self.errors.send(error.to_string()).unwrap();
             if self.first.swap(false, Ordering::SeqCst) {
@@ -223,6 +230,7 @@ async fn exhausted_message_abort_retries_after_anchor_advance_and_acks_once() {
     let (errors, mut failed) = mpsc::unbounded_channel();
     let barrier = Arc::new(RetryBarrier {
         recorder: DurableAgentUpdateRecorder::new(Arc::new(store.clone())),
+        lose_terminal_reply: false,
         first: AtomicBool::new(true),
         errors,
         release: Notify::new(),
