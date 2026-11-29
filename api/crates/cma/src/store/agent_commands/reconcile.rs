@@ -15,6 +15,9 @@ use super::super::sandbox_mongo::MongoSandboxStore;
 use super::reconcile_park::{self, Reason};
 use super::{lane_records, records, worker_apply, ApplyError};
 
+#[path = "reconcile_legacy.rs"]
+mod legacy;
+
 #[cfg(test)]
 pub(in crate::store) async fn apply(
     store: &MongoSandboxStore,
@@ -138,15 +141,30 @@ pub(super) async fn apply_observed(
     )
     .await
     {
-        Ok(Some(evidence)) => Ok(evidence),
+        Ok(Some(evidence)) => Ok((evidence, false)),
         // The segmented reader returns None exclusively for legacy roots.
-        Ok(None) => legacy_evidence(store, &agent, &agent_row, &command, session).await,
+        Ok(None) => legacy_evidence(store, &agent, &agent_row, &command, session)
+            .await
+            .map(|evidence| (evidence, true)),
         Err(ReadError::Read(error)) => Err(evidence_error(error)),
         Err(ReadError::Missing) => Err(EvidenceError::Block(Reason::MissingEvidence)),
         Err(ReadError::Contradiction) => Err(EvidenceError::Block(Reason::InvalidEvidence)),
     };
-    let evidence = match evidence {
+    let (evidence, legacy) = match evidence {
         Ok(evidence) => evidence,
+        Err(EvidenceError::LegacyContradiction(sequence)) => {
+            reconcile_park::fence_legacy_evidence(store, &agent.id, sequence, session).await?;
+            let block = reconcile_park::block(
+                store,
+                &document,
+                Reason::InvalidEvidence,
+                Some(&agent_row),
+                None,
+                session,
+            )
+            .await?;
+            return Ok((command, Outcome::Blocked(block)));
+        }
         Err(EvidenceError::Block(reason)) => {
             let block =
                 reconcile_park::block(store, &document, reason, Some(&agent_row), None, session)
@@ -198,6 +216,8 @@ pub(super) async fn apply_observed(
         Err(CommandLedgerError::Corrupt) => {
             let reason = if source_deferred {
                 Reason::ContinuationFold
+            } else if legacy {
+                Reason::EvidenceRead
             } else {
                 Reason::InvalidFold
             };
@@ -265,7 +285,6 @@ async fn legacy_evidence(
     session: &mut ClientSession,
 ) -> Result<CommandEvidence, EvidenceError> {
     let agent_id = &agent.id;
-    let mut evidence = CommandEvidence::new(command)?;
     let dispatch = command
         .work
         .dispatch
@@ -293,9 +312,9 @@ async fn legacy_evidence(
         .await
         .map_err(evidence_error)?
         .is_some();
+    let mut fold = legacy::Fold::new(command, dispatch, bounded)?;
     if bounded {
         use futures_util::TryStreamExt;
-        evidence = CommandEvidence::from_trusted_message_prefix(command)?;
         let mut observation =
             crate::store::mongo_read_telemetry::Read::find(store.agent_log.name());
         let collection = store
@@ -309,7 +328,6 @@ async fn legacy_evidence(
             .session(&mut *session)
             .await?;
         let mut expected = dispatch.operation_sequence..=agent.conversation.last_seq;
-        let mut fold_rejected = false;
         while let Some(raw) = rows.stream(&mut *session).try_next().await? {
             observation.document(raw.as_bytes().len());
             let row =
@@ -319,21 +337,13 @@ async fn legacy_evidence(
             if expected.next() != Some(entry.seq) {
                 return Err(EvidenceError::Block(Reason::MissingEvidence));
             }
-            // Finish checking the interval before treating a fold error as a
-            // contradiction. Missing rows can make otherwise valid evidence fail.
-            if !fold_rejected {
-                fold_rejected = evidence.observe(&entry).is_err();
-            }
+            fold.observe(&entry);
         }
         observation.complete();
         if expected.next().is_some() {
             return Err(EvidenceError::Block(Reason::MissingEvidence));
         }
-        if fold_rejected {
-            return Err(EvidenceError::Block(Reason::InvalidEvidence));
-        }
     } else {
-        let mut contradicted_dispatch = false;
         scan_complete_log_with_policy(
             ScanCaller::CommandReconciliation,
             store,
@@ -342,17 +352,12 @@ async fn legacy_evidence(
             session,
             IntegrityFailurePolicy::ReportOnly,
             |entry| {
-                evidence.observe(&entry).map_err(|error| {
-                    contradicted_dispatch = entry.seq == dispatch.operation_sequence;
-                    SandboxStoreError::Corrupt(error.to_string())
-                })
+                fold.observe(&entry);
+                Ok(())
             },
         )
         .await
         .map_err(|error| match error {
-            TransactionLogError::Domain(SandboxStoreError::Corrupt(_)) if contradicted_dispatch => {
-                EvidenceError::Block(Reason::InvalidEvidence)
-            }
             // The scan checked supported rows against a fixed snapshot head.
             // A gap here is incomplete history, unlike a concurrent CAS loss.
             TransactionLogError::Domain(SandboxStoreError::SequenceConflict) => {
@@ -361,12 +366,13 @@ async fn legacy_evidence(
             error => evidence_error(error),
         })?;
     }
-    Ok(evidence)
+    fold.finish()
 }
 
 enum EvidenceError {
     Apply(ApplyError),
     Block(Reason),
+    LegacyContradiction(u64),
 }
 
 impl From<CommandLedgerError> for EvidenceError {

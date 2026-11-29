@@ -316,6 +316,9 @@ async fn legacy_replaced_dispatch_event_parks_without_settling_or_reissuing() {
 #[path = "reconcile_closed_approval_tests.rs"]
 mod closed_approval;
 
+#[path = "reconcile_legacy_fence_tests.rs"]
+mod legacy_fence;
+
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
 async fn missing_interior_legacy_suffix_defers_until_restored() {
