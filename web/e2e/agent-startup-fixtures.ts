@@ -46,7 +46,9 @@ export class LocalStartup {
         received.origin === url.origin &&
         received.pathname === url.pathname &&
         response.request().method() === 'GET' &&
-        response.ok()
+        response.ok() &&
+        // A background read may have been fulfilled before capture started.
+        bodies.has(response.request())
       );
     });
     const body = bodies.get(response.request());
