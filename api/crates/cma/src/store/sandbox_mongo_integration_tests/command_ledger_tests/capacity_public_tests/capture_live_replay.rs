@@ -171,6 +171,7 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
             MongoSandboxStore::open(&client, &name)
                 .await
                 .unwrap()
+                .with_fleet_log_percentage(100)
                 .with_bounded_response_reads(true),
         );
         let source = Arc::new(ReplayCapture {
