@@ -218,6 +218,9 @@ impl ControlPlaneComposition {
             manager.register_retirement_capture(capture)?;
         }
         sandbox_lifecycle.register_inline_lifecycle(lifecycle_drain);
+        if auth.retirement_wake_enabled() {
+            sandbox_lifecycle.enable_retirement_wakes(stores.sandbox_model.clone());
+        }
         let (admin, binding_diagnostics) = binding_diagnostics::compose(
             config,
             &agent_manager,

@@ -2,9 +2,16 @@ use super::*;
 use layer2_core::sandbox::{RetirementAuthorityVersion, RetirementCredentialRecovery};
 
 struct ScopedTokens(
-    Mutex<Option<RetirementAuthorityVersion>>,
+    Mutex<Option<RetirementAuthorityObservation>>,
     Option<RetirementAuthorityVersion>,
 );
+
+fn observe(version: RetirementAuthorityVersion) -> RetirementAuthorityObservation {
+    RetirementAuthorityObservation {
+        version,
+        consent_scope: version.scope,
+    }
+}
 
 #[async_trait::async_trait]
 impl OwnerTokenSource for ScopedTokens {
@@ -27,7 +34,7 @@ impl OwnerTokenSource for ScopedTokens {
         &self,
         _: &Sandbox,
         _: &SecretValue,
-    ) -> Result<Option<RetirementAuthorityVersion>, CredentialError> {
+    ) -> Result<Option<RetirementAuthorityObservation>, CredentialError> {
         Ok(*self.0.lock().unwrap())
     }
 }
@@ -41,7 +48,7 @@ async fn missing_owner_token_uses_exact_issuance_scope_on_revoke() {
         granted_at_ms: 1,
         token_generation: None,
     };
-    let tokens = Arc::new(ScopedTokens(Mutex::new(Some(original)), None));
+    let tokens = Arc::new(ScopedTokens(Mutex::new(Some(observe(original))), None));
     let custody = Arc::new(MemoryCustody::default());
     let controller = ManagedSandboxCredentials::new(
         Arc::new(KeyIssuer::new(reqwest::Client::new(), base_url, "test")),
@@ -89,10 +96,10 @@ async fn missing_owner_token_uses_exact_issuance_scope_on_revoke() {
         authorization_updated: false,
         admitted: Some(admitted),
     });
-    *tokens.0.lock().unwrap() = Some(RetirementAuthorityVersion {
+    *tokens.0.lock().unwrap() = Some(observe(RetirementAuthorityVersion {
         scope: [5; 32],
         ..admitted
-    });
+    }));
     assert_eq!(
         controller.revoke(&row, id).await,
         Err(CredentialError::OwnerReauthorization {
@@ -101,7 +108,7 @@ async fn missing_owner_token_uses_exact_issuance_scope_on_revoke() {
         })
     );
     assert!(provider.revoked.lock().unwrap().is_empty());
-    *tokens.0.lock().unwrap() = Some(admitted);
+    *tokens.0.lock().unwrap() = Some(observe(admitted));
     controller.revoke(&row, id).await.unwrap();
     assert_eq!(
         provider.revoked.lock().unwrap().as_slice(),
@@ -162,13 +169,102 @@ async fn paused_retirement_keeps_rotated_and_legacy_keys_with_no_issuance_author
         authorization_updated: false,
         admitted: Some(admitted),
     });
-    *tokens.0.lock().unwrap() = Some(admitted);
+    *tokens.0.lock().unwrap() = Some(observe(admitted));
     for id in ["legacy-key", "rotated-key"] {
         controller.revoke(&row, id).await.unwrap();
     }
     assert_eq!(
         provider.revoked.lock().unwrap().as_slice(),
         ["legacy-key", "rotated-key"]
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn retirement_revalidates_a_legacy_admission_before_revoking_its_key() {
+    let (base_url, provider, server) = provider().await;
+    let admitted = RetirementAuthorityVersion {
+        grant: [7; 16],
+        scope: [3; 32],
+        granted_at_ms: 10,
+        token_generation: None,
+    };
+    let baseline = RetirementAuthorityVersion {
+        grant: [0; 16],
+        scope: [4; 32],
+        granted_at_ms: 0,
+        token_generation: Some(8),
+    };
+    let current = RetirementAuthorityVersion {
+        scope: baseline.scope,
+        token_generation: baseline.token_generation,
+        ..admitted
+    };
+    let tokens = Arc::new(ScopedTokens(Mutex::new(None), Some(baseline)));
+    let controller = ManagedSandboxCredentials::new(
+        Arc::new(KeyIssuer::new(reqwest::Client::new(), base_url, "test")),
+        tokens.clone(),
+        Arc::new(MemoryCustody::default()),
+    )
+    .with_retirement_reauthorization(true);
+    let mut row = sandbox();
+    row.begin_retirement(rfc3339_at(SystemTime::now())).unwrap();
+    row.credential
+        .queue_revoke("original-key".into(), row.updated_at.clone());
+    row.work.retirement_credential_recovery = Some(RetirementCredentialRecovery {
+        expected_scope: admitted.scope,
+        newer_than_ms: admitted.granted_at_ms - 1,
+        previous_token_generation: None,
+        authorization_updated: false,
+        admitted: Some(admitted),
+    });
+    assert_eq!(
+        controller.revoke(&row, "original-key").await,
+        Err(CredentialError::OwnerReauthorization {
+            previous: baseline,
+            missing: true,
+        })
+    );
+
+    *tokens.0.lock().unwrap() = Some(observe(current));
+    assert_eq!(
+        controller.revoke(&row, "original-key").await,
+        Err(CredentialError::OwnerReauthorization {
+            previous: current,
+            missing: false,
+        })
+    );
+
+    let revalidated = RetirementAuthorityObservation {
+        version: current,
+        consent_scope: admitted.scope,
+    };
+    *tokens.0.lock().unwrap() = Some(RetirementAuthorityObservation {
+        version: RetirementAuthorityVersion {
+            scope: [5; 32],
+            ..current
+        },
+        ..revalidated
+    });
+    assert_eq!(
+        controller.revoke(&row, "original-key").await,
+        Err(CredentialError::OwnerReauthorization {
+            previous: baseline,
+            missing: true,
+        })
+    );
+
+    *tokens.0.lock().unwrap() = Some(revalidated);
+    assert!(matches!(
+        controller.revoke(&row, "different-key").await,
+        Err(CredentialError::Security(_))
+    ));
+    assert!(provider.revoked.lock().unwrap().is_empty());
+
+    controller.revoke(&row, "original-key").await.unwrap();
+    assert_eq!(
+        provider.revoked.lock().unwrap().as_slice(),
+        ["original-key"]
     );
     server.abort();
 }
