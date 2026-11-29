@@ -39,6 +39,7 @@ impl Fixture {
                 .unwrap()
                 .with_resource_list_batch_reads(true),
         );
+        crate::store::schema::floor_indexes::prepare_test_database(&client.database(&name)).await;
         seed(&store, rows, distinct, 0).await;
         let legacy = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
         let identity = identity::Identity::new(&client, &name).await;
