@@ -348,99 +348,138 @@ pub(super) async fn assert_settlement_marker_and_backfill(
     }
     assert_zero_docs_ixscan(db, "warm_sandboxes", retirement_warm_filter()).await;
 
-    // 5. CAS conflict reread: if ANY validated field changes concurrently
-    // (cleaned flag, machine channel, or workspace_completion_v1 proof), CAS
-    // refuses to stamp the marker and returns the reread row to fail closed.
-    for (label, mutate) in [
+    // 5. Concurrent transactional races: ANY mutation between transactional
+    // validation and stamp — including nested BSON numeric type widening
+    // (`Int64` -> `Double` inside `record`), top-level arrays, `machine`,
+    // `workspace_completion_v1`, or `cleaned=false` — aborts with WriteConflict,
+    // rereads from the majority view, leaves the row unmarked, and holds retirement.
+    for (label, update_doc) in [
+        (
+            "nested-revision-double",
+            doc! { "$set": { "record.payload.revision": Bson::Double(2.0) } },
+        ),
+        (
+            "nested-revision-int32",
+            doc! { "$set": { "record.payload.revision": Bson::Int32(2) } },
+        ),
         (
             "cleaned-changed",
-            Box::new(|doc: &mut Document| {
-                doc.get_document_mut("record")
-                    .unwrap()
-                    .get_document_mut("payload")
-                    .unwrap()
-                    .get_document_mut("home")
-                    .unwrap()
-                    .get_document_mut("native_pool")
-                    .unwrap()
-                    .insert("cleaned", false);
-            }) as Box<dyn Fn(&mut Document)>,
+            doc! { "$set": { "record.payload.home.native_pool.cleaned": false } },
         ),
-        (
-            "machine-changed",
-            Box::new(|doc: &mut Document| {
-                doc.insert("machine", true);
-            }),
-        ),
+        ("machine-changed", doc! { "$set": { "machine": true } }),
         (
             "workspace-proof-changed",
-            Box::new(|doc: &mut Document| {
-                doc.insert("workspace_completion_v1", doc! { "corrupt": true });
-            }),
+            doc! { "$set": { "workspace_completion_v1": { "corrupt": true } } },
         ),
-        (
-            "revision-array",
-            Box::new(|doc: &mut Document| {
-                let rev = doc.get("revision").unwrap().clone();
-                doc.insert("revision", vec![rev]);
-            }),
-        ),
+        ("revision-array", doc! { "$set": { "revision": [2_i64] } }),
         (
             "schema-array",
-            Box::new(|doc: &mut Document| {
-                let ver = doc.get("document_schema_version").unwrap().clone();
-                doc.insert("document_schema_version", vec![ver]);
-            }),
+            doc! { "$set": { "document_schema_version": [1_i64] } },
         ),
     ] {
-        let mut cas_doc = unmarked(prep_fixtures::settled_retired_doc());
-        let cas_id = cas_doc.get_str("_id").unwrap().to_owned();
-        let stale_cas = crate::store::native_prepared::inspect_for_retirement(&cas_doc)
-            .unwrap()
-            .backfill_cas
-            .unwrap();
-        mutate(&mut cas_doc);
+        let cas_doc = unmarked(prep_fixtures::settled_retired_doc());
+        let cas_id = cas_doc.get("_id").unwrap().clone();
         prepared_col.insert_one(cas_doc).await.unwrap();
-        let reread = settlement_backfill::apply_settlement_cas(
+        let col_for_hook = prepared_col.clone();
+        let id_for_hook = cas_id.clone();
+        let res = settlement_backfill::stamp_prepared_with_hook(
             store,
-            crate::store::native_prepared::COLLECTION,
-            stale_cas,
+            &cas_id,
+            old,
+            image,
+            move || async move {
+                col_for_hook
+                    .update_one(doc! { "_id": id_for_hook }, update_doc)
+                    .await
+                    .unwrap();
+            },
         )
-        .await
-        .unwrap()
-        .unwrap_or_else(|| panic!("{label}: CAS conflict must return reread document"));
+        .await;
         assert!(
-            !reread.contains_key(RETIREMENT_SETTLED_FIELD),
-            "{label}: concurrent mutation must stay unmarked"
+            matches!(res, Err(WarmPoolError::Unavailable)),
+            "{label}: concurrent mutation must abort tx and hold retirement"
+        );
+        let persisted = prepared_col
+            .find_one(doc! { "_id": &cas_id })
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            !persisted.contains_key(RETIREMENT_SETTLED_FIELD),
+            "{label}: concurrently mutated row must remain unmarked"
         );
         assert!(
-            crate::store::native_prepared::inspect_for_retirement(&reread).is_err(),
-            "{label}: reread must fail closed"
+            matches!(
+                scan_with_backfill_limit(store, old, image, false, 1).await,
+                Err(WarmPoolError::Unavailable)
+            ),
+            "{label}: subsequent retirement scan must re-validate and hold"
         );
         prepared_col
             .delete_one(doc! { "_id": cas_id })
             .await
             .unwrap();
     }
-    for (label, field) in [
-        ("warm-revision-array", "revision"),
-        ("warm-schema-array", "document_schema_version"),
+    for (label, update_doc) in [
+        (
+            "warm-nested-revision-double",
+            doc! { "$set": { "record.revision": Bson::Double(2.0) } },
+        ),
+        (
+            "warm-nested-revision-int32",
+            doc! { "$set": { "record.revision": Bson::Int32(2) } },
+        ),
+        (
+            "warm-cleaned-changed",
+            doc! { "$set": { "record.home.native_pool.cleaned": false } },
+        ),
+        (
+            "warm-revision-array",
+            doc! { "$set": { "revision": [2_i64] } },
+        ),
+        (
+            "warm-schema-array",
+            doc! { "$set": { "document_schema_version": [1_i64] } },
+        ),
     ] {
-        let mut cas_doc = unmarked(prep_fixtures::settled_retired_warm_doc());
-        let cas_id = cas_doc.get_str("_id").unwrap().to_owned();
-        let stale_cas = crate::store::warm_sandboxes::inspect_for_retirement(&cas_doc)
-            .unwrap()
-            .backfill_cas
-            .unwrap();
-        let val = cas_doc.get(field).unwrap().clone();
-        cas_doc.insert(field, vec![val]);
+        let cas_doc = unmarked(prep_fixtures::settled_retired_warm_doc());
+        let cas_id = cas_doc.get("_id").unwrap().clone();
         warm_col.insert_one(cas_doc).await.unwrap();
-        let reread = settlement_backfill::apply_settlement_cas(store, "warm_sandboxes", stale_cas)
+        let col_for_hook = warm_col.clone();
+        let id_for_hook = cas_id.clone();
+        let res = settlement_backfill::stamp_warm_with_hook(
+            store,
+            &cas_id,
+            old,
+            image,
+            move || async move {
+                col_for_hook
+                    .update_one(doc! { "_id": id_for_hook }, update_doc)
+                    .await
+                    .unwrap();
+            },
+        )
+        .await;
+        assert!(
+            matches!(res, Err(WarmPoolError::Unavailable)),
+            "{label}: concurrent mutation must abort tx and hold retirement"
+        );
+        let persisted = warm_col
+            .find_one(doc! { "_id": &cas_id })
             .await
             .unwrap()
-            .unwrap_or_else(|| panic!("{label}: CAS conflict must return reread document"));
-        assert!(!reread.contains_key(RETIREMENT_SETTLED_FIELD));
-        assert!(crate::store::warm_sandboxes::inspect_for_retirement(&reread).is_err());
+            .unwrap();
+        assert!(
+            !persisted.contains_key(RETIREMENT_SETTLED_FIELD),
+            "{label}: concurrently mutated warm row must remain unmarked"
+        );
+        assert!(
+            matches!(
+                scan_with_backfill_limit(store, old, image, false, 1).await,
+                Err(WarmPoolError::Unavailable)
+            ),
+            "{label}: subsequent warm retirement scan must re-validate and hold"
+        );
         warm_col.delete_one(doc! { "_id": cas_id }).await.unwrap();
     }
 }
