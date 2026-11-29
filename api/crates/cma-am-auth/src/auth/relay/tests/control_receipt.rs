@@ -21,26 +21,25 @@ use layer2_core::{
 };
 use tower::ServiceExt;
 
-struct FinalPermissionRead {
+struct PermissionReadGate {
     store: Arc<InMemorySandboxStore>,
     reads: AtomicUsize,
+    pause_at: usize,
     entered: Notify,
     resume: Notify,
 }
 
 #[async_trait]
-impl ResourceAccessStore for FinalPermissionRead {
+impl ResourceAccessStore for PermissionReadGate {
     async fn resource_access_observation_snapshot(
         &self,
         target: &ResourceTarget,
     ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
-        match self.reads.fetch_add(1, Ordering::Relaxed) {
-            0 => {}
-            1 => {
-                self.entered.notify_one();
-                self.resume.notified().await;
-            }
-            _ => panic!("unexpected extra receipt permission read"),
+        let read = self.reads.fetch_add(1, Ordering::Relaxed);
+        assert!(read < 2, "unexpected extra receipt permission read");
+        if read == self.pause_at {
+            self.entered.notify_one();
+            self.resume.notified().await;
         }
         self.store
             .resource_access_observation_snapshot(target)
@@ -82,7 +81,7 @@ impl ResourceAccessStore for FinalPermissionRead {
 }
 
 #[async_trait]
-impl ResourceShareStore for FinalPermissionRead {
+impl ResourceShareStore for PermissionReadGate {
     async fn share_mutation_receipt(
         &self,
         _: &str,
@@ -117,7 +116,7 @@ impl SandboxResourceReader for NoRuntimeResources {
     }
 }
 
-async fn receipt_router(fixture: &Fixture) -> (Router, Arc<FinalPermissionRead>) {
+async fn receipt_router(fixture: &Fixture, pause_at: usize) -> (Router, Arc<PermissionReadGate>) {
     let store = Arc::new(InMemorySandboxStore::default());
     store
         .create_sandbox(test_resources::sandbox("sandbox", "owner"))
@@ -148,9 +147,10 @@ async fn receipt_router(fixture: &Fixture) -> (Router, Arc<FinalPermissionRead>)
     agent.conversation.conversation_id = Some("fixture-conversation".into());
     agent.conversation.runtime_generation = Some(1);
     store.create_agent(agent).await.unwrap();
-    let permission = Arc::new(FinalPermissionRead {
+    let permission = Arc::new(PermissionReadGate {
         store: store.clone(),
         reads: AtomicUsize::new(0),
+        pause_at,
         entered: Notify::new(),
         resume: Notify::new(),
     });
@@ -183,9 +183,7 @@ enum Change {
     StoreUnavailable,
 }
 
-async fn lookup_during(change: Change) -> (StatusCode, serde_json::Value) {
-    let fixture = Fixture::new(true).await;
-    let (app, permission) = receipt_router(&fixture).await;
+fn receipt_request(fixture: &Fixture) -> Request {
     let mut request = Request::builder()
         .method(Method::POST)
         .uri("/api/v2/agents/fixture/responses/original/controls/lookup")
@@ -205,8 +203,13 @@ async fn lookup_during(change: Change) -> (StatusCode, serde_json::Value) {
     request
         .headers_mut()
         .insert("idempotency-key", "original-cancel".parse().unwrap());
+    request
+}
 
-    let mut response = std::pin::pin!(app.oneshot(request));
+async fn lookup_during(change: Change) -> (StatusCode, serde_json::Value) {
+    let fixture = Fixture::new(true).await;
+    let (app, permission) = receipt_router(&fixture, 1).await;
+    let mut response = std::pin::pin!(app.oneshot(receipt_request(&fixture)));
     tokio::select! {
         _ = permission.entered.notified() => {}
         early = &mut response => {
@@ -280,3 +283,5 @@ async fn control_receipt_preserves_unchanged_login_and_reports_logout_and_store_
         assert!(body["error"].is_object());
     }
 }
+
+mod direct_api_key;

@@ -7,6 +7,10 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use layer2_core::{
+    resource_access::CredentialSource,
+    sandbox::agent_io::{CommandAdmissionError, CommandAuthorizationError},
+};
 use serde::Serialize;
 use tokio::time::Instant;
 use utoipa::ToSchema;
@@ -143,6 +147,15 @@ async fn lookup_receipt(
         })
         .into_response(),
         Ok(None) => Json(V2ControlReceiptObservation::Unknown {}).into_response(),
+        Err(CommandAdmissionError::Authority(CommandAuthorizationError::Revoked))
+            if matches!(
+                auth.context.credential_source,
+                CredentialSource::Independent { .. }
+            ) =>
+        {
+            tracing::debug!("Stop receipt lookup refused an invalid independent credential");
+            error::unauthenticated()
+        }
         Err(value) => controls::error::admission(value),
     }
 }

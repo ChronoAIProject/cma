@@ -128,16 +128,29 @@ impl AgentCommandService {
 
         // Recheck the original permission and key namespace before releasing
         // either a receipt or any conclusion about the supplied key.
-        let current_authority = self
-            .authority
-            .control_receipt_authority(context, credential, &owner)
-            .await?;
-        if authority != current_authority {
-            return Err(CommandLedgerError::NotFound.into());
-        }
-        let current = access
-            .current_read_snapshot(&allowed, &target, capability)
-            .await?;
+        let recheck_authority = async {
+            let current = self
+                .authority
+                .control_receipt_authority(context, credential, &owner)
+                .await?;
+            if authority != current {
+                return Err(CommandLedgerError::NotFound.into());
+            }
+            Ok::<(), CommandAdmissionError>(())
+        };
+        let recheck_resource = access.current_read_snapshot(&allowed, &target, capability);
+        let current = if matches!(
+            context.credential_source,
+            CredentialSource::Independent { .. }
+        ) {
+            // A direct credential can be revoked while the resource read waits.
+            let current = recheck_resource.await?;
+            recheck_authority.await?;
+            current
+        } else {
+            recheck_authority.await?;
+            recheck_resource.await?
+        };
         if current
             .lineage
             .agent
