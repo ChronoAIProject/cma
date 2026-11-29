@@ -291,15 +291,7 @@ impl AgentView {
                 .as_ref()
                 .map(|task| task.summary().into()),
             id: agent.id.to_string(),
-            desktop: !agent.profile.content.isolated_agent
-                && sandbox
-                    .profile
-                    .content
-                    .environment_variables
-                    .iter()
-                    .any(|variable| {
-                        variable.name == "CMA_MACHINE_INCLUDED" && variable.value == "1"
-                    }),
+            desktop: layer2_core::sandbox::has_desktop(&agent, &sandbox),
             bootstrap,
             status: agent.status,
             profile: (&agent).into(),

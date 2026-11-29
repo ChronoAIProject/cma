@@ -20,6 +20,7 @@ export interface DeletionRequest {
   readonly action: DeleteAction;
   readonly key: string;
   readonly accepted: boolean;
+  readonly acceptedAt?: string;
   readonly deleteSent?: boolean;
   readonly stop?: {
     readonly key: string;
@@ -235,6 +236,10 @@ export async function observeDeletion(
           String(event.kind.step),
         ),
     );
+  const failure =
+    latestFailure !== undefined && !complete && !completed.has(latestFailure.kind.step)
+      ? (latestFailure.kind.failure as Failure)
+      : undefined;
   return {
     sandboxId: agent.sandbox.id,
     agent: { status: agent.status, workspaceId: agent.workspace.id, worktreeId: agent.worktree.id },
@@ -244,10 +249,7 @@ export async function observeDeletion(
     complete,
     events: [],
     agentEvents,
-    failure:
-      latestFailure !== undefined && !complete && !completed.has(latestFailure.kind.step)
-        ? (latestFailure.kind.failure as Failure)
-        : undefined,
+    failure,
     blocked,
     steps: [
       step('Confirm Agent stopped', closed, accepted),

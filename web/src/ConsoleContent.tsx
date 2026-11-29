@@ -14,7 +14,7 @@ import { clearOwnerDrafts } from './agent/draftStorage';
 import { useIdentityUncertain } from './auth/context';
 import { AgentSidePanel } from './agent/AgentSidePanel';
 import { useAgentPanel } from './agent/useAgentPanel';
-import { AgentComputerObservation } from './agent/environment/observation';
+import { useConsoleComputerObservation, prepareComputerReview } from './ConsoleComputer';
 import { affectsCurrentAgent } from './agent/resourceChange';
 import { useAgentController } from './agent/controller';
 import type { ConsoleProps } from './ConsoleTypes';
@@ -78,15 +78,8 @@ export function ConsoleContent({
   const [artifactPublicationScope] = useState(() => new ArtifactPublicationScope());
   const [revision, setRevision] = useState(0);
   const client = useCmaClient();
-  const computerObservation = useMemo(
-    () =>
-      new AgentComputerObservation(
-        { client, subject: user.id, agentId: selectedAgent, authEpoch },
-        () => setPanel('activity'),
-        () => setPanel(undefined),
-      ),
-    [client, user.id, selectedAgent, setPanel, authEpoch],
-  );
+  const computerScope = { client, subject: user.id, agentId: selectedAgent, authEpoch };
+  const computerObservation = useConsoleComputerObservation(computerScope, setPanel);
   const scopeClient = user.visitor ? undefined : client.resourceViews;
   const {
     value: navigationScope,
@@ -104,8 +97,7 @@ export function ConsoleContent({
     fileDownload,
   } = useConsoleAgentAccess(client, selectedAgent, user.id, authEpoch);
   const accessUncertain = useIdentityUncertain() || agentAccessUncertain;
-  const selectedRetired =
-    personalAgentId === selectedAgent && !accessUncertain ? observedRetired : undefined;
+  const selectedRetired = personalAgentId && !accessUncertain ? observedRetired : undefined;
   const onAgentIntent = useNavigationOpeningPreparation(client, user.id, navigationScope === '');
   const operator = useOperatorClient();
   const publisher = usePublisherClient();
@@ -156,7 +148,7 @@ export function ConsoleContent({
     !accessUncertain,
     permissions,
     settlements,
-    { view: routePath(route), environment: route.kind === 'sandbox' },
+    { view: routePath(route), environment: route.kind === 'sandbox', agentId: personalAgentId },
   );
   const environments = useEnvironmentNavigation(
     navigation,
@@ -370,6 +362,12 @@ export function ConsoleContent({
               shared={shared !== undefined}
               detail={ready?.detail}
               onStopForControl={agent.interruptForControl}
+              onPrepareComputerReview={prepareComputerReview(
+                draft,
+                user,
+                personalAgentId,
+                !accessUncertain,
+              )}
               resourceAvailability={shared === undefined ? agent.resourceAvailability : undefined}
               canManageSandbox={permissions.pauseSandbox}
               panel={panel}
@@ -477,6 +475,7 @@ export function ConsoleContent({
               enabled={!user.visitor}
               navigation={navigation}
               onNavigate={onNavigate}
+              onOpenEnvironments={() => environments.ref.current?.openEnvironments()}
               onNewAgent={canCreateInScope ? newAgent : undefined}
               canOpenTriggers={canOpenTriggers}
               canOpenOperations={canOpenOperations(user.capabilities)}

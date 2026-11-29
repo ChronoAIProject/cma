@@ -20,6 +20,8 @@ use std::time::SystemTime;
 mod browser;
 #[path = "agent_browser_control_service.rs"]
 mod browser_control;
+#[path = "computer_recovery/service.rs"]
+mod computer_recovery;
 #[path = "agent_environment_service.rs"]
 mod environment;
 
@@ -97,6 +99,8 @@ pub struct AgentFileService {
     task_experience: Arc<super::task_experience::TaskExperiencePolicy>,
     environment_cache: Option<Arc<environment::ObservationCache>>,
     read_timings: bool,
+    computer_recovery: bool,
+    recovery_desktop_admitted: bool,
 }
 impl AgentFileService {
     pub fn new(access: Arc<ResourceAccessService>, adapter: Arc<dyn SandboxAdapter>) -> Arc<Self> {
@@ -106,6 +110,8 @@ impl AgentFileService {
             task_experience: Default::default(),
             environment_cache: None,
             read_timings: false,
+            computer_recovery: false,
+            recovery_desktop_admitted: false,
         })
     }
 
@@ -119,6 +125,8 @@ impl AgentFileService {
             task_experience: policy,
             environment_cache: self.environment_cache.clone(),
             read_timings: self.read_timings,
+            computer_recovery: self.computer_recovery,
+            recovery_desktop_admitted: self.recovery_desktop_admitted,
         })
     }
 
@@ -129,6 +137,8 @@ impl AgentFileService {
             task_experience: self.task_experience.clone(),
             environment_cache: enabled.then(|| Arc::new(environment::ObservationCache::new())),
             read_timings: self.read_timings,
+            computer_recovery: self.computer_recovery,
+            recovery_desktop_admitted: self.recovery_desktop_admitted,
         })
     }
 

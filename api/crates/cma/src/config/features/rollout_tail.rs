@@ -23,6 +23,8 @@ pub(super) struct TailFlags {
 pub(super) fn read(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<TailFlags, String> {
+    // Keep validation for existing deployments after retiring this admission gate.
+    flag(lookup, "CHRONO_ONBOARDING_COMMAND_ADMISSION_ENABLED")?;
     Ok(TailFlags {
         segment_adoption_enabled: flag(lookup, "CHRONO_AGENT_LOG_SEGMENT_ADOPTION_ENABLED")?,
         paged_response_events: flag(lookup, "CHRONO_RESPONSE_PAGED_EVENTS_ENABLED")?,

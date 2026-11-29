@@ -1,7 +1,7 @@
+import { fixtureProfile } from './model.fixtures';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor, type Channel } from '../ChannelEditor';
-import { defaultProfile } from './model';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -13,7 +13,7 @@ const channel: Channel = {
   endpoints: { custom_event_url: '', nyxid_callback_url: '' },
   definition: {
     name: 'Existing',
-    profile: defaultProfile('owner'),
+    profile: fixtureProfile('owner'),
     provider: { slug: 'cma_codex' },
     sources: [
       { type: 'custom', auth: { type: 'nyxid_key', key_hashes: [`sha256:${'a'.repeat(64)}`] } },

@@ -196,6 +196,7 @@ pub struct Config {
     pub(crate) public_stream_limit: usize,
     pub(crate) relay_capacity: RelayCapacityConfig,
     pub(crate) observation_open_trace: bool,
+    pub(crate) terminal_observation: bool,
     pub trusted_proxies: TrustedProxyConfig,
     pub mongodb_uri: String,
     pub mongodb_database: String,
@@ -379,6 +380,11 @@ impl Config {
             );
         }
         let agent_manager_replicas = AgentManagerReplicas::from_lookup(&mut lookup)?;
+        if runtime.pool_rollout.fixed_prewarm_generation.is_some()
+            && agent_manager_replicas.is_none()
+        {
+            return Err("fixed-pin prewarm requires CHRONO_AGENT_MANAGER_REPLICAS_ENABLED for provider target fencing".into());
+        }
         if features.agent_shared_observation && agent_manager_replicas.is_none() {
             return Err("CHRONO_AGENT_SHARED_OBSERVATION_ENABLED requires CHRONO_AGENT_MANAGER_REPLICAS_ENABLED".into());
         }
@@ -398,6 +404,10 @@ impl Config {
             public_stream_limit: public_streams::from_lookup(&mut lookup)?,
             relay_capacity: RelayCapacityConfig::from_lookup(&mut lookup)?,
             observation_open_trace: features::flag(&mut lookup, OBSERVATION_OPEN_TRACE_ENABLED)?,
+            terminal_observation: features::flag(
+                &mut lookup,
+                "CHRONO_TERMINAL_OBSERVATION_ENABLED",
+            )?,
             public_url,
             agent_access_retained_origins,
             agent_access_transport_migration,
@@ -475,7 +485,13 @@ use validation::{
 };
 
 #[cfg(test)]
+mod interface_feature_tests;
+#[cfg(test)]
+pub(crate) mod test_fixture;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use test_fixture::configured as configured_fixture;
 #[cfg(test)]
 pub(crate) use tests::{desktop_canary_config, retained_runtime_config};
 

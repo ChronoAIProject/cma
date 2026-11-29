@@ -61,6 +61,11 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
         crate::store::suggestion_control::SuggestionControl::new(&sandbox_model, target)
     });
     sandbox_model.runtime_image_origin_enabled = config.features.runtime_image_origin_enabled;
+    let fresh_machine_image_origin_enabled = config.features.runtime_image_origin_enabled
+        && config.features.fresh_machine_image_origin_enabled;
+    sandbox_model.fresh_machine_image_origin_enabled = fresh_machine_image_origin_enabled;
+    Arc::make_mut(&mut stores.agent_lifecycle).fresh_machine_image_origin_enabled =
+        fresh_machine_image_origin_enabled;
     sandbox_model.managed_machine_updates = config.features.managed_machine_updates;
     sandbox_model.desktop_verified_runtime_image = config.desktop_verified_runtime_image.clone();
     let sandbox_model = sandbox_model
@@ -72,6 +77,7 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
             .with_agent_inspection_parking(config.features.agent_inspection_parking)
             .with_ownership_retry_hints(config.features.ownership_retry_hints_enabled)
             .with_renewable_work(config.agent_manager_replicas.is_some())
+            .with_workspace_authority_retry(config.features.workspace_authority_retry)
             .with_title_effect_custody(config.agent_manager_replicas.is_some())
             .with_global_sandbox_limit(config.global_sandbox_limit)
             .with_public_owner_sandbox_limit(config.public_owner_sandbox_limit)

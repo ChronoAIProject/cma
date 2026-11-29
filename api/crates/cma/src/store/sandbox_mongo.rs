@@ -20,6 +20,7 @@ use super::{durability::majority_collection, schema::initialize_collections};
 
 #[path = "sandbox_mongo_transactions.rs"]
 mod transactions;
+pub(super) use transactions::commit_checkpoint;
 pub(super) use transactions::{
     abort_with_acknowledgment, commit_transaction_with_refusal, is_transient, PrecommitRefusal,
 };
@@ -92,6 +93,7 @@ pub struct MongoSandboxStore {
     pub(super) runtime_migration_authority:
         Option<std::sync::Arc<dyn layer2_core::sandbox::RuntimeMigrationAuthority>>,
     pub(super) renewable_work: bool,
+    pub(super) workspace_authority_retry: bool,
     pub(super) segment_adoption_enabled: bool,
     pub(super) bounded_approval_reads: bool,
     pub(super) runtime_loss_bounded_proof_enabled: bool,
@@ -172,6 +174,7 @@ pub struct MongoSandboxStore {
     pub(super) managed_runtime_version: Option<String>,
     pub(crate) default_pool_holds: std::sync::Arc<crate::warm_pools::DefaultPoolHolds>,
     pub(crate) runtime_image_origin_enabled: bool,
+    pub(crate) fresh_machine_image_origin_enabled: bool,
     pub(crate) managed_machine_updates: crate::config::ManagedMachineUpdates,
     pub(crate) desktop_verified_runtime_image: Option<String>,
     pub(super) managed_machine_runtime_version: Option<String>,

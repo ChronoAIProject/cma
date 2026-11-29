@@ -119,7 +119,10 @@ fn original_image(sandbox: &Sandbox) -> Option<&str> {
     .then_some(original)
 }
 
-fn verify_creation(sandbox: &Sandbox, row: &LifecycleRecord) -> Result<(), SandboxStoreError> {
+pub(super) fn verify_creation(
+    sandbox: &Sandbox,
+    row: &LifecycleRecord,
+) -> Result<(), SandboxStoreError> {
     let original = original_image(sandbox).ok_or_else(unproved)?;
     let sandbox_key = format!("agent-manager:{}:sandbox", row.key);
     let workspace_key = format!("agent-manager:{}:workspace", row.key);
