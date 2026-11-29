@@ -1,15 +1,11 @@
 #!/usr/bin/env python3
 """Run17 real AM, Mongo, native-runtime and held-provider fixture."""
-import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import secrets
-import signal
 import ssl
-import subprocess
 import threading
 import time
 import urllib.error

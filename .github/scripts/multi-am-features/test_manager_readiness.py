@@ -2,7 +2,6 @@
 
 from pathlib import Path
 import sys
-from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
@@ -63,6 +62,35 @@ class ManagerReadinessTests(unittest.TestCase):
         fixture.client.kjson.return_value = {'status': {'phase': 'Failed'}}
         with self.assertRaisesRegex(RuntimeError, 'am_exited_before_ready_b'):
             fixture.repairPreparedForward('b')
+
+    def test_initial_manager_waits_for_pod_and_http_readiness(self):
+        fixture = self.fixture([(503, {}), (200, {})])
+        fixture.origins = {}
+        fixture.client.k.side_effect = [
+            '{"status":{"phase":"Running","conditions":[{"type":"Ready","status":"False"}]}}',
+            '{"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}}',
+        ]
+        fixture.wait_am('b')
+        self.assertEqual(fixture.client.k.call_count, 2)
+        self.assertEqual(fixture.client.http.call_count, 2)
+        self.assertEqual(fixture.origins, {'b': 'http://127.0.0.1:12345'})
+        fixture.client.forward.assert_called_once_with('am-b-0', 8080, renew=False)
+
+    def test_initial_failed_pod_is_rejected_before_forwarding(self):
+        fixture = self.fixture([(200, {})])
+        fixture.client.k.return_value = '{"status":{"phase":"Failed"}}'
+        with self.assertRaisesRegex(RuntimeError, 'am_failed_b'):
+            fixture.wait_am('b')
+        fixture.client.forward.assert_not_called()
+        fixture.client.http.assert_not_called()
+
+    def test_absent_pod_times_out_before_forwarding(self):
+        fixture = self.fixture([(200, {})])
+        fixture.client.k.return_value = ''
+        with self.assertRaisesRegex(TimeoutError, 'am_pod_not_ready_b'):
+            fixture.wait_am('b')
+        fixture.client.forward.assert_not_called()
+        fixture.client.http.assert_not_called()
 
 
 if __name__ == '__main__':

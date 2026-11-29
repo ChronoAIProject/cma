@@ -1,5 +1,6 @@
 """Bounded Manager process and serving checks for the isolated fixture."""
 
+import json
 import urllib.error
 
 from common import require_feature_fixture
