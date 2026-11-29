@@ -51,7 +51,6 @@ export function NavigationFilters({
             <Button
               key={option}
               size="sm"
-              variant={view === option ? 'toolbar' : 'ghost'}
               aria-pressed={view === option}
               data-navigation-mode={option}
               onClick={() => onView(option)}
