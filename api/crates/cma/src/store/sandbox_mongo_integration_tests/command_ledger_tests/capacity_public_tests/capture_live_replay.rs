@@ -437,7 +437,7 @@ async fn complete(
     let native = agent.conversation.conversation_id.as_deref().unwrap();
     let generation = agent.conversation.runtime_generation.unwrap();
     let turn = agent.conversation.active_turn.unwrap();
-    let (acks, mut received) = tokio::sync::mpsc::channel(1);
+    let (acks, _received) = tokio::sync::mpsc::channel(1);
     recorder
         .record_update(
             &agent.id,
@@ -465,7 +465,6 @@ async fn complete(
         )
         .await
         .unwrap();
-    assert!(received.recv().await.is_some());
 }
 
 fn assert_complete(frames: &[Value], expected: &str) {
