@@ -60,6 +60,7 @@ impl Probe {
             drain_timeout: Duration::from_secs(5),
             admitted: Arc::new(Notify::new()),
             parent_ready: Arc::new(Notify::new()),
+            ownership_acquired: Arc::new(Notify::new()),
             event_driven_reconciliation: false,
             resume_reconciliation: false,
         }

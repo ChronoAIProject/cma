@@ -1,6 +1,8 @@
 //! Fence admission, recheck durable users, then drain only unused pool capacity.
 use super::*;
-use layer3_adapter::agent_sandbox::{NativePoolControl, NativePoolDrain, NativePoolDrainStatus};
+use layer3_adapter::agent_sandbox::{
+    NativePoolControl, NativePoolDrain, NativePoolDrainStatus, NativePoolRetirement,
+};
 
 pub(crate) enum RetirementScan {
     Ready(NativePoolDrain),
@@ -134,12 +136,27 @@ pub(super) async fn retire_claimed(
         // retire_pool handles absent definitions idempotently, and only
         // succeeds after both definitions and all spare graphs are absent.
         if let Some(homes) = retirement_homes {
-            if provider
-                .retire_pool(binding, &homes)
+            match provider
+                .retire_pool_outcome(binding, &homes)
                 .await
                 .map_err(|_| PoolFailure::retirement("definition_removal", "The provider could not verify or remove the retired definitions. Check the original pool, template, and retained Claims."))?
             {
-                return confirm_retirement(store, &target, store.remove_retired(&target).await).await;
+                NativePoolRetirement::Removed => {
+                    return confirm_retirement(store, &target, store.remove_retired(&target).await)
+                        .await;
+                }
+                NativePoolRetirement::PendingDeletion => {
+                    // Foreground deletion is already in progress; do not fall
+                    // through to request_spare_drain on a terminating pool and
+                    // do not settle applied_revision before removal finishes.
+                    tracing::debug!(
+                        pool = %target.id,
+                        revision = target.revision,
+                        "waiting for native pool definition foreground deletion"
+                    );
+                    return Err(failure::DEFINITION_DELETION_PENDING);
+                }
+                NativePoolRetirement::PendingDrain => (),
             }
         }
         // Settled retained homes can prevent definition deletion without

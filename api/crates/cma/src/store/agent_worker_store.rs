@@ -242,7 +242,10 @@ impl AgentWorkerStore for MongoSandboxStore {
             AgentConnectionRecoveryApplication::Complete(outcome) => Ok(outcome),
             AgentConnectionRecoveryApplication::Persist(agent) => {
                 match super::agents::save::save_connection_recovery(self, &current, *agent).await {
-                    Ok(()) => Ok(AgentConnectionRecoveryOutcome::Scheduled),
+                    Ok(()) => {
+                        self.agent_admitted.notify_one();
+                        Ok(AgentConnectionRecoveryOutcome::Scheduled)
+                    }
                     Err(SandboxStoreError::Conflict) => {
                         let current = self
                             .get_agent(&request.agent_id)

@@ -309,3 +309,117 @@ async fn startup_wait_retires_superseded(already_retiring: bool) {
         .iter()
         .any(|call| call.starts_with("claim:") || call == "configure:0"));
 }
+
+#[tokio::test]
+async fn pending_foreground_gc_defers_pending_without_calling_request_spare_drain() {
+    struct PendingDeletionProvider {
+        calls: Arc<Mutex<Vec<String>>>,
+        inner: Provider,
+    }
+    #[async_trait]
+    impl NativePoolControl for PendingDeletionProvider {
+        async fn begin_retirement(
+            &self,
+            binding: &NativePoolBinding,
+        ) -> layer3_adapter::Result<()> {
+            self.inner.begin_retirement(binding).await
+        }
+        async fn retire_pool(
+            &self,
+            _: &NativePoolBinding,
+            _: &[layer3_adapter::HomeVolumeAttachment],
+        ) -> layer3_adapter::Result<bool> {
+            Ok(false)
+        }
+        async fn retire_pool_outcome(
+            &self,
+            _: &NativePoolBinding,
+            _: &[layer3_adapter::HomeVolumeAttachment],
+        ) -> layer3_adapter::Result<layer3_adapter::agent_sandbox::NativePoolRetirement> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push("prove-retirement-pending-gc".into());
+            Ok(layer3_adapter::agent_sandbox::NativePoolRetirement::PendingDeletion)
+        }
+        async fn request_spare_drain(
+            &self,
+            _: &NativePoolBinding,
+            _: &NativePoolDrain,
+        ) -> layer3_adapter::Result<layer3_adapter::agent_sandbox::NativePoolDrainStatus> {
+            panic!("pending foreground GC must not fall through to request_spare_drain");
+        }
+        fn plan(&self, spec: &NativePoolSpec) -> layer3_adapter::Result<NativePoolConfiguration> {
+            self.inner.plan(spec)
+        }
+        async fn configure_planned(
+            &self,
+            plan: &NativePoolConfiguration,
+            replicas: u32,
+        ) -> layer3_adapter::Result<NativePoolStatus> {
+            self.inner.configure_planned(plan, replicas).await
+        }
+        async fn inventory(&self) -> layer3_adapter::Result<Vec<NativePoolStatus>> {
+            self.inner.inventory().await
+        }
+        async fn resize(
+            &self,
+            binding: &NativePoolBinding,
+            replicas: u32,
+        ) -> layer3_adapter::Result<NativePoolStatus> {
+            self.inner.resize(binding, replicas).await
+        }
+        async fn claim(
+            &self,
+            request: &NativePoolClaimRequest,
+        ) -> layer3_adapter::Result<NativePoolClaim> {
+            self.inner.claim(request).await
+        }
+        async fn observe_claim(
+            &self,
+            original: &NativePoolClaim,
+        ) -> layer3_adapter::Result<NativePoolClaim> {
+            self.inner.observe_claim(original).await
+        }
+        async fn adopt_home(
+            &self,
+            original: &NativePoolClaim,
+        ) -> layer3_adapter::Result<layer3_adapter::HomeVolumeAttachment> {
+            self.inner.adopt_home(original).await
+        }
+        async fn plan_cleanup(
+            &self,
+            original: &NativePoolCleanup,
+        ) -> layer3_adapter::Result<NativePoolCleanup> {
+            self.inner.plan_cleanup(original).await
+        }
+        async fn cleanup(&self, original: &NativePoolCleanup) -> layer3_adapter::Result<()> {
+            self.inner.cleanup(original).await
+        }
+    }
+
+    let (store, inner) = fixture(&[]);
+    let provider = PendingDeletionProvider {
+        calls: store.calls.clone(),
+        inner,
+    };
+    let original = store.target.lock().unwrap().clone();
+    super::super::retirement::retire_claimed(&store, &provider, "current", original.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        *store.calls.lock().unwrap(),
+        [
+            "drain-scan",
+            "persist-retiring",
+            "mark-provider",
+            "scan",
+            "drain-scan",
+            "prove-retirement-pending-gc",
+            "finish:false",
+        ]
+    );
+    let after = store.target.lock().unwrap().clone();
+    assert_eq!(after.applied_revision, original.applied_revision);
+    assert!(after.error.is_some());
+}

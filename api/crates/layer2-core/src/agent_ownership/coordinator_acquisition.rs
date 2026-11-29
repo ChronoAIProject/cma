@@ -16,7 +16,10 @@ impl OwnershipCoordinator {
         if let Some(authority) = self.local(id).await {
             return Ok(Some(authority));
         }
-        let Ok(_admission) = self.acquisition.try_lock() else {
+        let Ok(_admission) = self.acquisition.try_read() else {
+            return Ok(None);
+        };
+        let Some(_agent_lock) = self.agent_acquisitions.try_lock(id) else {
             return Ok(None);
         };
         if !self.is_ready() {
@@ -313,7 +316,13 @@ impl OwnershipCoordinator {
         }
         slot.authority = Some(authority.clone());
         slot.acquisition = None;
-        Ok(publish_until.map(|_| authority))
+        let published = publish_until.map(|_| authority);
+        drop(member_until);
+        drop(owned);
+        if published.is_some() {
+            self.notify_acquired(id);
+        }
+        Ok(published)
     }
 }
 

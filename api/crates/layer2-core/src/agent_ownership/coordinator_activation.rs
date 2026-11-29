@@ -50,7 +50,9 @@ impl OwnershipCoordinator {
             owned: std::sync::Mutex::new(BTreeMap::new()),
             #[cfg(feature = "qualification-hooks")]
             qualification_renewal: std::sync::OnceLock::new(),
-            acquisition: Mutex::new(()),
+            acquisition: RwLock::new(()),
+            agent_acquisitions: acquisition_locks::AgentAcquisitionLocks::default(),
+            acquired_wake: std::sync::OnceLock::new(),
             cancelled_cursor: AtomicUsize::new(0),
             // Already passed: nothing is ready until registration sets it.
             member_deadline: std::sync::Mutex::new(Instant::now()),
@@ -93,7 +95,7 @@ impl OwnershipCoordinator {
     /// admission closed before registration registers nothing. A registration
     /// whose outcome is unknown fails the process; any committed row expires.
     pub async fn activate(&self) -> Result<(), OwnershipError> {
-        let _acquisition = self.acquisition.lock().await;
+        let _acquisition = self.acquisition.write().await;
         if self.is_draining() || *self.failed.borrow() {
             return Err(OwnershipError::Stale);
         }
