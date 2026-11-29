@@ -116,6 +116,7 @@ async fn shared_live_frame_requires_fresh_authority_even_after_batch_validation(
             }
             .into(),
         ),
+        terminal: None,
     };
     assert!(open.release(&frame).await);
     f.access

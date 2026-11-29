@@ -132,3 +132,12 @@ fn retired_onboarding_flag_remains_startup_compatible() {
         format!("{key} must be true or false")
     );
 }
+
+#[test]
+fn terminal_observation_is_strict_and_default_off() {
+    let key = "CHRONO_TERMINAL_OBSERVATION_ENABLED";
+    assert!(!configured(&[]).unwrap().terminal_observation);
+    assert!(!configured(&[(key, "false")]).unwrap().terminal_observation);
+    assert!(configured(&[(key, "true")]).unwrap().terminal_observation);
+    assert!(configured(&[(key, "enabled")]).is_err());
+}

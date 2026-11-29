@@ -28,6 +28,7 @@ import {
   approvalProjectionView,
 } from './transport/approvalProjectionObserver';
 import { followV2Agent } from './transport/replay';
+import { noteTerminalProjection } from './transport/terminalTiming';
 import { useAgentActions } from './actions';
 import { lifecycleCommands, sameStopResponse } from './lifecycleCommands';
 import { useAgentActionError, useAgentIdentityChange } from './actionError';
@@ -39,7 +40,6 @@ import { useAgentSummary } from './useAgentSummary';
 import type { AgentCommand, AgentController, AgentControllerOptions } from './controllerTypes';
 export type { AgentCommand, AgentController } from './controllerTypes';
 export type { AgentResourceState, ApprovalDecision } from './controllerTypes';
-
 export function useAgentController(
   client: CmaWebClient,
   agentId: string | undefined,
@@ -353,6 +353,7 @@ export function useAgentController(
                 agentId,
                 current.historyLoading === true || current.historyUnavailable === true,
               );
+              noteTerminalProjection(current.conversation, conversation, frame, controller.signal);
               liveCursor.current = conversation.cursor;
               setState({ ...current, conversation });
             },

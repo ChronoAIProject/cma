@@ -1,4 +1,6 @@
 //! Fixed-cardinality observations of one recorder attempt, without payloads.
+pub(crate) mod terminal;
+
 use layer2_core::sandbox::AgentConversationError;
 use std::{
     future::Future,

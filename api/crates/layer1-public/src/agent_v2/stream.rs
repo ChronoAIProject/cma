@@ -18,6 +18,7 @@ use layer2_core::{
         AgentEventStreamAuthorization, AgentEventStreamHeader, AgentHeadSubscription,
         AgentLiveDelivery, AgentLiveInterruption, AgentLiveSubscription,
     },
+    terminal_observation::{self, Correlation, Details, Outcome, Stage, WaitMode},
     AgentId,
 };
 use std::{collections::VecDeque, convert::Infallible, time::Duration};
@@ -128,6 +129,7 @@ async fn open(
         initial_gap: follow,
         discarded_fragments: 0,
         live_batch_needs_validation: false,
+        wait_mode: WaitMode::Absent,
         ended: false,
     };
     open.fill().await?;
@@ -139,6 +141,7 @@ pub(super) struct Frame {
     pub event: Event,
     pub live: bool,
     pub fragment: Option<AgentLiveDelivery>,
+    pub terminal: Option<(Correlation, Correlation)>,
 }
 pub(super) struct Following {
     pub state: AgentV2State,
@@ -170,6 +173,7 @@ pub(super) struct Following {
     pub(super) fallback_due: tokio::time::Instant,
     pub(super) needs_catchup: bool,
     release_failed: bool,
+    pub(super) wait_mode: WaitMode,
 }
 
 impl Following {
@@ -206,6 +210,19 @@ impl Following {
             }
             let id = item.cursor.clone();
             let sequence = item.sequence;
+            let terminal = terminal_observation::active().and_then(|_| {
+                let turn = match item.kind.as_ref()? {
+                    AgentEventKind::TurnCompleted { turn_sequence }
+                    | AgentEventKind::TurnFailed { turn_sequence, .. }
+                    | AgentEventKind::TurnCancelled { turn_sequence } => *turn_sequence,
+                    _ => return None,
+                };
+                let agent_id = self.header.id.as_str();
+                Some((
+                    Correlation::durable(agent_id, sequence),
+                    Correlation::turn(agent_id, turn),
+                ))
+            });
             let durable = DurableEvent {
                 agent_id: self.header.id.to_string(),
                 incarnation: self.identity.clone(),
@@ -219,6 +236,7 @@ impl Following {
                 event: Event::default().event("cma.agent.event").id(id).data(body),
                 live: false,
                 fragment: None,
+                terminal,
             });
             self.after = sequence;
         }
@@ -254,6 +272,7 @@ impl Following {
     }
 
     async fn release(&mut self, frame: &Frame) -> bool {
+        let started = frame.terminal.map(|_| tokio::time::Instant::now());
         if self.state.event_wake
             && self
                 .authorization
@@ -261,8 +280,41 @@ impl Following {
                 .is_some_and(|deadline| deadline <= tokio::time::Instant::now())
         {
             self.release_failed = true;
+            self.trace_release(frame, Outcome::IdentityChanged, started);
             return false;
         }
+        self.release_current(frame, started).await
+    }
+
+    fn trace_release(
+        &self,
+        frame: &Frame,
+        outcome: Outcome,
+        started: Option<tokio::time::Instant>,
+    ) {
+        if let Some((cursor, turn)) = frame.terminal {
+            if let Some(observer) = terminal_observation::active() {
+                observer.record(
+                    cursor,
+                    Stage::TerminalReleaseResult,
+                    Details {
+                        outcome,
+                        started,
+                        turn: Some(turn),
+                        durable_cursor: Some(cursor),
+                        wait: self.wait_mode,
+                        ..Details::default()
+                    },
+                );
+            }
+        }
+    }
+
+    async fn release_current(
+        &mut self,
+        frame: &Frame,
+        started: Option<tokio::time::Instant>,
+    ) -> bool {
         if frame.fragment.is_some() {
             if self
                 .state
@@ -308,14 +360,24 @@ impl Following {
             }
             true
         } else {
-            let allowed = self
+            use layer2_core::sandbox::AgentReadError;
+            let result = self
                 .state
                 .reads
                 .validate_event_stream(&self.authorization)
-                .await
-                .is_ok();
-            self.release_failed = !allowed;
-            allowed
+                .await;
+            let outcome = match &result {
+                Ok(()) => Outcome::Ok,
+                Err(AgentReadError::NotFound) => Outcome::TargetChanged,
+                Err(AgentReadError::Forbidden | AgentReadError::Access(_)) => {
+                    Outcome::IdentityChanged
+                }
+                Err(AgentReadError::Unavailable(_)) => Outcome::Unavailable,
+                Err(_) => Outcome::Aborted,
+            };
+            self.trace_release(frame, outcome, started);
+            self.release_failed = result.is_err();
+            result.is_ok()
         }
     }
 
