@@ -346,6 +346,7 @@ export function ConsoleContent({
         previewScope={`${user.id}:${selectedAgent}:${accessUncertain}`}
         onPreviewOpen={() => setPanel(undefined)}
         phoneTitle="Agent Manager"
+        mainContentId="agent-manager-main"
         taskLayout
         workspaceDetails={panel !== 'details'}
         detailsOpen={showAgentPanel && panel !== undefined}
@@ -471,7 +472,7 @@ export function ConsoleContent({
           />
         )}
         center={
-          <main className="console__surface" ref={surfaceRef}>
+          <main id="agent-manager-main" className="console__surface" ref={surfaceRef} tabIndex={-1}>
             <ShellCommandMenu
               open={commandsOpen}
               onOpenChange={setCommandsOpen}
