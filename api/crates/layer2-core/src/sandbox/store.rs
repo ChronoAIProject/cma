@@ -337,9 +337,24 @@ pub enum SandboxTransaction {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxTransactionOutcome {
+    Applied,
+    /// The last Agent stopped under this claim and the save made retirement due.
+    RetirementMadeDue,
+}
+
 #[async_trait]
 pub trait SandboxTransactionStore: Send + Sync {
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError>;
+
+    async fn commit_with_outcome(
+        &self,
+        transaction: SandboxTransaction,
+    ) -> Result<SandboxTransactionOutcome, SandboxStoreError> {
+        self.commit(transaction).await?;
+        Ok(SandboxTransactionOutcome::Applied)
+    }
 }
 
 #[derive(Clone, Default)]

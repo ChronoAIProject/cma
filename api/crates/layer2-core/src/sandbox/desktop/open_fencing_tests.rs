@@ -5,20 +5,17 @@ use layer3_adapter::{
         DesktopOpenError, DesktopOwnedRuntime, DesktopOwnership, DesktopOwnershipChallenge,
         DesktopOwnershipControl,
     },
-    AdapterCapabilities, AdapterError, AgentCloseRequest, AgentHomeRemoveRequest, AgentHomeRequest,
-    AgentOpenRequest, AgentSlot, CheckpointReceipt, CheckpointRequest, ConversationChannel,
-    ConversationSnapshot, ConversationUpdate, CredentialFrame,
-    DesktopConnection as AdapterDesktopConnection, DesktopConnectionHandle, DesktopFrame,
-    InstallReceipt, InstallRequest, ResourceReading, RestoreRequest, Result as AdapterResult,
-    RuntimeHandle, SandboxAdapter, SandboxSpec, SetupReceipt, WorkspaceReceipt,
-    WorkspaceRemoveRequest, WorkspaceRequest, WorkspaceSetupRequest, WorktreeReceipt, WorktreeRef,
-    WorktreeRequest,
+    AdapterError, DesktopConnection as AdapterDesktopConnection, DesktopConnectionHandle,
+    DesktopFrame, RuntimeHandle,
 };
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Mutex,
 };
-use tokio::sync::mpsc;
+
+#[path = "open_fencing_tests/adapter.rs"]
+mod adapter;
+use adapter::UnsupportedReceiver;
 
 struct CurrentAuthority;
 
@@ -110,7 +107,13 @@ enum OpenMode {
     ChallengeFailed,
     OpenReleased(AdapterError),
     OpenUncertain(AdapterError),
-    OpenThenInvalidateMigration { revoke_succeeds: bool },
+    UnsupportedAfterInstall {
+        receiver: Arc<UnsupportedReceiver>,
+        expose_port: bool,
+    },
+    OpenThenInvalidateMigration {
+        revoke_succeeds: bool,
+    },
 }
 
 struct MockControl {
@@ -189,6 +192,7 @@ impl DesktopOwnedRuntime for MockDesktopAdapter {
             OpenMode::ChallengeFailed => unreachable!("challenge already failed"),
             OpenMode::OpenReleased(error) => Err(DesktopOpenError::released(error.clone())),
             OpenMode::OpenUncertain(error) => Err(DesktopOpenError::uncertain(error.clone())),
+            OpenMode::UnsupportedAfterInstall { .. } => unreachable!("uses the receiver mock"),
             OpenMode::OpenThenInvalidateMigration { revoke_succeeds } => {
                 crate::sandbox::runtime_migration_guard::invalidate_activity_for_test(
                     &self.sandbox_id,
@@ -201,134 +205,6 @@ impl DesktopOwnedRuntime for MockDesktopAdapter {
                 }))
             }
         }
-    }
-}
-
-#[async_trait::async_trait]
-impl SandboxAdapter for MockDesktopAdapter {
-    fn capabilities(&self) -> AdapterCapabilities {
-        AdapterCapabilities::default()
-    }
-
-    fn desktop_ownership(&self, _: &RuntimeHandle) -> Option<&dyn DesktopOwnedRuntime> {
-        Some(self)
-    }
-
-    async fn provision(&self, _: &SandboxSpec) -> AdapterResult<RuntimeHandle> {
-        unreachable!()
-    }
-    async fn run_install(
-        &self,
-        _: &RuntimeHandle,
-        _: &InstallRequest,
-    ) -> AdapterResult<InstallReceipt> {
-        unreachable!()
-    }
-    async fn deliver_credential(&self, _: &RuntimeHandle, _: CredentialFrame) -> AdapterResult<()> {
-        unreachable!()
-    }
-    async fn prepare_workspace(
-        &self,
-        _: &RuntimeHandle,
-        _: &WorkspaceRequest,
-    ) -> AdapterResult<WorkspaceReceipt> {
-        unreachable!()
-    }
-    async fn run_workspace_setup(
-        &self,
-        _: &RuntimeHandle,
-        _: &WorkspaceSetupRequest,
-    ) -> AdapterResult<SetupReceipt> {
-        unreachable!()
-    }
-    async fn remove_workspace(
-        &self,
-        _: &RuntimeHandle,
-        _: &WorkspaceRemoveRequest,
-    ) -> AdapterResult<()> {
-        unreachable!()
-    }
-    async fn add_worktree(
-        &self,
-        _: &RuntimeHandle,
-        _: u64,
-        _: &WorktreeRequest,
-    ) -> AdapterResult<WorktreeReceipt> {
-        unreachable!()
-    }
-    async fn remove_worktree(
-        &self,
-        _: &RuntimeHandle,
-        _: u64,
-        _: &WorktreeRef,
-    ) -> AdapterResult<()> {
-        unreachable!()
-    }
-    async fn materialize_agent_home(
-        &self,
-        _: &RuntimeHandle,
-        _: u64,
-        _: &AgentHomeRequest,
-    ) -> AdapterResult<()> {
-        unreachable!()
-    }
-    async fn remove_agent_home(
-        &self,
-        _: &RuntimeHandle,
-        _: u64,
-        _: &AgentHomeRemoveRequest,
-    ) -> AdapterResult<()> {
-        unreachable!()
-    }
-    async fn open_agent(
-        &self,
-        _: &RuntimeHandle,
-        _: u64,
-        _: &AgentOpenRequest,
-        _: mpsc::Sender<ConversationUpdate>,
-    ) -> AdapterResult<ConversationChannel> {
-        unreachable!()
-    }
-    async fn reconnect_agent(
-        &self,
-        _: &RuntimeHandle,
-        _: u64,
-        _: &AgentOpenRequest,
-        _: &str,
-        _: mpsc::Sender<ConversationUpdate>,
-    ) -> AdapterResult<ConversationChannel> {
-        unreachable!()
-    }
-    async fn close_agent(
-        &self,
-        _: &RuntimeHandle,
-        _: u64,
-        _: &AgentCloseRequest,
-    ) -> AdapterResult<()> {
-        unreachable!()
-    }
-    async fn capture_agent(
-        &self,
-        _: &RuntimeHandle,
-        _: &AgentSlot,
-    ) -> AdapterResult<ConversationSnapshot> {
-        unreachable!()
-    }
-    async fn checkpoint(
-        &self,
-        _: &RuntimeHandle,
-        _: &CheckpointRequest,
-    ) -> AdapterResult<CheckpointReceipt> {
-        unreachable!()
-    }
-    async fn restore(&self, _: &RuntimeHandle, _: &RestoreRequest) -> AdapterResult<()> {
-        unreachable!()
-    }
-    async fn resources(&self, _: &RuntimeHandle) -> AdapterResult<ResourceReading> {
-        unreachable!()
-    }
-    async fn teardown(&self, _: &RuntimeHandle) -> AdapterResult<()> {
-        unreachable!()
     }
 }
 
@@ -455,6 +331,50 @@ async fn released_open_failure_frees_claim_and_preserves_error_while_uncertain_r
         service.available(&caller, &id).await,
         Err(DesktopError::Busy)
     ));
+}
+
+#[tokio::test]
+async fn unsupported_runtime_port_open_keeps_installed_claim() {
+    assert_unsupported_after_install_holds_lease("sbx_unsupported_runtime_port", true).await;
+}
+
+#[tokio::test]
+async fn unsupported_adapter_open_keeps_installed_claim() {
+    assert_unsupported_after_install_holds_lease("sbx_unsupported_adapter", false).await;
+}
+
+async fn assert_unsupported_after_install_holds_lease(sandbox_name: &str, expose_port: bool) {
+    let receiver = Arc::new(UnsupportedReceiver::default());
+    let (service, sessions, _, caller, id) = setup(
+        sandbox_name,
+        OpenMode::UnsupportedAfterInstall {
+            receiver: receiver.clone(),
+            expose_port,
+        },
+        false,
+    )
+    .await;
+
+    assert!(matches!(
+        service
+            .open_authorized(&caller, &id, Arc::new(CurrentAuthority))
+            .await,
+        Err(DesktopError::RuntimeUnavailable)
+    ));
+    {
+        let installed = receiver.installed.lock().unwrap();
+        let active_claim = sessions.claim.lock().unwrap();
+        assert!(installed.is_some(), "the receiver installed the claim");
+        assert!(installed.as_ref() == active_claim.as_ref());
+    }
+    assert!(matches!(
+        service
+            .open_authorized(&caller, &id, Arc::new(CurrentAuthority))
+            .await,
+        Err(DesktopError::Busy)
+    ));
+    assert_eq!(sessions.acquires.load(Ordering::SeqCst), 1);
+    assert_eq!(sessions.releases.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
