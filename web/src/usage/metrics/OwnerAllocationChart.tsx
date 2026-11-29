@@ -9,7 +9,7 @@ import { OwnerAllocationName, ownerAllocationText } from './OwnerAllocationName'
 import { MetricsNotice } from './MetricsNotice';
 import { displayQuantity, type Metric, type MetricsClient } from './model';
 import { sandboxCount } from './sandboxCount';
-import type { MetricsFailure } from './failure';
+import { invalidatesUsageReport, type MetricsFailure } from './failure';
 import { useOwnerAllocations } from './useOwnerAllocations';
 import { allocationCoverage } from './allocationCoverage';
 import { AllocationCoverageNote } from './AllocationCoverageStatus';
@@ -58,7 +58,7 @@ export function OwnerAllocationChart({
   const unit = metric === 'cpu' ? 'core-hours' : 'GiB-hours';
   const coverage = { complete: data.items.slice(0, size).every((item) => item.complete) };
   useEffect(() => {
-    if (data.error?.denied || data.error?.expired) onFailure(data.error);
+    if (data.error && invalidatesUsageReport(data.error)) onFailure(data.error);
   }, [data.error, onFailure]);
   const reset = () => {
     if (scroll.current) scroll.current.scrollTop = 0;
