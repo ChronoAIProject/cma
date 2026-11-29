@@ -92,7 +92,7 @@ async fn adoption_preflight_retry_follows_the_original_turn() {
     let mut assembly = AgentMessageAssembly::default();
     let stream = uuid::Uuid::new_v4().to_string();
     let (ack, _) = mpsc::channel(2);
-    let retained = |cursor, update| ConversationUpdate::RuntimeOutput {
+    let retained = |cursor: u64, update: ConversationUpdate| ConversationUpdate::RuntimeOutput {
         receipt: RuntimeOutputReceipt::new(
             RuntimeOutputSource {
                 stream_id: stream.clone(),
