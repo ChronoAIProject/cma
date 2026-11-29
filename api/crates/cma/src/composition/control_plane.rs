@@ -313,6 +313,8 @@ impl ControlPlaneComposition {
                 task_experience: config.task_experience.clone(),
                 github_connection_approval: config.features.github_connection_approval,
                 runtime_adapter: adapter.clone(),
+                computer_recovery_enabled: config.features.computer_recovery_enabled,
+                recovery_desktop_admitted: config.agent_manager_replicas.is_some(),
             },
         );
         let projections = projections.with_commands(agent_access.commands.clone());

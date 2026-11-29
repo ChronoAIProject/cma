@@ -50,7 +50,9 @@ for (const width of [390, 1600]) {
           },
         }),
       );
-      await page.route('**/api/v1/agents/agt_contract/environment', (route) =>
+      const environmentUrl =
+        /\/api\/v1\/agents\/agt_contract\/environment(?:\?computer_recovery=true)?$/;
+      await page.route(environmentUrl, (route) =>
         route.fulfill({
           json: {
             agent_id: 'agt_contract',
