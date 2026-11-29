@@ -71,6 +71,8 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
         fresh_machine_image_origin_enabled;
     sandbox_model.managed_machine_updates = config.features.managed_machine_updates;
     sandbox_model.desktop_verified_runtime_image = config.desktop_verified_runtime_image.clone();
+    sandbox_model.prepared_guidance =
+        crate::agent_lifecycle::guidance::prepared_admission_instructions(&config.features);
     let sandbox_model = sandbox_model
         .configure_active_log_proofs(config.features.active_log_proofs)
         .await?;

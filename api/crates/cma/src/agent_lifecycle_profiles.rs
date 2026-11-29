@@ -2,11 +2,18 @@
 use super::*;
 use layer2_core::profiles::EnvironmentVariable;
 
+#[cfg(test)]
 pub(crate) fn prepared_default_agent_profile(
+) -> Result<layer2_core::profiles::AgentProfileContent, String> {
+    prepared_default_agent_profile_for(&crate::config::FeatureFlags::default())
+}
+
+pub(crate) fn prepared_default_agent_profile_for(
+    flags: &crate::config::FeatureFlags,
 ) -> Result<layer2_core::profiles::AgentProfileContent, String> {
     validation::agent_content(&guidance::profile_with_instructions(
         layer1_public::rest::AgentLifecycleProfile::default(),
-        Some(guidance::managed_v3()),
+        Some(guidance::prepared_admission_instructions(flags)),
     ))
     .map_err(|error| format!("default Agent preparation profile is invalid: {error:?}"))
 }
