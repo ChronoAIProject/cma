@@ -87,8 +87,10 @@ macro_rules! transaction {
                 }
                 Err(_) => break,
             };
-            let start =
-                crate::store::contention::discover(stop, start_transaction(&mut owned_session));
+            let start = crate::store::contention::finish_discovery(
+                stop,
+                start_transaction(&mut owned_session),
+            );
             let Some(started) = access_transaction_phase(stop, "start", start).await else {
                 break;
             };
@@ -109,7 +111,7 @@ macro_rules! transaction {
                         "abort_discovery",
                         owned_session.abort_guarded(),
                     );
-                    if crate::store::contention::discover(stop, abort)
+                    if crate::store::contention::finish_discovery(stop, abort)
                         .await
                         .is_some()
                         && is_confirmed_body_retry(&error)
@@ -140,7 +142,7 @@ macro_rules! transaction {
             let committed = if has_write(&value) {
                 commit.await
             } else {
-                match crate::store::contention::discover(stop, commit).await {
+                match crate::store::contention::finish_discovery(stop, commit).await {
                     Some(result) => result,
                     None => break,
                 }

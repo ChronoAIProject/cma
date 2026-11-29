@@ -1,5 +1,5 @@
 use super::{document, model::Record, read, unavailable, NativePreparedPlan};
-use crate::store::contention::{discover, transaction_phase};
+use crate::store::contention::{discover, finish_discovery, transaction_phase};
 use crate::store::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, record_bson, start_transaction,
     CommitOutcome, MongoSandboxStore,
@@ -92,7 +92,7 @@ impl MongoSandboxStore {
             let Some(started) = transaction_phase(
                 worker,
                 "start",
-                discover(stop, start_transaction(&mut session)),
+                finish_discovery(stop, start_transaction(&mut session)),
             )
             .await
             else {
@@ -120,7 +120,7 @@ impl MongoSandboxStore {
                 Err(PlanError::Discovery(error)) => {
                     let abort =
                         transaction_phase(worker, "abort_discovery", session.abort_guarded());
-                    if discover(stop, abort).await.is_none() {
+                    if finish_discovery(stop, abort).await.is_none() {
                         return Ok(());
                     }
                     if (is_transient(&error) || is_duplicate_key(&error))
@@ -149,7 +149,7 @@ impl MongoSandboxStore {
             };
             let commit = transaction_phase(worker, "commit", commit_transaction(&mut session));
             let committed = if read_only {
-                let Some(committed) = discover(stop, commit).await else {
+                let Some(committed) = finish_discovery(stop, commit).await else {
                     return Ok(());
                 };
                 committed

@@ -54,6 +54,20 @@ pub(super) async fn discover<T>(
     }
 }
 
+/// Keep the cleanup started by a cancelled read-only terminal command under
+/// the worker's custody until the cleanup finishes.
+pub(super) async fn finish_discovery<T>(
+    stop: Option<&tokio::sync::watch::Receiver<bool>>,
+    terminal: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    match stop {
+        Some(stop) => {
+            super::transaction_terminal::join_cleanup(discover(Some(stop), terminal)).await
+        }
+        None => Some(terminal.await),
+    }
+}
+
 pub(super) async fn transaction_phase<T>(
     worker: &'static str,
     phase: &'static str,
