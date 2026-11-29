@@ -5,6 +5,7 @@ use layer2_core::sandbox::{
     Agent, AgentStatus, AgentWorkStep, FirstMessageDelivery, SandboxStatus, WorkspaceStatus,
 };
 
+use super::connection_retry::{is_ambiguous_commit, publication_retry_backoff};
 use super::startup_support::{live_target, registry_failure};
 use super::support::{claimed_fence, AgentContext, WorkerFailure};
 use super::AgentWorker;
@@ -123,7 +124,7 @@ impl AgentWorker {
     ) -> Result<(), SandboxStoreError> {
         let fence = claimed_fence(&agent, &self.config.holder)?;
         let started = tokio::time::Instant::now();
-        for _ in 0..MAX_PUBLICATION_RETRIES {
+        for attempt in 0..MAX_PUBLICATION_RETRIES {
             // Reattachment may confirm settings/context after the original work
             // claim. A refreshed revision must never be published at an older
             // timestamp, including on later optimistic retries.
@@ -162,12 +163,35 @@ impl AgentWorker {
                         .registry
                         .recover_lost_publication(attachment)
                         .await;
+                    self.wake_command_scheduler(&agent.id);
                     return Ok(());
                 }
-                Err(SandboxStoreError::Conflict) => {
-                    let Some(current) = self.dependencies.store.get_agent(&agent.id).await? else {
-                        return Err(SandboxStoreError::NotFound);
+                Err(error)
+                    if matches!(error, SandboxStoreError::Conflict)
+                        || (matches!(error, SandboxStoreError::Unavailable(_))
+                            && !is_ambiguous_commit(&error)) =>
+                {
+                    if attempt + 1 >= MAX_PUBLICATION_RETRIES {
+                        return Err(error);
+                    }
+                    tokio::time::sleep(publication_retry_backoff(attempt)).await;
+                    let current = match self.dependencies.store.get_agent(&agent.id).await {
+                        Ok(Some(current)) => current,
+                        Ok(None) => return Err(SandboxStoreError::NotFound),
+                        Err(SandboxStoreError::Unavailable(_)) => continue,
+                        Err(read_error) => return Err(read_error),
                     };
+                    if current.work.step != AgentWorkStep::PublishConnection
+                        && current.work.lease.is_none()
+                        && current.work.next_fence == agent.work.next_fence
+                    {
+                        self.dependencies
+                            .registry
+                            .recover_lost_publication(attachment)
+                            .await;
+                        self.wake_command_scheduler(&agent.id);
+                        return Ok(());
+                    }
                     if !matches!(
                         current.status,
                         AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval

@@ -71,8 +71,10 @@ impl AgentCommandService {
         let record = reads.observed_command_unreleased(authorization, id).await;
         // Fence both the command result and its errors before exposing them.
         let header = reads.current_event_stream_header(authorization).await?;
-        let record =
-            record.map_err(|_| CommandAdmissionError::Ledger(CommandLedgerError::Unavailable))?;
+        let record = record.map_err(|error| match error {
+            AgentReadError::NotFound => CommandAdmissionError::Ledger(CommandLedgerError::NotFound),
+            _ => CommandAdmissionError::Ledger(CommandLedgerError::Unavailable),
+        })?;
         Ok((Self::reading(authorization, id, &record)?, header))
     }
     fn reading(

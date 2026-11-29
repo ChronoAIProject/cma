@@ -61,7 +61,7 @@ fn stale_member_generation_and_incomplete_pod_readiness_are_pending() {
         }
         let observed = sample(&member, &pod).unwrap();
         assert!(observed.binding.is_none(), "{change}");
-        assert!(!observed.crash_loop, "{change}");
+        assert!(observed.waiting_failure.is_none(), "{change}");
     }
 }
 
@@ -333,4 +333,42 @@ async fn metrics_are_bounded_and_include_cancellation() {
     }
     assert!(rendered.contains("cma_native_claim_guard_seconds_count"));
     assert!(!rendered.contains("private-pod"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn blocked_image_and_config_waiting_reasons_exit_immediately() {
+    for reason in [
+        "ImagePullBackOff",
+        "ErrImagePull",
+        "CreateContainerConfigError",
+        "InvalidImageName",
+    ] {
+        let (member, mut pod) = resources("pod-uid", 0, false, false);
+        pod.status
+            .as_mut()
+            .unwrap()
+            .container_statuses
+            .as_mut()
+            .unwrap()[0]
+            .state = Some(serde_json::from_value(json!({"waiting": {"reason": reason}})).unwrap());
+        let observed = sample(&member, &pod).unwrap();
+        let samples = Mutex::new(VecDeque::from([observed]));
+        let start = tokio::time::Instant::now();
+        let error = wait("bind", || async {
+            Ok(samples.lock().unwrap().pop_front().unwrap())
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error,
+            AdapterError::NativeClaimNotReady(NativeClaimGuardReason::ContainerBlocked),
+            "{reason}"
+        );
+        assert_eq!(start.elapsed(), Duration::ZERO, "{reason}");
+
+        // A terminating Pod does not report a startup waiting failure.
+        pod.metadata.deletion_timestamp =
+            Some(serde_json::from_value(json!("2026-11-26T12:00:00Z")).unwrap());
+        assert!(sample(&member, &pod).unwrap().waiting_failure.is_none());
+    }
 }

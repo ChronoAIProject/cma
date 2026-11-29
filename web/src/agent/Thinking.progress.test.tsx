@@ -16,6 +16,42 @@ const advance = (milliseconds: number) => act(() => vi.advanceTimersByTime(milli
 const notice = () => screen.queryByText('No new activity seen here');
 afterEach(() => vi.useRealTimers());
 
+it('advances elapsed time while text arrives every 100ms and measures silence from the last chunk', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(at));
+  const live = { threadId: 'agent', runId: '1', messageId: 'stream' };
+  let state = foldLiveEvent(
+    start(),
+    { ...live, type: 'TEXT_MESSAGE_START', role: 'assistant' },
+    'agent',
+  );
+  const view = render(<ActiveThinking conversation={state} />);
+  const appendChunk = () => {
+    state = foldLiveEvent(state, { ...live, type: 'TEXT_MESSAGE_CONTENT', delta: 'a' }, 'agent');
+    view.rerender(<ActiveThinking conversation={state} />);
+  };
+
+  for (let index = 0; index < 200; index++) {
+    advance(100);
+    appendChunk();
+  }
+
+  expect(state.messages.at(-1)?.content).toBe('a'.repeat(200));
+  expect(state.activeRunId).toBe('1');
+  expect(state.turnOutcomes?.['1']).toBeUndefined();
+  expect(view.container.querySelector('.thinking__elapsed')).toHaveTextContent('20s');
+  expect(notice()).not.toBeInTheDocument();
+
+  advance(threshold - 1);
+  expect(notice()).not.toBeInTheDocument();
+  advance(1);
+  expect(notice()?.parentElement).toHaveTextContent('No new activity seen here for 5m');
+  appendChunk();
+  expect(notice()).not.toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('Responding');
+  expect(view.container.querySelector('.thinking__elapsed')).toHaveTextContent('5m 20s');
+});
+
 it('shows the phase and recorded progress without treating reconnects as activity', () => {
   const phaseStarted = '2026-11-01T00:01:00Z';
   const toolOutput = '2026-11-01T00:02:00Z';

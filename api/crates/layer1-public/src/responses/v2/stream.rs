@@ -25,9 +25,16 @@ pub(super) async fn snapshot(
         .reads
         .observe_output_stream(&mut authorization)
         .map_err(error::read)?;
-    snapshot_mode(state, &authorization, receipt, true)
-        .await
-        .map_err(http_error)
+    let mut context = (state, &authorization, receipt);
+    read_cycle(
+        &mut context,
+        authorization.read_deadline(),
+        authorization.revalidation_deadline(),
+        |context| Box::pin(snapshot_mode(context.0, context.1, context.2, true)),
+        |_, failure, available| available && failure.advanced(),
+    )
+    .await
+    .map_err(http_error)
 }
 
 async fn snapshot_mode(

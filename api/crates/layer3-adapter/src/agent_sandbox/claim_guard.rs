@@ -20,6 +20,8 @@ pub enum NativeClaimGuardReason {
     Unschedulable,
     #[error("runtime container is in CrashLoopBackOff")]
     CrashLoop,
+    #[error("runtime container cannot start")]
+    ContainerBlocked,
     #[error("runtime container restarted during readiness observation")]
     Restarting,
 }
@@ -28,7 +30,34 @@ pub(super) struct Sample {
     binding: Option<PodBinding>,
     pod_uid: String,
     restart_count: Option<i32>,
-    crash_loop: bool,
+    waiting_failure: Option<NativeClaimGuardReason>,
+}
+
+pub(super) fn terminal_waiting_reason(pod: &Pod) -> Option<&'static str> {
+    if pod.metadata.deletion_timestamp.is_some() {
+        return None;
+    }
+    let reason = pod
+        .status
+        .as_ref()?
+        .container_statuses
+        .as_ref()?
+        .iter()
+        .find(|value| value.name == "runtime")?
+        .state
+        .as_ref()?
+        .waiting
+        .as_ref()?
+        .reason
+        .as_deref()?;
+    match reason {
+        "CrashLoopBackOff" => Some("CrashLoopBackOff"),
+        "ImagePullBackOff" => Some("ImagePullBackOff"),
+        "ErrImagePull" => Some("ErrImagePull"),
+        "CreateContainerConfigError" => Some("CreateContainerConfigError"),
+        "InvalidImageName" => Some("InvalidImageName"),
+        _ => None,
+    }
 }
 
 /// Call only after validating this Pod's exact Sandbox owner and namespace.
@@ -50,11 +79,15 @@ pub(super) fn sample(member: &DynamicObject, pod: &Pod) -> Result<Sample> {
         .as_ref()
         .and_then(|status| status.container_statuses.as_ref())
         .and_then(|containers| containers.iter().find(|value| value.name == "runtime"));
-    let crash_loop = container
-        .and_then(|value| value.state.as_ref())
-        .and_then(|state| state.waiting.as_ref())
-        .and_then(|state| state.reason.as_deref())
-        == Some("CrashLoopBackOff");
+    let waiting_failure = if member.metadata.deletion_timestamp.is_some() {
+        None
+    } else {
+        match terminal_waiting_reason(pod) {
+            Some("CrashLoopBackOff") => Some(NativeClaimGuardReason::CrashLoop),
+            Some(_) => Some(NativeClaimGuardReason::ContainerBlocked),
+            None => None,
+        }
+    };
     let ready = model::ready(member)
         && member.metadata.deletion_timestamp.is_none()
         && container.is_some_and(|value| {
@@ -77,7 +110,7 @@ pub(super) fn sample(member: &DynamicObject, pod: &Pod) -> Result<Sample> {
         binding,
         pod_uid,
         restart_count: container.map(|value| value.restart_count),
-        crash_loop,
+        waiting_failure,
     })
 }
 
@@ -117,10 +150,8 @@ where
                 .observe(async {
                     match observe().await {
                         Ok(observed) => {
-                            if observed.crash_loop {
-                                return Err(AdapterError::NativeClaimNotReady(
-                                    NativeClaimGuardReason::CrashLoop,
-                                ));
+                            if let Some(reason) = observed.waiting_failure {
+                                return Err(AdapterError::NativeClaimNotReady(reason));
                             }
                             if let Some(count) = observed.restart_count {
                                 if previous.as_ref().is_some_and(|(uid, prior)| {
@@ -170,6 +201,9 @@ pub(super) async fn bounded<T>(
             "unschedulable"
         }
         Err(AdapterError::NativeClaimNotReady(NativeClaimGuardReason::CrashLoop)) => "crash_loop",
+        Err(AdapterError::NativeClaimNotReady(NativeClaimGuardReason::ContainerBlocked)) => {
+            "container_blocked"
+        }
         Err(AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Restarting)) => "restarting",
         Err(_) => "error",
     };
@@ -203,6 +237,10 @@ impl Drop for ObservationMetric {
 }
 
 impl AgentSandboxClient {
+    pub(crate) fn native_claim_guard_enabled(&self) -> bool {
+        self.config.native_claim_guard_enabled
+    }
+
     pub(crate) async fn wait_ready_for_create(
         &self,
         runtime: &RuntimeHandle,
