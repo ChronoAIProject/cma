@@ -75,6 +75,7 @@ export async function followV2Agent(
           afterCursor: cursor,
           messageBindings: true,
           toolOutput: true,
+          toolExitCodes: true,
           retainedOutput: true,
           liveTimestamps: true,
           signal: observing,
