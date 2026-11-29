@@ -236,6 +236,7 @@ async fn closed_miss_uses_one_read_only_snapshot_with_point_reads() {
         database,
         config: store.config.clone(),
         coverage_held: false,
+        contain_documents: false,
     };
     assert!(matches!(
         reader.lookup(&original, &request).await.unwrap(),
@@ -456,3 +457,6 @@ async fn exercise_opaque_lifecycle_lookup(desktop: bool) {
     );
     store.database.drop().await.unwrap();
 }
+
+#[path = "mongo_coverage_rotation_tests.rs"]
+mod mongo_coverage_rotation_tests;
