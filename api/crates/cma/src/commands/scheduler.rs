@@ -303,9 +303,16 @@ impl ScheduledWork {
             }
             let worker = self.worker.clone();
             let work_id = id.clone();
-            let task = self
-                .tasks
-                .spawn(async move { worker.run_one(&work_id).await.map(TaskOutput::Completed) });
+            let dispatched = item.dispatched;
+            let task = self.tasks.spawn(async move {
+                let work = worker.run_one(&work_id);
+                let result = if dispatched {
+                    crate::telemetry::command_reconcile::observe_dispatched(&work_id, work).await
+                } else {
+                    work.await
+                };
+                result.map(TaskOutput::Completed)
+            });
             self.kinds.insert(task.id(), TaskKind::Command(item, false));
         }
     }
@@ -341,14 +348,13 @@ impl ScheduledWork {
                     }
                     _ if item.dispatched => {
                         crate::telemetry::command_reconcile::Outcome::Error.record();
-                        let code = match &result {
-                            Ok((_, Err(error))) => error.code(),
-                            _ => "task_terminated",
-                        };
-                        tracing::warn!(
-                            code,
-                            "Dispatched command reconciliation failed; scheduling retry"
-                        );
+                        if result.is_err() {
+                            crate::telemetry::command_reconcile::retry_warning(
+                                &id,
+                                "task_terminated",
+                                None,
+                            );
+                        }
                         self.reconciliation.failed(&id, now)
                     }
                     _ => Duration::ZERO,
