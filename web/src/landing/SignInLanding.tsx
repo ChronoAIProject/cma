@@ -36,9 +36,11 @@ const STEPS = [
 ] as const;
 
 export function SignInLanding({
+  as: Root = 'main',
   onSignIn,
   legalTerms,
 }: {
+  readonly as?: 'main' | 'div';
   readonly onSignIn: (returnTo?: string) => Promise<void>;
   /** Published terms the person accepts by continuing. */
   readonly legalTerms?: LegalTerms;
@@ -72,7 +74,7 @@ export function SignInLanding({
   }, [entering]);
   const busy = entering !== undefined;
   return (
-    <main
+    <Root
       className={`auth-gate sign-in-landing${busy ? ' sign-in-landing--entering' : ''}`}
       aria-busy={busy}
     >
@@ -165,6 +167,6 @@ export function SignInLanding({
           </div>
         </section>
       </div>
-    </main>
+    </Root>
   );
 }
