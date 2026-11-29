@@ -165,8 +165,9 @@ function TaskHomeContent({
     if (!lifecycle.bindAgent(agent.id)) return;
     opened.current = operation.id;
     handoff();
+    home?.onSetupHandoff?.(operation);
     onCreated({ kind: 'agent', agentId: agent.id });
-  }, [agent, handoff, lifecycle, onCreated, operation, preparationDraft]);
+  }, [agent, handoff, home, lifecycle, onCreated, operation, preparationDraft]);
   const submission = taskSubmission(
     { ...draft, template },
     {

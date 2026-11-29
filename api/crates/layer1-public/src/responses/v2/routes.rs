@@ -45,7 +45,17 @@ pub(super) struct CreateV2ResponseRequest {
     binding_generation: Option<u64>,
     store: Option<bool>,
 }
-#[utoipa::path(post, path = "/api/v2/responses", tag = "responses v2", request_body = CreateV2ResponseRequest, params(("Idempotency-Key" = Option<String>, Header)), responses((status = 200, body = String, content_type = "text/event-stream"), (status = 422, body = Value)))]
+#[utoipa::path(
+    post, path = "/api/v2/responses", tag = "responses v2",
+    request_body = CreateV2ResponseRequest,
+    params(("Idempotency-Key" = Option<String>, Header)),
+    responses(
+        (status = 200, body = String, content_type = "text/event-stream"),
+        (status = 400, description = "Malformed or missing JSON (invalid_json)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 409, description = "Command conflict, including reuse of an idempotency key with different input (agent_command_key_conflict)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 422, description = "Invalid response request fields", body = error::ResponsesV2ErrorEnvelope)
+    )
+)]
 pub(super) async fn create(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -54,7 +64,17 @@ pub(super) async fn create(
 ) -> Response {
     submit(state, auth, headers, body, None).await
 }
-#[utoipa::path(post, path = "/api/v2/agents/{agent_id}/responses", tag = "responses v2", request_body = CreateV2ResponseRequest, params(("agent_id" = String, Path), ("Idempotency-Key" = Option<String>, Header)), responses((status = 200, body = String, content_type = "text/event-stream"), (status = 422, body = Value)))]
+#[utoipa::path(
+    post, path = "/api/v2/agents/{agent_id}/responses", tag = "responses v2",
+    request_body = CreateV2ResponseRequest,
+    params(("agent_id" = String, Path), ("Idempotency-Key" = Option<String>, Header)),
+    responses(
+        (status = 200, body = String, content_type = "text/event-stream"),
+        (status = 400, description = "Malformed or missing JSON (invalid_json)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 409, description = "Command conflict, including reuse of an idempotency key with different input (agent_command_key_conflict)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 422, description = "Invalid response request fields", body = error::ResponsesV2ErrorEnvelope)
+    )
+)]
 pub(super) async fn create_alias(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -351,7 +371,17 @@ pub(super) async fn retrieve(
 pub(super) struct ReplayQuery {
     starting_after: Option<u64>,
 }
-#[utoipa::path(get, path = "/api/v2/responses/{response_id}/events", tag = "responses v2", params(("response_id" = String, Path), ("starting_after" = Option<u64>, Query), ("Last-Event-ID" = Option<String>, Header)), responses((status = 200, body = String, content_type = "text/event-stream")))]
+#[utoipa::path(
+    get, path = "/api/v2/responses/{response_id}/events", tag = "responses v2",
+    params(("response_id" = String, Path), ("starting_after" = Option<u64>, Query), ("Last-Event-ID" = Option<String>, Header)),
+    responses(
+        (status = 200, body = String, content_type = "text/event-stream"),
+        (status = 422, description = "Invalid replay cursor (invalid_replay_cursor)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 429, description = "Replay admission capacity exhausted", body = crate::rest::ProblemDocument,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait before retrying replay")))
+    )
+)]
 pub(super) async fn replay(
     State(state): State<ResponsesV2State>,
     auth: Auth,

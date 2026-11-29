@@ -248,7 +248,7 @@ async fn closed_miss_uses_one_read_only_snapshot_with_point_reads() {
             .iter()
             .map(|(name, _)| name.as_str())
             .collect::<Vec<_>>(),
-        ["find", "find", "find"]
+        ["find", "find", "find", "find"]
     );
     let first_read = &commands[0].1;
     assert_eq!(
@@ -267,12 +267,16 @@ async fn closed_miss_uses_one_read_only_snapshot_with_point_reads() {
             .unwrap(),
         owner.as_str()
     );
-    assert!(commands[1]
+    assert_eq!(
+        commands[1].1.get_document("filter").unwrap(),
+        &doc! {"_id": format!("coverage-hold:{}:{}", store.config.deployment, store.config.epoch)}
+    );
+    assert!(commands[2]
         .1
         .get_document("filter")
         .unwrap()
         .contains_key("_id"));
-    assert!(commands[2]
+    assert!(commands[3]
         .1
         .get_document("filter")
         .unwrap()
@@ -292,7 +296,7 @@ async fn closed_miss_uses_one_read_only_snapshot_with_point_reads() {
             Some(mongodb::bson::Bson::Int32(750) | mongodb::bson::Bson::Int64(750))
         ));
     }
-    assert_eq!(snapshot_times[0], snapshot_times[1]);
+    assert_eq!(snapshot_times, vec![snapshot_times[0]; 3]);
     let admin = store.database.client().database("admin");
     admin
         .run_command(doc! {

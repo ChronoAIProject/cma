@@ -42,6 +42,7 @@ pub(crate) const CREDENTIAL_EXPIRY_MARGIN: Duration = Duration::from_secs(5 * 60
 const DEFAULT_LEASE: Duration = Duration::from_secs(15 * 60);
 const DEFAULT_RETRY: Duration = Duration::from_secs(30);
 const WORK_BATCH_SIZE: u16 = 50;
+pub(crate) const AGENTS_STOPPING_DETAIL: &str = "sandbox agents are still stopping";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum SandboxDependencyError {
@@ -103,6 +104,7 @@ pub(crate) struct SandboxWorkerConfig {
     pub renewable_work: bool,
     pub work_retry_policy_enabled: bool,
     pub native_create_retry_enabled: bool,
+    pub native_home_readiness_recheck_enabled: bool,
     pub reopen_output_refusal_enabled: bool,
     pub park_runtime_update_sandbox: Option<SandboxId>,
     pub home_policy: Option<layer3_adapter::HomeVolumePolicy>,
@@ -141,6 +143,7 @@ impl SandboxWorkerConfig {
             home_policy: None,
             work_retry_policy_enabled: false,
             native_create_retry_enabled: false,
+            native_home_readiness_recheck_enabled: false,
             reopen_output_refusal_enabled: false,
             park_runtime_update_sandbox: None,
             execution: Default::default(),

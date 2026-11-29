@@ -32,10 +32,10 @@ import { useResourceActions } from './ResourceActions';
 import { Button } from './ui/Button';
 import { consoleLinks } from './ConsoleLinks';
 import { ShellCommandMenu } from './shell/ShellCommandMenu';
-import { ConsoleNotices, NotFoundView, UnavailableView } from './ConsoleViews';
+import { ConsoleNotices, NotFoundView, UnavailableView, useConsoleTitle } from './ConsoleViews';
 import { ConsoleLanding } from './ConsoleLanding';
 import { consoleCreationAccess } from './ConsoleCreationAccess';
-import { useDocumentTitle } from './ui/useDocumentTitle';
+import { useTaskPreparationHandoff } from './preparation/TaskPreparationHandoff';
 import './Console.css';
 import { useConsoleAgentAccess } from './resources/consoleAgentAccess';
 import { useNavigationOpeningPreparation } from './agent/useOpeningPreparation';
@@ -158,14 +158,12 @@ export function ConsoleContent({
   const [commandsOpen, setCommandsOpen] = useState(false);
   const newAgent = useCallback(() => onCreate?.({ kind: 'new_agent' }), [onCreate]);
   const showAgentPanel = !accessUncertain && !agent.retained && Boolean(personalAgentId ?? shared);
-  useDocumentTitle(
-    route.kind === 'home' || route.kind === 'agent_manager'
-      ? 'Agent Manager'
-      : route.kind === 'not_found'
-        ? 'Page not found'
-        : undefined,
-    route.kind === 'agent' && (personalAgentId ?? shared) !== undefined ? 'inherit' : 'product',
+  useConsoleTitle(route, (personalAgentId ?? shared) !== undefined);
+  const taskPreparation = useTaskPreparationHandoff(
+    { client, viewerId: user.id, authEpoch, agentId: selectedAgent },
+    { accessUncertain, access: agentAccess.state, agent },
   );
+  const pendingAccess = client.resourceViews && !personalAgentId && !taskPreparation.operation;
   const content =
     route.kind === 'artifacts' || route.kind === 'document' ? (
       <Suspense fallback={<SkeletonRows rows={3} label="Opening Artifacts" />}>
@@ -217,7 +215,7 @@ export function ConsoleContent({
         onDetailsOpenChange={setDetailsOpen}
         onNavigate={onNavigate}
       />
-    ) : selectedAgent !== undefined && client.resourceViews && personalAgentId === undefined ? (
+    ) : selectedAgent !== undefined && pendingAccess ? (
       <AgentAccessPending state={agentAccess.state} onRetry={agentAccess.reload} />
     ) : route.kind === 'agent' ? (
       <CharacterColorContext value={located?.sandbox.color}>
@@ -227,6 +225,7 @@ export function ConsoleContent({
           key={route.agentId}
           user={user}
           lifecycleClient={client}
+          openingSetupOperation={taskPreparation.operation}
           draft={draft}
           agentId={route.agentId}
           viewerId={user.id}
@@ -333,6 +332,7 @@ export function ConsoleContent({
           scope: navigationScope,
           onRetry: refreshNavigation,
           onNavigate,
+          onSetupHandoff: taskPreparation.retain,
         }}
         onCreated={(target) => {
           setRevision((value) => value + 1);

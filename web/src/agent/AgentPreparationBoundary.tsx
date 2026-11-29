@@ -119,6 +119,40 @@ function PreparationHost(
       lifecycle.clear();
     }
   }, [authorized, detail, matched, operation, lifecycle, pendingDraft, preparing, agentId]);
+  const failure = lifecycleFailureMessage(lifecycle?.failure, {
+    label: 'Retry setup status',
+    kind: 'status',
+  });
+  const opening = props.openingSetupOperation;
+  if (opening && !props.accessUncertain) {
+    const observed = matched && operation?.id === opening.id ? operation : undefined;
+    return (
+      <section className="agent-surface agent-preparation">
+        <PreparationView
+          model={derivePreparationView({
+            receipt: { id: opening.id },
+            operation: observed ?? (failure ? undefined : opening),
+            agentId,
+            readError: failure,
+          })}
+          motion={{
+            client,
+            viewerId,
+            ...props.firstSendContext,
+            requestKey: intent?.key ?? opening.id,
+            agentId,
+          }}
+          actions={
+            failure && lifecycle ? (
+              <Button variant="outline" onClick={lifecycle.retryStatus}>
+                Retry setup status
+              </Button>
+            ) : undefined
+          }
+        />
+      </section>
+    );
+  }
   if (!preparing || !detail)
     return (
       <ActiveAgentSurface
@@ -157,10 +191,6 @@ function PreparationHost(
     props.permissions?.deleteSandbox === true,
     controller.progressObservation,
   );
-  const failure = lifecycleFailureMessage(lifecycle?.failure, {
-    label: 'Retry setup status',
-    kind: 'status',
-  });
   const observation = controller.progressObservation;
   const confirmedSandbox =
     observation?.sandbox.id === detail.sandbox.id && !observation.stale
