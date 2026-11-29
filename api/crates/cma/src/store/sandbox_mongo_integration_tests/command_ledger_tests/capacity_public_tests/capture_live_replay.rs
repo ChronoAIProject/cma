@@ -276,6 +276,7 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
         assert_advanced(&before, &writer, turn).await;
         if warmup_chunks > 0 {
             let capture = source
+                .gate
                 .store
                 .agent_response_log_capture(&before, Some(turn))
                 .await
