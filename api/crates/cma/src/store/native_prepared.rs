@@ -44,9 +44,14 @@ pub(super) async fn ensure_indexes(
     collection: &Collection<Document>,
 ) -> Result<(), layer2_core::StoreError> {
     collection
-        .create_indexes([IndexModel::builder()
-            .keys(doc! {"kind":1,"state":1,"check_after":1,"lease_until":1})
-            .build()])
+        .create_indexes([
+            IndexModel::builder()
+                .keys(doc! {"kind":1,"state":1,"check_after":1,"lease_until":1})
+                .build(),
+            IndexModel::builder()
+                .keys(doc! {"kind":1,"state":1,"record.payload.state":1})
+                .build(),
+        ])
         .await
         .map(|_| ())
         .map_err(|e| layer2_core::StoreError::Unavailable(e.to_string()))

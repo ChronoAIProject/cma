@@ -33,6 +33,9 @@ pub(super) async fn ensure_indexes(
             IndexModel::builder()
                 .keys(doc! { "state": 1, "check_after": 1, "lease_until": 1 })
                 .build(),
+            IndexModel::builder()
+                .keys(doc! { "state": 1, "record.state": 1 })
+                .build(),
         ])
         .await
         .map(|_| ())

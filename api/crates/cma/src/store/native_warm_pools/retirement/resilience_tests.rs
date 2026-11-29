@@ -27,21 +27,40 @@ fn retirement_sandbox_filter_excludes_settled_retired_and_keeps_quarantined_rows
 }
 
 #[test]
-fn retirement_prepared_and_warm_filters_exclude_only_terminal_states() {
+fn retirement_prepared_and_warm_filters_require_top_level_and_payload_terminal_agreement() {
     let prepared = retirement_prepared_filter();
-    assert_eq!(prepared.get_str("kind").unwrap(), "reservation");
+    assert_eq!(prepared.len(), 1);
+    let prepared_or = prepared.get_array("$or").unwrap();
+    assert_eq!(prepared_or.len(), 3);
     assert_eq!(
-        prepared.get_document("state").unwrap(),
-        &doc! {"$nin": ["claimed", "retired"]}
+        prepared_or[0].as_document().unwrap(),
+        &doc! { "kind": "reservation", "state": { "$nin": ["claimed", "retired"] } }
     );
-    assert_eq!(prepared.len(), 2);
+    assert_eq!(
+        prepared_or[1].as_document().unwrap(),
+        &doc! { "kind": "reservation", "state": "claimed", "record.payload.state": { "$ne": "claimed" } }
+    );
+    assert_eq!(
+        prepared_or[2].as_document().unwrap(),
+        &doc! { "kind": "reservation", "state": "retired", "record.payload.state": { "$ne": "retired" } }
+    );
 
     let warm = retirement_warm_filter();
-    assert_eq!(
-        warm.get_document("state").unwrap(),
-        &doc! {"$nin": ["claimed", "retired"]}
-    );
     assert_eq!(warm.len(), 1);
+    let warm_or = warm.get_array("$or").unwrap();
+    assert_eq!(warm_or.len(), 3);
+    assert_eq!(
+        warm_or[0].as_document().unwrap(),
+        &doc! { "state": { "$nin": ["claimed", "retired"] } }
+    );
+    assert_eq!(
+        warm_or[1].as_document().unwrap(),
+        &doc! { "state": "claimed", "record.state": { "$ne": "claimed" } }
+    );
+    assert_eq!(
+        warm_or[2].as_document().unwrap(),
+        &doc! { "state": "retired", "record.state": { "$ne": "retired" } }
+    );
 }
 
 #[test]
@@ -392,6 +411,40 @@ async fn retirement_scan_skips_retired_released_sandboxes_and_retries_timed_out_
         store.retirement_homes(&old, &image).await.unwrap(),
         Some(vec![])
     );
+
+    // Top-level/payload state disagreement must still be scanned and hold retirement.
+    let prepared_col = db.collection::<Document>("native_prepared_sandboxes");
+    prepared_col
+        .insert_one(doc! {
+            "_id": "prep-disagree", "kind": "reservation", "state": "retired",
+            "record": { "payload": { "state": "retiring" } },
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.retirement_homes(&old, &image).await,
+        Err(WarmPoolError::Unavailable)
+    ));
+    prepared_col
+        .delete_one(doc! {"_id": "prep-disagree"})
+        .await
+        .unwrap();
+    let warm_col = db.collection::<Document>("warm_sandboxes");
+    warm_col
+        .insert_one(doc! {
+            "_id": "warm-disagree", "state": "retired",
+            "record": { "state": "retiring" },
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.retirement_homes(&old, &image).await,
+        Err(WarmPoolError::Unavailable)
+    ));
+    warm_col
+        .delete_one(doc! {"_id": "warm-disagree"})
+        .await
+        .unwrap();
 
     // A never-activated retired candidate is NOT historical and can be prepared again.
     let mut timed_out = old.clone();
