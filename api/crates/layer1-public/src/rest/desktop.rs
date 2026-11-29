@@ -1,6 +1,6 @@
 //! Public desktop discovery and owner-authenticated binary stream.
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::{
@@ -114,9 +114,23 @@ async fn websocket(
         Err(error) => return problem(error),
     };
     let permit = crate::request_custody::retain();
+    // Axum calls exactly one callback. Either path owns the connection until
+    // its renewal task and close have settled.
+    let pending = Arc::new(Mutex::new(Some((connection, permit))));
+    let failed_connection = pending.clone();
+    let cleanup_service = state.service.clone();
     ws.max_message_size(8 * 1024 * 1024)
         .max_frame_size(8 * 1024 * 1024)
+        .on_failed_upgrade(move |_| {
+            let (mut connection, permit) = failed_connection.lock().unwrap().take().unwrap();
+            tokio::spawn(async move {
+                let _permit = permit;
+                cleanup_service.close_connection(&mut connection).await;
+                drop(connection);
+            });
+        })
         .on_upgrade(move |socket| async move {
+            let (connection, permit) = pending.lock().unwrap().take().unwrap();
             let _permit = permit;
             relay(state.service, caller, id, socket, connection).await;
         })
