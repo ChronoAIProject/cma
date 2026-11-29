@@ -98,6 +98,7 @@ impl Replica {
 }
 
 struct Fixture {
+    contain_documents: bool,
     mongo: ClientOptions,
     database: Database,
     provider: Provider,
@@ -123,6 +124,7 @@ impl Fixture {
             uuid::Uuid::new_v4().simple()
         ));
         Self {
+            contain_documents: false,
             mongo,
             database,
             provider: Provider::default(),
@@ -146,11 +148,11 @@ impl Fixture {
         options.app_name = Some(mongo_app_name.clone());
         let client = Client::with_options(options).unwrap();
         let database = client.database(self.database.name());
-        let store = Arc::new(
-            crate::store::open_pointer_fixture_pool_store(&database, DEPLOYMENT)
-                .await
-                .unwrap(),
-        );
+        let mut store = crate::store::open_pointer_fixture_pool_store(&database, DEPLOYMENT)
+            .await
+            .unwrap();
+        store.set_startup_document_containment(self.contain_documents);
+        let store = Arc::new(store);
         let provider = self.provider.for_replica();
         let backend = resize::PoolBackend(provider.clone());
         let adapter = CodexAdapter::with_backend(backend, CodexSandboxSpec::default());
