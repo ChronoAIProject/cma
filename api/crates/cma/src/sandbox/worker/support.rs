@@ -1,6 +1,8 @@
 use std::time::{Duration, SystemTime};
 
-use layer2_core::sandbox::store::{SandboxLifecycleStore, SandboxStoreError, SandboxTransaction};
+use layer2_core::sandbox::store::{
+    SandboxLifecycleStore, SandboxStoreError, SandboxTransaction, SandboxTransactionOutcome,
+};
 use layer2_core::sandbox::work_retry::WorkRetryFailure;
 use layer2_core::sandbox::{
     Sandbox, SandboxEventKind, SandboxStatus, SandboxWorkStep, TypedFailure,
@@ -55,6 +57,7 @@ impl SandboxWorker {
             event,
         )
         .await
+        .map(|_| ())
     }
 
     pub(super) async fn advance_status(
@@ -98,6 +101,7 @@ impl SandboxWorker {
             },
         )
         .await
+        .map(|_| ())
     }
 
     pub(super) async fn handle_failure(
@@ -133,6 +137,7 @@ impl SandboxWorker {
             SandboxEventKind::Failed { failure: typed },
         )
         .await
+        .map(|_| ())
     }
 
     pub(super) async fn retry_failure(
@@ -190,7 +195,7 @@ impl SandboxWorker {
         } else {
             failure.typed()
         };
-        commit_advance(
+        let outcome = commit_advance(
             &self.dependencies.store,
             expected_revision,
             sandbox,
@@ -202,7 +207,7 @@ impl SandboxWorker {
         )
         .await?;
         if exhausted {
-            metrics::counter!("cma_sandbox_retirement_retry_exhausted_total").increment(1);
+            record_retirement_exhaustion(outcome);
             return Ok(());
         }
         super::retry::native_retry_published(native_retry);
@@ -229,12 +234,12 @@ async fn commit_advance(
     sandbox: Sandbox,
     event_at: String,
     event: SandboxEventKind,
-) -> Result<(), SandboxStoreError> {
+) -> Result<SandboxTransactionOutcome, SandboxStoreError> {
     sandbox.validate().map_err(|error| {
         SandboxStoreError::Corrupt(format!("advanced sandbox is invalid: {error}"))
     })?;
     store
-        .commit(SandboxTransaction::SaveSandboxAndAppend {
+        .commit_with_outcome(SandboxTransaction::SaveSandboxAndAppend {
             command_revival: None,
             released_runtime: None,
             expected_revision,
@@ -244,6 +249,16 @@ async fn commit_advance(
         })
         .await
 }
+
+fn record_retirement_exhaustion(outcome: SandboxTransactionOutcome) {
+    if outcome == SandboxTransactionOutcome::Applied {
+        metrics::counter!("cma_sandbox_retirement_retry_exhausted_total").increment(1);
+    }
+}
+
+#[cfg(test)]
+#[path = "support/retirement_metrics_tests.rs"]
+mod retirement_metrics_tests;
 
 pub(super) fn runtime(sandbox: &Sandbox) -> Option<RuntimeHandle> {
     sandbox
