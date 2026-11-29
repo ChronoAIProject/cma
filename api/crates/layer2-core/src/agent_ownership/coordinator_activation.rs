@@ -57,6 +57,7 @@ impl OwnershipCoordinator {
             // Already passed: nothing is ready until registration sets it.
             member_deadline: std::sync::Mutex::new(Instant::now()),
             skipped_heartbeats: AtomicU32::new(0),
+            dependency_hold: AtomicBool::new(false),
             draining: AtomicBool::new(false),
             lifecycle: watch::channel(Lifecycle::Serving).0,
             retry: Mutex::new(super::super::heartbeat_retry::RetryState::new()),

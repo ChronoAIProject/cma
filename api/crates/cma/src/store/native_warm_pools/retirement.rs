@@ -5,7 +5,11 @@ use layer3_adapter::{agent_sandbox::NativePoolDrain, HomeVolumeAttachment};
 
 mod eligibility;
 pub(super) mod machine_selection;
+mod quarantine_scope;
+mod standard_fence;
 use eligibility::{owned_home, warm_blocks};
+use standard_fence::standard_policy_superseded;
+pub(super) use standard_fence::{agent_selection_ambiguous, begin};
 
 const MAX_RECORDS: i64 = 10_000;
 
@@ -26,6 +30,8 @@ pub(super) fn release_order(machine: bool) -> Document {
     let mut order = doc! {"activated_at": -1};
     if machine {
         order.insert("machine_plan_activated_at", -1);
+    } else {
+        order.insert("agent_plan_activated_at", -1);
     }
     // Prefer a live target over a retiring/retired same-timestamp policy plan.
     order.insert("retired", 1);
@@ -64,6 +70,7 @@ pub(super) async fn activate(store: &MongoNativeWarmPools, id: &str) -> Result<(
         || latest.retiring
         || latest.retired
         || (row.machine && (latest.id != row.id || row.machine_plan_activated_at.is_none()))
+        || (!row.machine && (latest.id != row.id || row.agent_plan_activated_at.is_none()))
     {
         return Err(WarmPoolError::Conflict);
     }
@@ -80,6 +87,9 @@ pub(super) async fn activate(store: &MongoNativeWarmPools, id: &str) -> Result<(
         return Err(WarmPoolError::Conflict);
     }
     if row.machine && machine_selection_ambiguous(store, &row).await? {
+        return Err(WarmPoolError::Conflict);
+    }
+    if !row.machine && agent_selection_ambiguous(store, &row).await? {
         return Err(WarmPoolError::Conflict);
     }
     Ok(())
@@ -114,7 +124,9 @@ async fn authorized(
         .await
         .map_err(|_| WarmPoolError::Unavailable)?
         .ok_or(WarmPoolError::Conflict)?;
-    if observed.machine_plan_activated_at != target.machine_plan_activated_at {
+    if observed.machine_plan_activated_at != target.machine_plan_activated_at
+        || observed.agent_plan_activated_at != target.agent_plan_activated_at
+    {
         return Err(WarmPoolError::Conflict);
     }
     // Tombstones retain release order even after old capacity is removed.
@@ -151,31 +163,15 @@ async fn authorized(
         }
         selected_at
     } else if !target.machine && same_image {
-        // A superseded same-image Standard policy/home plan shares the image's
-        // release timestamp with its live replacement. Require another live
-        // target on the same image with a different plan digest.
-        if target.activated_at.is_some_and(|at| at > latest) {
+        // Require a uniquely selected, strictly newer Standard policy
+        // generation on the same image before authorizing retirement.
+        if !standard_policy_superseded(target, &selected) {
             return Ok(false);
         }
-        let mut replacement = release_scope(store, false);
-        replacement.extend(doc! {
-            "activated_at": latest,
-            "plan.spec.image.uri": image,
-            "retiring": {"$ne": true},
-            "retired": {"$ne": true},
-            "_id": {"$ne": &target.id},
-            "plan.config_sha256": {"$ne": &target.plan.config_sha256},
-        });
-        if store
-            .targets
-            .find_one(replacement)
-            .await
-            .map_err(|_| WarmPoolError::Unavailable)?
-            .is_none()
-        {
+        let Some(selected_at) = selected.agent_plan_activated_at else {
             return Ok(false);
-        }
-        latest
+        };
+        selected_at
     } else {
         if target.activated_at.is_some_and(|at| at >= latest) {
             return Ok(false);
@@ -199,6 +195,12 @@ async fn authorized(
     if target.machine
         && selected.machine_plan_activated_at.is_some()
         && machine_selection_ambiguous(store, &selected).await?
+    {
+        return Ok(false);
+    }
+    if !target.machine
+        && selected.agent_plan_activated_at.is_some()
+        && agent_selection_ambiguous(store, &selected).await?
     {
         return Ok(false);
     }
@@ -281,9 +283,11 @@ async fn scan(
     let mut quarantined = false;
     for document in documents(store, "sandboxes", retirement_sandbox_filter()).await? {
         if crate::store::sandbox_quarantine::contains(&document) {
-            // Ownership is unknown. Preserve the hold while checking for
-            // independent blockers that must still fail startup admission.
-            quarantined = true;
+            if quarantine_scope::quarantined_blocks_target(&document, target) {
+                // Target dependency cannot be ruled out. Preserve the hold while
+                // checking for independent blockers that must still fail startup.
+                quarantined = true;
+            }
             continue;
         }
         let sandbox = crate::store::sandboxes::read_sandbox(&document)
@@ -374,39 +378,6 @@ fn log_deferral(target: &PoolTarget, reason: &'static str) {
     );
 }
 
-pub(super) async fn begin(
-    store: &MongoNativeWarmPools,
-    target: &PoolTarget,
-) -> Result<PoolTarget, WarmPoolError> {
-    if target.retiring {
-        return Ok(target.clone());
-    }
-    let mut filter = fence(target);
-    filter.insert("preparation", doc! {"$exists": false});
-    filter.insert(
-        "activated_at",
-        mongodb::bson::serialize_to_bson(&target.activated_at)
-            .map_err(|_| WarmPoolError::Unavailable)?,
-    );
-    filter.insert(
-        "machine_plan_activated_at",
-        mongodb::bson::serialize_to_bson(&target.machine_plan_activated_at)
-            .map_err(|_| WarmPoolError::Unavailable)?,
-    );
-    let updated = store
-        .targets
-        .find_one_and_update(
-            filter,
-            doc! {
-                "$set":{"retiring":true,"target_replicas":0_i64},"$inc":{"revision":1_i64}
-            },
-        )
-        .return_document(ReturnDocument::After)
-        .await
-        .map_err(|_| WarmPoolError::Unavailable)?;
-    updated.ok_or(WarmPoolError::Conflict).and_then(validate)
-}
-
 pub(super) async fn remove(
     store: &MongoNativeWarmPools,
     target: &PoolTarget,
@@ -456,6 +427,8 @@ pub(super) fn retirement_sandbox_filter() -> Document {
 
 #[cfg(test)]
 pub(super) mod eligibility_tests;
+#[cfg(test)]
+mod quarantine_scope_tests;
 #[cfg(test)]
 mod resilience_tests;
 #[cfg(test)]

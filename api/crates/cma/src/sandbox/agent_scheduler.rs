@@ -15,6 +15,8 @@ use super::agent_worker::{AgentWorker, ConnectionSweep, ScheduleOutcome};
 use super::lifecycle_failure::{
     LifecycleAttempt, LifecycleTaskFailure, Origin, Phase, DISCOVERY_BATCH, DISCOVERY_DEADLINE,
 };
+#[path = "agent_scheduler_claim_retry.rs"]
+mod claim_retry;
 #[path = "agent_scheduler_completion.rs"]
 mod completion;
 #[path = "agent_scheduler_diagnostics.rs"]
@@ -45,6 +47,9 @@ trait AgentScheduleWork: Send + Sync {
     }
 
     async fn due(&self, now: SystemTime, limit: u16) -> Result<Vec<AgentId>, SandboxStoreError>;
+    async fn workspace_wait_retry_superseded(&self, _id: &AgentId, _revision: u64) -> bool {
+        false
+    }
     async fn reconcile(&self, now: SystemTime) -> Result<usize, SandboxStoreError>;
     async fn reconcile_slice(
         &self,
@@ -69,6 +74,10 @@ impl AgentScheduleWork for AgentWorker {
         layer2_core::diagnostic_context::DiagnosticContext::background("scheduler")
             .scope(self.due_work(now, limit))
             .await
+    }
+
+    async fn workspace_wait_retry_superseded(&self, id: &AgentId, revision: u64) -> bool {
+        AgentWorker::workspace_wait_retry_superseded(self, id, revision).await
     }
 
     async fn reconcile(&self, now: SystemTime) -> Result<usize, SandboxStoreError> {
@@ -187,6 +196,10 @@ impl AgentScheduler {
                             break;
                         }
                         let startup_probe = work.worker.next_startup_probe();
+                        let claim_retry = work
+                            .has_execution_slot()
+                            .then(|| work.claim_retries.next())
+                            .flatten();
                         tokio::select! {
                             changed = shutdown.changed() => {
                                 if changed.is_err() || *shutdown.borrow() {
@@ -215,7 +228,8 @@ impl AgentScheduler {
                             // Keep one coalesced hint through a full queue, full capacity,
                             // or an in-progress discovery that may predate the admission.
                             _ = admitted.notified(), if work.can_discover() => work.discover(),
-                            _ = startup_probe_wake(startup_probe), if startup_probe.is_some() && work.can_discover() => work.discover(),
+                            _ = deadline_wake(startup_probe), if startup_probe.is_some() && work.can_discover() => work.discover(),
+                            _ = deadline_wake(claim_retry), if claim_retry.is_some() => {},
                         }
                         if !*shutdown.borrow() {
                             work.fill_slots();
@@ -246,7 +260,7 @@ impl AgentScheduler {
     }
 }
 
-async fn startup_probe_wake(deadline: Option<Instant>) {
+async fn deadline_wake(deadline: Option<Instant>) {
     if let Some(deadline) = deadline {
         tokio::time::sleep_until(deadline).await;
     }
@@ -255,6 +269,7 @@ async fn startup_probe_wake(deadline: Option<Instant>) {
 enum TaskKind {
     Due,
     Reconcile,
+    ClaimRetryReap,
     Agent(AgentId),
 }
 
@@ -263,6 +278,7 @@ enum TaskOutput {
     Completed(usize),
     Agent(ScheduleOutcome),
     Reconciled(bool),
+    ReapedClaimRetries(Vec<claim_retry::SpentRetry>),
 }
 
 type TaskResult = Result<TaskOutput, LifecycleTaskFailure>;
@@ -276,7 +292,7 @@ impl TaskMetadata {
     fn new(kind: TaskKind) -> Self {
         let (phase, agent) = match &kind {
             TaskKind::Due => (Phase::Discovery, None),
-            TaskKind::Reconcile => (Phase::Reconciliation, None),
+            TaskKind::Reconcile | TaskKind::ClaimRetryReap => (Phase::Reconciliation, None),
             TaskKind::Agent(id) => (Phase::Execution, Some(id)),
         };
         Self {
@@ -306,6 +322,7 @@ struct ScheduledWork {
     enqueued_at: Instant,
     queued_discovery_id: Option<Uuid>,
     pending_rediscovery: Option<RediscoveryHint>,
+    claim_retries: claim_retry::ClaimRetries,
     polling: bool,
     reconciling: bool,
 }
@@ -335,6 +352,7 @@ impl ScheduledWork {
             enqueued_at: Instant::now(),
             queued_discovery_id: None,
             pending_rediscovery: None,
+            claim_retries: claim_retry::ClaimRetries::default(),
             polling: false,
             reconciling: false,
         }
@@ -345,6 +363,7 @@ impl ScheduledWork {
             self.reconcile();
         }
         self.discover();
+        self.reap_claim_retries();
     }
 
     fn reconcile(&mut self) {
@@ -385,8 +404,12 @@ impl ScheduledWork {
         }
     }
 
+    fn has_execution_slot(&self) -> bool {
+        self.in_flight.len() < self.concurrency
+    }
+
     fn can_discover(&self) -> bool {
-        !self.polling && self.queued.is_empty() && self.in_flight.len() < self.concurrency
+        !self.polling && self.queued.is_empty() && self.has_execution_slot()
     }
 
     fn discover(&mut self) {
@@ -421,34 +444,6 @@ impl ScheduledWork {
             self.polling = true;
         }
     }
-
-    fn fill_slots(&mut self) {
-        while self.in_flight.len() < self.concurrency {
-            let Some(id) = self.queued.pop_front() else {
-                break;
-            };
-            if !self.in_flight.insert(id.clone()) {
-                continue;
-            }
-            let worker = Arc::clone(&self.worker);
-            let priority = self.reconciliation.clone();
-            let work_id = id.clone();
-            let metadata = TaskMetadata::new(TaskKind::Agent(id));
-            let attempt = metadata.attempt.clone();
-            let enqueued_at = self.enqueued_at;
-            let discovery_id = self.queued_discovery_id;
-            let task = self.tasks.spawn(async move {
-                diagnostics::slot_started(&attempt, enqueued_at.elapsed(), discovery_id);
-                let _priority = priority.foreground();
-                // The query and local queue confer no authority; claim using fresh time.
-                worker
-                    .run_one(&work_id, SystemTime::now(), &attempt)
-                    .await
-                    .map(TaskOutput::Agent)
-            });
-            self.kinds.insert(task.id(), metadata);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -460,3 +455,7 @@ mod tests;
 mod diagnostic_tests;
 #[cfg(test)]
 pub(super) use diagnostic_tests::Output as DiagnosticOutput;
+
+#[cfg(test)]
+#[path = "agent_scheduler_claim_retry_tests.rs"]
+mod claim_retry_tests;

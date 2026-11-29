@@ -9,8 +9,157 @@ const waitingNotice = (page: Page) =>
   page.getByRole('status').filter({ hasText: 'Interruption is not confirmed yet.' });
 const deliveredText = 'The Stop request was delivered; the reply has not ended yet.';
 
+const later = { response_id: 'resp_followup', command_id: 'cmd_followup', turn_sequence: 3 };
+
+function appendFollowup(fixture: LocalAgentV2) {
+  fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+  fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+  fixture.append({ type: 'turn_started', turn_sequence: 3 }, later);
+}
+
+async function routeFollowupStop(
+  page: Page,
+  fixture: LocalAgentV2,
+  busyAttempt: (attempt: number) => boolean | Promise<boolean>,
+) {
+  const status = {
+    ...commandStatus(fixture.started, true),
+    turn_sequence: 3,
+    delivery: 'write_confirmed',
+  };
+  const posts: { path: string; key: string | undefined; body: string | null }[] = [];
+  await page.route('**/api/v2/commands/cmd_control', (route) => route.fulfill({ json: status }));
+  await page.route('**/responses/resp_followup/controls', async (route) => {
+    const request = route.request();
+    if (request.method() === 'GET') {
+      return route.fulfill({
+        json: {
+          object: 'cma.response.controls',
+          response: {
+            ...commandStatus(fixture.started),
+            receipt: {
+              ...commandStatus(fixture.started).receipt,
+              command_id: later.command_id,
+              response_id: later.response_id,
+            },
+            turn_sequence: 3,
+          },
+          target: { response_id: later.response_id, turn_sequence: 3 },
+          agent_revision: 10,
+          target_active: true,
+          runtime_support: { cancel: true, steer: true, resolve_approval: true },
+        },
+      });
+    }
+    posts.push({
+      path: new URL(request.url()).pathname,
+      key: request.headers()['idempotency-key'],
+      body: request.postData(),
+    });
+    if (await busyAttempt(posts.length))
+      return route.fulfill({
+        status: 503,
+        headers: { 'Retry-After': '1' },
+        json: {
+          error: {
+            type: 'server_error',
+            code: 'response_control_busy',
+            message: 'Busy',
+            param: null,
+          },
+        },
+      });
+    return route.fulfill({
+      status: 202,
+      json: {
+        object: 'cma.response.control',
+        control: status,
+        target: { response_id: later.response_id, turn_sequence: 3 },
+        expected_agent_revision: 10,
+      },
+    });
+  });
+  return posts;
+}
+
 for (const viewportWidth of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL follow-up Stop reports retry and recovery at ${viewportWidth}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      const fixture = new LocalAgentV2();
+      let releaseRetry!: () => void;
+      const heldRetry = new Promise<void>((resolve) => {
+        releaseRetry = resolve;
+      });
+      appendFollowup(fixture);
+      try {
+        await page.setViewportSize({ width: viewportWidth, height: 900 });
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await page.addInitScript((scheme) => localStorage.setItem('cma:appearance', scheme), theme);
+        await page.clock.install();
+        await fixture.route(page, baseURL!);
+        const posts = await routeFollowupStop(page, fixture, async (attempt) => {
+          if (attempt === 2) await heldRetry;
+          return attempt <= 2;
+        });
+        await page.goto(agentUrl);
+        await expect(stopButton(page)).toBeEnabled();
+        await stopButton(page).click();
+        const statuses = page.getByRole('status');
+        const waiting = statuses.filter({ hasText: /^Stop is waiting to retry…$/ });
+        const retrying = statuses.filter({ hasText: /^Retrying Stop…$/ });
+        const ended = statuses.filter({
+          hasText:
+            /^Stop could not be confirmed\. Automatic retry has ended\. The reply is still running\.$/,
+        });
+        await expect(waiting).toHaveCount(1);
+        await expect(statuses.filter({ hasText: /^Stopping…$/ })).toHaveCount(0);
+        expect(posts).toHaveLength(1);
+        await page.screenshot({ path: info.outputPath('waiting.png') });
+        await page.clock.fastForward(1_001);
+        await expect(retrying).toHaveCount(1);
+        await expect(waiting).toHaveCount(0);
+        expect(posts).toHaveLength(2);
+        expect(posts[0]!.path).toContain('/responses/resp_followup/controls');
+        expect(posts[0]!.key).toBeTruthy();
+        expect(JSON.parse(posts[0]!.body!)).toMatchObject({
+          turn_sequence: 3,
+          command: { type: 'cancel' },
+        });
+        expect(posts[1]).toEqual(posts[0]);
+        await page.screenshot({ path: info.outputPath('retrying.png') });
+
+        releaseRetry();
+        await expect(ended).toHaveCount(1);
+        await expect(retrying).toHaveCount(0);
+        await expect(statuses.filter({ hasText: /Working|Checking Stop request/ })).toHaveCount(0);
+        await expect(page.getByText(/CMA had a problem/)).toHaveCount(0);
+        await expect(
+          page.getByText('Recovery may resend the original Stop request.'),
+        ).toBeVisible();
+        const recover = page.getByRole('button', { name: 'Recover pending request', exact: true });
+        await expect(recover).toBeInViewport();
+        await expect(checkStatus(page)).toHaveCount(0);
+        await page.screenshot({ path: info.outputPath('ended.png') });
+        await recover.click();
+        await expect.poll(() => posts.length).toBe(3);
+        expect(posts[2]).toEqual(posts[0]);
+        await expect(ended).toHaveCount(0);
+        await expect(statuses.filter({ hasText: /^Stopping…$/ })).toHaveCount(1);
+        fixture.append({ type: 'turn_cancelled', turn_sequence: 3 });
+        await expect(statuses.filter({ hasText: /Response interrupted/ })).toBeVisible();
+        await expect(recover).toHaveCount(0);
+        expect(fixture.writes).toHaveLength(0);
+        expect(fixture.errors).toEqual([]);
+        expect(fixture.boundary.errors).toEqual([]);
+      } finally {
+        releaseRetry();
+        await fixture.close(page);
+      }
+    });
+
     test(`LOCAL Stop confirmation is single, read-only and reload-safe at ${viewportWidth}px in ${theme}`, async ({
       page,
       baseURL,
@@ -75,70 +224,11 @@ test('LOCAL a follow-up Stop recovers busy on its original request and both tabs
 }) => {
   const fixture = new LocalAgentV2();
   const second = await context.newPage();
-  const later = { response_id: 'resp_followup', command_id: 'cmd_followup', turn_sequence: 3 };
-  const status = {
-    ...commandStatus(fixture.started, true),
-    turn_sequence: 3,
-    delivery: 'write_confirmed',
-  };
-  const posts: { path: string; key: string | undefined; body: string | null }[] = [];
   try {
-    fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
-    fixture.append({ type: 'turn_completed', turn_sequence: 1 });
-    fixture.append({ type: 'turn_started', turn_sequence: 3 }, later);
+    appendFollowup(fixture);
     await fixture.route(page, baseURL!);
     await fixture.route(second, baseURL!);
-    await page.route('**/api/v2/commands/cmd_control', (route) => route.fulfill({ json: status }));
-    await page.route('**/responses/resp_followup/controls', async (route) => {
-      const request = route.request();
-      if (request.method() === 'GET') {
-        return route.fulfill({
-          json: {
-            object: 'cma.response.controls',
-            response: {
-              ...commandStatus(fixture.started),
-              receipt: {
-                ...commandStatus(fixture.started).receipt,
-                command_id: later.command_id,
-                response_id: later.response_id,
-              },
-              turn_sequence: 3,
-            },
-            target: { response_id: later.response_id, turn_sequence: 3 },
-            agent_revision: 10,
-            target_active: true,
-            runtime_support: { cancel: true, steer: true, resolve_approval: true },
-          },
-        });
-      }
-      posts.push({
-        path: new URL(request.url()).pathname,
-        key: request.headers()['idempotency-key'],
-        body: request.postData(),
-      });
-      if (posts.length === 1)
-        return route.fulfill({
-          status: 503,
-          headers: { 'Retry-After': '1' },
-          json: {
-            error: {
-              type: 'server_error',
-              code: 'response_control_busy',
-              message: 'Busy',
-              param: null,
-            },
-          },
-        });
-      return route.fulfill({
-        status: 202,
-        json: {
-          object: 'cma.response.control',
-          control: status,
-          target: { response_id: later.response_id, turn_sequence: 3 },
-          expected_agent_revision: 10,
-        },
-      });
-    });
+    const posts = await routeFollowupStop(page, fixture, (attempt) => attempt === 1);
     await page.clock.install();
     await second.goto(agentUrl);
     await expect(stopButton(second)).toBeEnabled();

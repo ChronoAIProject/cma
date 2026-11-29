@@ -1,6 +1,6 @@
 import { registerDeletionConfirmationCases } from './redesign-deletion.cases';
-import { test, expect } from '@playwright/test';
-import { LocalStartup } from './agent-startup-fixtures';
+import { test, expect, type Page } from '@playwright/test';
+import { LocalStartup, localTime } from './agent-startup-fixtures';
 import {
   environments,
   expand,
@@ -9,6 +9,142 @@ import {
   noEffects,
   resourceRow,
 } from './resource-lifecycle.fixture';
+
+async function pauseFixture(page: Page, origin: string) {
+  const boundary = new LocalStartup();
+  boundary.agent = { ...boundary.agent, status: 'working' };
+  boundary.workspace = {
+    ...boundary.workspace,
+    agents: boundary.workspace.agents.map((agent) => ({ ...agent, status: 'working' })),
+  };
+  const path = `/api/v1/sandboxes/${boundary.sandbox.id}`;
+  const pausing: NonNullable<typeof boundary.sandbox.lifecycle> = {
+    pause: { allowed: false, reason: 'not_active' },
+    revive: { allowed: false, reason: 'not_paused' },
+    operation: { purpose: 'pause', phase: 'pause_agents', started_at: localTime },
+    result: {
+      state: 'in_progress',
+      operation_id: 'pause-fixture',
+      started_at: localTime,
+      result_due_at: '2026-09-05T00:01:30Z',
+      continuing: true,
+      actions: ['observe'],
+    },
+  };
+  const pauseKeys: string[] = [];
+  await boundary.route(page, origin);
+  await page.route(`**${path}/pause`, (route) => {
+    expect(route.request().method()).toBe('POST');
+    const key = route.request().headers()['idempotency-key'];
+    expect(key).toBeTruthy();
+    pauseKeys.push(key!);
+    boundary.sandbox = { ...boundary.sandbox, status: 'pausing', lifecycle: pausing, revision: 2 };
+    return route.fulfill({ status: 202, json: boundary.sandbox });
+  });
+  return { boundary, path, pausing, pauseKeys };
+}
+
+test('LOCAL Pause settles after a working Agent becomes quiet', async ({ page, baseURL }) => {
+  const { boundary, pauseKeys } = await pauseFixture(page, baseURL!);
+  await page.goto(`/sandboxes/${boundary.sandbox.id}`);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(page.getByText('Pause request accepted.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Pause reached its wait limit', { exact: true })).toHaveCount(0);
+  boundary.agent = { ...boundary.agent, status: 'paused' };
+  boundary.sandbox = {
+    ...boundary.sandbox,
+    status: 'paused',
+    revision: 3,
+    lifecycle: { pause: { allowed: false, reason: 'not_active' }, revive: { allowed: true } },
+  };
+  await expect(page.getByText('Sandbox paused.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeEnabled();
+  expect(pauseKeys).toHaveLength(1);
+  noEffects(boundary);
+});
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL Pause timeout allows advertised retirement at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const { boundary, path, pausing, pauseKeys } = await pauseFixture(page, baseURL!);
+      const deleteKeys: string[] = [];
+      await page.route(`**${path}`, (route) => {
+        if (route.request().method() !== 'DELETE') return route.fallback();
+        const key = route.request().headers()['idempotency-key'];
+        expect(key).toBeTruthy();
+        expect(boundary.agent.status).toBe('working');
+        deleteKeys.push(key!);
+        boundary.sandbox = {
+          ...boundary.sandbox,
+          status: 'retiring',
+          lifecycle: { pause: { allowed: false }, revive: { allowed: false } },
+          revision: 5,
+        };
+        return route.fulfill({ status: 202, json: boundary.sandbox });
+      });
+      await page.goto(`/sandboxes/${boundary.sandbox.id}`);
+      await page.getByRole('button', { name: 'Pause', exact: true }).click();
+      await expect(page.getByText('Pause request accepted.', { exact: true })).toBeVisible();
+      const timedOut = {
+        ...pausing.result!,
+        state: 'recoverable_pending' as const,
+        code: 'lifecycle_wait_exceeded',
+      };
+      boundary.sandbox = {
+        ...boundary.sandbox,
+        lifecycle: { ...pausing, result: timedOut },
+        revision: 3,
+      };
+      await page.reload();
+      const timeout = page.getByRole('alert').filter({ hasText: 'Pause reached its wait limit' });
+      await expect(timeout).toContainText('The pause is still running in the background.');
+      await expect(timeout.getByRole('button', { name: 'View progress' })).toBeEnabled();
+      await insideViewport(timeout);
+      await page.screenshot({ path: info.outputPath(`pause-timeout-${width}-${theme}.png`) });
+      const menu = page.getByRole('button', { name: 'More actions' });
+      const remove = page.getByRole('menuitem', { name: /^Delete Sandbox/ });
+      await menu.click();
+      await expect(remove).toBeDisabled();
+      await expect(remove).toContainText('View progress');
+      await page.keyboard.press('Escape');
+      boundary.sandbox = {
+        ...boundary.sandbox,
+        lifecycle: { ...pausing, result: { ...timedOut, actions: ['observe', 'retire'] } },
+        revision: 4,
+      };
+      await menu.click();
+      await expect(remove).toBeEnabled();
+      await page.screenshot({ path: info.outputPath(`delete-action-${width}-${theme}.png`) });
+      await remove.click();
+      const confirm = page.getByRole('dialog', { name: 'Delete Sandbox', exact: true });
+      await confirm.getByRole('checkbox').check();
+      await confirm.getByRole('button', { name: 'Request deletion', exact: true }).click();
+      await page.getByRole('button', { name: 'View status', exact: true }).click();
+      await page
+        .getByRole('button', { name: 'View Sandbox deletion status (1)', exact: true })
+        .click();
+      const progress = page.getByRole('dialog', { name: 'Deleting Sandbox', exact: true });
+      await expect(progress).toBeVisible();
+      await expect(progress).toContainText('Delete request accepted');
+      await insideViewport(progress);
+      await page.screenshot({ path: info.outputPath(`retirement-${width}-${theme}.png`) });
+      boundary.agent = { ...boundary.agent, status: 'stopped' };
+      boundary.sandbox = { ...boundary.sandbox, status: 'retired', revision: 6 };
+      await expect(
+        page.getByRole('dialog', { name: 'Sandbox deleted', exact: true }),
+      ).toBeVisible();
+      expect(pauseKeys).toHaveLength(1);
+      expect(deleteKeys).toHaveLength(1);
+      noEffects(boundary);
+    });
+  }
+}
 
 for (const width of [1440, 390]) {
   for (const kind of ['Sandbox', 'Workspace', 'Agent'] as const) {

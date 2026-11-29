@@ -353,6 +353,8 @@ impl MongoNativeWarmPools {
         let mut dates = doc! {"activated_at": true};
         if target.machine {
             dates.insert("machine_plan_activated_at", true);
+        } else {
+            dates.insert("agent_plan_activated_at", true);
         }
         self.check_fenced_write(
             rows.update_one(

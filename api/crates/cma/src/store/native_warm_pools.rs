@@ -118,6 +118,8 @@ fn validate(target: PoolTarget) -> Result<PoolTarget, WarmPoolError> {
         || target.revision < 1
         || target.applied_revision < 0
         || target.applied_revision > target.revision
+        || (target.agent_plan_activated_at.is_some()
+            && (target.machine || target.activated_at.is_none()))
         || (target.machine_plan_activated_at.is_some()
             && (!target.machine || target.activated_at.is_none()))
         || (target.retired && !target.retiring)
@@ -205,20 +207,26 @@ impl PoolTargetStore for MongoNativeWarmPools {
             if exact.machine != machine || exact.retiring || exact.retired {
                 return Ok(true);
             }
-            if machine && exact.activated_at.is_some() {
-                let mut scope = retirement::release_scope(self, true);
+            if exact.activated_at.is_some() {
+                let mut scope = retirement::release_scope(self, machine);
                 scope.insert("activated_at", doc! {"$type": "date"});
                 let latest = self
                     .targets
                     .find_one(scope)
-                    .sort(retirement::release_order(true))
+                    .sort(retirement::release_order(machine))
                     .await
                     .map_err(|_| WarmPoolError::Unavailable)?;
                 if let Some(row) = latest {
-                    if row.machine_plan_activated_at.is_some()
-                        && (row.id != exact.id
-                            || retirement::machine_selection_ambiguous(self, &row).await?)
-                    {
+                    let superseded = if machine {
+                        row.machine_plan_activated_at.is_some()
+                            && (row.id != exact.id
+                                || retirement::machine_selection_ambiguous(self, &row).await?)
+                    } else {
+                        row.agent_plan_activated_at.is_some()
+                            && (row.id != exact.id
+                                || retirement::agent_selection_ambiguous(self, &row).await?)
+                    };
+                    if superseded {
                         return Ok(true);
                     }
                 }

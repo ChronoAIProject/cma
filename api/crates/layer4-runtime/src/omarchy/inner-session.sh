@@ -74,10 +74,18 @@ cat > /tmp/cma-labwc/rc.xml <<'XML'
 XML
 labwc --config-dir /tmp/cma-labwc --debug >/tmp/cma-labwc.log 2>&1 &
 children+=("$!")
-for ((i=0;i<100;i++)); do [[ -S "$XDG_RUNTIME_DIR/wayland-0" ]] && break; sleep 0.1; done
-[[ -S "$XDG_RUNTIME_DIR/wayland-0" ]]
 export WAYLAND_DISPLAY=wayland-0
-wlr-randr --output HEADLESS-1 --custom-mode 1280x800@30Hz
+# A killed compositor can leave its socket path behind. Wait until the
+# replacement compositor accepts the connection and applies the output mode.
+output_deadline=$((SECONDS + 10))
+until [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] &&
+    timeout 2s wlr-randr --output HEADLESS-1 --custom-mode 1280x800@30Hz >/tmp/cma-wlr-randr.log 2>&1; do
+  if ! kill -0 "${children[0]}" || ((SECONDS >= output_deadline)); then
+    printf 'Wayland compositor did not configure the headless output\n' >&2
+    exit 1
+  fi
+  sleep 0.1
+done
 # Capture the Wayland output directly. CMA's authenticated relay is its only
 # remote entry point; the X11 viewer is an in-Sandbox adapter for native tools.
 rfb_listener=(127.0.0.1 5900)

@@ -275,15 +275,6 @@ impl WorkspaceWorker {
             .get_sandbox(&workspace.sandbox_id)
             .await
             .map_err(|_| WorkerFailure::retryable("sandbox store unavailable"))?
-            .filter(|sandbox| {
-                sandbox.owner == workspace.owner
-                    && sandbox.lifecycle.checkpoint_capture.is_none()
-                    && matches!(
-                        sandbox.status,
-                        SandboxStatus::Installing | SandboxStatus::Active
-                    )
-                    && sandbox.credential.delivered
-            })
             .ok_or_else(|| WorkerFailure::retryable("sandbox runtime is not ready"))?;
         let authorities = layer2_core::sandbox::store::WorkAuthority::current()
             .map_err(|_| WorkerFailure::retryable("Workspace work authority expired"))?;
@@ -304,6 +295,30 @@ impl WorkspaceWorker {
             return Err(WorkerFailure::retryable(
                 "Workspace parent runtime authority changed",
             ));
+        }
+        if sandbox.owner == workspace.owner
+            && workspace.status == WorkspaceStatus::Preparing
+            && sandbox.lifecycle.checkpoint_capture.is_none()
+            && !sandbox.retirement_archive_pending()
+            && matches!(
+                sandbox.status,
+                SandboxStatus::Retiring | SandboxStatus::Retired
+            )
+        {
+            return Err(WorkerFailure::terminal(
+                "workspace_parent_retired",
+                "parent sandbox is retiring or retired",
+            ));
+        }
+        if sandbox.owner != workspace.owner
+            || sandbox.lifecycle.checkpoint_capture.is_some()
+            || !matches!(
+                sandbox.status,
+                SandboxStatus::Installing | SandboxStatus::Active
+            )
+            || !sandbox.credential.delivered
+        {
+            return Err(WorkerFailure::retryable("sandbox runtime is not ready"));
         }
         let inspection_started = std::time::Instant::now();
         let attached = super::runtime_attachment::adopt_bound_runtime(

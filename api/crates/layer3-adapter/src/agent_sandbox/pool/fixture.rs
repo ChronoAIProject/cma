@@ -18,6 +18,7 @@ pub(super) struct State {
     pub calls: Vec<(String, Value)>,
     pub lose: Vec<String>,
     pub conflict: Vec<String>,
+    pub precondition_failed: Vec<String>,
     pub list_replies: VecDeque<(u16, Value)>,
     pub read_replies: VecDeque<(String, u16, Value)>,
     pub list_queries: Vec<String>,
@@ -425,14 +426,42 @@ pub(super) fn respond(
             (200, next)
         }
         "DELETE" => {
-            let current = state.rows.get(path).unwrap();
-            assert_eq!(body["preconditions"]["uid"], current["metadata"]["uid"]);
-            assert_eq!(
-                body["preconditions"]["resourceVersion"],
-                current["metadata"]["resourceVersion"]
+            let Some(current) = state.rows.get(path) else {
+                return (404, missing, lost.is_some());
+            };
+            assert!(
+                !body["preconditions"]["uid"].is_null()
+                    && !body["preconditions"]["resourceVersion"].is_null(),
+                "DELETE requires UID and resourceVersion preconditions"
             );
-            if path.starts_with(prefix()) {
+            if path.starts_with(&format!("{}/sandboxwarmpools/", prefix())) {
+                assert!(matches!(
+                    body["propagationPolicy"].as_str(),
+                    Some("Foreground" | "Orphan")
+                ));
+            } else if path.starts_with(prefix()) {
                 assert_eq!(body["propagationPolicy"], "Foreground");
+            }
+            if let Some(index) = state
+                .precondition_failed
+                .iter()
+                .position(|pending| pending == &call)
+            {
+                state.precondition_failed.remove(index);
+                state.version += 1;
+                let version = state.version.to_string();
+                state.rows.get_mut(path).unwrap()["metadata"]["resourceVersion"] = json!(version);
+                return (
+                    412,
+                    json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"PreconditionFailed","message":"precondition failed","code":412}),
+                    false,
+                );
+            }
+            if body["preconditions"]["uid"] != current["metadata"]["uid"]
+                || body["preconditions"]["resourceVersion"]
+                    != current["metadata"]["resourceVersion"]
+            {
+                return (409, conflict, false);
             }
             if let Some(index) = state.conflict.iter().position(|pending| pending == &call) {
                 state.conflict.remove(index);

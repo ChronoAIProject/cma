@@ -156,6 +156,13 @@ pub(crate) mod measured_capture;
 mod message_feedback;
 pub(crate) mod migrations;
 pub mod mongo;
+
+fn mongo_request_unavailable(
+    error: mongodb::error::Error,
+) -> layer2_core::sandbox::store::SandboxStoreError {
+    crate::startup::observe_mongo_request_error(&error);
+    layer2_core::sandbox::store::SandboxStoreError::Unavailable(error.to_string())
+}
 mod mongo_diagnostics;
 pub(crate) mod pending_launch_homes;
 #[cfg(test)]

@@ -420,6 +420,8 @@ impl MongoNativeWarmPools {
         let mut fields = doc! {"activated_at": promotion_at};
         if candidate.machine {
             fields.insert("machine_plan_activated_at", promotion_at);
+        } else {
+            fields.insert("agent_plan_activated_at", promotion_at);
         }
         if let Some(choice) = active.operator_replicas {
             fields.insert(

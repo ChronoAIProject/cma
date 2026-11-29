@@ -50,7 +50,8 @@ fn malformed() -> StoreError {
     StoreError::Malformed("billing authority records are incomplete or unsupported".into())
 }
 
-fn unavailable(_: impl std::fmt::Display) -> StoreError {
+fn unavailable(error: mongodb::error::Error) -> StoreError {
+    crate::startup::observe_mongo_startup_error(&error);
     StoreError::Unavailable("billing authority compatibility read unavailable".into())
 }
 
