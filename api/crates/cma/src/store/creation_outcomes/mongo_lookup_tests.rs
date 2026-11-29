@@ -235,6 +235,7 @@ async fn closed_miss_uses_one_read_only_snapshot_with_point_reads() {
         records: majority_collection(&database, COLLECTION),
         database,
         config: store.config.clone(),
+        coverage_held: false,
     };
     assert!(matches!(
         reader.lookup(&original, &request).await.unwrap(),

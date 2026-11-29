@@ -1,4 +1,4 @@
-use super::binary_support::{assert_no_secrets, curl, free_address, spawn_ready, MountedSecrets};
+use super::binary_support::{assert_no_secrets, curl, EphemeralGateway, MountedSecrets};
 use super::*;
 use std::{fs, time::Duration};
 use tokio::process::Command;
@@ -26,9 +26,8 @@ async fn binary_journey(renewable: bool) {
             .store(3, std::sync::atomic::Ordering::SeqCst);
     }
     let files = MountedSecrets::new();
-    let address = free_address();
     let log_path = files.dir.join("trace.log");
-    let mut command = files.command(&address, &cma, &nyxid, &provider);
+    let mut command = files.command("127.0.0.1:0", &cma, &nyxid, &provider);
     let database =
         database::DatabaseFixture::new(std::path::Path::new(env!("CARGO_BIN_EXE_cmaeg"))).await;
     database.configure(&mut command);
@@ -47,8 +46,8 @@ async fn binary_journey(renewable: bool) {
             .env("CMAEG_CMA_CLIENT_ID", "fixture-client")
             .env("CMAEG_CMA_CLIENT_SECRET", "fixture-client-secret");
     }
-    let mut child = spawn_ready(command, &address, &log_path).await;
-    let base = format!("http://{address}");
+    let gateway = EphemeralGateway::start(command, &log_path).await;
+    let base = &gateway.base;
     let create_file = files.dir.join("create.json");
     fs::write(&create_file, create_body().to_string()).unwrap();
     let created = curl(
@@ -145,8 +144,7 @@ async fn binary_journey(renewable: bool) {
     assert!(provider.requests().iter().any(|request| {
         request.method == "DELETE" && request.authorization.as_deref() == Some("Bearer cma-service")
     }));
-    child.kill().await.unwrap();
-    child.wait().await.unwrap();
+    gateway.shutdown().await;
     let logs = fs::read_to_string(log_path).unwrap();
     assert!(logs.contains("CMAEG listening"));
     assert_no_secrets(&logs);

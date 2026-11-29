@@ -75,6 +75,19 @@ fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
 }
 
 impl MongoSandboxStore {
+    pub(super) fn hold_corrupt_reservation(
+        &self,
+        collection: &Collection<Document>,
+        id: &SandboxId,
+        error: &SandboxStoreError,
+    ) -> bool {
+        if !self.startup_document_containment || !matches!(error, SandboxStoreError::Corrupt(_)) {
+            return false;
+        }
+        super::schema::log_held_document(collection.name(), Some(&Bson::String(id.to_string())));
+        true
+    }
+
     pub(crate) async fn warm_sandbox(
         &self,
         id: &SandboxId,
