@@ -269,6 +269,7 @@ export function useAgentController(
     stateRef,
     onIdentityChange,
     reload,
+    pending,
   );
   useHistoryRetry({
     agentId,
@@ -292,7 +293,6 @@ export function useAgentController(
       ? state.replayReady === true || !historyIncomplete
       : state.conversation.agentCursor !== undefined) &&
     (v2 !== undefined || (pending !== 'send' && pending !== 'approval'));
-
   const provisioning =
     !suspended &&
     state.status === 'ready' &&

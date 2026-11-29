@@ -82,7 +82,9 @@ export function ResponseStop({
   const id = useId();
   const scopeId = `${id}-scope`;
   const hint = control.notice ?? (shortcut ? 'Esc to stop' : undefined);
-  const hiddenHint = control.inProgress && control.statusInConversation;
+  const hiddenHint =
+    control.statusInConversation &&
+    (control.inProgress || control.notice === 'Checking Stop request…');
   const description = [hint && id, control.enabled && scopeId].filter(Boolean).join(' ');
   const action = shortcut ? 'Stop response (Esc)' : 'Stop response';
   return (
