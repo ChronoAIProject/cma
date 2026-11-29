@@ -1,0 +1,197 @@
+use super::configured;
+use layer2_core::SandboxId;
+
+const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
+const INGRESS: &str = "CHRONO_ACTIVITY_INGRESS_AUDIT_ENABLED";
+const INCREMENTAL_TEXT: &str = "CHRONO_AGENT_INCREMENTAL_TEXT_ENABLED";
+const SUBJECT: &str = "CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT";
+const MACHINE: &str = "CHRONO_MANAGED_MACHINE_RUNTIME_UPDATES";
+
+fn string_setting(key: &str, value: &str) -> String {
+    format!("{key}={}", serde_json::to_string(value).unwrap())
+}
+
+#[test]
+fn incremental_text_uses_the_same_boolean_gate_from_either_source() {
+    assert!(!configured(&[]).unwrap().features.incremental_text);
+
+    for (value, expected, override_value) in [("true", true, "false"), ("false", false, "true")] {
+        let bundle = format!("{INGRESS}=true,{INCREMENTAL_TEXT}={value}");
+        let bundled = configured(&[(BUNDLE, &bundle)]).unwrap();
+        let standalone = configured(&[(INGRESS, "true"), (INCREMENTAL_TEXT, value)]).unwrap();
+        assert_eq!(bundled.features, standalone.features);
+        assert_eq!(bundled.features.incremental_text, expected);
+
+        let overridden =
+            configured(&[(BUNDLE, &bundle), (INCREMENTAL_TEXT, override_value)]).unwrap();
+        assert_eq!(overridden.features.incremental_text, !expected);
+    }
+}
+
+#[test]
+fn incremental_text_rejects_invalid_bundle_values_and_standalone_overrides() {
+    for value in ["TRUE", "1", "\"true\""] {
+        let bundle = format!("{INCREMENTAL_TEXT}={value}");
+        assert_eq!(
+            configured(&[(BUNDLE, &bundle)]).unwrap_err(),
+            format!("{BUNDLE} entry 1 must set {INCREMENTAL_TEXT} to true or false")
+        );
+    }
+
+    let bundle = format!("{INCREMENTAL_TEXT}=true");
+    assert_eq!(
+        configured(&[(BUNDLE, &bundle), (INCREMENTAL_TEXT, "")]).unwrap_err(),
+        format!("{INCREMENTAL_TEXT} must be true or false")
+    );
+}
+
+#[test]
+fn startup_uses_the_same_settings_from_mixed_bundle_or_standalone() {
+    let subject = "synthetic,gateway=actor\"é";
+    let bundle = format!(
+        "{INGRESS}=true, {}, {} ,CHRONO_V2_UI_TRANSPORT_ENABLED=false",
+        string_setting(SUBJECT, subject),
+        string_setting(MACHINE, "all")
+    );
+    let bundled = configured(&[(BUNDLE, &bundle)]).unwrap();
+    let standalone = configured(&[
+        (INGRESS, "true"),
+        (SUBJECT, subject),
+        (MACHINE, "all"),
+        ("CHRONO_V2_UI_TRANSPORT_ENABLED", "false"),
+    ])
+    .unwrap();
+    assert!(bundled.activity_ingress_audit_enabled);
+    assert!(standalone.activity_ingress_audit_enabled);
+    assert_eq!(
+        bundled.activity_gateway_audit_subject,
+        standalone.activity_gateway_audit_subject
+    );
+    assert_eq!(
+        bundled.activity_gateway_audit_subject.unwrap().as_str(),
+        subject
+    );
+    assert_eq!(bundled.features, standalone.features);
+    assert_eq!(bundled.features.managed_machine_updates.mode(), "all");
+    assert!(!bundled.features.v2_ui_transport);
+}
+
+#[test]
+fn bundled_machine_modes_preserve_default_and_exact_canary_scope() {
+    let default = configured(&[]).unwrap();
+    assert!(!default.activity_ingress_audit_enabled);
+    assert!(default.activity_gateway_audit_subject.is_none());
+    assert_eq!(default.features.managed_machine_updates.mode(), "disabled");
+
+    let disabled = string_setting(MACHINE, "disabled");
+    let bundled = configured(&[(BUNDLE, &disabled)]).unwrap();
+    assert_eq!(
+        bundled.features.managed_machine_updates,
+        default.features.managed_machine_updates
+    );
+
+    let allowed = SandboxId::generate();
+    let canary = string_setting(MACHINE, allowed.as_str());
+    let bundled = configured(&[(BUNDLE, &canary)])
+        .unwrap()
+        .features
+        .managed_machine_updates;
+    let standalone = configured(&[(MACHINE, allowed.as_str())])
+        .unwrap()
+        .features
+        .managed_machine_updates;
+    assert_eq!(bundled, standalone);
+    assert!(bundled.includes(&allowed));
+    assert!(!bundled.includes(&SandboxId::generate()));
+}
+
+#[test]
+fn bundled_string_values_use_existing_validation_and_redacted_errors() {
+    let oversized = "a".repeat(257);
+    for (key, values) in [
+        (
+            SUBJECT,
+            ["", " leading", "trailing ", "a\u{0008}b", &oversized],
+        ),
+        (
+            MACHINE,
+            [
+                "",
+                "true",
+                "all ",
+                "ALL",
+                "sbx_0000000000000000000000000000000A",
+            ],
+        ),
+    ] {
+        for value in values {
+            let bundle = string_setting(key, value);
+            let error = configured(&[(BUNDLE, &bundle)]).unwrap_err();
+            assert_eq!(error, configured(&[(key, value)]).unwrap_err());
+            assert!(error.contains(key));
+            assert!(!error.contains(&bundle));
+        }
+    }
+}
+
+#[test]
+fn startup_rejects_wrong_types_unknown_keys_duplicates_and_unbounded_bundles() {
+    for entry in [
+        format!("{INGRESS}=TRUE"),
+        string_setting(INGRESS, "true"),
+        format!("{SUBJECT}=123"),
+        format!("{MACHINE}=false"),
+        format!("{MACHINE}=\"unterminated"),
+        format!("{MACHINE}=\"all\"\"disabled\""),
+        format!("{SUBJECT}=\"synthetic\","),
+        "CHRONO_UNSUPPORTED=\"synthetic\"".to_owned(),
+    ] {
+        let error = configured(&[(BUNDLE, &entry)]).unwrap_err();
+        assert!(error.starts_with("CHRONO_FEATURE_SWITCHES entry "));
+        assert!(!error.contains(&entry));
+    }
+    for (key, entry) in [
+        (INGRESS, format!("{INGRESS}=true")),
+        (SUBJECT, string_setting(SUBJECT, "synthetic,gateway=actor")),
+        (MACHINE, string_setting(MACHINE, "all")),
+    ] {
+        let bundle = format!("{entry},{entry}");
+        assert_eq!(
+            configured(&[(BUNDLE, &bundle)]).unwrap_err(),
+            format!("{BUNDLE} entry 2 repeats {key}")
+        );
+    }
+    assert_eq!(
+        configured(&[(BUNDLE, &" ".repeat(16 * 1024 + 1))]).unwrap_err(),
+        format!("{BUNDLE} exceeds 16384 bytes")
+    );
+}
+
+#[test]
+fn startup_prefers_standalone_settings_and_refuses_invalid_explicit_overrides() {
+    let bundle = format!(
+        "{INGRESS}=true,{},{}",
+        string_setting(SUBJECT, "synthetic-bundled"),
+        string_setting(MACHINE, "all")
+    );
+    let config = configured(&[
+        (BUNDLE, &bundle),
+        (INGRESS, "false"),
+        (SUBJECT, "synthetic-standalone"),
+        (MACHINE, "disabled"),
+    ])
+    .unwrap();
+    assert!(!config.activity_ingress_audit_enabled);
+    assert_eq!(
+        config.activity_gateway_audit_subject.unwrap().as_str(),
+        "synthetic-standalone"
+    );
+    assert_eq!(config.features.managed_machine_updates.mode(), "disabled");
+
+    for key in [INGRESS, SUBJECT, MACHINE] {
+        assert_eq!(
+            configured(&[(BUNDLE, &bundle), (key, "")]).unwrap_err(),
+            configured(&[(key, "")]).unwrap_err()
+        );
+    }
+}

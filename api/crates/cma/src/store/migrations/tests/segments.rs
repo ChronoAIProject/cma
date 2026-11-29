@@ -178,3 +178,39 @@ async fn completed_schema_drift_and_unrecognized_history_refuse_before_effects()
     assert_eq!(segments::schema::pending_count(&database).await.unwrap(), 1);
     database.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn startup_floor_migration_accepts_the_retained_segment_receipt() {
+    const RETAINED_CHECKSUM: &str =
+        "fc5561fcdb6824f3a45d01389f9f85b03f42e287a0f1451e9acfd6b7d6673db4";
+    assert_eq!(Step::AgentLogSegments.checksum(), RETAINED_CHECKSUM);
+    let (client, database, _) = fixture().await;
+    let ledger = ledger::Ledger::for_step(client, database.clone(), Step::StartupFloorIndexes);
+    let rows = database.collection::<Document>(ledger::COLLECTION);
+    let manifest = Step::AgentLogSegments.manifest();
+    rows.insert_one(doc! {"_id": &manifest, "schema": 1_i64, "kind": "manifest",
+    "migration": Step::AgentLogSegments.id(), "checksum": RETAINED_CHECKSUM,
+    "completed": true, "completion_attempt": "retained-segment-attempt"})
+        .await
+        .unwrap();
+    ledger.preflight().await.unwrap();
+    assert_eq!(
+        apply_indexes(&ledger, &database, &identity())
+            .await
+            .unwrap()["created_indexes"],
+        5
+    );
+    assert!(ledger.completed().await.unwrap());
+    rows.update_one(
+        doc! {"_id": manifest},
+        doc! {"$set": {"checksum": "unrecognized"}},
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        ledger.preflight().await.unwrap_err(),
+        "unknown migration history; older migrator refused"
+    );
+    database.drop().await.unwrap();
+}

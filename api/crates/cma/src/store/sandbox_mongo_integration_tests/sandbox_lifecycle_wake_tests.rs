@@ -4,6 +4,7 @@ use futures_util::FutureExt;
 use std::time::{Duration, SystemTime};
 
 use cma_am_auth::auth::service_authorization::RetirementWake;
+use cma_am_auth::{AuthStore, SignInSubject};
 use layer2_core::sandbox::RetirementCredentialRecovery;
 
 async fn retirement_owner(
@@ -13,10 +14,7 @@ async fn retirement_owner(
     crate::store::MongoAuthStore,
     crate::auth::persistence::SubjectAuthState,
 ) {
-    use crate::auth::{
-        persistence::{AuthStore, SubjectAuthState},
-        profile::Profile,
-    };
+    use crate::auth::{persistence::SubjectAuthState, profile::Profile};
     let key = crate::store::encryption::AuthEncryptionKey::from_base64(
         "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
     )
@@ -150,14 +148,24 @@ async fn retirement_reauthorization_wakes_only_the_owners_parked_retirement() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn retirement_reauthorization_resumes_legacy_wake_after_worker_replacement() {
-    use crate::auth::persistence::AuthStore;
-
     let (client, name) = database("retirement_resume").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let (auth, owner) = retirement_owner(&client, &name).await;
     let first = retiring_row(&store, "sbx_wake_legacy_first", "owner", None, true).await;
     let later = retiring_row(&store, "sbx_wake_legacy_later", "owner", None, true).await;
-    store.wake_retirement(&owner.subject).await.unwrap();
+    let mut signed_in = owner.clone();
+    signed_in.revision += 1;
+    signed_in.token_generation += 1;
+    assert!(auth
+        .store_sign_in_with_retirement_wake(
+            SignInSubject::Current {
+                incarnation: &owner.incarnation,
+                revision: owner.revision
+            },
+            signed_in.clone(),
+        )
+        .await
+        .unwrap());
     let now = SystemTime::now();
     assert_eq!(store.run_retirement_wake_page(now, 1).await.unwrap(), 1);
     let first_awake = store.get_sandbox(&first.id).await.unwrap().unwrap();
@@ -168,15 +176,27 @@ async fn retirement_reauthorization_resumes_legacy_wake_after_worker_replacement
     );
     drop(store);
 
-    let mut refreshed = owner.clone();
-    refreshed.revision += 1;
-    assert!(auth
-        .replace_subject(&owner.incarnation, owner.revision, refreshed.clone())
+    // Model a predecessor doing whole-document replacement from its old
+    // subject type, which cannot carry a wake field.
+    let subjects = client
+        .database(&name)
+        .collection::<Document>("auth_subjects");
+    let mut refreshed = subjects
+        .find_one(doc! { "_id": owner.subject.as_str() })
         .await
-        .unwrap());
+        .unwrap()
+        .unwrap();
+    refreshed.remove("retirement_wake");
+    refreshed.insert("revision", i64::try_from(signed_in.revision + 1).unwrap());
+    assert_eq!(subjects.replace_one(
+        doc! { "_id": owner.subject.as_str(), "revision": i64::try_from(signed_in.revision).unwrap() },
+        refreshed,
+    )
+        .await
+        .unwrap().modified_count, 1);
     let current = auth.subject(&owner.subject).await.unwrap().unwrap();
-    assert_eq!(current.revision, refreshed.revision);
-    assert_eq!(current.incarnation, refreshed.incarnation);
+    assert_eq!(current.revision, signed_in.revision + 1);
+    assert_eq!(current.incarnation, signed_in.incarnation);
     let replacement = MongoSandboxStore::open(&client, &name).await.unwrap();
     assert_eq!(replacement.run_retirement_wake(now).await.unwrap(), 1);
     let later_awake = replacement.get_sandbox(&later.id).await.unwrap().unwrap();
@@ -196,6 +216,9 @@ async fn retirement_reauthorization_resumes_legacy_wake_after_worker_replacement
     assert_eq!(replacement.run_retirement_wake(now).await.unwrap(), 0);
     client.database(&name).drop().await.unwrap();
 }
+
+#[path = "sandbox_retirement_wake_recovery_tests.rs"]
+mod recovery;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]

@@ -310,12 +310,7 @@ impl MongoSandboxStore {
         let database = client.database(name);
         require_transaction_topology(&database).await?;
         super::schema::ensure_collections(&database, SANDBOX_COLLECTIONS).await?;
-        super::schema::verify_sandbox_collections(
-            &database,
-            SANDBOX_COLLECTIONS,
-            startup_document_containment,
-        )
-        .await?;
+        super::schema::verify_existing_collections(&database, SANDBOX_COLLECTIONS).await?;
         let checkpoint_objects =
             MongoCheckpointObjectStore::open_with_storage(client, name, objects).await?;
         let bindings = super::bindings::BindingCollections::open(&database, observer).await?;
@@ -323,6 +318,11 @@ impl MongoSandboxStore {
         store.startup_document_containment = startup_document_containment;
         super::budget::initialize_settings(&store, initial_settings).await?;
         super::sandboxes::ensure_indexes(&store.sandboxes).await?;
+        store
+            .sandbox_admissions
+            .create_index(super::retirement_wake::due_index())
+            .await
+            .map_err(|error| unavailable("retirement wake index", error))?;
         super::sandbox_sessions::ensure_indexes(&store.sandbox_sessions).await?;
         super::sandbox_usage::ensure_indexes(&store).await?;
         super::sandbox_billing::ensure_indexes(&store.sandbox_billing).await?;

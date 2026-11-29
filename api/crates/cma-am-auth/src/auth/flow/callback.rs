@@ -270,10 +270,6 @@ async fn complete_callback(
     {
         return login_failure(StatusCode::FORBIDDEN, "actor_login_intent_expired", None);
     }
-    if let Err(error) = auth.wake_retirement(&subject).await {
-        tracing::warn!(%error, "Could not record the signed-in owner's retirement wake");
-        return store_failure();
-    }
     let mut response = Redirect::to(attempt.return_to.as_deref().unwrap_or("/")).into_response();
     response.headers_mut().append(
         header::SET_COOKIE,

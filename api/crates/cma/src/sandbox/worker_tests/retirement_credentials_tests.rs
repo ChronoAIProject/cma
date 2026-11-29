@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "retirement_reauthorization_disable_tests.rs"]
 mod retirement_reauthorization_disable_tests;
+#[path = "retirement_reauthorization_replacement_tests.rs"]
+mod retirement_reauthorization_replacement_tests;
 
 #[tokio::test]
 async fn retirement_settles_all_sources_and_retries_only_remaining_exact_keys() {
