@@ -63,8 +63,11 @@ export function DocumentRegistry({
               setError(undefined);
             },
             (cause) => {
-              if (!request.signal.aborted)
-                setError(cause instanceof Error ? cause.message : 'Artifacts could not be loaded.');
+              if (request.signal.aborted) return;
+              console.warn('Artifact list read failed.', {
+                status: cause instanceof DocumentError ? cause.status : undefined,
+              });
+              setError('Couldn’t load Artifacts. Check your connection and try again.');
             },
           )
           .finally(() => {

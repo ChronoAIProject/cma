@@ -116,7 +116,9 @@ test('LOCAL blank-query errors remain errors and Retry recovers the current scop
   await expect(page.getByText('No matching documents')).toBeVisible();
   fixture.registryFailures = 1;
   await page.getByRole('searchbox').fill('   ');
-  await expect(page.getByRole('alert')).toContainText('Artifacts are unavailable');
+  await expect(page.getByRole('alert')).toContainText(
+    'Couldn’t load Artifacts. Check your connection and try again.',
+  );
   await expect(page.getByText('A place for your next idea')).toHaveCount(0);
   await expect(page.getByText('No matching documents')).toHaveCount(0);
   await page.getByRole('searchbox').fill('\u3000\u00a0');
