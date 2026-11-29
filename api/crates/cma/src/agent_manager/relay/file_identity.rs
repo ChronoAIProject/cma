@@ -112,7 +112,12 @@ pub(super) async fn receive(
     }
     let destination = match relay.destination(&id).await {
         Ok(destination) if destination.token == verified.owner => destination,
-        Ok(_) => return file_read::refusal(diagnostic.as_ref(), Refusal::AuthorityChanged),
+        Ok(_) => {
+            return file_read::refusal(
+                diagnostic.as_ref(),
+                Refusal::AuthorityChanged(AuthorityCheck::FilePreviewIdentity),
+            )
+        }
         Err(reason @ (Refusal::OwnerMissing | Refusal::OwnerMemberUnavailable)) => {
             return file_read::refusal(diagnostic.as_ref(), reason);
         }
@@ -174,7 +179,7 @@ impl Relay {
             if !for_receiver {
                 return Err(http::unavailable_with(
                     diagnostic.as_deref(),
-                    Refusal::AuthorityChanged,
+                    Refusal::AuthorityChanged(AuthorityCheck::SignedReceiver),
                 ));
             }
             let membership = match bounded(self.coordinator.store.membership()).await {

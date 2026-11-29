@@ -33,7 +33,7 @@ use layer2_core::agent_ownership::{
 };
 use layer2_core::sandbox::DurableAgentUpdateRecorder;
 use layer2_core::AgentId;
-use relay_diagnostics::Refusal;
+use relay_diagnostics::{AuthorityCheck, Refusal};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -179,22 +179,31 @@ impl Relay {
             .ok_or(Refusal::OwnerMemberUnavailable)?;
         let remaining = owner.expires_at_ms.min(member.expires_at_ms) - membership.now_ms;
         if remaining <= 0 {
-            return Err(Refusal::AuthorityChanged);
+            return Err(Refusal::AuthorityChanged(AuthorityCheck::LeaseDeadline));
         }
         let authority = if member.instance_id == self.coordinator.instance_id {
             self.coordinator
                 .acquire(id)
                 .await
-                .map_err(|_| Refusal::AuthorityChanged)?
-                .ok_or(Refusal::AuthorityChanged)?
+                .map_err(|_| Refusal::AuthorityChanged(AuthorityCheck::LocalAcquireError))?
+                .ok_or(Refusal::AuthorityChanged(
+                    AuthorityCheck::LocalAuthorityUnavailable,
+                ))?
         } else {
             Authority::new(
                 owner.token.clone(),
                 started + Duration::from_millis(remaining as u64),
             )
         };
-        if !authority.is_current() || authority.token != owner.token {
-            return Err(Refusal::AuthorityChanged);
+        if !authority.is_current() {
+            return Err(Refusal::AuthorityChanged(
+                AuthorityCheck::ResolvedAuthorityCurrent,
+            ));
+        }
+        if authority.token != owner.token {
+            return Err(Refusal::AuthorityChanged(
+                AuthorityCheck::ResolvedOwnerToken,
+            ));
         }
         Ok(Destination {
             member,

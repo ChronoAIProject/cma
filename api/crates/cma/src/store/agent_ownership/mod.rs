@@ -21,6 +21,7 @@ mod failure;
 mod membership;
 mod records;
 mod renewal_batch;
+mod renewal_diagnostics;
 mod startup;
 mod work_discovery;
 pub(super) use records::member_from;

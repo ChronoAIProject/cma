@@ -14,7 +14,7 @@ pub(super) enum Refusal {
     OwnerLookupUnavailable,
     OwnerMissing,
     OwnerMemberUnavailable,
-    AuthorityChanged,
+    AuthorityChanged(AuthorityCheck),
     PeerSignature,
     PeerTransport,
     PeerResponse,
@@ -39,7 +39,7 @@ impl Refusal {
             Self::OwnerLookupUnavailable => "owner_lookup_unavailable",
             Self::OwnerMissing => "owner_missing",
             Self::OwnerMemberUnavailable => "owner_member_unavailable",
-            Self::AuthorityChanged => "authority_changed",
+            Self::AuthorityChanged(_) => "authority_changed",
             Self::PeerSignature => "peer_signature",
             Self::PeerTransport => "peer_transport",
             Self::PeerResponse => "peer_response",
@@ -52,6 +52,41 @@ impl Refusal {
             Self::OwnerNotLocal => "owner_not_local",
             Self::ExecutionAuthorityMissing => "execution_authority_missing",
             Self::LiveUpdatesUnavailable => "live_updates_unavailable",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AuthorityCheck {
+    FilePreviewIdentity,
+    VerifiedFileOwner,
+    ControlDestination,
+    SignedReceiver,
+    LeaseDeadline,
+    LocalAcquireError,
+    LocalAuthorityUnavailable,
+    ResolvedAuthorityCurrent,
+    ResolvedOwnerToken,
+    SignedOwnerToken,
+    ExecutionGuard,
+    ExecutionAgent,
+}
+
+impl AuthorityCheck {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::FilePreviewIdentity => "file_preview_identity",
+            Self::VerifiedFileOwner => "verified_file_owner",
+            Self::ControlDestination => "control_destination",
+            Self::SignedReceiver => "signed_receiver",
+            Self::LeaseDeadline => "lease_deadline",
+            Self::LocalAcquireError => "local_acquire_error",
+            Self::LocalAuthorityUnavailable => "local_authority_unavailable",
+            Self::ResolvedAuthorityCurrent => "resolved_authority_current",
+            Self::ResolvedOwnerToken => "resolved_owner_token",
+            Self::SignedOwnerToken => "signed_owner_token",
+            Self::ExecutionGuard => "execution_guard",
+            Self::ExecutionAgent => "execution_agent",
         }
     }
 }
@@ -100,6 +135,10 @@ pub(super) fn record_peer_live_response(
 ) {
     // Both sides can hash the same signed request UUID without recording the
     // proof, resource identities, address, or response body.
+    let authority_check = match reason {
+        Refusal::AuthorityChanged(check) => Some(check.as_str()),
+        _ => None,
+    };
     tracing::info!(
         target: "cma::agent_manager::peer_live_admission",
         parent: None,
@@ -107,6 +146,7 @@ pub(super) fn record_peer_live_response(
         side,
         http_status = status.as_u16(),
         reason = reason.as_str(),
+        authority_check,
         "Agent peer live admission refused"
     );
 }
