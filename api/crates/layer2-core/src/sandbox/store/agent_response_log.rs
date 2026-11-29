@@ -89,15 +89,16 @@ pub trait AgentResponseLogStore: Send + Sync {
         turn_sequence: Option<u64>,
     ) -> Result<Option<AgentResponseLogWindow>, SandboxStoreError>;
 
+    /// A capture without a bounded window can still provide a proved head
+    /// for the validated complete legacy prefix.
     async fn agent_response_log_capture(
         &self,
         agent: &Agent,
         turn: Option<u64>,
-    ) -> Result<Option<AgentResponseCapture<AgentResponseLogWindow>>, SandboxStoreError> {
-        Ok(self
-            .agent_response_log_window(agent, turn)
-            .await?
-            .map(AgentResponseCapture::exact))
+    ) -> Result<AgentResponseCapture<Option<AgentResponseLogWindow>>, SandboxStoreError> {
+        Ok(AgentResponseCapture::exact(
+            self.agent_response_log_window(agent, turn).await?,
+        ))
     }
 
     async fn agent_response_suffix_capture(

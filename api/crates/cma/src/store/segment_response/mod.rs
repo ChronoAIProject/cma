@@ -94,14 +94,14 @@ impl AgentResponseLogStore for MongoSandboxStore {
         Ok(self
             .response_window(agent, turn_sequence, false)
             .await?
-            .map(|capture| capture.source))
+            .source)
     }
 
     async fn agent_response_log_capture(
         &self,
         agent: &Agent,
         turn_sequence: Option<u64>,
-    ) -> Result<Option<AgentResponseCapture<AgentResponseLogWindow>>, SandboxStoreError> {
+    ) -> Result<AgentResponseCapture<Option<AgentResponseLogWindow>>, SandboxStoreError> {
         self.response_window(agent, turn_sequence, true).await
     }
 }
@@ -112,9 +112,9 @@ impl MongoSandboxStore {
         agent: &Agent,
         turn_sequence: Option<u64>,
         allow_advance: bool,
-    ) -> Result<Option<AgentResponseCapture<AgentResponseLogWindow>>, SandboxStoreError> {
+    ) -> Result<AgentResponseCapture<Option<AgentResponseLogWindow>>, SandboxStoreError> {
         if !self.bounded_response_reads {
-            return Ok(None);
+            return Ok(AgentResponseCapture::exact(None));
         }
         let mut attempt = Attempt::new();
         let mut session = self
@@ -134,18 +134,15 @@ impl MongoSandboxStore {
             allow_advance,
         )
         .await?;
-        // If this newer turn exceeds the bounded reader, reacquire authority
-        // for the next capture before using the compatibility history path.
-        let fallback = || {
-            if advanced {
-                Err(SandboxStoreError::CaptureAdvanced)
-            } else {
-                Ok(None)
-            }
+        // A budget or model fallback can still fold the proved prefix. Its
+        // upper bound follows this capture even while later writes continue.
+        let fallback = || AgentResponseCapture {
+            source: None,
+            advanced: advanced.then(|| captured.clone()),
         };
         if !head.trusted {
             attempt.finish(Outcome::Untrusted);
-            return Ok(None);
+            return Ok(fallback());
         }
         let mut entries = Vec::new();
         if let Some(turn) = turn_sequence {
@@ -157,7 +154,7 @@ impl MongoSandboxStore {
                 boundary::next_turn(self, &agent.id, turn, through, &mut session).await?;
             if next_turn.is_none() && through != head.last_seq {
                 attempt.finish(Outcome::Budget);
-                return fallback();
+                return Ok(fallback());
             }
             // The witness belongs to this response's proof; payloads after it
             // must not spend this response's budget or force lifetime fallback.
@@ -174,7 +171,7 @@ impl MongoSandboxStore {
             .await?
             else {
                 attempt.finish(Outcome::Budget);
-                return fallback();
+                return Ok(fallback());
             };
             if !window.first().is_some_and(|entry| {
                 matches!(&entry.kind,
@@ -184,7 +181,7 @@ impl MongoSandboxStore {
                 // A historical TurnStarted without a retained model needs its
                 // preceding settings history. Today's model is not evidence.
                 attempt.finish(Outcome::Model);
-                return fallback();
+                return Ok(fallback());
             }
             if next_turn.is_some()
                 && !window.last().is_some_and(|entry| {
@@ -197,13 +194,13 @@ impl MongoSandboxStore {
             entries = window;
         }
         attempt.finish(Outcome::Bounded);
-        Ok(Some(AgentResponseCapture {
-            source: AgentResponseLogWindow {
+        Ok(AgentResponseCapture {
+            source: Some(AgentResponseLogWindow {
                 through: head.last_seq,
                 turn_sequence,
                 entries,
-            },
+            }),
             advanced: advanced.then_some(captured),
-        }))
+        })
     }
 }

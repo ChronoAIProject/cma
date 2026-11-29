@@ -46,7 +46,7 @@ impl AgentResponseLogStore for ReplayCapture {
         &self,
         agent: &Agent,
         turn: Option<u64>,
-    ) -> Result<Option<AgentResponseCapture<AgentResponseLogWindow>>, SandboxStoreError> {
+    ) -> Result<AgentResponseCapture<Option<AgentResponseLogWindow>>, SandboxStoreError> {
         if self.allow_advance && !self.gate.indexed {
             self.gate.pause(agent).await;
             self.gate
@@ -54,10 +54,9 @@ impl AgentResponseLogStore for ReplayCapture {
                 .agent_response_log_capture(agent, turn)
                 .await
         } else {
-            Ok(self
-                .agent_response_log_window(agent, turn)
-                .await?
-                .map(AgentResponseCapture::exact))
+            Ok(AgentResponseCapture::exact(
+                self.agent_response_log_window(agent, turn).await?,
+            ))
         }
     }
 }
@@ -114,7 +113,7 @@ async fn live_replay_after_two_consecutive_writer_commits() {
             trace.0.lock().unwrap().clear();
             tokio::time::timeout(
                 Duration::from_secs(30),
-                replay(indexed, writer_on, allow_advance),
+                replay(indexed, writer_on, allow_advance, 0),
             )
             .await
             .expect("live replay did not settle");
@@ -149,9 +148,12 @@ async fn live_replay_after_two_consecutive_writer_commits() {
             }
         }
     }
+    tokio::time::timeout(Duration::from_secs(90), replay(false, true, true, 201))
+        .await
+        .expect("legacy compatibility replay did not settle");
 }
 
-async fn replay(indexed: bool, writer_on: bool, allow_advance: bool) {
+async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chunks: usize) {
     let (client, name) = database("live_indexed_replay").await;
     let (store, agent, _, execution, authority, sends) = composed_with_history(
         &client,
@@ -242,6 +244,12 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool) {
         );
     }
     drop(opening);
+    let active = writer.get_agent(&agent.id).await.unwrap().unwrap();
+    let generation = active.conversation.runtime_generation.unwrap();
+    for _ in 0..warmup_chunks {
+        append(&recorder, &agent, generation, &mut assembly, "x").await;
+    }
+    let expected = format!("{}part A part B", "x".repeat(warmup_chunks));
 
     let path = format!("/api/v2/responses/{response_id}/events?starting_after=1");
     let mut get = request(&agent, Method::GET, &path, None);
@@ -265,6 +273,18 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool) {
     append(&recorder, &agent, generation, &mut assembly, "part A").await;
     if writer_on {
         assert_advanced(&before, &writer, turn).await;
+        if warmup_chunks > 0 {
+            let capture = source
+                .store
+                .agent_response_log_capture(&before, Some(turn))
+                .await
+                .unwrap();
+            assert!(capture.source.is_none());
+            assert_eq!(
+                capture.advanced.unwrap().conversation.last_seq,
+                before.conversation.last_seq + 1
+            );
+        }
         let (captured, release_second) = source.gate.arm().await;
         resume.send(()).unwrap();
         let second = captured.await.unwrap();
@@ -310,7 +330,7 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool) {
     }
     reading.await.unwrap();
     if allow_advance {
-        assert_complete(&values);
+        assert_complete(&values, &expected);
     }
 
     let replay = reader
@@ -323,7 +343,7 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool) {
     while let Some(bytes) = replay.next().await {
         retained.extend(frame(&bytes.unwrap()).map(|(_, frame)| frame));
     }
-    assert_complete(&retained);
+    assert_complete(&retained, &expected);
     if allow_advance {
         assert_eq!(values, retained);
     }
@@ -338,7 +358,7 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool) {
             _ => None,
         })
         .collect();
-    assert_eq!(final_messages, ["part A part B"]);
+    assert_eq!(final_messages, [expected.as_str()]);
     assert_eq!(
         durable
             .iter()
@@ -351,7 +371,7 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool) {
     assert_eq!(after.conversation.active_turn, None);
     assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 1);
     eprintln!(
-        "indexed={indexed} writer_on={writer_on} allow_advance={allow_advance} sequence_2={} replay_frames={}",
+        "indexed={indexed} writer_on={writer_on} allow_advance={allow_advance} warmup_chunks={warmup_chunks} sequence_2={} replay_frames={}",
         if allow_advance {
             "durable"
         } else {
@@ -435,7 +455,7 @@ async fn complete(
     assert!(received.recv().await.is_some());
 }
 
-fn assert_complete(frames: &[Value]) {
+fn assert_complete(frames: &[Value], expected: &str) {
     assert!(frames
         .iter()
         .enumerate()
@@ -445,7 +465,7 @@ fn assert_complete(frames: &[Value]) {
         .filter(|event| event["type"] == "response.output_text.delta")
         .map(|event| event["delta"].as_str().unwrap())
         .collect();
-    assert_eq!(text, "part A part B");
+    assert_eq!(text, expected);
     assert_eq!(
         frames
             .iter()

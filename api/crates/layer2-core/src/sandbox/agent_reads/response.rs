@@ -285,8 +285,8 @@ impl AgentReadService {
             .map_err(capture_open_error)?,
             _ => None,
         };
-        let window = match suffix {
-            Some(window) => Some(window),
+        let capture = match suffix {
+            Some(capture) => capture.map(Some),
             None => if allow_advance {
                 reader
                     .agent_response_log_capture(agent, turn_sequence)
@@ -295,25 +295,29 @@ impl AgentReadService {
                 reader
                     .agent_response_log_window(agent, turn_sequence)
                     .await
-                    .map(|window| window.map(AgentResponseCapture::exact))
+                    .map(AgentResponseCapture::exact)
             }
             .map_err(capture_open_error)?,
         };
-        window
-            .map(|capture| {
-                let window = capture.source;
-                if let Some(captured) = capture.advanced.as_ref() {
-                    return project_window(captured, turn_sequence, window, personal);
-                }
-                let mut snapshot = project_window(agent, turn_sequence, window.clone(), personal)?;
-                snapshot.source_generation = flight.as_ref().map(|flight| flight.identity());
-                if let Some(flight) = &flight {
-                    flight.remember_window(window.clone());
-                    flight.insert(b"window", window);
-                }
-                Ok(snapshot)
-            })
-            .transpose()
+        let Some(window) = capture.source else {
+            return match capture.advanced {
+                Some(captured) => self
+                    .complete_event_stream_snapshot(captured, personal)
+                    .await
+                    .map(Some),
+                None => Ok(None),
+            };
+        };
+        if let Some(captured) = capture.advanced.as_ref() {
+            return project_window(captured, turn_sequence, window, personal).map(Some);
+        }
+        let mut snapshot = project_window(agent, turn_sequence, window.clone(), personal)?;
+        snapshot.source_generation = flight.as_ref().map(|flight| flight.identity());
+        if let Some(flight) = &flight {
+            flight.remember_window(window.clone());
+            flight.insert(b"window", window);
+        }
+        Ok(Some(snapshot))
     }
 }
 
