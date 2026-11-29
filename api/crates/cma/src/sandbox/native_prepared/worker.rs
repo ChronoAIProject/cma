@@ -16,6 +16,8 @@ use tokio::time::MissedTickBehavior;
 use crate::config::Config;
 use crate::store::{MongoSandboxStore, NativePreparedClaim, NativePreparedPlan};
 
+use super::refill::{self, Wake};
+
 pub(crate) struct NativePreparedWorker {
     store: Arc<MongoSandboxStore>,
     adapter: Arc<dyn SandboxAdapter>,
@@ -130,6 +132,9 @@ impl NativePreparedWorker {
         &self,
         shutdown: &watch::Receiver<bool>,
     ) -> Result<(), SandboxStoreError> {
+        if *shutdown.borrow() {
+            return Ok(());
+        }
         let release = self.store.released_runtime();
         let agent = self
             .desired
@@ -170,24 +175,28 @@ impl NativePreparedWorker {
                 if *shutdown.borrow() {
                     break;
                 }
-                tokio::select! {
-                    _ = shutdown.changed() => break,
-                    result = jobs.join_next_with_id(), if !jobs.is_empty() => {
-                        match result {
-                            Some(Ok((id, ()))) => { probes.remove(&id); }
-                            Some(Err(error)) => {
-                                probes.remove(&error.id());
-                                tracing::error!(%error, "native preparation worker task failed");
-                            }
-                            None => {}
-                        }
+                match refill::next(
+                    &mut shutdown,
+                    &mut jobs,
+                    &mut ticker,
+                    &worker.store.native_prepared_changed,
+                )
+                .await
+                {
+                    Wake::Stop => break,
+                    Wake::Finished(Ok((id, ()))) => {
+                        probes.remove(&id);
                     }
-                    _ = super::refill::changed(&mut ticker, &worker.store.native_prepared_changed) => {
+                    Wake::Finished(Err(error)) => {
+                        probes.remove(&error.id());
+                        tracing::error!(%error, "native preparation worker task failed");
+                    }
+                    Wake::Refill => {
                         if let Err(error) = worker.reconcile_targets(&shutdown).await {
                             tracing::warn!(%error, "native preparation target reconciliation deferred");
                             continue;
                         }
-                    },
+                    }
                 }
                 if *shutdown.borrow() {
                     break;
@@ -229,8 +238,7 @@ impl NativePreparedWorker {
                     }
                 }
             }
-            jobs.abort_all();
-            while jobs.join_next().await.is_some() {}
+            jobs.shutdown().await;
         })
     }
 
