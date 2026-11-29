@@ -15,6 +15,52 @@ pub(crate) fn binding() -> NativePoolBinding {
     }
 }
 
+pub(crate) fn released_native_home() -> (Document, NativePoolBinding) {
+    use layer2_core::sandbox::SandboxStatus;
+    use layer3_adapter::agent_sandbox::NativePoolCleanup;
+
+    let (_, repaired, target, _, _) =
+        crate::store::native_warm_pools::quarantined_retirement_fixture();
+    let mut sandbox = super::super::sandboxes::read_sandbox(&repaired).unwrap();
+    sandbox.status = SandboxStatus::Retired;
+    sandbox.retired_at = Some(layer2_core::now_rfc3339());
+    sandbox.runtime = None;
+    let home = sandbox.lifecycle.home.as_mut().unwrap();
+    let native = home.native_pool.as_mut().unwrap();
+    native.cleanup = Some(NativePoolCleanup {
+        request: native.request.clone(),
+        claim: native.claim.clone(),
+        members: vec![],
+    });
+    native.cleaned = true;
+    home.released = true;
+    (
+        super::super::sandboxes::sandbox_document(&sandbox, 0).unwrap(),
+        target.binding.unwrap(),
+    )
+}
+
+pub(crate) fn change_released_home_receipt_claim(
+    document: &mut Document,
+    field: &str,
+    value: &str,
+) {
+    document
+        .get_document_mut("record")
+        .unwrap()
+        .get_document_mut("lifecycle")
+        .unwrap()
+        .get_document_mut("home")
+        .unwrap()
+        .get_document_mut("receipt")
+        .unwrap()
+        .get_document_mut("native_authority")
+        .unwrap()
+        .get_document_mut("claim")
+        .unwrap()
+        .insert(field, value);
+}
+
 async fn database() -> Database {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set required");
     let client = mongodb::Client::with_uri_str(uri).await.unwrap();

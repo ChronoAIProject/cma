@@ -12,6 +12,7 @@ use mongodb::bson::{doc, Document};
 use super::{majority_collection, MongoColdPoolRetirements, SweepLease};
 use crate::store::{
     agent_lifecycle_operations::{canary_admission, released},
+    native_home_claims::native_pool_allocation_unresolved,
     native_prepared, native_warm_pools,
     released_runtimes::MongoReleasedRuntimes,
     sandboxes, warm_sandboxes,
@@ -167,7 +168,15 @@ fn same_image(left: &str, right: &str) -> bool {
 
 fn home_uses(home: &SandboxHome, binding: &NativePoolBinding) -> bool {
     if home.released {
-        return false;
+        // Release is final only when the retained authorities agree on which
+        // Claim was cleaned. Conflicting evidence cannot clear any definition.
+        return match home.native_pool.as_deref() {
+            Some(native) => native_pool_allocation_unresolved(home, native),
+            None => home
+                .receipt
+                .as_ref()
+                .is_some_and(|receipt| receipt.native_authority.is_some()),
+        };
     }
     let matches = |other: &NativePoolBinding| {
         other.uid == binding.uid
@@ -185,15 +194,13 @@ fn home_uses(home: &SandboxHome, binding: &NativePoolBinding) -> bool {
 }
 
 fn warm_uses(warm: &WarmSandbox, binding: &NativePoolBinding) -> bool {
+    if warm.home.as_deref().is_some_and(|home| {
+        (home.released || warm.state.owns_runtime()) && home_uses(home, binding)
+    }) {
+        return true;
+    }
     if !warm.state.owns_runtime() {
         return false;
-    }
-    if warm
-        .home
-        .as_deref()
-        .is_some_and(|home| home_uses(home, binding))
-    {
-        return true;
     }
     let unbound = warm
         .home
@@ -262,6 +269,7 @@ fn unavailable(operation: &str) -> StoreError {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::{change_released_home_receipt_claim, released_native_home};
     use super::*;
     use layer2_core::sandbox::SandboxNativePool;
     use layer3_adapter::agent_sandbox::NativePoolClaimRequest;
@@ -291,5 +299,47 @@ mod tests {
         sandbox.runtime = None;
         sandbox.lifecycle.home = Some(Box::new(home));
         assert!(sandbox_uses(&sandbox, &binding));
+    }
+
+    #[test]
+    fn cold_retirement_rechecks_released_native_claims() {
+        let (consistent, binding) = released_native_home();
+        let mut sandbox = sandboxes::read_sandbox(&consistent).unwrap();
+        assert!(!sandbox_uses(&sandbox, &binding));
+        for field in ["uid", "name"] {
+            let mut conflicting = consistent.clone();
+            change_released_home_receipt_claim(&mut conflicting, field, "other-claim");
+            let sandbox = sandboxes::read_sandbox(&conflicting).unwrap();
+            assert!(sandbox_uses(&sandbox, &binding), "{field}");
+        }
+
+        let home = sandbox.lifecycle.home.as_mut().unwrap();
+        let origin = home
+            .receipt
+            .as_mut()
+            .unwrap()
+            .native_authority
+            .as_mut()
+            .unwrap();
+        origin.claim.resource_version = "2".into();
+        assert!(!home_uses(home, &binding));
+        home.receipt
+            .as_mut()
+            .unwrap()
+            .native_authority
+            .as_mut()
+            .unwrap()
+            .claim
+            .sandbox_name = Some("different-member".into());
+        assert!(home_uses(home, &binding));
+
+        // An allocation that never had a Claim or an adopted home can
+        // legitimately settle with neither receipt.
+        home.receipt = None;
+        let native = home.native_pool.as_mut().unwrap();
+        native.claim = None;
+        native.cleanup.as_mut().unwrap().claim = None;
+        sandbox.validate().unwrap();
+        assert!(!sandbox_uses(&sandbox, &binding));
     }
 }
