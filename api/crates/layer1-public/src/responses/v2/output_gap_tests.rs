@@ -111,6 +111,7 @@ fn project(kinds: &[AgentLogKind], turn: u64, active: bool) -> (ResponseObject, 
             .collect(),
     };
     let reading = AgentResponseReading {
+        output_binding: None,
         deferred_failure_detail: None,
         command: CommandStatusView {
             review_required: false,

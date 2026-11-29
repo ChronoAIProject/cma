@@ -5,7 +5,6 @@ pub(super) struct BindingStore {
     pub(super) bind_after_response_reads: usize,
     pub(super) bound: AtomicBool,
     pub(super) review_required: AtomicBool,
-    pub(super) source_matches: AtomicBool,
     pub(super) response_reads: AtomicUsize,
 }
 
@@ -57,13 +56,6 @@ impl AgentCommandStore for BindingStore {
             .get_command(id)
             .await?
             .map(|row| (row, self.review_required.load(Ordering::SeqCst))))
-    }
-
-    async fn response_source_matches(
-        &self,
-        _command: &AdmittedAgentCommand,
-    ) -> Result<bool, CommandLedgerError> {
-        Ok(self.source_matches.load(Ordering::SeqCst))
     }
 
     async fn get_response_command(

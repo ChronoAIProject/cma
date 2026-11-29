@@ -393,6 +393,14 @@ impl AgentLogStore for MongoSandboxStore {
             .map(Some)
     }
 
+    async fn agent_bound_log_prefix(
+        &self,
+        agent: &layer2_core::sandbox::Agent,
+        binding: &layer2_core::sandbox::agent_io::CommandOutputBinding,
+    ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+        super::agent_log_reads::read_bound_prefix(self, agent, binding).await
+    }
+
     async fn agent_log_prefix(
         &self,
         agent_id: &AgentId,

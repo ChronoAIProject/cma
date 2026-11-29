@@ -174,6 +174,7 @@ pub(super) fn read(error: AgentReadError) -> Response {
     tracing::debug!(error = %error, "Responses v2 history read refused");
     match error {
         AgentReadError::NotFound => missing(),
+        AgentReadError::CommandOutputMismatch => super::review::conflict(),
         _ => unavailable(),
     }
 }

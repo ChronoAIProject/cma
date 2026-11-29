@@ -1,6 +1,7 @@
 //! Public windows share one snapshot with their integrity proof.
 
 use layer2_core::ids::AgentId;
+use layer2_core::sandbox::agent_io::CommandOutputBinding;
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_PAGE_SIZE};
 use layer2_core::sandbox::{Agent, AgentLogEntry};
 use mongodb::bson::doc;
@@ -106,6 +107,36 @@ pub(super) async fn read_prefix_with_tail(
     .await
 }
 
+pub(super) async fn read_bound_prefix(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    binding: &CommandOutputBinding,
+) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+    let through = agent.conversation.last_seq;
+    if agent.id != binding.agent_id || binding.turn_sequence > through {
+        return Err(SandboxStoreError::CommandOutputMismatch);
+    }
+    let mut session = store
+        .client
+        .start_session()
+        .snapshot(true)
+        .await
+        .map_err(unavailable)?;
+    let head = integrity::CapturedIntegrity(agent)
+        .read_head(store, &agent.id, &mut session)
+        .await?
+        .ok_or(SandboxStoreError::NotFound)?;
+    super::agent_log_store::verify_command_at(store, binding, &head, &mut session).await?;
+    read_captured_window(
+        store,
+        &agent.id,
+        Window::Prefix { through },
+        &head,
+        &mut session,
+    )
+    .await
+}
+
 pub(super) async fn read_with_integrity<P: LogReadIntegrity>(
     store: &MongoSandboxStore,
     agent_id: &AgentId,
@@ -123,23 +154,25 @@ pub(super) async fn read_with_integrity<P: LogReadIntegrity>(
         window.bounds(0)?;
         return Ok(Vec::new());
     };
+    read_captured_window(store, agent_id, window, &head, &mut session).await
+}
+
+async fn read_captured_window(
+    store: &MongoSandboxStore,
+    agent_id: &AgentId,
+    window: Window,
+    head: &ReadHead,
+    session: &mut ClientSession,
+) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
     let entries = if let Some(segmented) = &head.segmented {
         let (after, through) = window.bounds(head.last_seq)?;
-        segmented::read_compatibility_window(store, &head, segmented, after, through, &mut session)
+        segmented::read_compatibility_window(store, head, segmented, after, through, session)
             .await?
     } else if head.trusted {
         let (after, through) = window.bounds(head.last_seq)?;
-        let entries = read_bounded(
-            store,
-            agent_id,
-            after,
-            through,
-            &head,
-            &mut session,
-            usize::MAX,
-        )
-        .await?
-        .ok_or(SandboxStoreError::AgentLogCapacityExceeded)?;
+        let entries = read_bounded(store, agent_id, after, through, head, session, usize::MAX)
+            .await?
+            .ok_or(SandboxStoreError::AgentLogCapacityExceeded)?;
         if !matches!(window, Window::Prefix { .. }) {
             super::agent_log_integrity::fleet::telemetry::record(
                 super::agent_log_integrity::fleet::telemetry::Event::WindowScanAvoided,
@@ -158,7 +191,7 @@ pub(super) async fn read_with_integrity<P: LogReadIntegrity>(
             &store.agent_log,
             agent_id,
             head.last_seq,
-            &mut session,
+            session,
             crate::store::agent_log_integrity::ScanOptions::new(true, store.scan_cooperation),
             |entry| {
                 head.validate_lineage(&entry)?;
