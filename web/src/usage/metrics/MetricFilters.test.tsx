@@ -7,7 +7,8 @@ import { MetricsNotice } from './MetricsNotice';
 import { defaultSelection, type Selection } from './model';
 import { metricsClient } from './testFixtures';
 
-const rangeError = 'Choose a valid range of up to 30 days, ending no later than now.';
+const rangeError =
+  'From must be earlier than To. Choose a range of up to 30 days, ending no later than now.';
 const pendingNotice = 'Changes apply when you select Apply filters.';
 const reversed: Selection = {
   ...defaultSelection,
@@ -73,6 +74,39 @@ describe.each(['owner', 'operations'] as const)('%s range validation', (surface)
       expect(screen.queryByText(pendingNotice)).not.toBeInTheDocument();
     },
   );
+
+  it('focuses the date correction and keeps its accessible error until the range is valid', async () => {
+    const f = setup(reversed);
+    const from = screen.getByLabelText('Usage range from');
+    const to = screen.getByLabelText('Usage range to');
+    const apply = screen.getByRole('button', { name: 'Apply usage filters' });
+
+    apply.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(from).toHaveFocus();
+    for (const date of [from, to]) {
+      expect(date).toHaveAttribute('aria-invalid', 'true');
+      expect(date).toHaveAccessibleDescription(rangeError);
+    }
+
+    fireEvent.change(to, { target: { value: '2020-01-02T00:00' } });
+    expect(to).toHaveAccessibleDescription(rangeError);
+    expect(screen.getByRole('alert')).toHaveTextContent(rangeError);
+    apply.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(from).toHaveFocus();
+    expect(f.onApply).not.toHaveBeenCalled();
+
+    fireEvent.change(to, { target: { value: '2020-01-04T00:00' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    for (const date of [from, to]) {
+      expect(date).not.toHaveAttribute('aria-invalid');
+      expect(date).not.toHaveAccessibleDescription();
+    }
+    apply.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(f.onApply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ range: 'custom' }));
+  });
 
   it('preserves errors across unrelated renders and edits, then resets on external selection changes', async () => {
     const f = setup(reversed);

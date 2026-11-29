@@ -1,4 +1,5 @@
 use super::{document, model::Record, read, unavailable, NativePreparedPlan};
+use crate::store::contention::{discover, finish_discovery, transaction_phase};
 use crate::store::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, record_bson, start_transaction,
     CommitOutcome, MongoSandboxStore,
@@ -38,6 +39,7 @@ impl MongoSandboxStore {
             .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn reconcile_native_prepared_release(
         &self,
         desired: Option<&NativePreparedPlan>,
@@ -45,6 +47,21 @@ impl MongoSandboxStore {
         at: &str,
         machine: bool,
         release: &ReleasedRuntime,
+    ) -> Result<(), SandboxStoreError> {
+        self.reconcile_native_prepared_until(desired, target, at, machine, (release, None))
+            .await
+    }
+
+    pub(crate) async fn reconcile_native_prepared_until(
+        &self,
+        desired: Option<&NativePreparedPlan>,
+        target: u8,
+        at: &str,
+        machine: bool,
+        (release, stop): (
+            &ReleasedRuntime,
+            Option<&tokio::sync::watch::Receiver<bool>>,
+        ),
     ) -> Result<(), SandboxStoreError> {
         if self.default_pool_holds.lane(machine) {
             return Ok(());
@@ -71,28 +88,82 @@ impl MongoSandboxStore {
         }
         for _ in 0..16 {
             let mut session = self.client.start_session().await.map_err(unavailable)?;
-            start_transaction(&mut session).await.map_err(unavailable)?;
-            match plan(self, desired, target, at, machine, release, &mut session).await {
-                Ok(()) => (),
+            let worker = "native_prepared";
+            let Some(started) = transaction_phase(
+                worker,
+                "start",
+                finish_discovery(stop, start_transaction(&mut session)),
+            )
+            .await
+            else {
+                return Ok(());
+            };
+            started.map_err(unavailable)?;
+            let planned = transaction_phase(
+                worker,
+                "body",
+                plan(
+                    self,
+                    desired,
+                    target,
+                    at,
+                    machine,
+                    (release, stop),
+                    &mut session,
+                ),
+            )
+            .await;
+            let read_only = match planned {
+                Ok(PlanOutcome::Unchanged) => true,
+                Ok(PlanOutcome::Updated) => false,
+                Err(PlanError::DiscoveryStopped) => return Ok(()),
+                Err(PlanError::Discovery(error)) => {
+                    let abort =
+                        transaction_phase(worker, "abort_discovery", session.abort_guarded());
+                    if finish_discovery(stop, abort).await.is_none() {
+                        return Ok(());
+                    }
+                    if (is_transient(&error) || is_duplicate_key(&error))
+                        && super::super::contention::can_retry_in_sweep(&error)
+                    {
+                        continue;
+                    }
+                    return Err(unavailable(error));
+                }
                 Err(PlanError::Driver(error))
-                    if is_transient(&error) || is_duplicate_key(&error) =>
+                    if (is_transient(&error) || is_duplicate_key(&error))
+                        && super::super::contention::can_retry_in_sweep(&error) =>
                 {
-                    let _ = session.abort_guarded().await;
+                    let _ = transaction_phase(worker, "abort", session.abort_guarded()).await;
                     tokio::task::yield_now().await;
                     continue;
                 }
-                Err(error) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(match error {
-                        PlanError::Domain(e) => e,
-                        PlanError::Driver(e) => unavailable(e),
-                    });
+                Err(PlanError::Domain(error)) => {
+                    let _ = transaction_phase(worker, "abort", session.abort_guarded()).await;
+                    return Err(error);
                 }
-            }
-            match commit_transaction(&mut session).await {
+                Err(PlanError::Driver(error)) => {
+                    let _ = transaction_phase(worker, "abort", session.abort_guarded()).await;
+                    return Err(unavailable(error));
+                }
+            };
+            let commit = transaction_phase(worker, "commit", commit_transaction(&mut session));
+            let committed = if read_only {
+                let Some(committed) = finish_discovery(stop, commit).await else {
+                    return Ok(());
+                };
+                committed
+            } else {
+                commit.await
+            };
+            match committed {
                 CommitOutcome::Committed => return Ok(()),
-                CommitOutcome::Retry(_) => continue,
-                CommitOutcome::Unknown(e) | CommitOutcome::Failed(e) => return Err(unavailable(e)),
+                CommitOutcome::Retry(ref e) if super::super::contention::can_retry_in_sweep(e) => {
+                    continue;
+                }
+                CommitOutcome::Retry(e) | CommitOutcome::Unknown(e) | CommitOutcome::Failed(e) => {
+                    return Err(unavailable(e));
+                }
             }
         }
         Err(SandboxStoreError::Conflict)
@@ -102,6 +173,13 @@ impl MongoSandboxStore {
 enum PlanError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
+    Discovery(mongodb::error::Error),
+    DiscoveryStopped,
+}
+
+enum PlanOutcome {
+    Unchanged,
+    Updated,
 }
 impl From<SandboxStoreError> for PlanError {
     fn from(e: SandboxStoreError) -> Self {
@@ -120,17 +198,23 @@ async fn plan(
     target: u8,
     at: &str,
     machine: bool,
-    release: &ReleasedRuntime,
+    (release, stop): (
+        &ReleasedRuntime,
+        Option<&tokio::sync::watch::Receiver<bool>>,
+    ),
     session: &mut mongodb::ClientSession,
-) -> Result<(), PlanError> {
+) -> Result<PlanOutcome, PlanError> {
     let target_id = if machine { "machine-target" } else { "target" };
     let target_filter = doc! {"_id": target_id};
     let plan_value = record_bson(&desired).map_err(SandboxStoreError::Corrupt)?;
-    let previous = store
+    let query = store
         .native_prepared
         .find_one(target_filter.clone())
-        .session(&mut *session)
-        .await?;
+        .session(&mut *session);
+    let previous = discover(stop, async { query.await })
+        .await
+        .ok_or(PlanError::DiscoveryStopped)?
+        .map_err(PlanError::Discovery)?;
     let target_changed = previous.as_ref().is_none_or(|previous| {
         previous.get_i32("target").ok() != Some(i32::from(target))
             || previous.get("plan") != Some(&plan_value)
@@ -141,16 +225,21 @@ async fn plan(
         && machine
         && release.machine.is_none()
     {
-        return Ok(());
+        return Ok(PlanOutcome::Unchanged);
     }
     let channel = if machine {
         Bson::Boolean(true)
     } else {
         doc! {"$ne":true}.into()
     };
-    let mut cursor=store.native_prepared.find(doc!{"kind":"reservation","machine":channel,"state":{"$in":["preparing","installing","ready","retiring"]}})
-        .sort(doc!{"_id":1}).session(&mut *session).await?;
-    let records = cursor.stream(&mut *session).try_collect::<Vec<_>>().await?;
+    let records = discover(stop, async {
+        let mut cursor = store.native_prepared.find(doc!{"kind":"reservation","machine":channel,"state":{"$in":["preparing","installing","ready","retiring"]}})
+            .sort(doc!{"_id":1}).session(&mut *session).await?;
+        cursor.stream(&mut *session).try_collect::<Vec<_>>().await
+    }).await.ok_or(PlanError::DiscoveryStopped)?.map_err(PlanError::Discovery)?;
+    if stop.is_some_and(|stop| *stop.borrow()) {
+        return Err(PlanError::DiscoveryStopped);
+    }
     let occupied = records.len();
     let mut retained = 0usize;
     let mut retiring = Vec::new();
@@ -187,7 +276,10 @@ async fn plan(
         .saturating_sub(retained)
         .min(usize::from(MAX_TARGET).saturating_sub(occupied));
     if !target_changed && retiring.is_empty() && refill == 0 {
-        return Ok(());
+        return Ok(PlanOutcome::Unchanged);
+    }
+    if stop.is_some_and(|stop| *stop.borrow()) {
+        return Err(PlanError::DiscoveryStopped);
     }
     // The class write serializes with ownership transfer. The lane write also
     // defeats an old planner whose class target still matches after promotion.
@@ -239,5 +331,5 @@ async fn plan(
                 .await?;
         }
     }
-    Ok(())
+    Ok(PlanOutcome::Updated)
 }

@@ -5,29 +5,48 @@ use crate::{AdapterError, Result};
 
 /// Only read preparation may precede this barrier. No result may be cached or
 /// shared with another inspection, and dropping the release refuses admission.
-pub struct InspectionAdmission(Option<watch::Receiver<bool>>);
+pub struct InspectionAdmission(Mode);
+
+enum Mode {
+    Ready,
+    Pending(watch::Receiver<bool>),
+    OwnerReopen,
+}
 
 pub struct InspectionRelease(watch::Sender<bool>);
 
 impl InspectionAdmission {
     pub fn pending() -> (InspectionRelease, Self) {
         let (release, admission) = watch::channel(false);
-        (InspectionRelease(release), Self(Some(admission)))
+        (InspectionRelease(release), Self(Mode::Pending(admission)))
     }
 
     pub fn ready() -> Self {
-        Self(None)
+        Self(Mode::Ready)
+    }
+
+    /// Marks a ready inspection whose next effect is an owner-fenced reopen.
+    pub fn owner_reopen() -> Self {
+        Self(Mode::OwnerReopen)
+    }
+
+    pub(crate) fn is_owner_reopen(&self) -> bool {
+        matches!(self.0, Mode::OwnerReopen)
     }
 
     pub(crate) fn is_ready(&self) -> bool {
-        self.0.as_ref().is_none_or(|receiver| *receiver.borrow())
+        match &self.0 {
+            Mode::Pending(receiver) => *receiver.borrow(),
+            Mode::Ready | Mode::OwnerReopen => true,
+        }
     }
 
     pub async fn wait(&self) -> Result<()> {
-        let Some(mut receiver) = self.0.clone() else {
+        let Mode::Pending(receiver) = &self.0 else {
             return Ok(());
         };
         receiver
+            .clone()
             .wait_for(|ready| *ready)
             .await
             .map(|_| ())

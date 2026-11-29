@@ -34,6 +34,8 @@ pub(super) struct Probe {
     block_poll: AtomicBool,
     block_reconcile: AtomicBool,
     fail_reconcile: AtomicBool,
+    pub(super) observed_retry_revisions: Mutex<BTreeMap<AgentId, Option<u64>>>,
+    pub(super) retry_revision_reads: AtomicUsize,
     poll_release: Mutex<Option<Arc<Notify>>>,
 }
 
@@ -102,6 +104,15 @@ impl AgentScheduleWork for Probe {
             release.notified().await;
         }
         Ok(ids)
+    }
+
+    async fn workspace_wait_retry_superseded(&self, id: &AgentId, revision: u64) -> bool {
+        self.retry_revision_reads.fetch_add(1, Ordering::SeqCst);
+        self.observed_retry_revisions
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_some_and(|current| current.is_none_or(|current| current > revision))
     }
 
     async fn reconcile(&self, _now: SystemTime) -> Result<usize, SandboxStoreError> {

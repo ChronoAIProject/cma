@@ -41,6 +41,8 @@ mod reply_preview;
 #[path = "agent_reads/transcript_pages.rs"]
 mod transcript_pages;
 pub use authorized::{AgentDetailReading, SharedAgentDetail};
+mod inventory;
+pub use inventory::AgentInventoryItem;
 #[path = "agent_reads/retained_output.rs"]
 mod retained_output;
 pub use retained_output::{
@@ -107,17 +109,28 @@ impl AgentReadService {
             .list_owned_agents(&caller.subject, query, page)
             .await
             .map_err(store_error)?;
+        self.validate_selected_page(caller, query, page, &result)
+            .await?;
+        Ok(result)
+    }
+
+    async fn validate_selected_page(
+        &self,
+        caller: &Caller,
+        query: &AgentListQuery,
+        page: &PageRequest,
+        result: &Page<Agent>,
+    ) -> Result<(), AgentReadError> {
         if let Some(access) = &self.access {
             if access
-                .personal_agent_page(caller, query, page, &result)
+                .personal_agent_page(caller, query, page, result)
                 .await
                 .map_err(authorized::access_error)?
             {
-                return Ok(result);
+                return Ok(());
             }
         }
-        self.validate_page(caller, query, page, &result).await?;
-        Ok(result)
+        self.validate_page(caller, query, page, result).await
     }
 
     pub async fn read(&self, caller: &Caller, id: &AgentId) -> Result<Agent, AgentReadError> {

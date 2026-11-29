@@ -308,12 +308,24 @@ impl AgentWorkerStore for MongoSandboxStore {
             }
             return Ok(ids);
         }
+        let scope = super::agent_failure_pacing::discovery::probe_scope(self, now, false).await?;
+        if scope.is_empty() {
+            if unrestricted {
+                self.empty_discovery
+                    .observed(super::empty_discovery::Kind::Agents, true);
+            }
+            return Ok(Vec::new());
+        }
         let mut read = super::mongo_read_telemetry::Read::find(self.agents.name());
-        let mut cursor = self
-            .agents
-            .aggregate(super::agent_failure_pacing::discovery::filtered_pipeline(
-                self, now, limit, filter,
-            ))
+        let mut aggregate = self.agents.aggregate(
+            super::agent_failure_pacing::discovery::filtered_pipeline_scoped(
+                self, now, limit, filter, scope,
+            ),
+        );
+        if let Some(hint) = super::agent_failure_pacing::discovery::pipeline_hint(scope) {
+            aggregate = aggregate.hint(hint);
+        }
+        let mut cursor = aggregate
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
         let mut ids = Vec::new();

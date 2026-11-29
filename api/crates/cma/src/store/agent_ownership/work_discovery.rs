@@ -23,6 +23,16 @@ impl MongoSandboxStore {
             .ok_or(SandboxStoreError::Conflict)?;
         let membership = ownership.membership().await.map_err(failure)?;
         let discovery_id = crate::sandbox::discovery_batch_id();
+        let scope =
+            super::super::agent_failure_pacing::discovery::probe_scope(self, now, true).await?;
+        if scope.is_empty() {
+            tracing::debug!(target: "agent_scheduler_failure", parent: None,
+                discovery_id = discovery_id.map(tracing::field::display),
+                scanned = 0, foreign_owner = 0, active_claim = 0, assigned_elsewhere = 0,
+                candidates = 0, "Agent discovery ownership filter completed"
+            );
+            return Ok(Vec::new());
+        }
         let mut last = None;
         let mut result = Vec::new();
         let mut foreign_owner = 0;
@@ -30,26 +40,27 @@ impl MongoSandboxStore {
         let mut assigned_elsewhere = 0;
         let mut scanned = 0;
         loop {
-            let mut pipeline =
-                super::super::agent_failure_pacing::discovery::filtered_owned_pipeline(
+            let pipeline =
+                super::super::agent_failure_pacing::discovery::filtered_owned_candidates_pipeline_scoped(
                     self,
                     now,
                     100,
                     last.as_deref(),
                     filter,
+                    scope,
+                    doc! {
+                        "_id": 1,
+                        "work_lease_expires_at": 1,
+                        effects::WORK_EPOCH: 1,
+                        "record.work.step": 1,
+                    },
                 );
-            // Fetch claim metadata only for the bounded, paced candidate page.
-            // Claims still revalidate the complete current row and exact epoch.
-            pipeline.extend([
-                doc! {"$lookup": {"from": self.agents.name(), "localField": "_id", "foreignField": "_id",
-                    "pipeline": [{"$project": {"_id": 1, "work_lease_expires_at": 1, effects::WORK_EPOCH: 1, "record.work.step": 1}}],
-                    "as": "owned_candidate"}},
-                doc! {"$unwind": "$owned_candidate"},
-                doc! {"$replaceWith": "$owned_candidate"},
-            ]);
-            let rows: Vec<Document> = self
-                .agents
-                .aggregate(pipeline)
+            let mut aggregate = self.agents.aggregate(pipeline);
+            if let Some(hint) = super::super::agent_failure_pacing::discovery::pipeline_hint(scope)
+            {
+                aggregate = aggregate.hint(hint);
+            }
+            let rows: Vec<Document> = aggregate
                 .await
                 .map_err(failure)?
                 .try_collect()

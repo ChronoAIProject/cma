@@ -5,6 +5,7 @@ use layer3_adapter::{agent_sandbox::NativePoolDrain, HomeVolumeAttachment};
 
 mod eligibility;
 pub(super) mod machine_selection;
+mod quarantine_scope;
 mod standard_fence;
 use eligibility::{owned_home, warm_blocks};
 use standard_fence::standard_policy_superseded;
@@ -282,9 +283,11 @@ async fn scan(
     let mut quarantined = false;
     for document in documents(store, "sandboxes", retirement_sandbox_filter()).await? {
         if crate::store::sandbox_quarantine::contains(&document) {
-            // Ownership is unknown. Preserve the hold while checking for
-            // independent blockers that must still fail startup admission.
-            quarantined = true;
+            if quarantine_scope::quarantined_blocks_target(&document, target) {
+                // Target dependency cannot be ruled out. Preserve the hold while
+                // checking for independent blockers that must still fail startup.
+                quarantined = true;
+            }
             continue;
         }
         let sandbox = crate::store::sandboxes::read_sandbox(&document)
@@ -424,6 +427,8 @@ pub(super) fn retirement_sandbox_filter() -> Document {
 
 #[cfg(test)]
 pub(super) mod eligibility_tests;
+#[cfg(test)]
+mod quarantine_scope_tests;
 #[cfg(test)]
 mod resilience_tests;
 #[cfg(test)]

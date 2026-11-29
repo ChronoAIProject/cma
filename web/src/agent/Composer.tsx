@@ -23,6 +23,7 @@ import {
   type DraftAttachment,
   type UploadAttachment,
 } from './attachments';
+import type { MessageMediaAccess } from './mediaSources';
 import { useComposerAttachments } from './useComposerAttachments';
 import { useComposerResize } from './useComposerResize';
 import { ComposerAttachmentPicker, ComposerAttachments } from './ComposerAttachments';
@@ -36,7 +37,6 @@ import {
   ComposerSuggestionEditor,
   type ComposerSuggestionEditorHandle,
 } from './ComposerSuggestionEditor';
-
 interface ComposerProps {
   readonly editorRef?: React.RefObject<ComposerSuggestionEditorHandle | null>;
   readonly suggestionScope?: string;
@@ -64,6 +64,7 @@ interface ComposerProps {
   readonly busy: boolean;
   readonly quickMessages?: readonly TriggerQuickMessage[];
   readonly uploadAttachment?: UploadAttachment;
+  readonly attachmentMedia?: MessageMediaAccess;
   readonly firstTextSend?: FirstTextSend;
   readonly onSend: (
     content: string,
@@ -74,7 +75,6 @@ interface ComposerProps {
   /** The interrupt request is pending; the active turn remains server-authoritative. */
   readonly stopping?: boolean;
 }
-
 export function Composer({
   editorRef,
   suggestionScope,
@@ -102,6 +102,7 @@ export function Composer({
   busy,
   quickMessages = [],
   uploadAttachment,
+  attachmentMedia,
   firstTextSend,
   onSend,
   onStop,
@@ -383,6 +384,7 @@ export function Composer({
         <div className="agent-composer__box">
           <ComposerAttachments
             {...attachments}
+            attachmentMedia={attachmentMedia}
             items={visibleAttachments}
             enabled={attachmentEnabled && uploadAttachment !== undefined}
             locked={submitting || requestPending}

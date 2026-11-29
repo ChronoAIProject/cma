@@ -15,6 +15,8 @@ use super::support::{
 };
 use super::AgentWorker;
 
+#[path = "cleanup_missing_runtime.rs"]
+mod missing_runtime;
 #[path = "cleanup_retired.rs"]
 mod retired;
 pub(super) use retired::CleanupPreflightError;
@@ -108,6 +110,11 @@ impl AgentWorker {
                     None,
                 )
                 .await;
+        }
+        if self.config.native_retirement_finality_enabled
+            && layer2_core::sandbox::store::missing_runtime_stop_is_eligible(&agent, &sandbox)
+        {
+            return self.close_missing_runtime(agent, &sandbox, now).await;
         }
         if sandbox.runtime.is_none() {
             return self.handle_failure(agent, WorkerFailure::retryable(

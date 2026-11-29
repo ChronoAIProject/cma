@@ -89,16 +89,25 @@ impl AgentSandboxBackend {
         pod: &PodBinding,
         request: &ProviderSandboxRequest,
     ) -> Result<bool> {
-        Ok(Assignment::for_request(pod, request)?
-            .as_ref()
-            .is_some_and(|candidate| {
-                self.assignments
-                    .lock()
-                    .unwrap()
-                    .get(handle)
-                    .map(Arc::as_ref)
-                    == Some(candidate)
-            }))
+        Ok(self.assignment_fallback(handle, pod, request)?.is_none())
+    }
+
+    pub(super) fn assignment_fallback(
+        &self,
+        handle: &RuntimeHandle,
+        pod: &PodBinding,
+        request: &ProviderSandboxRequest,
+    ) -> Result<Option<&'static str>> {
+        let Some(candidate) = Assignment::for_request(pod, request)? else {
+            return Ok(Some("missing_pod_incarnation"));
+        };
+        let assignments = self.assignments.lock().unwrap();
+        Ok(match assignments.get(handle).map(Arc::as_ref) {
+            None => Some("missing_assignment"),
+            Some(current) if current == &candidate => None,
+            Some(current) if current.pod != candidate.pod => Some("changed_pod"),
+            Some(_) => Some("changed_request"),
+        })
     }
 
     pub(super) fn forget_assignment(&self, handle: &RuntimeHandle) {
@@ -114,19 +123,25 @@ impl AgentSandboxBackend {
         request: &ProviderSandboxRequest,
         home: &HomeVolumeAttachment,
     ) -> Result<Option<RuntimeObservation>> {
-        let object = timed(
-            Stage::NativeIdentity,
-            self.client
-                .validate_native_request_with_home(handle, request, home),
+        let object = crate::reopen_diagnostics::measure(
+            "pre_bind_graph",
+            timed(
+                Stage::NativeIdentity,
+                self.client
+                    .validate_native_request_with_home(handle, request, home),
+            ),
         )
         .await?;
         self.bind_adopted(handle, request, &object, Some(home))
             .await?;
         // Binding may wait or deliver bootstrap. Its earlier observation cannot
         // authorize the returned runtime after either boundary completes.
-        timed(
-            Stage::NativeIdentity,
-            self.refreshed_adoption_observation(handle, request, Some(home)),
+        crate::reopen_diagnostics::measure(
+            "post_bind_refresh",
+            timed(
+                Stage::NativeIdentity,
+                self.refreshed_adoption_observation(handle, request, Some(home)),
+            ),
         )
         .await
     }
@@ -142,9 +157,12 @@ impl AgentSandboxBackend {
         // complete request. A receipt never replaces that current authority proof.
         self.check_startup_hold_before_wait(handle, request, Some(observed))
             .await?;
-        let pod = timed(
-            Stage::NativeReadiness,
-            self.wait_ready_with_breaker(handle, Duration::from_secs(180)),
+        let pod = crate::reopen_diagnostics::measure(
+            "fallback_readiness",
+            timed(
+                Stage::NativeReadiness,
+                self.wait_ready_with_breaker(handle, Duration::from_secs(180)),
+            ),
         )
         .await?;
         let candidate = Assignment::for_request(&pod, request)?;
@@ -167,7 +185,11 @@ impl AgentSandboxBackend {
                 self.recover_startup_hold(handle, request, home, &pod).await;
             }
         }
-        self.assign_and_bind(handle, &pod, request).await
+        crate::reopen_diagnostics::measure(
+            "assignment_and_bind",
+            self.assign_and_bind(handle, &pod, request),
+        )
+        .await
     }
 
     async fn recover_startup_hold(
