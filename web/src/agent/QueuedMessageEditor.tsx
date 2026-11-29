@@ -5,6 +5,7 @@ import { usePresenceExiting } from '../ui/Presence';
 import {
   attachmentLimit,
   attachmentMarker,
+  attachmentOnlyPrompt,
   describeAttachment,
   splitAttachmentMessage,
   toMessageAttachment,
@@ -77,7 +78,7 @@ export function QueuedMessageEditor({
     const added = attachments.items.map(toMessageAttachment).filter((entry) => entry !== undefined);
     const manifest = [...existing, ...added];
     return manifest.length
-      ? `${text.trim() || 'Please review the attached files.'}${attachmentMarker}${JSON.stringify(manifest, null, 2)}`
+      ? `${text.trim() || attachmentOnlyPrompt}${attachmentMarker}${JSON.stringify(manifest, null, 2)}`
       : text.trim();
   }
   async function copy() {

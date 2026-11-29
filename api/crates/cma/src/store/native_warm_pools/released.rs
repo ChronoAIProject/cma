@@ -109,16 +109,38 @@ impl MongoNativeWarmPools {
         self.verify_bootstrap_in(machine, image, None).await
     }
 
+    /// Startup can hold a lane with unreadable activation authority. Other
+    /// callers must refuse to act on that lane.
+    pub(crate) async fn startup_bootstrap_held(
+        &self,
+        machine: bool,
+        image: &str,
+    ) -> Result<bool, WarmPoolError> {
+        self.inspect_bootstrap(machine, image, None).await
+    }
+
     pub(super) async fn verify_bootstrap_in(
         &self,
         machine: bool,
         image: &str,
-        mut session: Option<&mut ClientSession>,
+        session: Option<&mut ClientSession>,
     ) -> Result<(), WarmPoolError> {
+        if self.inspect_bootstrap(machine, image, session).await? {
+            return Err(WarmPoolError::Conflict);
+        }
+        Ok(())
+    }
+
+    async fn inspect_bootstrap(
+        &self,
+        machine: bool,
+        image: &str,
+        mut session: Option<&mut ClientSession>,
+    ) -> Result<bool, WarmPoolError> {
         let mut scope = retirement::release_scope(self, machine);
         scope.insert("activated_at", doc! {"$type": "date"});
-        let query = self
-            .targets
+        let raw = self.targets.clone_with_type::<Document>();
+        let query = raw
             .find_one(scope.clone())
             .sort(retirement::release_order(machine));
         let Some(latest) = (match session.as_deref_mut() {
@@ -127,7 +149,19 @@ impl MongoNativeWarmPools {
         })
         .map_err(|_| WarmPoolError::Unavailable)?
         else {
-            return Ok(());
+            return Ok(false);
+        };
+        let latest = if self.startup_document_containment {
+            match decode_target(&latest) {
+                Ok(target) => target,
+                Err(_) => {
+                    crate::store::schema::log_held_document(COLLECTION, latest.get("_id"));
+                    return Ok(true);
+                }
+            }
+        } else {
+            mongodb::bson::deserialize_from_document(latest)
+                .map_err(|_| WarmPoolError::Unavailable)?
         };
         if latest.plan.spec.image.uri != image || latest.retiring || latest.retired {
             return Err(WarmPoolError::Conflict);
@@ -146,7 +180,7 @@ impl MongoNativeWarmPools {
         {
             return Err(WarmPoolError::Conflict);
         }
-        Ok(())
+        Ok(false)
     }
 
     pub(crate) async fn prepare_candidate(
