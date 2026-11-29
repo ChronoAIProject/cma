@@ -20,7 +20,7 @@ function fixture({changedTransaction = false, aborted = true, unboundSample} = {
       assert.equal(args.operation, 'preferences');
       return {matches: 1};
     },
-    async provenanceBackfill({action, transaction, ...scope}) {
+    async provenanceBackfill({action, claims, ...scope}) {
       assert.deepEqual(scope, record);
       actions.push(action);
       if (action === 'arm') {
@@ -30,10 +30,10 @@ function fixture({changedTransaction = false, aborted = true, unboundSample} = {
       if (action === 'sample') {
         if (unboundSample) return unboundSample;
         const replaced = ++calls === 2 && changedTransaction;
-        return {transaction_sha256: (replaced ? 'b' : 'a').repeat(64), commit_transaction_sha256: 'd'.repeat(64)};
+        return {claims: [{operation_sha256: (replaced ? 'b' : 'a').repeat(64), transaction_sha256: 'd'.repeat(64)}]};
       }
       if (action === 'release') {
-        assert.equal(transaction, 'd'.repeat(64));
+        assert.deepEqual(claims, [{operation_sha256: 'a'.repeat(64), transaction_sha256: 'd'.repeat(64)}]);
         return {released: true};
       }
       if (action === 'observe') {
@@ -41,8 +41,8 @@ function fixture({changedTransaction = false, aborted = true, unboundSample} = {
         return {recorded: true, sweep_finished: true, agent_revision: revision};
       }
       if (action === 'verify') {
-        assert.equal(transaction, 'd'.repeat(64));
-        return {aborted};
+        assert.deepEqual(claims, [{operation_sha256: 'a'.repeat(64), transaction_sha256: 'd'.repeat(64)}]);
+        return {aborted, transaction_sha256: 'd'.repeat(64)};
       }
       assert.equal(action, 'restore');
       active = false;
@@ -243,7 +243,7 @@ test('provenance commit acknowledgement loss qualifies one new durable sweep', a
 test('provenance commit acknowledgement loss refuses reused sweeps, extra fault hits and a confirmed send', async () => {
   for (const [options, error] of [[{reusedSweep: true}, /provenance_progress_commit_sweep_reused/],
     [{lost: 10}, /provenance_progress_commit_receipt_unbound/],
-    [{confirmed: true}, /provenance_progress_control_observe_commit_failed/]]) {
+    [{confirmed: true}, /provenance_progress_commit_attribution_failed/]]) {
     const fixture = uncertainFixture(options);
     await assert.rejects(provenanceUnknownCommit(fixture), error);
     assert.equal(fixture.actions.at(-1), 'restore');

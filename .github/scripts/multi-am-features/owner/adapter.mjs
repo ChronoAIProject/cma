@@ -11,6 +11,9 @@ export function createAdapter(config) {
       const preparedCode = /^(?:RuntimeError|ValueError):((?:prepared_|disposable_feature_fixture_)[a-z0-9_]{1,96})$/
         .exec(value.error ?? '')?.[1];
       if (method.startsWith('prepared') && preparedCode) throw new Error(preparedCode, {cause});
+      const provenanceCode = /^(?:RuntimeError|ValueError):(provenance_progress_[a-z0-9_]{1,72})$/
+        .exec(value.error ?? '')?.[1];
+      if (method === 'provenanceBackfill' && provenanceCode) throw new Error(provenanceCode, {cause});
       throw cause;
     }
     return value;

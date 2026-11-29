@@ -4,8 +4,9 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
+from subprocess import TimeoutExpired
 
-from common import require_feature_fixture
+from common import CommandFailure, require_feature_fixture
 from legacy_manifests import pod, resource
 from publication_evidence import FEATURES_MONGO_APP, LOG_BOUND_BYTES, agent_digest
 
@@ -65,7 +66,20 @@ def initialize_progress(fixture):
 
 
 def run_script(fixture, scope, script=SCRIPT):
-    return fixture.mongo(f'const scope = {json.dumps(scope)};\n' + script.read_text())
+    source = script.read_text()
+    try:
+        return fixture.mongo(f'const scope = {json.dumps(scope)};\n' + source)
+    except (TimeoutError, TimeoutExpired) as error:
+        raise RuntimeError('provenance_progress_control_timeout') from error
+    except json.JSONDecodeError as error:
+        raise RuntimeError('provenance_progress_control_response_invalid') from error
+    except CommandFailure as error:
+        allowed = set(re.findall(r"throw Error\('(provenance_progress_[a-z0-9_]+)'\)", source))
+        for line in error.private_log.read_text().splitlines():
+            match = re.fullmatch(r'Error: (provenance_progress_[a-z0-9_]+)', line.strip())
+            if match and match[1] in allowed:
+                raise RuntimeError(match[1]) from error
+        raise RuntimeError('provenance_progress_control_command_failed') from error
 
 
 def profile_progress(fixture, enabled):
@@ -96,15 +110,27 @@ def commit_outcomes(fixture, proof):
     return outcomes
 
 
-def provenance_backfill(fixture, *, action, agentId, sandboxId, operationId, unknown=False, transaction=None):
+def provenance_backfill(fixture, *, action, agentId, sandboxId, operationId, unknown=False, transaction=None,
+                        claims=None):
     require_feature_fixture(fixture)
     for identity in (agentId, sandboxId, operationId):
         agent_digest(identity)
-    proof_action = action in ('release', 'verify', 'commit')
-    if (type(unknown) is not bool or (transaction is not None) != proof_action
-            or (proof_action and ((action == 'commit') != unknown or not isinstance(transaction, str)
-                                  or not re.fullmatch(r'[a-f0-9]{64}', transaction)))):
+    proof_action = action in ('release', 'verify') and not unknown
+    commit_action = action == 'commit' and unknown
+    if (type(unknown) is not bool or (transaction is not None) != commit_action
+            or (claims is not None) != proof_action
+            or (action in ('release', 'verify') and unknown) or (action == 'commit' and not unknown)
+            or (commit_action and (not isinstance(transaction, str)
+                                   or not re.fullmatch(r'[a-f0-9]{64}', transaction)))):
         raise ValueError('provenance_progress_mode_required')
+    if proof_action:
+        if (not isinstance(claims, list) or not 1 <= len(claims) <= 2
+                or any(not isinstance(row, dict) or set(row) != {'transaction_sha256', 'operation_sha256'}
+                       or any(not isinstance(value, str) or not re.fullmatch(r'[a-f0-9]{64}', value)
+                              for value in row.values()) for row in claims)
+                or len({row['transaction_sha256'] for row in claims}) != len(claims)):
+            raise ValueError('provenance_progress_claim_candidates_unbound')
+        claims = sorted(claims, key=lambda row: row['transaction_sha256'])
     target = agentId, sandboxId, operationId, unknown
     scope = dict(action=action, agentId=agentId, sandboxId=sandboxId, operationId=operationId,
                  app=FEATURES_MONGO_APP, unknown=unknown)
@@ -127,7 +153,7 @@ def provenance_backfill(fixture, *, action, agentId, sandboxId, operationId, unk
     if state is None or state['target'] != target:
         raise RuntimeError('provenance_progress_scope_changed')
     if action in ('sample', 'observe', 'release', 'verify'):
-        observed = run_script(fixture, {**scope, 'transaction': transaction,
+        observed = run_script(fixture, {**scope, 'transaction': transaction, 'claims': claims,
                                         'previous_receipt': state['previous_receipt']})
         if unknown and action == 'sample' and observed.get('commit_transaction_sha256'):
             state['sample'] = observed['commit_transaction_sha256'], observed.pop('claim_revision')

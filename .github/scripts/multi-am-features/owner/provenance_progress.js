@@ -52,6 +52,35 @@
     return matches.length === 1 && claim(row.command) ? row.command : null;
   }
 
+  async function heldClaims() {
+    const held = (await admin.aggregate([
+      {$currentOp: {allUsers: true}},
+      {$match: {active: true, appName: app, failpointMsg: claimHold,
+        'command.findAndModify': progress.getName(), 'command.autocommit': false}},
+      {$limit: 3},
+    ]).toArray());
+    if (held.length > 2 || held.some(row => !claim(row.command))) {
+      throw Error('provenance_progress_claim_candidates_unbound');
+    }
+    const candidates = held.map(({command, opid}) => ({
+      transaction_sha256: sha(transaction(command)),
+      operation_sha256: sha(String(opid) + ':' + transaction(command)),
+    })).sort((a, b) => a.transaction_sha256.localeCompare(b.transaction_sha256));
+    if (new Set(candidates.map(row => row.transaction_sha256)).size !== candidates.length) {
+      throw Error('provenance_progress_claim_candidates_unbound');
+    }
+    return candidates;
+  }
+
+  async function unmatchedClaim(digest) {
+    const rows = await d.getCollection('system.profile').find({
+      appName: app, 'command.findAndModify': progress.getName(),
+      nMatched: 0, nModified: 0,
+    }, {command: 1}).limit(16).toArray();
+    return rows.length < 16
+      && rows.filter(({command}) => claim(command) && sha(transaction(command)) === digest).length === 1;
+  }
+
   if (action === 'arm_claim' || action === 'stop_claim') {
     const enable = action === 'arm_claim';
     const configured = await admin.runCommand({configureFailPoint: claimHold, mode: enable ? 'alwaysOn' : 'off',
@@ -62,9 +91,10 @@
   }
 
   if (action === 'verify') {
+    const candidates = new Set(scope.claims.map(row => row.transaction_sha256));
     const aborted = (await logs()).filter(row => row.errCode === 112 && sameTransaction(row.command)
       && row.command.update === 'agents' && row.command.$db === d.getName()
-      && sha(transaction(row.command)) === scope.transaction);
+      && candidates.has(sha(transaction(row.command))));
     let exact = false;
     if (aborted.length === 1 && await claimedTransaction(aborted[0].command)) {
       const {lsid, txnNumber} = aborted[0].command;
@@ -74,27 +104,27 @@
       }, {command: 1}).limit(2).toArray();
       exact = reads.length === 1 && targetRead(reads[0].command);
     }
-    print(JSON.stringify({aborted: exact}));
+    const proven = exact ? sha(transaction(aborted[0].command)) : null;
+    // A failed comparison also pauses after command execution. Qualify the
+    // winner after release, when the profiler records actual write outcomes.
+    for (const candidate of candidates) {
+      if (candidate !== proven && !await unmatchedClaim(candidate)) exact = false;
+    }
+    print(JSON.stringify({aborted: exact, ...(exact ? {transaction_sha256: proven} : {})}));
     return;
   }
 
   if (!unknown && (action === 'sample' || action === 'release')) {
-    const held = (await admin.aggregate([
-      {$currentOp: {allUsers: true}},
-      {$match: {active: true, appName: app, failpointMsg: claimHold,
-        'command.findAndModify': progress.getName(), 'command.autocommit': false}},
-      {$limit: 2},
-    ]).toArray()).filter(row => claim(row.command));
-    if (held.length > 1) throw Error('provenance_progress_multiple_held_claims');
-    const identity = held[0] ? transaction(held[0].command) : null;
+    const claims = await heldClaims();
     if (action === 'release') {
-      if (!identity || sha(identity) !== scope.transaction) throw Error('provenance_progress_claim_changed');
+      if (!claims.length || JSON.stringify(claims) !== JSON.stringify(scope.claims)) {
+        throw Error('provenance_progress_claim_changed');
+      }
       const stopped = await admin.runCommand({configureFailPoint: claimHold, mode: 'off'});
       if (stopped.ok !== 1) throw Error('provenance_progress_claim_hold_not_released');
       print(JSON.stringify({released: true}));
     } else {
-      print(JSON.stringify({transaction_sha256: identity ? sha(String(held[0].opid) + ':' + identity) : null,
-        commit_transaction_sha256: identity ? sha(identity) : null}));
+      print(JSON.stringify({claims}));
     }
     return;
   }
