@@ -67,7 +67,7 @@ impl MongoSandboxStore {
             session,
             crate::store::contention::can_retry_in_sweep,
             stop,
-            Option::is_none,
+            Option::is_some,
             {
                 let query = self.agent_access_requests.find_one(doc! {
                 "record.phase":{"$in":ACTIVE}, "record.retry_at":{"$lte":now},
@@ -79,7 +79,7 @@ impl MongoSandboxStore {
                 let observed = crate::store::contention::discover(stop, async { query.await })
                     .await
                     .ok_or(Error::DiscoveryStopped)?;
-                let Some(value) = observed? else {
+                let Some(value) = observed.map_err(Error::Discovery)? else {
                     self.empty_discovery
                         .observed(super::super::empty_discovery::Kind::Access, true);
                     return Ok(None);

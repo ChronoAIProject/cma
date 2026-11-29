@@ -35,6 +35,7 @@ const APPLYING: [&str; 6] = [
 pub(in crate::store) enum Error {
     Domain(AgentAccessError),
     Driver(mongodb::error::Error),
+    Discovery(mongodb::error::Error),
     DiscoveryStopped,
 }
 impl From<AgentAccessError> for Error {
@@ -63,14 +64,14 @@ macro_rules! transaction {
             $session,
             |_: &mongodb::error::Error| true,
             None,
-            |_| false,
+            may_have_written,
             $body
         )
     }};
-    ($store:expr, $session:ident, $retry:expr, $stop:expr, $read_only:expr, $body:block) => {{
+    ($store:expr, $session:ident, $retry:expr, $stop:expr, $has_write:expr, $body:block) => {{
         let store = $store;
         let retry = $retry;
-        let read_only = $read_only;
+        let has_write = $has_write;
         let stop = $stop;
         let mut outcome = Err(AgentAccessError::Unavailable);
         for attempt in 0..TRANSACTION_ATTEMPTS {
@@ -102,6 +103,22 @@ macro_rules! transaction {
             let value = match result {
                 Ok(value) => value,
                 Err(Error::DiscoveryStopped) => break,
+                Err(Error::Discovery(error)) => {
+                    let abort = access_transaction_phase(
+                        stop,
+                        "abort_discovery",
+                        owned_session.abort_guarded(),
+                    );
+                    if crate::store::contention::discover(stop, abort)
+                        .await
+                        .is_some()
+                        && is_confirmed_body_retry(&error)
+                        && retry(&error)
+                    {
+                        continue;
+                    }
+                    break;
+                }
                 Err(Error::Driver(error)) => {
                     let _ = access_transaction_phase(stop, "abort", owned_session.abort_guarded())
                         .await;
@@ -120,13 +137,13 @@ macro_rules! transaction {
             };
             let commit =
                 access_transaction_phase(stop, "commit", commit_transaction(&mut owned_session));
-            let committed = if read_only(&value) {
+            let committed = if has_write(&value) {
+                commit.await
+            } else {
                 match crate::store::contention::discover(stop, commit).await {
                     Some(result) => result,
                     None => break,
                 }
-            } else {
-                commit.await
             };
             match committed {
                 CommitOutcome::Committed => {
@@ -142,6 +159,10 @@ macro_rules! transaction {
         }
         outcome
     }};
+}
+
+fn may_have_written<T>(_: &T) -> bool {
+    true
 }
 
 async fn access_transaction_phase<T>(

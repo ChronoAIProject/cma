@@ -117,6 +117,19 @@ impl MongoSandboxStore {
                 Ok(PlanOutcome::Unchanged) => true,
                 Ok(PlanOutcome::Updated) => false,
                 Err(PlanError::DiscoveryStopped) => return Ok(()),
+                Err(PlanError::Discovery(error)) => {
+                    let abort =
+                        transaction_phase(worker, "abort_discovery", session.abort_guarded());
+                    if discover(stop, abort).await.is_none() {
+                        return Ok(());
+                    }
+                    if (is_transient(&error) || is_duplicate_key(&error))
+                        && super::super::contention::can_retry_in_sweep(&error)
+                    {
+                        continue;
+                    }
+                    return Err(unavailable(error));
+                }
                 Err(PlanError::Driver(error))
                     if (is_transient(&error) || is_duplicate_key(&error))
                         && super::super::contention::can_retry_in_sweep(&error) =>
@@ -160,6 +173,7 @@ impl MongoSandboxStore {
 enum PlanError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
+    Discovery(mongodb::error::Error),
     DiscoveryStopped,
 }
 
@@ -199,7 +213,8 @@ async fn plan(
         .session(&mut *session);
     let previous = discover(stop, async { query.await })
         .await
-        .ok_or(PlanError::DiscoveryStopped)??;
+        .ok_or(PlanError::DiscoveryStopped)?
+        .map_err(PlanError::Discovery)?;
     let target_changed = previous.as_ref().is_none_or(|previous| {
         previous.get_i32("target").ok() != Some(i32::from(target))
             || previous.get("plan") != Some(&plan_value)
@@ -221,7 +236,7 @@ async fn plan(
         let mut cursor = store.native_prepared.find(doc!{"kind":"reservation","machine":channel,"state":{"$in":["preparing","installing","ready","retiring"]}})
             .sort(doc!{"_id":1}).session(&mut *session).await?;
         cursor.stream(&mut *session).try_collect::<Vec<_>>().await
-    }).await.ok_or(PlanError::DiscoveryStopped)??;
+    }).await.ok_or(PlanError::DiscoveryStopped)?.map_err(PlanError::Discovery)?;
     if stop.is_some_and(|stop| *stop.borrow()) {
         return Err(PlanError::DiscoveryStopped);
     }
