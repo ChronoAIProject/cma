@@ -1,9 +1,10 @@
 import { rateLimitDelay } from './readRetry';
-import type { V2AgentStreamFrame, ExternalApprovalProjection } from '@cma/client';
+import { ApiError, type V2AgentStreamFrame, type ExternalApprovalProjection } from '@cma/client';
 import { transientReadFailure } from '../loadAgent';
 import type { AgentV2Session } from './client';
 import { ReadinessWake } from '../readinessWait';
 import { backgrounded, type StopObservation } from './stopObservation';
+import { noteReplayWait, terminalFrameTiming } from './terminalTiming';
 
 type StopReplayWake = Pick<StopObservation, 'subscribe' | 'takeIfCurrent'>;
 
@@ -41,6 +42,7 @@ export async function followV2Agent(
   let cursor = afterCursor;
   let retry = 250;
   let failures = 0;
+  let generation = 0;
   let notice: ReturnType<typeof setTimeout> | undefined;
   const visibility = new ReadinessWake();
   let attempt: AbortController | undefined;
@@ -59,12 +61,14 @@ export async function followV2Agent(
       let progressed = false;
       let failure: unknown;
       let graceful = false;
+      let confirmTerminal: ReturnType<typeof terminalFrameTiming>;
       try {
         if (document.hidden) await visibility.wait(0, signal);
         signal.throwIfAborted();
         attempt = new AbortController();
         const observing = AbortSignal.any([signal, attempt.signal]);
         await v2.authorize(observing);
+        generation += 1;
         await v2.events.events(v2.journal.agentId, {
           externalApprovals: true,
           onExternalApprovalProjection,
@@ -77,12 +81,15 @@ export async function followV2Agent(
           onEvent(frame) {
             observing.throwIfAborted();
             v2.journal.read();
+            confirmTerminal = terminalFrameTiming(frame, generation);
             onEvent(frame);
             clearTimeout(notice);
             notice = undefined;
             onFailure(undefined);
           },
           onCursor(next) {
+            confirmTerminal?.(next);
+            confirmTerminal = undefined;
             progressed ||= next !== cursor;
             cursor = next;
           },
@@ -98,11 +105,14 @@ export async function followV2Agent(
       failures = progressed ? 1 : failures + 1;
       retry = progressed ? 250 : Math.min(retry * 2, 10000);
       // Only a clean EOF leaves a delay that a Stop hint can shorten.
-      await delay(
-        rateLimitDelay(failure, retry * (0.5 + Math.random() * 0.5), failures),
-        signal,
-        graceful ? stop : undefined,
+      const wait = rateLimitDelay(failure, retry * (0.5 + Math.random() * 0.5), failures);
+      noteReplayWait(
+        generation,
+        graceful ? 'eof' : attempt?.signal.aborted ? 'aborted' : 'error',
+        wait,
+        failure instanceof ApiError ? failure.retryAfterMs : undefined,
       );
+      await delay(wait, signal, graceful ? stop : undefined);
     }
   } finally {
     clearTimeout(notice);

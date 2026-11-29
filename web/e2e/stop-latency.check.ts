@@ -68,7 +68,8 @@ test('LOCAL Stop passes fresh identity barriers while a background identity read
     expect(fixture.writes).toHaveLength(1);
     expect(fixture.writes[0]!.body.command).toEqual({ type: 'cancel' });
     // A delivered control still needs the original turn's durable terminal.
-    await expect(stop).toBeVisible();
+    const pendingStop = page.locator('button.agent-composer__submit--stop');
+    await expect(pendingStop).toBeVisible();
     await expect(
       page.getByRole('region', { name: 'What the agent is working through' }),
     ).toBeVisible();
@@ -77,9 +78,46 @@ test('LOCAL Stop passes fresh identity barriers while a background identity read
       marks.backgroundReleased = performance.now();
       release();
     }
+    const observedInBrowser = process.env.VITE_TERMINAL_OBSERVATION_ENABLED === 'true';
+    if (observedInBrowser) {
+      await pendingStop.evaluate((button) => {
+        const monitor = new MutationObserver(() => {
+          if (button.isConnected) return;
+          monitor.disconnect();
+          performance.mark('cma-terminal:ui_observed');
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              performance.mark('cma-terminal:ui_painted');
+            }),
+          );
+        });
+        monitor.observe(document.body, { childList: true, subtree: true });
+      });
+    }
     fixture.append({ type: 'turn_cancelled', turn_sequence: 1 });
-    await expect(stop).toHaveCount(0);
+    await expect(pendingStop).toHaveCount(0);
     marks.syntheticTerminalReflected = performance.now();
+    const readTerminalMarks = () =>
+      page.evaluate(() =>
+        performance
+          .getEntriesByType('mark')
+          .filter((entry) => entry.name.startsWith('cma-terminal:'))
+          .map((entry) => ({ stage: entry.name, atMs: entry.startTime })),
+      );
+    if (observedInBrowser) {
+      await expect
+        .poll(async () => (await readTerminalMarks()).map(({ stage }) => stage))
+        .toEqual(
+          expect.arrayContaining([
+            'cma-terminal:terminal_frame_received',
+            'cma-terminal:terminal_cursor_confirmed',
+            'cma-terminal:terminal_applied',
+            'cma-terminal:ui_observed',
+            'cma-terminal:ui_painted',
+          ]),
+        );
+    }
+    const terminalMarks = observedInBrowser ? await readTerminalMarks() : undefined;
     expect(fixture.errors).toEqual([]);
     expect(fixture.boundary.errors).toEqual([]);
     await writeFile(
@@ -91,6 +129,7 @@ test('LOCAL Stop passes fresh identity barriers while a background identity read
             'compiled loopback; held background identity; synthetic terminal after receipt; not production',
           baseline,
           marks,
+          terminalMarks,
           clickTo202Ms: marks.receiptHeaders! - marks.clickInvoked!,
           identityRequests: identities,
           heldIdentityRequests: heldIdentities,

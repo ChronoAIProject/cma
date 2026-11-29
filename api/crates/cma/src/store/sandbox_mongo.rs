@@ -20,6 +20,7 @@ use super::{durability::majority_collection, schema::initialize_collections};
 
 #[path = "sandbox_mongo_transactions.rs"]
 mod transactions;
+pub(super) use transactions::commit_checkpoint;
 pub(super) use transactions::{
     abort_with_acknowledgment, commit_transaction_with_refusal, is_transient, PrecommitRefusal,
 };
