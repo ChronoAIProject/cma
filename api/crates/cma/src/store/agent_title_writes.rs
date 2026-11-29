@@ -200,7 +200,7 @@ async fn apply_title(
     mutation: &TitleMutation,
     session: &mut mongodb::ClientSession,
 ) -> Result<TitleApply, ApplyError> {
-    let Some((current, state)) = load_agent(store, mutation.id(), session).await? else {
+    let Some((row, current, state)) = load_agent(store, mutation.id(), session).await? else {
         return match mutation {
             TitleMutation::Automatic { .. } => {
                 Ok(TitleApply::Settled(TitleOutcome::Automatic(false)))
@@ -222,6 +222,8 @@ async fn apply_title(
     let (next, entry, stored) = next_title_state(&current, mutation)?;
 
     let mut fields = agent_replacement_fields(&next).map_err(map_domain)?;
+    super::agent_conversation_store::carry_checkpoint_fields(&row, &current, &next, &mut fields)
+        .map_err(map_domain)?;
     let semantic = summary
         .semantic()
         .cloned()
@@ -337,7 +339,7 @@ async fn load_agent(
     store: &MongoSandboxStore,
     id: &AgentId,
     session: &mut mongodb::ClientSession,
-) -> Result<Option<(Agent, TitleState)>, ApplyError> {
+) -> Result<Option<(Document, Agent, TitleState)>, ApplyError> {
     let document = store
         .agents
         .find_one(doc! { "_id": id.as_str() })
@@ -349,7 +351,7 @@ async fn load_agent(
     };
     let agent = read_agent(&document).map_err(map_domain)?;
     let state = read_title_state(&document, &agent).map_err(ApplyError::Domain)?;
-    Ok(Some((agent, state)))
+    Ok(Some((document, agent, state)))
 }
 
 mod reconcile;
