@@ -455,6 +455,8 @@ mod scan_filter_tests;
 #[cfg(test)]
 mod settlement_backfill_tests;
 #[cfg(test)]
+mod superseded_home_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod unsettled_tests;

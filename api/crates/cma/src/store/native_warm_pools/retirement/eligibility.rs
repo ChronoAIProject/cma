@@ -11,6 +11,13 @@ pub(super) fn owned_home(
     target: &PoolTarget,
     image: &str,
 ) -> Result<Owned, WarmPoolError> {
+    // An unreleased or uncleaned superseded native home (or ambiguous pool
+    // identity on it) retains live provider authority on its pool and must
+    // block retirement before the provider marker is written, regardless of
+    // the current home's pool or any parked runtime update.
+    if superseded_home_blocks_target(sandbox, target)? {
+        return Ok(Owned::Blocked);
+    }
     let home = sandbox.lifecycle.home.as_deref();
     if home.is_some_and(|h| h.released) {
         return Ok(Owned::Unrelated);
@@ -231,6 +238,7 @@ fn is_parked_failed_runtime_update(
 ) -> bool {
     if request.completed_at.is_some()
         || request.failure.is_none()
+        || sandbox.lifecycle.home_restore.is_some()
         || sandbox.work.step != layer2_core::sandbox::SandboxWorkStep::None
         || sandbox.work.lease.is_some()
         || matches!(
@@ -255,6 +263,47 @@ fn is_parked_failed_runtime_update(
                         && native.claim.is_some())
             })
     })
+}
+
+pub(super) fn superseded_home_blocks_target(
+    sandbox: &Sandbox,
+    target: &PoolTarget,
+) -> Result<bool, WarmPoolError> {
+    for entry in &sandbox.lifecycle.superseded_homes {
+        let old = entry.home.as_ref();
+        if let Some(native) = old.native_pool.as_deref() {
+            if let Some(origin) = old
+                .receipt
+                .as_ref()
+                .and_then(|receipt| receipt.native_authority.as_deref())
+            {
+                if origin.claim.request.pool != native.request.pool {
+                    return Err(WarmPoolError::Conflict);
+                }
+            }
+            if old.released && native.cleaned && native.cleanup.is_none() {
+                continue;
+            }
+            if native.request.pool.config_sha256 == target.plan.config_sha256 {
+                if target.binding.as_ref() != Some(&native.request.pool) {
+                    return Err(WarmPoolError::Conflict);
+                }
+                return Ok(true);
+            }
+            let _ = selected_other_pool(target, &native.request.pool)?;
+            continue;
+        }
+        if !old.released
+            && (old.request.policy.is_native_vct()
+                || old
+                    .receipt
+                    .as_ref()
+                    .is_some_and(|receipt| receipt.native_authority.is_some()))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn selected_other_pool(

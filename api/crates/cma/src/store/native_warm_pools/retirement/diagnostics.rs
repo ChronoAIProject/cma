@@ -25,6 +25,19 @@ pub(super) fn record_blocked_for_drain(
     target: &PoolTarget,
     evidence: &mut NativePoolDrain,
 ) -> Result<Option<UnsettledSandboxDiagnostics>, WarmPoolError> {
+    if eligibility::superseded_home_blocks_target(sandbox, target)? {
+        let native = sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .and_then(|home| home.native_pool.as_deref());
+        return Ok(Some(classify(
+            sandbox,
+            target,
+            native,
+            "superseded_home_retained",
+        )));
+    }
     if let Some(home) = eligibility::settled_native_home(sandbox, target)? {
         evidence.homes.push(home);
         return Ok(None);
