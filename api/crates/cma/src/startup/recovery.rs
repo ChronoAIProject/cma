@@ -16,6 +16,10 @@ const MAX_BACKOFF: Duration = Duration::from_secs(4);
 const PROBE_SELECTION: Duration = Duration::from_secs(2);
 const PRESTOP_LIMIT: Duration = Duration::from_secs(23);
 
+fn recovery_enabled(config: &Config) -> bool {
+    config.features.am_startup_health_serving && config.features.am_failure_containment_enabled
+}
+
 pub(super) async fn serve(
     config: Config,
     task_cohorts: telemetry::task_cohort::Cache,
@@ -43,6 +47,7 @@ async fn serve_on(
 ) -> Result<(), String> {
     let gate = Gate::new();
     let mut local = Router::new()
+        .route("/live", get(crate::health::liveness))
         .route("/livez", get(crate::health::liveness))
         .merge(crate::health::build_info_router());
     if config.agent_manager_replicas.is_some() {
@@ -95,12 +100,15 @@ async fn serve_on(
         result = &mut owner => result,
     };
     http_stop.send_replace(true);
-    owner_result.and(
-        match timeout(shutdown::CONTAINED_HTTP_LIMIT, &mut server).await {
-            Ok(result) => http_result(result),
-            Err(_) => Err("HTTP server exceeded its shutdown drain deadline".into()),
-        },
-    )
+    let limit = if config.features.am_failure_containment_enabled {
+        shutdown::CONTAINED_HTTP_LIMIT
+    } else {
+        HTTP_DRAIN_TIMEOUT
+    };
+    owner_result.and(match timeout(limit, &mut server).await {
+        Ok(result) => http_result(result),
+        Err(_) => Err("HTTP server exceeded its shutdown drain deadline".into()),
+    })
 }
 
 async fn supervise(
@@ -110,6 +118,19 @@ async fn supervise(
     startup_started: Instant,
     #[cfg(feature = "qualification-hooks")] qualification: Option<crate::qualification::Options>,
 ) -> Result<(), String> {
+    if !recovery_enabled(config) {
+        return generation::serve(
+            config,
+            gate,
+            task_cohorts,
+            None,
+            startup_started,
+            #[cfg(feature = "qualification-hooks")]
+            qualification,
+        )
+        .await
+        .map(|_| ());
+    }
     let topology = Dependency::default();
     let database = tokio::select! {
         biased;
@@ -132,7 +153,7 @@ async fn supervise(
             config,
             gate,
             task_cohorts,
-            &probe,
+            Some(&probe),
             startup_started,
             #[cfg(feature = "qualification-hooks")]
             qualification.clone(),

@@ -1,11 +1,14 @@
 use super::*;
+#[cfg(test)]
 use crate::agent_manager::{AgentManager, DrainCause};
+#[cfg(test)]
 use std::{future::Future, pin::Pin};
 
 pub(super) const PROCESS_LIMIT: Duration = Duration::from_secs(63);
 pub(super) const HTTP_LIMIT: Duration = Duration::from_secs(10);
 
-pub(crate) async fn serve_contained(
+#[cfg(test)]
+async fn serve_contained(
     mut server: Pin<Box<dyn Future<Output = std::io::Result<()>> + Send>>,
     http_stop: watch::Sender<bool>,
     trigger: impl Future<Output = DrainCause>,
@@ -51,6 +54,7 @@ pub(crate) async fn serve_contained(
         .and(workers)
 }
 
+#[cfg(test)]
 fn http_result(result: std::io::Result<()>) -> Result<(), String> {
     result.map_err(|error| format!("HTTP server failed: {error}"))
 }

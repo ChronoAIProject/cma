@@ -1,5 +1,6 @@
 //! Initialize execution authority and manage the API listener.
 mod admission;
+#[cfg(test)]
 mod early;
 mod recovery;
 pub(crate) use admission::Admission;
@@ -18,7 +19,7 @@ use crate::{
     agent_manager,
     composition::{self, ControlPlaneComposition, StartupComposition},
     config::{Config, StartupConfig},
-    image_manager_retirement, read_telemetry,
+    read_telemetry,
     shutdown::{self, signalled, ShutdownCoordinator},
     startup_timing::{observe, observe_managed_machine_scope, Phase},
     telemetry,
@@ -48,7 +49,7 @@ async fn serve_inner(
     let startup_started = Instant::now();
     let config = StartupConfig::from_env()
         .map_err(|error| format!("configuration is not usable: {error}"))?;
-    let mut config = match config {
+    let config = match config {
         StartupConfig::Execution(config) => *config,
         StartupConfig::BackendFree(config) => {
             #[cfg(feature = "qualification-hooks")]
@@ -75,75 +76,14 @@ async fn serve_inner(
     let _metrics_server =
         telemetry::server::Server::start(config.metrics_bind, recorder, task_cohorts.clone())
             .await?;
-    #[cfg(feature = "qualification-hooks")]
-    let qualification =
-        qualification.map(|options| (options, cma_qualification::Registry::default()));
-    if config.features.am_startup_health_serving && config.features.am_failure_containment_enabled {
-        return recovery::serve(
-            config,
-            task_cohorts,
-            startup_started,
-            #[cfg(feature = "qualification-hooks")]
-            qualification.map(|(options, _)| options),
-        )
-        .await;
-    }
-    let composition = observe(
-        "composition",
-        StartupComposition::build(
-            &config,
-            #[cfg(feature = "qualification-hooks")]
-            qualification.as_ref().map(|(_, registry)| registry.clone()),
-        ),
-        |_| None,
+    recovery::serve(
+        config,
+        task_cohorts,
+        startup_started,
+        #[cfg(feature = "qualification-hooks")]
+        qualification,
     )
-    .await?;
-    let mut composition = match composition {
-        StartupComposition::Execution(composition) => *composition,
-        StartupComposition::ReleaseQuarantined(router) => {
-            let app = with_request_context(with_cors(router, config.cors_origins.clone()));
-            let listener = bind(config.bind).await?;
-            listening(&config);
-            let (http_stop, http_signal) = watch::channel(false);
-            let mut server =
-                http_server(listener, app, config.http_connection_max_age, http_signal);
-            return tokio::select! {
-                result = &mut server => http_result(result),
-                () = shutdown::shutdown_signal() => drain_http(http_stop, server).await,
-            };
-        }
-    };
-    composition.worker_observations = composition
-        .worker_observations
-        .with_task_audit(task_cohorts, config.task_audit.clone());
-    #[cfg(feature = "qualification-hooks")]
-    let _qualification_server = if let Some((options, registry)) = qualification {
-        Some(
-            options
-                .bind(
-                    registry,
-                    composition
-                        .agent_manager
-                        .as_ref()
-                        .map(|manager| manager.coordinator.clone()),
-                    &config,
-                )
-                .await?,
-        )
-    } else {
-        None
-    };
-    let router = with_cors(
-        std::mem::take(&mut composition.router),
-        std::mem::take(&mut config.cors_origins),
-    );
-    let app = with_request_context(image_manager_retirement::mount(router)).layer(axum::Extension(
-        telemetry::http::ContextDiagnosticsEnabled(config.features.context_diagnostics),
-    ));
-    if config.features.am_startup_health_serving {
-        return early::serve(&config, composition, app, startup_started).await;
-    }
-    serve_after_initialization(&config, composition, app, startup_started).await
+    .await
 }
 
 async fn warm_pools(
@@ -391,64 +331,6 @@ fn http_server(
 
 fn http_result(result: std::io::Result<()>) -> Result<(), String> {
     result.map_err(|error| format!("HTTP server failed: {error}"))
-}
-
-async fn drain_http(stop: watch::Sender<bool>, mut server: HttpServer) -> Result<(), String> {
-    // Existing streams still need their workers until HTTP finishes.
-    stop.send_replace(true);
-    match tokio::time::timeout(HTTP_DRAIN_TIMEOUT, &mut server).await {
-        Ok(result) => http_result(result),
-        Err(_) => Err("HTTP server exceeded its shutdown drain deadline".into()),
-    }
-}
-
-async fn serve_after_initialization(
-    config: &Config,
-    composition: ControlPlaneComposition,
-    app: Router,
-    startup_started: Instant,
-) -> Result<(), String> {
-    let mut shutdown = ShutdownCoordinator::new();
-    let (writer_ready, _) = warm_pools(&composition, None, &mut shutdown).await?;
-    let listener = bind(config.bind).await?;
-    initialize_sandboxes(&composition, None).await?;
-    listening(config);
-    let manager = composition.agent_manager.clone();
-    activate_and_start_workers(composition, &mut shutdown, None, writer_ready).await?;
-    serving_entry(startup_started);
-    let (http_stop, http_signal) = watch::channel(false);
-    let mut server = http_server(listener, app, config.http_connection_max_age, http_signal);
-    if config.features.am_failure_containment_enabled {
-        let trigger = async {
-            use agent_manager::DrainCause;
-            match &manager {
-                Some(manager) => tokio::select! {
-                    _ = shutdown::shutdown_signal() => DrainCause::Shutdown,
-                    _ = manager.failed() => DrainCause::OwnershipFailure,
-                },
-                None => {
-                    shutdown::shutdown_signal().await;
-                    DrainCause::Shutdown
-                }
-            }
-        };
-        return shutdown::serve_contained(server, http_stop, trigger, manager.as_deref(), shutdown)
-            .await;
-    }
-    let server_result = tokio::select! {
-        result = &mut server => http_result(result),
-        () = async {
-            match &manager {
-                Some(manager) => tokio::select! { _ = shutdown::shutdown_signal() => (), _ = manager.failed() => () },
-                None => shutdown::shutdown_signal().await,
-            }
-        } => {
-            let manager_result = shutdown.drain_agent_manager(manager.as_deref()).await;
-            manager_result.and(drain_http(http_stop, server).await)
-        }
-    };
-    let manager_result = shutdown.drain_agent_manager(manager.as_deref()).await;
-    finish(shutdown, server_result.and(manager_result)).await
 }
 
 async fn finish(

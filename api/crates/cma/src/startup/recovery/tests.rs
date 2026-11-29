@@ -3,9 +3,20 @@ use reqwest::StatusCode;
 
 #[tokio::test]
 async fn cold_start_without_mongo_serves_fast_refusals_and_requires_signed_drain() {
+    for (startup_health, containment) in [
+        ("false", "false"),
+        ("false", "true"),
+        ("true", "false"),
+        ("true", "true"),
+    ] {
+        assert_cold_start(startup_health, containment).await;
+    }
+}
+
+async fn assert_cold_start(startup_health: &str, containment: &str) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    // Keep the port reserved without implementing MongoDB's wire protocol.
+    // Accept the MongoDB connection and leave its handshake pending.
     let unavailable_mongo = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mongo_uri = format!(
         "mongodb://{}/?directConnection=true",
@@ -16,8 +27,11 @@ async fn cold_start_without_mongo_serves_fast_refusals_and_requires_signed_drain
         ("CHRONO_MONGODB_URI", &mongo_uri),
         ("CHRONO_AGENT_MANAGER_REPLICAS_ENABLED", "true"),
         ("CHRONO_AGENT_MANAGER_RELAY_ADDRESS", &origin),
-        ("CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED", "true"),
-        ("CHRONO_AGENT_MANAGER_FAILURE_CONTAINMENT_ENABLED", "true"),
+        ("CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED", startup_health),
+        (
+            "CHRONO_AGENT_MANAGER_FAILURE_CONTAINMENT_ENABLED",
+            containment,
+        ),
     ])
     .unwrap();
     let key = config
@@ -31,12 +45,17 @@ async fn cold_start_without_mongo_serves_fast_refusals_and_requires_signed_drain
         #[cfg(feature = "qualification-hooks")]
         None,
     ));
+    let (_stalled_connection, _) = timeout(Duration::from_secs(5), unavailable_mongo.accept())
+        .await
+        .expect("MongoDB connection during boot")
+        .unwrap();
     let client = reqwest::Client::builder()
         .no_proxy()
-        .timeout(Duration::from_millis(750))
+        .timeout(Duration::from_secs(2))
         .build()
         .unwrap();
     for (path, status) in [
+        ("/live", StatusCode::OK),
         ("/livez", StatusCode::OK),
         ("/ready", StatusCode::SERVICE_UNAVAILABLE),
         ("/api/v1/agents", StatusCode::SERVICE_UNAVAILABLE),
@@ -55,7 +74,7 @@ async fn cold_start_without_mongo_serves_fast_refusals_and_requires_signed_drain
                 .unwrap()
                 .status(),
             status,
-            "{path}"
+            "{path} with startup health serving {startup_health} and failure containment {containment}"
         );
     }
     let path = format!("{origin}{}", agent_manager::relay::DRAIN);
@@ -72,6 +91,11 @@ async fn cold_start_without_mongo_serves_fast_refusals_and_requires_signed_drain
             .status(),
         StatusCode::OK
     );
+    if startup_health != "true" || containment != "true" {
+        app.abort();
+        assert!(app.await.unwrap_err().is_cancelled());
+        return;
+    }
     let headers = agent_manager::relay::signed_drain_headers(key).unwrap();
     assert_eq!(
         client

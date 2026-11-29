@@ -39,7 +39,7 @@ pub(super) struct Gate {
 enum Service {
     Waiting,
     Serving(Arc<Generation>),
-    Draining,
+    Draining(Option<Arc<Relay>>),
 }
 
 pub(super) struct Generation {
@@ -82,8 +82,12 @@ impl Gate {
 
     pub(super) fn close(&self) {
         let mut state = self.state.lock().unwrap();
-        if !matches!(*state, Service::Draining) {
-            *state = Service::Draining;
+        if !matches!(*state, Service::Draining(_)) {
+            let relay = match &*state {
+                Service::Serving(generation) => generation.relay.clone(),
+                _ => None,
+            };
+            *state = Service::Draining(relay);
             self.stop
                 .send_replace(Some(Instant::now() + super::PRESTOP_LIMIT));
         }
@@ -124,7 +128,7 @@ impl Gate {
         let state = self.state.lock().unwrap();
         let generation = match &*state {
             Service::Waiting => return Err("startup"),
-            Service::Draining => return Err("draining"),
+            Service::Draining(_) => return Err("draining"),
             Service::Serving(generation) => generation,
         };
         if !generation.available() {
@@ -136,6 +140,14 @@ impl Gate {
             .try_acquire_owned()
             .map_err(|_| "capacity")?;
         Ok((generation.clone(), permit))
+    }
+
+    fn refuse(&self, request: &Request, reason: &'static str) -> Response {
+        let mut response = unavailable(reason);
+        if let Service::Draining(Some(relay)) = &*self.state.lock().unwrap() {
+            relay.mark_draining_file_read(request, &mut response);
+        }
+        response
     }
 }
 
@@ -182,9 +194,9 @@ async fn dispatch(State(gate): State<Gate>, request: Request) -> Response {
     let deadline = Instant::now() + HEADER_BUDGET;
     let (generation, permit) = match gate.admit() {
         Ok(admitted) => admitted,
-        Err(reason) => return unavailable(reason),
+        Err(reason) => return gate.refuse(&request, reason),
     };
-    if !covered(&request) {
+    if generation.dependency.is_none() || !covered(&request) {
         return dispatch_admitted(generation, request, permit).await;
     }
     let Ok(slot) = gate.bounded.clone().try_acquire_owned() else {
@@ -209,9 +221,11 @@ async fn dispatch_admitted(
     request: Request,
     permit: OwnedSemaphorePermit,
 ) -> Response {
+    let permit = Arc::new(permit);
     let serve = generation.app.clone().oneshot(request);
     let response = match &generation.dependency {
         Some(dependency) => {
+            let serve = layer1_public::request_custody::scope(permit.clone(), serve);
             super::dependency::SERVING
                 .scope(dependency.clone(), serve)
                 .await
@@ -255,7 +269,7 @@ fn covered(request: &Request) -> bool {
 
 struct TrackedBody {
     body: Body,
-    _permit: OwnedSemaphorePermit,
+    _permit: Arc<OwnedSemaphorePermit>,
 }
 
 impl http_body::Body for TrackedBody {
