@@ -173,6 +173,80 @@ fn ready(mut record: Record) -> Record {
     record
 }
 
+pub(in crate::store) fn unsettled_ready_doc() -> Document {
+    let p = plan();
+    let record = ready(Record {
+        payload: WarmSandbox::new(p.warm.clone(), NOW.into()).unwrap(),
+        plan: p,
+        ownership: None,
+    });
+    document(&record).unwrap()
+}
+
+pub(in crate::store) fn settled_claimed_doc() -> Document {
+    let p = plan();
+    let mut record = ready(Record {
+        payload: WarmSandbox::new(p.warm.clone(), NOW.into()).unwrap(),
+        plan: p,
+        ownership: None,
+    });
+    let (sandbox, workspace) = actual_profiles(&record.plan);
+    let agent_content = record.plan.warm.workspaces[0].agents[0].content.clone();
+    record.payload.state = WarmSandboxState::Claimed;
+    record.payload.revision += 1;
+    record.ownership = Some(model::Ownership {
+        owner: SubjectId::new("owner-1"),
+        operation_id: "op-claim-1".into(),
+        sandbox,
+        workspace,
+        agent_content,
+        agent: None,
+    });
+    document(&record).unwrap()
+}
+
+pub(in crate::store) fn settled_retired_doc() -> Document {
+    let p = plan();
+    let mut record = ready(Record {
+        payload: WarmSandbox::new(p.warm.clone(), NOW.into()).unwrap(),
+        plan: p,
+        ownership: None,
+    });
+    record.payload.state = WarmSandboxState::Retired;
+    record.payload.revision += 1;
+    let home = record.payload.home.as_mut().unwrap();
+    home.released = true;
+    let native = home.native_pool.as_mut().unwrap();
+    native.cleanup = Some(NativePoolCleanup {
+        request: native.request.clone(),
+        claim: native.claim.clone(),
+        members: vec![],
+    });
+    native.cleaned = true;
+    document(&record).unwrap()
+}
+
+pub(in crate::store) fn settled_retired_warm_doc() -> Document {
+    let p = plan();
+    let mut record = ready(Record {
+        payload: WarmSandbox::new(p.warm.clone(), NOW.into()).unwrap(),
+        plan: p,
+        ownership: None,
+    });
+    record.payload.state = WarmSandboxState::Retired;
+    record.payload.revision += 1;
+    let home = record.payload.home.as_mut().unwrap();
+    home.released = true;
+    let native = home.native_pool.as_mut().unwrap();
+    native.cleanup = Some(NativePoolCleanup {
+        request: native.request.clone(),
+        claim: native.claim.clone(),
+        members: vec![],
+    });
+    native.cleaned = true;
+    crate::store::warm_sandboxes::document(&record.payload).unwrap()
+}
+
 async fn database() -> (mongodb::Client, String, MongoSandboxStore) {
     let uri =
         std::env::var("CHRONO_TEST_MONGODB_URI").expect("requires local disposable replica set");
