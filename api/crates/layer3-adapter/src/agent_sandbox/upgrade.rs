@@ -158,11 +158,7 @@ impl AgentSandboxClient {
                 "retained startup policy predecessor changed after admission",
             ));
         }
-        let patch = json!({
-            "metadata": {"uid": actual.uid(), "resourceVersion": version,
-                "annotations": desired.annotations()},
-            "spec": desired.data["spec"],
-        });
+        let patch = super::resume_placement::generation_patch(&actual, &desired, &version);
         let updated = self
             .sandboxes
             .patch(name, &PatchParams::default(), &Patch::Merge(patch))
