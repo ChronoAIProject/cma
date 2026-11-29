@@ -226,6 +226,7 @@ impl MongoProfileStore {
             &expected.agent,
             agent_profiles::read_profile,
             |profile| &mut profile.uses_count,
+            self.startup_document_containment,
         )
         .await?;
         healthy &= verify_revision(
@@ -233,6 +234,7 @@ impl MongoProfileStore {
             expected.agent.id.as_str(),
             &expected.agent_revision,
             agent_profiles::read_revision,
+            self.startup_document_containment,
         )
         .await?;
         healthy &= verify_profile(
@@ -241,6 +243,7 @@ impl MongoProfileStore {
             &expected.workspace,
             workspace_profiles::read_profile,
             |profile| &mut profile.uses_count,
+            self.startup_document_containment,
         )
         .await?;
         healthy &= verify_revision(
@@ -248,6 +251,7 @@ impl MongoProfileStore {
             expected.workspace.id.as_str(),
             &expected.workspace_revision,
             workspace_profiles::read_revision,
+            self.startup_document_containment,
         )
         .await?;
         healthy &= verify_profile(
@@ -256,6 +260,7 @@ impl MongoProfileStore {
             &expected.sandbox,
             sandbox_profiles::read_profile,
             |profile| &mut profile.uses_count,
+            self.startup_document_containment,
         )
         .await?;
         healthy &= verify_revision(
@@ -263,6 +268,7 @@ impl MongoProfileStore {
             expected.sandbox.id.as_str(),
             &expected.sandbox_revision,
             sandbox_profiles::read_revision,
+            self.startup_document_containment,
         )
         .await?;
         Ok(healthy)
@@ -313,6 +319,7 @@ async fn verify_profile<T: PartialEq + DeserializeOwned>(
     expected: &T,
     decode: fn(&Document) -> Result<T, ProfileStoreError>,
     usage: fn(&mut T) -> &mut u64,
+    contain_documents: bool,
 ) -> Result<bool, StoreError> {
     let document = required_document(collection, id).await?;
     let publication_matches = document
@@ -320,6 +327,11 @@ async fn verify_profile<T: PartialEq + DeserializeOwned>(
         .is_ok_and(|revision| revision == i64::from(DEFAULT_PROFILE_REVISION))
         && document.get("latest_published_at") == Some(&Bson::String(SEEDED_AT.into()));
     if !publication_matches {
+        if contain_documents {
+            return hold_default_metadata(collection, &document, |record| {
+                default_profile_matches(record, expected, usage)
+            });
+        }
         return Err(StoreError::Malformed(format!(
             "deployment default {id} disagrees with this process configuration"
         )));
@@ -350,6 +362,7 @@ async fn verify_revision<T: PartialEq + DeserializeOwned>(
     profile_id: &str,
     expected: &T,
     decode: fn(&Document) -> Result<T, ProfileStoreError>,
+    contain_documents: bool,
 ) -> Result<bool, StoreError> {
     let id = format!("{profile_id}:{DEFAULT_PROFILE_REVISION:010}");
     let document = required_document(collection, &id).await?;
@@ -360,6 +373,9 @@ async fn verify_revision<T: PartialEq + DeserializeOwned>(
             i64::from(DEFAULT_PROFILE_REVISION),
         )
     {
+        if contain_documents {
+            return hold_default_metadata(collection, &document, |record: T| &record == expected);
+        }
         return Err(StoreError::Malformed(format!(
             "deployment default revision {id} disagrees with this process configuration"
         )));
@@ -373,6 +389,23 @@ async fn verify_revision<T: PartialEq + DeserializeOwned>(
     Err(StoreError::Malformed(format!(
         "deployment default revision {id} disagrees with this process configuration"
     )))
+}
+
+fn hold_default_metadata<T: DeserializeOwned>(
+    collection: &Collection<Document>,
+    document: &Document,
+    matches: impl FnOnce(T) -> bool,
+) -> Result<bool, StoreError> {
+    require_version(document).map_err(StoreError::Malformed)?;
+    if document.contains_key("account_erasure_retained")
+        || read_record::<T>(document).is_ok_and(|record| !matches(record))
+    {
+        return Err(StoreError::Malformed(
+            "deployment default payload conflicts with process configuration".into(),
+        ));
+    }
+    super::schema::log_held_document(collection.name(), document.get("_id"));
+    Ok(false)
 }
 
 fn decode_default<T: DeserializeOwned>(

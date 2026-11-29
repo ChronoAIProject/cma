@@ -40,6 +40,7 @@ async fn connect(
             initial_settings: Default::default(),
             released: None,
             runtime_pointer_required: false,
+            startup_document_containment: false,
         },
     )
     .await

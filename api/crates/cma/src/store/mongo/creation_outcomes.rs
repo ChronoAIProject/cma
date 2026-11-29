@@ -22,7 +22,13 @@ impl MongoStores {
     pub(crate) async fn creation_outcomes(
         &self,
         config: crate::config::CreationOutcomesConfig,
+        contain_documents: bool,
     ) -> Result<CreationOutcomes, StoreError> {
-        CreationOutcomes::open(self.client.database(&self.database), config).await
+        CreationOutcomes::open_with_containment(
+            self.client.database(&self.database),
+            config,
+            contain_documents,
+        )
+        .await
     }
 }

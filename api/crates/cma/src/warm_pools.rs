@@ -97,6 +97,12 @@ pub(crate) trait PoolTargetStore: Send + Sync {
     async fn activate(&self, _id: &str) -> Result<(), WarmPoolError> {
         Err(WarmPoolError::Unavailable)
     }
+    async fn corrupt_default_target(
+        &self,
+        _plan: &NativePoolConfiguration,
+    ) -> Result<bool, WarmPoolError> {
+        Ok(false)
+    }
     async fn default_pin_conflicts(
         &self,
         _plan: &NativePoolConfiguration,

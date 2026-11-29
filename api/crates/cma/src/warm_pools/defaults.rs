@@ -79,6 +79,21 @@ impl NativeWarmPools {
         Ok(true)
     }
 
+    pub(crate) async fn hold_corrupt_default_target(
+        &self,
+        image: &str,
+        machine: bool,
+    ) -> Result<bool, WarmPoolError> {
+        let Ok(plan) = self.default_plan(&deployment_image(image.into())) else {
+            return Ok(false);
+        };
+        if !self.store.corrupt_default_target(&plan).await? {
+            return Ok(false);
+        }
+        self.default_holds.hold(machine, image.into());
+        Ok(true)
+    }
+
     pub(crate) fn default_held(&self, machine: bool) -> bool {
         self.default_holds.lane(machine)
     }

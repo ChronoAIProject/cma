@@ -26,6 +26,7 @@ const PROFILE_COLLECTIONS: &[&str] = &[
 #[derive(Clone)]
 pub struct MongoProfileStore {
     pub(super) client: Client,
+    pub(super) startup_document_containment: bool,
     pub(super) agent_profiles: Collection<Document>,
     pub(super) agent_revisions: Collection<Document>,
     pub(super) workspace_profiles: Collection<Document>,
@@ -40,6 +41,7 @@ impl MongoProfileStore {
         initialize_collections(&database, PROFILE_COLLECTIONS).await?;
         let store = Self {
             client: client.clone(),
+            startup_document_containment: false,
             agent_profiles: majority_collection(&database, AGENT_PROFILES),
             agent_revisions: majority_collection(&database, AGENT_PROFILE_REVISIONS),
             workspace_profiles: majority_collection(&database, WORKSPACE_PROFILES),

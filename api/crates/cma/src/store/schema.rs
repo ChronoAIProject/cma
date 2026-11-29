@@ -25,6 +25,22 @@ pub(super) async fn verify_existing_collections(
     collections: &[&str],
 ) -> Result<(), StoreError> {
     refuse_unknown_versions(database, collections).await?;
+    verify_floors(database, collections).await
+}
+
+pub(super) async fn verify_sandbox_collections(
+    database: &Database,
+    collections: &[&str],
+    contain_documents: bool,
+) -> Result<(), StoreError> {
+    if !contain_documents {
+        return verify_existing_collections(database, collections).await;
+    }
+    refuse_unknown_versions_with_quarantine(database, collections, true).await?;
+    verify_floors(database, collections).await
+}
+
+async fn verify_floors(database: &Database, collections: &[&str]) -> Result<(), StoreError> {
     if collections.contains(&super::work_schema::floor::COLLECTION) {
         super::work_schema::floor::verify(database).await?;
     }
@@ -73,11 +89,23 @@ pub(super) async fn refuse_unknown_versions(
     database: &Database,
     collections: &[&str],
 ) -> Result<(), StoreError> {
+    refuse_unknown_versions_with_quarantine(database, collections, false).await
+}
+
+async fn refuse_unknown_versions_with_quarantine(
+    database: &Database,
+    collections: &[&str],
+    contain_documents: bool,
+) -> Result<(), StoreError> {
     for name in collections {
         let session_leases = *name == super::sandbox_mongo::SANDBOX_SESSIONS;
+        let mut filter = unknown_version_filter(name);
+        if contain_documents && *name == "sandboxes" {
+            filter = super::sandbox_quarantine::exclude(filter);
+        }
         let mut unsupported = database
             .collection::<Document>(name)
-            .find(unknown_version_filter(name))
+            .find(filter)
             .limit(if session_leases { 0 } else { 1 })
             .projection(if session_leases {
                 doc! {} // The complete shape must match the known legacy writer.
@@ -112,6 +140,14 @@ pub(super) async fn refuse_unknown_versions(
         }
     }
     Ok(())
+}
+
+pub(super) fn log_held_document(collection: &str, id: Option<&mongodb::bson::Bson>) {
+    use sha2::{Digest, Sha256};
+
+    let identity_sha256 = id.map(|id| format!("{:x}", Sha256::digest(id.to_string())));
+    tracing::error!(target: "cma_startup", parent: None, collection, identity_sha256,
+        "Corrupt Mongo document held in place");
 }
 
 pub(super) fn require_current(version: i64) -> Result<(), StoreError> {
