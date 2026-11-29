@@ -116,9 +116,11 @@ async fn assert_cold_start(startup_health: &str, containment: &str) {
 
 #[tokio::test]
 async fn unusable_mongo_configuration_returns_a_terminal_error() {
-    let config =
-        crate::config::test_fixture::configured(&[("CHRONO_MONGODB_URI", "not-a-mongo-uri")])
-            .unwrap();
+    let config = crate::config::test_fixture::configured(&[(
+        "CHRONO_MONGODB_URI",
+        "mongodb://localhost/?maxPoolSize=not-a-size",
+    )])
+    .unwrap();
     assert_eq!(
         connect_probe(&config).await.unwrap_err(),
         "MongoDB startup probe configuration is invalid",
