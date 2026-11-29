@@ -200,6 +200,15 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
         .unwrap()
         .to_owned();
     let command_id = AgentCommandId(post.headers()["x-cma-command-id"].to_str().unwrap().into());
+    let writer_client = Client::with_uri_str(&connection).await.unwrap();
+    let writer = Arc::new(
+        MongoSandboxStore::open(&writer_client, &name)
+            .await
+            .unwrap()
+            .prepare_bounded_admission(std::slice::from_ref(&agent.id))
+            .await
+            .unwrap(),
+    );
     AgentCommandWorker::new(store.clone(), execution, "live-replay-worker".into())
         .unwrap()
         .run_one(&command_id)
@@ -216,15 +225,6 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
         )
         .await;
     }
-    let writer_client = Client::with_uri_str(&connection).await.unwrap();
-    let writer = Arc::new(
-        MongoSandboxStore::open(&writer_client, &name)
-            .await
-            .unwrap()
-            .prepare_bounded_admission(std::slice::from_ref(&agent.id))
-            .await
-            .unwrap(),
-    );
     let recorder = DurableAgentUpdateRecorder::with_incremental_output_policy(
         writer.clone(),
         Arc::default(),
