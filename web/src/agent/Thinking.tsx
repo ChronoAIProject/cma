@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { elapsedTime } from './workspaceTime';
-import { ThinkingProgress, type recordedTurnActivity } from './ThinkingProgress';
+import { THINKING_NO_PROGRESS_THRESHOLD_MS, type recordedTurnActivity } from './ThinkingProgress';
+import { relativeMessageTime } from './relativeTime';
+import type { TurnStatus } from './turnPresentation';
 import './Thinking.css';
 
 export interface ThinkingActivityBody {
@@ -21,9 +23,9 @@ export interface ThinkingActivity {
 }
 
 interface ThinkingProps {
-  readonly showTitle?: boolean;
-  readonly waitingForResponse?: boolean;
-  readonly progressKey?: string;
+  readonly status?: TurnStatus;
+  readonly now: number;
+  readonly observationAge: number;
   readonly text?: string;
   readonly activities?: readonly ThinkingActivity[];
   readonly startedAt?: string;
@@ -48,16 +50,15 @@ export function activitySummary(activity: ThinkingActivity): string {
 
 /** Active-turn liveness, with a clock anchored to the public turn record rather than mount. */
 export function Thinking({
-  showTitle = true,
+  status = 'activity',
   text = '',
   activities = [],
   startedAt,
-  progressKey,
-  waitingForResponse = false,
+  now,
+  observationAge,
   recordedActivity,
 }: ThinkingProps) {
   const [open, setOpen] = useState(false);
-  const [now, setNow] = useState(Date.now);
   const bodyRef = useRef<HTMLDivElement>(null);
   const bodyId = useId();
   const start = Date.parse(startedAt ?? '');
@@ -65,16 +66,21 @@ export function Thinking({
     ? Math.max(0, Math.floor((now - start) / 1000))
     : undefined;
 
-  useEffect(() => {
-    if (!Number.isFinite(start)) return;
-    const update = () => setNow(Date.now());
-    const timer = window.setInterval(update, 1000);
-    document.addEventListener('visibilitychange', update);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', update);
-    };
-  }, [start]);
+  const stalled = status === 'activity' && observationAge >= THINKING_NO_PROGRESS_THRESHOLD_MS;
+  const phase = recordedActivity?.phase;
+  const label =
+    status === 'stopping'
+      ? 'Stopping…'
+      : status === 'unconfirmed'
+        ? 'Activity status is unconfirmed'
+        : stalled
+          ? 'No new activity seen here'
+          : phase === 'Reasoning'
+            ? 'Thinking'
+            : phase === 'Responding' || phase === 'Running a tool'
+              ? phase
+              : 'Working';
+  const showElapsed = status === 'activity' && !stalled && seconds !== undefined;
 
   useEffect(() => {
     const body = bodyRef.current;
@@ -84,15 +90,23 @@ export function Thinking({
   return (
     <section className="thinking" aria-label="What the agent is working through">
       <div className="thinking__key">
-        {showTitle ? (
-          <span className="thinking__title" role="status">
-            {waitingForResponse ? 'Waiting for a response' : 'Thinking'}
+        <span className="thinking__phase">
+          <span role="status" aria-live="polite">
+            {label}
           </span>
+          {stalled ? (
+            <span aria-live="off"> for {Math.floor(observationAge / 60_000)}m</span>
+          ) : null}
+        </span>
+        {showElapsed ? (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="thinking__elapsed" aria-live="off">
+              {elapsedTime(seconds * 1000)}
+            </span>
+          </>
         ) : null}
-        {seconds === undefined ? null : (
-          <span className="thinking__elapsed">{elapsedTime(seconds * 1000)}</span>
-        )}
-        {showTitle || seconds !== undefined ? <span aria-hidden="true">·</span> : null}
+        <span aria-hidden="true">·</span>
         <button
           type="button"
           className="thinking__activity-toggle"
@@ -103,17 +117,6 @@ export function Thinking({
           View activity
         </button>
       </div>
-      <p className="message__delivery">
-        Still waiting for this turn to finish.{' '}
-        {Number.isFinite(start) ? (
-          <>
-            Turn started <time dateTime={startedAt}>{new Date(start).toLocaleString()}</time>.
-          </>
-        ) : (
-          'Its start time is unavailable.'
-        )}
-      </p>
-      <ThinkingProgress key={progressKey ?? JSON.stringify([text, activities])} />
       {open ? (
         <div id={bodyId}>
           {recordedActivity === undefined ? null : (
@@ -122,15 +125,17 @@ export function Thinking({
               <dd>{recordedActivity.phase}</dd>
               <dt>Phase started</dt>
               <dd>
-                <ActivityTime value={recordedActivity.since} />
+                <ActivityTime value={recordedActivity.since} now={now} />
               </dd>
               <dt>Last recorded progress</dt>
               <dd>
-                <ActivityTime value={recordedActivity.lastAt} />
+                <ActivityTime value={recordedActivity.lastAt} now={now} />
               </dd>
             </dl>
           )}
-          {text === '' && activities.length === 0 ? null : (
+          {text === '' && activities.length === 0 ? (
+            <p className="message__delivery">No reasoning or tool details recorded yet.</p>
+          ) : (
             <div className="thinking__body" ref={bodyRef}>
               {text === '' ? null : <div className="thinking__reasoning">{text}</div>}
               {activities.length === 0 ? null : (
@@ -153,10 +158,12 @@ export function Thinking({
   );
 }
 
-function ActivityTime({ value }: { readonly value?: string }) {
-  const timestamp = Date.parse(value ?? '');
-  return Number.isFinite(timestamp) ? (
-    <time dateTime={value}>{new Date(timestamp).toLocaleString()}</time>
+function ActivityTime({ value, now }: { readonly value?: string; readonly now: number }) {
+  const label = relativeMessageTime(value, now);
+  return label ? (
+    <time aria-live="off" dateTime={value}>
+      {label}
+    </time>
   ) : (
     'Unavailable'
   );
