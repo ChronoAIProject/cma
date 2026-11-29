@@ -28,18 +28,18 @@
   min-width: 0;
 }
 
-.agent-surface--active .agent-composer,
-.agent-surface--active .agent-composer__form {
+[data-active-conversation] .agent-composer,
+[data-active-conversation] .agent-composer__form {
   display: flex;
   flex-direction: column;
   min-block-size: 0;
 }
 
-.agent-surface--active .agent-composer__box {
+[data-active-conversation] .agent-composer__box {
   min-block-size: 0;
 }
 
-.agent-surface--active .agent-composer__controls {
+[data-active-conversation] .agent-composer__controls {
   flex-shrink: 0;
 }
 

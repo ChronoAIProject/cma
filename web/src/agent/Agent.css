@@ -48,11 +48,15 @@
 }
 
 /* Give history room before allocating the editor's preferred height. */
-.agent-surface--active {
+.agent-surface[data-active-conversation] {
   grid-template-rows: auto auto minmax(var(--space-16), 1fr) minmax(0, max-content) auto;
 }
 
-.agent-surface--active > .agent-surface__input {
+.agent-surface__input {
+  grid-row: 4;
+  min-width: 0;
+}
+[data-active-conversation] > .agent-surface__input {
   display: flex;
   flex-direction: column;
   overflow-y: auto;

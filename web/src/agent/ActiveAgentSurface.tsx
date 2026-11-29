@@ -240,7 +240,7 @@ export function ActiveAgentSurface({
   const commandPending = actionsBusy || controller.pending !== undefined;
   return (
     <ComputerContext value={computerObservation}>
-      <section className="agent-surface agent-surface--active" ref={surfaceRef}>
+      <section className="agent-surface" data-active-conversation="" ref={surfaceRef}>
         {connections.dialog}
         <OwnerAgentHeader
           onViewDeletionStatus={onViewDeletionStatus}
