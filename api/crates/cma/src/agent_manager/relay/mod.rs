@@ -3,7 +3,9 @@ mod authentication;
 mod control;
 #[cfg(test)]
 pub(crate) use control::signed_drain_headers;
-pub(crate) use control::{prestop, process_drain, DRAIN};
+#[cfg(test)]
+pub(crate) use control::DRAIN;
+pub(crate) use control::{prestop, process_drain};
 mod file_identity;
 mod file_read;
 mod file_write;
