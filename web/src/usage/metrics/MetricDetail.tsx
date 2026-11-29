@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Cma, UsageMetricRow } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { UsageIdentity } from './UsageIdentity';
@@ -37,6 +37,12 @@ export function MetricDetail({
   readonly actions?: (row: UsageMetricRow) => ReactNode;
 }) {
   const [showHistory, setShowHistory] = useState(false);
+  const historyToggle = useRef<HTMLButtonElement>(null);
+  const historyExpanded = showHistory && active;
+  function closeHistory() {
+    historyToggle.current?.focus();
+    setShowHistory(false);
+  }
   const load = useCallback(
     async (signal: AbortSignal) => {
       const [row, ...series] = await Promise.all([
@@ -119,11 +125,16 @@ export function MetricDetail({
               }
             />
           ))}
-          <Button size="sm" onClick={() => setShowHistory((value) => !value)}>
+          <Button
+            ref={historyToggle}
+            size="sm"
+            aria-expanded={historyExpanded}
+            onClick={() => setShowHistory((value) => !value)}
+          >
             Lifecycle history
           </Button>
-          {showHistory && active && (
-            <UsageHistory client={history} id={sandboxId} onClose={() => setShowHistory(false)} />
+          {historyExpanded && (
+            <UsageHistory client={history} id={sandboxId} onClose={closeHistory} />
           )}
         </>
       )}
