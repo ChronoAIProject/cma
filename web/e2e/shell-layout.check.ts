@@ -3,7 +3,9 @@ import { LocalStartup } from './agent-startup-fixtures';
 import { LocalAgentV2, binding } from './agent-v2.fixture';
 import { LocalSandboxFilters } from './sandbox-status-filter.fixture';
 import { insideViewport, rail, routeHead, routePolicy, settleShell } from './shell-layout.fixture';
+import { registerNavigationFocusCases } from './shell-navigation-focus.cases';
 
+registerNavigationFocusCases();
 for (const width of [390, 360, 320]) {
   for (const running of [false, true]) {
     test(`LOCAL cold ${width}px shell keeps ${running ? 'active' : 'idle'} conversation controls usable`, async ({
@@ -357,7 +359,7 @@ for (const authenticated of [false, true]) {
       } else
         await expect(page.getByRole('button', { name: /(?:Show|Hide) navigation/ })).toHaveCount(0);
       await expect(page.getByRole('separator', { name: 'Resize navigation' })).toHaveCount(
-        authenticated ? 1 : 0,
+        authenticated && width >= 640 ? 1 : 0,
       );
       await expect(page.locator('.frame[data-sidebar-overlay]')).toHaveCount(0);
     }

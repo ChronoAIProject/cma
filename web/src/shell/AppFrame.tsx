@@ -1,6 +1,6 @@
 import { DragHandle } from './ColumnDragHandle';
 import { SidebarContext } from './sidebarContext';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   CENTER_MIN,
@@ -92,6 +92,8 @@ export function AppFrame({
 }: AppFrameProps) {
   const frameRef = useRef<HTMLDivElement>(null);
   const detailsRef = useRef<HTMLDivElement>(null);
+  const sidebarRef = useRef<HTMLDivElement>(null);
+  const sidebarOpener = useRef<HTMLButtonElement>(null);
   const [viewport, setViewport] = useState(0);
   /*
    * Whether the tracks have been resolved at a measured width. Until then they
@@ -225,8 +227,6 @@ export function AppFrame({
   const columns = phone
     ? { sidebar: effectiveSidebarCollapsed ? 0 : solved.sidebar, center: viewport, details: 0 }
     : solved;
-  const sidebarOverlay = phone && !effectiveSidebarCollapsed;
-
   const toggleSidebar = useCallback(() => {
     if (sidebarLocked) return;
     setTaskSidebarChoice(!effectiveSidebarCollapsed);
@@ -257,17 +257,6 @@ export function AppFrame({
       })
     : sidebar;
 
-  /* Escape closes the sheet, as it closes any other layer over the page. */
-  useEffect(() => {
-    if (!sidebarOverlay) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return;
-      if (event.key === 'Escape' && !event.defaultPrevented) toggleSidebar();
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [sidebarOverlay, toggleSidebar]);
-
   const onSidebarDrag = useCallback((to: number) => {
     setSidebarWidth(clampWidth(to, SIDEBAR_MIN, SIDEBAR_MAX));
   }, []);
@@ -287,11 +276,27 @@ export function AppFrame({
   const detailsInline = compactDetails && compactDetailsInline;
   const detailsOverlay = compactDetails && compactDetailsOverlay && !detailsInline;
   const detailsModal = detailsOpen && (detailsOverlay || detailsExpanded);
+  const sidebarOverlay = phone && !effectiveSidebarCollapsed && !detailsModal;
+  // The top bar is already inert by the time the drawer's focus effect runs.
+  const getSidebarOpener = useCallback(() => sidebarOpener.current, []);
+  usePlateFocus(sidebarRef, toggleSidebar, sidebarOverlay, getSidebarOpener);
   usePlateFocus(
     detailsRef,
     onDetailsClose ?? (() => {}),
     detailsModal && onDetailsClose !== undefined,
   );
+  const narrowToggle =
+    narrow && !sidebarOwnsToggle && !sidebarLocked ? (
+      <button
+        ref={sidebarOverlay ? undefined : sidebarOpener}
+        type="button"
+        className="frame__narrowtoggle"
+        aria-expanded={!effectiveSidebarCollapsed}
+        onClick={toggleSidebar}
+      >
+        {effectiveSidebarCollapsed ? 'Show navigation' : 'Hide navigation'}
+      </button>
+    ) : null;
 
   const content = (
     <div
@@ -313,9 +318,13 @@ export function AppFrame({
       }}
     >
       <div
+        ref={sidebarRef}
         className="frame__sidebar"
         inert={detailsModal || undefined}
-        hidden={phone && effectiveSidebarCollapsed}
+        hidden={phone && !sidebarOverlay}
+        role={sidebarOverlay ? 'dialog' : undefined}
+        aria-modal={sidebarOverlay || undefined}
+        aria-label={sidebarOverlay ? 'Navigation' : undefined}
         style={
           sidebarOverlay
             ? { width: Math.min(columns.sidebar, Math.max(0, viewport - 48)) }
@@ -323,12 +332,14 @@ export function AppFrame({
         }
       >
         {renderedSidebar}
+        {sidebarOverlay ? narrowToggle : null}
       </div>
       <div className="frame__center" inert={sidebarOverlay || detailsModal || undefined}>
         {phone && sidebarOwnsToggle ? (
           <div className="frame__topbar">
             {sidebarLocked ? null : (
               <button
+                ref={sidebarOpener}
                 type="button"
                 className="frame__menu"
                 aria-label="Show navigation"
@@ -349,6 +360,7 @@ export function AppFrame({
       <div
         className="frame__details"
         ref={detailsRef}
+        inert={sidebarOverlay || undefined}
         role={detailsModal ? 'dialog' : undefined}
         aria-modal={detailsModal || undefined}
         aria-label={detailsModal ? 'Agent panel' : undefined}
@@ -361,7 +373,7 @@ export function AppFrame({
         move: a column clips its own overflow, so a strip straddling its border
         would be cut in half by the thing it is there to resize.
       */}
-      {sidebarLocked ? null : (
+      {sidebarLocked || phone ? null : (
         <DragHandle
           side="sidebar"
           at={columns.sidebar}
@@ -408,16 +420,7 @@ export function AppFrame({
       )}
 
       <div className="frame__overlay">{overlay}</div>
-      {narrow && !sidebarOwnsToggle && !sidebarLocked ? (
-        <button
-          type="button"
-          className="frame__narrowtoggle"
-          aria-expanded={!effectiveSidebarCollapsed}
-          onClick={toggleSidebar}
-        >
-          {effectiveSidebarCollapsed ? 'Show navigation' : 'Hide navigation'}
-        </button>
-      ) : null}
+      {sidebarOverlay || detailsModal ? null : narrowToggle}
     </div>
   );
   return (
