@@ -49,6 +49,7 @@ function AttachmentDialog({
       open
       title={file.name}
       headless={image != null}
+      recoverFocusOnContentChange
       placement="image-viewer-dialog"
       onClose={close}
     >

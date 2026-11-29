@@ -22,10 +22,10 @@ impl SandboxControlAuthorizer for AuthState {
             envelope
                 .actor_subject()
                 .map_err(|_| CommandAuthorizationError::Revoked)?;
-            let state = self
+            let mut state = self
                 .command_actor_custody(&envelope.actor, &envelope.authorization)
                 .await?;
-            let request = self.verify_command_custody(&state).await?;
+            let request = self.verify_command_custody(&mut state).await?;
             let mut context = self.resource_request_context(&request);
             context.actor = envelope.actor.clone();
             let credential = request
