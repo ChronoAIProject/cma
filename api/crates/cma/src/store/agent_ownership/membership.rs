@@ -1,6 +1,57 @@
 use super::*;
 
 impl MongoAgentOwnership {
+    pub(super) async fn server_now(&self) -> Result<i64, OwnershipError> {
+        self.server_now_with(unavailable).await
+    }
+
+    async fn server_now_with(
+        &self,
+        map_error: impl FnOnce(mongodb::error::Error) -> OwnershipError,
+    ) -> Result<i64, OwnershipError> {
+        self.database
+            .run_command(doc! {"hello": 1})
+            .await
+            .map_err(map_error)?
+            .get_datetime("localTime")
+            .map(|time| time.timestamp_millis())
+            .map_err(invalid)
+    }
+
+    pub(super) async fn current_membership(&self) -> Result<Membership, OwnershipError> {
+        let now_ms = self.server_now().await?;
+        let rows: Vec<Document> = self
+            .members
+            .find(doc! {"$expr": {"$gt": ["$expires_at", "$$NOW"]}})
+            .await
+            .map_err(unavailable)?
+            .try_collect()
+            .await
+            .map_err(unavailable)?;
+        let mut members = Vec::with_capacity(rows.len());
+        for row in &rows {
+            match member_from(row) {
+                Ok(member) => members.push(member),
+                Err(OwnershipError::Invalid(_)) if self.startup_document_containment => {
+                    // A malformed relay is never selected, but its identifiable
+                    // live protocol still participates in the compatibility fence.
+                    let protocol = row
+                        .get_i64("protocol")
+                        .ok()
+                        .or_else(|| row.get_i32("protocol").ok().map(i64::from));
+                    if protocol.is_some_and(|version| version != i64::from(PROTOCOL_VERSION)) {
+                        return Err(OwnershipError::IncompatibleProtocol);
+                    }
+                    crate::store::schema::log_held_document(MEMBERS, row.get("_id"));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let membership = Membership { now_ms, members };
+        membership.require_compatible()?;
+        Ok(membership)
+    }
+
     pub(super) async fn register_member(
         &self,
         member: Member,
