@@ -134,7 +134,7 @@ for (const admin of [false, true]) {
     await page.getByLabel('Usage range to').fill('2020-01-01T00:00');
     await apply.click();
     await expect(form.getByRole('alert')).toHaveText(
-      'Choose a valid range of up to 30 days, ending no later than now.',
+      'From must be earlier than To. Choose a range of up to 30 days, ending no later than now.',
     );
     await range.click();
     await page.getByRole('menuitemradio', { name: 'Last hour', exact: true }).click();
