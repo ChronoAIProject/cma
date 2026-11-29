@@ -8,7 +8,13 @@ export interface MetricsFailure {
   readonly retryAt?: number;
   readonly denied: boolean;
   readonly expired: boolean;
+  readonly signInRequired?: boolean;
 }
+
+export function invalidatesUsageReport(failure?: MetricsFailure): boolean {
+  return Boolean(failure?.denied || failure?.expired || failure?.signInRequired);
+}
+
 export function metricsFailure(error: unknown): MetricsFailure {
   const base = { denied: false, expired: false };
   if (error instanceof UsageObservationLimit)
@@ -26,7 +32,14 @@ export function metricsFailure(error: unknown): MetricsFailure {
       retryAt: error.retryAt,
     };
   if (error instanceof ApiError) {
-    if (error.status === 401 || error.status === 403 || error.status === 404)
+    if (error.isUnauthenticated)
+      return {
+        ...base,
+        signInRequired: true,
+        title: 'Your sign-in has expired',
+        message: 'Sign in again to view usage.',
+      };
+    if (error.status === 403 || error.status === 404)
       return {
         ...base,
         denied: true,
