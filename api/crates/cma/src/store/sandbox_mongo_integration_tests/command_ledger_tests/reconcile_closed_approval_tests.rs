@@ -110,6 +110,33 @@ async fn certified_closure_preserves_approval_delivery_and_terminal_precedence()
         };
         let agent = install_certified(&store, agent, with_approval, close).await;
         let id = &command.receipt.envelope.command_id;
+        let lane_filter = doc! {"_id":agent.id.as_str()};
+        if deleted && with_approval {
+            let mut successor = dispatch.claim.clone();
+            successor.command_id = AgentCommandId::generate();
+            successor.fence += 1;
+            let lease = CommandLease {
+                claim: successor,
+                expires_at: "2030-01-01T00:00:00Z".into(),
+            };
+            store
+                .agent_command_orders
+                .update_one(
+                    lane_filter.clone(),
+                    doc! {"$set": {
+                        "last_order": command.receipt.agent_order as i64 + 1,
+                        "next_fence": lease.claim.fence as i64 + 1,
+                        "lease": mongodb::bson::serialize_to_document(&lease).unwrap(),
+                    }},
+                )
+                .await
+                .unwrap();
+        }
+        let lane = store
+            .agent_command_orders
+            .find_one(lane_filter.clone())
+            .await
+            .unwrap();
         let settled = store.reconcile_command(id).await.unwrap();
         let expected = if deleted {
             AgentResponseStatus::Failed
@@ -130,6 +157,46 @@ async fn certified_closure_preserves_approval_delivery_and_terminal_precedence()
             );
         }
         assert_eq!(store.reconcile_command(id).await.unwrap(), settled);
+        if deleted && with_approval {
+            assert_eq!(
+                store
+                    .agent_command_orders
+                    .find_one(lane_filter)
+                    .await
+                    .unwrap(),
+                lane
+            );
+        }
         client.database(&name).drop().await.unwrap();
     }
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn certified_lifecycle_close_refuses_a_projection_from_another_incarnation() {
+    let (client, name) = database("reconcile_closed_incarnation").await;
+    let (store, agent, command, _) = working(&client, &name, 40, false).await;
+    let agent = store.get_agent(&agent.id).await.unwrap().unwrap();
+    let agent = install_certified(&store, agent, true, Some(AgentLogKind::Deleted)).await;
+    let db = client.database(&name);
+    db.collection::<Document>(segments::PROJECTIONS)
+        .update_one(
+            doc! {"_id":agent.id.as_str()},
+            doc! {"$set":{"incarnation":"0".repeat(64)}},
+        )
+        .await
+        .unwrap();
+    let id = &command.receipt.envelope.command_id;
+    assert_eq!(store.reconcile_command(id).await.unwrap(), command);
+    let row = store
+        .agent_commands
+        .find_one(doc! {"_id":id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.get_document(FIELD).unwrap().get_str("reason").unwrap(),
+        "evidence_read"
+    );
+    db.drop().await.unwrap();
 }
