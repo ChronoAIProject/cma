@@ -2,6 +2,7 @@ use super::*;
 use crate::sandbox::worker::AGENTS_STOPPING_DETAIL;
 use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
 use futures_util::FutureExt as _;
+use layer2_core::sandbox::store::SandboxTransactionOutcome;
 use layer2_core::sandbox::work_retry::WorkRetryFailure;
 
 const RETRY_AT: &str = "2026-09-05T00:05:00Z";
@@ -190,8 +191,8 @@ async fn exercise_in_flight_stop(exhausted: bool, detail: &str, expect_wake: boo
     }
     proposal.revision += 1;
     proposal.updated_at = MINUTE.into();
-    store
-        .commit(SandboxTransaction::SaveSandboxAndAppend {
+    let outcome = store
+        .commit_with_outcome(SandboxTransaction::SaveSandboxAndAppend {
             command_revival: None,
             released_runtime: None,
             expected_revision: claimed.revision,
@@ -207,6 +208,14 @@ async fn exercise_in_flight_stop(exhausted: bool, detail: &str, expect_wake: boo
         })
         .await
         .unwrap();
+    assert_eq!(
+        outcome,
+        if expect_wake {
+            SandboxTransactionOutcome::RetirementMadeDue
+        } else {
+            SandboxTransactionOutcome::Applied
+        }
+    );
     if expect_wake {
         proposal.work.ready_at = MINUTE.into();
     }
