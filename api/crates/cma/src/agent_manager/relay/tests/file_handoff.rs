@@ -481,13 +481,10 @@ async fn ready_agent_file_reads_survive_owner_admission_closing() {
         .unwrap();
 
     withdrawal::close_outer_admission(owner, peer, &agent.id, &authority).await;
-    owner.instance.coordinator.begin_drain().await;
-    owner
-        .instance
-        .coordinator
-        .handoff(&authority, authority.revoke_transports())
-        .await
-        .unwrap();
+    let coordinator = &owner.instance.coordinator;
+    coordinator.begin_drain().await;
+    let revocation = authority.revoke_transports();
+    coordinator.handoff(&authority, revocation).await.unwrap();
     let successor = peer
         .instance
         .coordinator
