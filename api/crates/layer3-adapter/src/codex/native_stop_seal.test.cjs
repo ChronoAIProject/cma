@@ -9,6 +9,7 @@ const { createInterface } = require("node:readline");
 const { test } = require("node:test");
 const { setTimeout: delay } = require("node:timers/promises");
 const { nativeProcessIdentity } = require("./native_process_identity.cjs");
+const { createCancelObservation } = require("./cancel_observation.cjs");
 
 const partial = "One partial model response.";
 const bridge = process.env.CMA_ACP_TEST_BRIDGE ??
@@ -104,10 +105,10 @@ async function modelFixture() {
   };
 }
 
-async function exercise({ sealed, enabled = sealed, capture, nativeBinary = binary }) {
+async function exercise({ sealed, enabled = sealed, capture, nativeBinary = binary, observeCancel = false }) {
   const directory = mkdtempSync(join(tmpdir(), "cma-stop-seal-"));
   const model = await modelFixture();
-  let child, reader;
+  let child, reader, diagnostics;
   try {
     writeFileSync(join(directory, "config.toml"), [
       'model="gpt-6"', 'model_provider="fixture"', 'web_search="disabled"',
@@ -116,16 +117,22 @@ async function exercise({ sealed, enabled = sealed, capture, nativeBinary = bina
       'wire_api="responses"', 'requires_openai_auth=false',
     ].join("\n"));
     child = spawn(process.execPath, [bridge], {
-      cwd: directory, detached: true, stdio: ["pipe", "pipe", "inherit"],
+      cwd: directory, detached: true, stdio: ["pipe", "pipe", "pipe"],
       env: {
         PATH: process.env.PATH, CODEX_HOME: directory, CODEX_PATH: nativeBinary,
         CHRONO_CODEX_EXACT_TURN_STOP_V1: enabled ? "1" : "0",
         CHRONO_CODEX_EXACT_TURN_SEAL_V1: enabled ? "1" : "0",
+        ...(observeCancel ? { CHRONO_TERMINAL_OBSERVATION_ENABLED: "true" } : {}),
       },
     });
     reader = createInterface({ input: child.stdout });
     const frames = [];
     reader.on("line", raw => frames.push({ raw, value: JSON.parse(raw) }));
+    diagnostics = createInterface({ input: child.stderr });
+    const observations = [];
+    diagnostics.on("line", line => {
+      if (line.startsWith("cma-cancel-observation-v1 ")) observations.push(line.split(" ").slice(1));
+    });
     const send = frame => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\n");
     async function waitFor(predicate, start = 0) {
       const deadline = Date.now() + 12000;
@@ -192,9 +199,11 @@ async function exercise({ sealed, enabled = sealed, capture, nativeBinary = bina
       assert.equal(result.result?.stopReason, "cancelled");
       assert.equal(model.state.dispatches, 1);
       assert.equal(frames.filter(({ value }) => value.method === markerMethod).length, 0);
+      assertCancelObservations(observations, dispatch, sessionId, observeCancel);
     }
   } finally {
     reader?.close();
+    diagnostics?.close();
     if (child && child.exitCode === null && child.signalCode === null) {
       const exited = new Promise(resolve => child.once("exit", resolve));
       process.kill(-child.pid, "SIGKILL");
@@ -205,10 +214,96 @@ async function exercise({ sealed, enabled = sealed, capture, nativeBinary = bina
   }
 }
 
+function assertCancelObservations(observations, dispatch, sessionId, enabled) {
+  if (!enabled) {
+    assert.deepEqual(observations, []);
+    return;
+  }
+  const fingerprint = (domain, identity) => {
+    const length = Buffer.alloc(8);
+    length.writeBigUInt64BE(BigInt(identity.length));
+    return createHash("sha256").update(domain).update(length)
+      .update(identity).update(Buffer.alloc(8)).digest("hex");
+  };
+  const correlation = fingerprint("cma-terminal-prompt-v1", dispatch);
+  const session = fingerprint("cma-terminal-cancel-session-v1", sessionId);
+  const stages = new Map();
+  for (const [generation, elapsed, observed, cancelSession, stage, outcome, extra] of observations) {
+    assert.match(generation, /^[a-f0-9-]{36}$/);
+    assert.equal(generation, observations[0][0]);
+    assert.match(elapsed, /^\d+$/);
+    assert.equal(observed, correlation);
+    assert.equal(cancelSession, session);
+    assert.equal(extra, undefined);
+    assert(!stages.has(stage));
+    stages.set(stage, { elapsed: BigInt(elapsed), outcome });
+  }
+  assert.equal(stages.size, 5);
+  assert.equal(stages.get("acp_cancel_received").outcome, "ok");
+  assert.equal(stages.get("native_interrupt_sent").outcome, "ok");
+  assert.equal(stages.get("native_interrupt_result").outcome, "ok");
+  assert.equal(stages.get("native_terminal_observed").outcome, "interrupted");
+  assert.equal(stages.get("acp_notifications_drained").outcome, "ok");
+  assert(stages.get("acp_cancel_received").elapsed <= stages.get("native_interrupt_sent").elapsed);
+  assert(stages.get("native_terminal_observed").elapsed <= stages.get("acp_notifications_drained").elapsed);
+}
+
+test("unverified native target and capacity exhaustion are explicit", () => {
+  const rows = [];
+  const observer = createCancelObservation(true, createHash, () => "fixture-generation", line => rows.push(line));
+  const session = "fixture-session";
+  const dispatch = dispatchKey(session, 8);
+  const active = { currentTurn: { turnId: "fixture-turn" } };
+  observer.track(active, dispatch, session);
+  const observation = observer.receive(active, session);
+  observer.interruptSent(observation, "different-turn");
+  const [correlation, cancelSession, stage, result] = rows[1].trim().split(" ").slice(3);
+  assert.equal(correlation, cancelSession);
+  assert.equal(stage, "native_interrupt_sent");
+  assert.equal(result, "target_unverified");
+  for (let count = 0; count < 8200; count++) observer.receive(undefined, session);
+  assert.equal(rows.length, 8192);
+  assert.match(rows[2], /acp_cancel_received target_unverified\n$/);
+  assert.match(rows.at(-1), /- - truncated ok\n$/);
+  assert(!rows.join("").includes(session));
+  assert(!rows.join("").includes(dispatch));
+});
+
+test("cancel observation writes only known outcomes and tolerates a closed sink", () => {
+  const rows = [];
+  const session = "fixture-session";
+  const dispatch = dispatchKey(session, 8);
+  const active = { currentTurn: { turnId: "fixture-turn" } };
+  const observer = createCancelObservation(true, createHash, () => "fixture-generation", line => rows.push(line));
+  observer.track(active, "unscoped", session);
+  observer.terminal(active, "no-binding");
+  assert.equal(rows.length, 0);
+  observer.track(active, dispatch, session);
+  const observation = observer.receive(active, session);
+  observer.interruptSent(observation, active.currentTurn.turnId);
+  observer.interrupt(observation, "ok");
+  observer.terminal(active, "sensitive-output");
+  observer.drained(active);
+  assert.deepEqual(rows.map(line => line.trim().split(" ").slice(5)), [
+    ["acp_cancel_received", "ok"], ["native_interrupt_sent", "ok"], ["native_interrupt_result", "ok"],
+    ["native_terminal_observed", "other"], ["acp_notifications_drained", "ok"],
+  ]);
+
+  const closed = createCancelObservation(true, createHash, () => "fixture-generation", () => {
+    throw new Error("closed fixture");
+  });
+  assert.doesNotThrow(() => closed.receive(undefined, session));
+  const disabled = createCancelObservation(false);
+  disabled.track(active, dispatch, session);
+  assert.equal(disabled.receive(active, session), undefined);
+});
+
 test("packaged producer seals the exact dispatched turn and admits its successor",
   { timeout: 45000 }, () => exercise({ sealed: true, capture: process.env.CMA_NATIVE_STOP_TRACE }));
 test("disabled administrative stop preserves ordinary cancellation",
   { timeout: 45000 }, () => exercise({ sealed: false }));
+test("ordinary cancellation emits exact native and drain phases when diagnostics are enabled",
+  { timeout: 45000 }, () => exercise({ sealed: false, observeCancel: true }));
 if (process.env.CMA_CODEX_TEST_LEGACY_BINARY) {
   test("unqualified producer with the feature enabled emits no seal",
     { timeout: 45000 }, () => exercise({

@@ -156,6 +156,8 @@ impl Bridge {
                 Ok(())
             }
             ConversationInput::Cancel => {
+                use crate::terminal_observation::{active, Correlation, Details, Outcome, Stage};
+
                 let storage = self
                     .ingress
                     .as_ref()
@@ -171,7 +173,33 @@ impl Bridge {
                     "method": "session/cancel",
                     "params": { "sessionId": session },
                 });
+                let observation = active().map(|observer| {
+                    let cancel_session = Correlation::cancel_session(&session);
+                    let correlation = self.cancel_correlation().unwrap_or(cancel_session);
+                    (
+                        observer,
+                        correlation,
+                        cancel_session,
+                        tokio::time::Instant::now(),
+                    )
+                });
                 let result = self.send_control_frame(&frame).await;
+                if let Some((observer, correlation, cancel_session, started)) = observation {
+                    observer.record(
+                        correlation,
+                        Stage::CancelControlWriteResult,
+                        Details {
+                            started: Some(started),
+                            cancel_session: Some(cancel_session),
+                            outcome: if result.is_ok() {
+                                Outcome::Ok
+                            } else {
+                                Outcome::Unavailable
+                            },
+                            ..Details::default()
+                        },
+                    );
+                }
                 drop(frame);
                 drop(storage);
                 result

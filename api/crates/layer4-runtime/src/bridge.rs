@@ -173,7 +173,10 @@ impl Bridge {
             observation.clone(),
             stale_turn.clone(),
         );
-        observation::spawn_diagnostics(stderr);
+        let terminal_observation = environment
+            .get("CHRONO_TERMINAL_OBSERVATION_ENABLED")
+            .is_some_and(|value| matches!(value.as_str(), "1" | "true"));
+        observation::spawn_diagnostics(stderr, terminal_observation);
         observation::spawn_reaper(child, managed, ended.clone());
         tracing::info!(agent = %launch.agent_id.as_str(), program = %launch.program, "agent bridge started");
         Ok(Self {

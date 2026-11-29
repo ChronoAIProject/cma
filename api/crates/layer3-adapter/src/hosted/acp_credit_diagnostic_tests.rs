@@ -50,8 +50,8 @@ fn trace_terminal_at(level: tracing::Level, admitted: bool, value: Value) -> Str
     String::from_utf8(bytes).unwrap()
 }
 
-#[test]
-fn terminal_observation_labels_the_acp_receive_boundary() {
+#[tokio::test]
+async fn terminal_observation_labels_acp_receive_and_cancel_write_boundaries() {
     use crate::terminal_observation::{active, enable};
     let subscriber = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::DEBUG)
@@ -73,6 +73,43 @@ fn terminal_observation_labels_the_acp_receive_boundary() {
         assert!(!output.contains("native_terminal"), "{output}");
         assert!(!output.contains(prompt.as_str()), "{output}");
     }
+    trace_cancel_write().await;
+}
+
+async fn trace_cancel_write() {
+    use crate::hosted::update_relay::UpdateRelay;
+    use crate::terminal_observation::Correlation;
+
+    let fixture = fixture();
+    let session = "synthetic-cancel-session";
+    fixture.activate_as(session).await;
+    let prompt = PromptIdentity::new(session, 1, 42);
+    fixture.bridge.remember_prompt(prompt.clone()).await;
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let sink = output.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(move || LogWriter(sink.clone()))
+        .finish();
+    let _subscriber = tracing::subscriber::set_default(subscriber);
+    let (updates, receiver) = UpdateRelay::capture_admitted(&fixture.policy).unwrap();
+    fixture
+        .bridge
+        .drive(crate::ConversationInput::Cancel, &updates)
+        .await
+        .unwrap();
+    assert!(receiver.take().unwrap().is_none());
+    assert_eq!(fixture.writes.lock().unwrap().len(), 1);
+    let logs = String::from_utf8(std::mem::take(&mut *output.lock().unwrap())).unwrap();
+    assert!(logs.contains("stage=\"cancel_control_write_result\""));
+    assert!(logs.contains("boundary=\"acp_write\""));
+    assert!(logs.contains("result=\"ok\""));
+    assert!(logs.contains(&Correlation::prompt(prompt.as_str()).to_string()));
+    assert!(logs.contains(&Correlation::cancel_session(session).to_string()));
+    assert!(!logs.contains(prompt.as_str()));
+    assert!(!logs.contains(session));
 }
 
 #[test]

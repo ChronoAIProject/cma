@@ -13,6 +13,7 @@ static OBSERVER: OnceLock<Observer> = OnceLock::new();
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Stage {
+    CancelControlWriteResult,
     AcpTerminalReceived,
     TerminalRelayEntered,
     TerminalRelayDequeued,
@@ -27,6 +28,7 @@ pub enum Stage {
 impl Stage {
     fn label(self) -> &'static str {
         match self {
+            Self::CancelControlWriteResult => "cancel_control_write_result",
             Self::AcpTerminalReceived => "acp_terminal_received",
             Self::TerminalRelayEntered => "terminal_relay_entered",
             Self::TerminalRelayDequeued => "terminal_relay_dequeued",
@@ -111,6 +113,14 @@ impl Correlation {
         Self::digest(b"cma-terminal-turn-v1", agent_id.as_bytes(), turn_sequence)
     }
 
+    pub(crate) fn prompt(prompt_id: &str) -> Self {
+        Self::digest(b"cma-terminal-prompt-v1", prompt_id.as_bytes(), 0)
+    }
+
+    pub(crate) fn cancel_session(session: &str) -> Self {
+        Self::digest(b"cma-terminal-cancel-session-v1", session.as_bytes(), 0)
+    }
+
     pub fn terminal(update: &ConversationUpdate) -> Option<Self> {
         Self::from_update(update, true)
     }
@@ -123,11 +133,9 @@ impl Correlation {
         let delivery = update.delivery();
         match delivery.effect? {
             ConversationUpdate::TurnEndedForPrompt { prompt_id, .. }
-            | ConversationUpdate::FailedForPrompt { prompt_id, .. } => Some(Self::digest(
-                b"cma-terminal-prompt-v1",
-                prompt_id.as_str().as_bytes(),
-                0,
-            )),
+            | ConversationUpdate::FailedForPrompt { prompt_id, .. } => {
+                Some(Self::prompt(prompt_id.as_str()))
+            }
             ConversationUpdate::TurnEnded(_) | ConversationUpdate::Failed { .. } => {
                 // A legacy delivery without an exact prompt starts a local
                 // observation. Only the recorder can associate its durable turn.
@@ -169,6 +177,7 @@ pub struct Details {
     pub confirmed: Option<Instant>,
     pub turn: Option<Correlation>,
     pub durable_cursor: Option<Correlation>,
+    pub cancel_session: Option<Correlation>,
     pub release_attempt: Option<uuid::Uuid>,
     pub wait: WaitMode,
 }
@@ -210,7 +219,9 @@ impl Observer {
         };
         let result = matches!(
             stage,
-            Stage::TerminalCommitResult | Stage::TerminalReleaseResult
+            Stage::CancelControlWriteResult
+                | Stage::TerminalCommitResult
+                | Stage::TerminalReleaseResult
         )
         .then_some(details.outcome);
         let key = StageKey {
@@ -253,9 +264,11 @@ impl Observer {
             correlation = %correlation,
             turn = details.turn.map(tracing::field::display),
             durable_cursor = details.durable_cursor.map(tracing::field::display),
+            cancel_session = details.cancel_session.map(tracing::field::display),
             release_attempt = details.release_attempt.map(tracing::field::display),
             stage = stage.label(),
             boundary = match stage {
+                Stage::CancelControlWriteResult => "acp_write",
                 Stage::AcpTerminalReceived => "acp_receive",
                 Stage::TerminalRelayEntered | Stage::TerminalRelayDequeued => "update_relay",
                 Stage::TerminalReleaseResult => "event_stream",
