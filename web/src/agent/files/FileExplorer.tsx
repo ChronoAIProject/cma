@@ -8,7 +8,6 @@ import { saveAgentDownload } from '../saveDelivery';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AgentFileError,
-  MAX_FILE_BYTES,
   PREVIEW_BYTES,
   fileBase64,
   type AgentFileContent,
@@ -16,18 +15,25 @@ import {
   type AgentFilesClient,
 } from '../../api/agentFiles';
 import { FileCreateForm, fileNameIssue } from './FileCreateForm';
-import { FileExplorerAlerts, FileExplorerFrame, FileLocation } from './FileExplorerFrame';
+import {
+  FileExplorerAlerts,
+  FileExplorerFrame,
+  FileLocation,
+  UploadRecoveryAlert,
+} from './FileExplorerFrame';
 import { FileToolbar } from './FileToolbar';
 import { FileRail } from './FileRail';
 import { canPreviewFile, FilePreview, imageType, textContent } from './FilePreview';
 import { ImagePreview } from './ImagePreview';
 import { useDownloadInterruption } from './useDownloadInterruption';
 import { useInitialFileListing } from './useInitialFileListing';
+import { useFileUpload } from './useFileUpload';
 import './AgentFiles.css';
 
 export function FileExplorer({
   client,
   agentId,
+  viewerId,
   readOnly,
   onClose,
   onAccessChanged,
@@ -49,6 +55,7 @@ export function FileExplorer({
   readonly preserveListing?: boolean;
   readonly client: AgentFilesClient;
   readonly agentId: string;
+  readonly viewerId?: string;
   readonly readOnly: boolean;
   readonly onClose: () => void;
   readonly onAccessChanged?: (downloadMessage?: string) => void;
@@ -85,6 +92,7 @@ export function FileExplorer({
     setErrorState(message);
   }, []);
   const beginInterruptionNotice = useDownloadInterruption(setError, beginDownload);
+  const { recovery, dismissRecovery, upload } = useFileUpload(client, agentId, viewerId);
   const [notice, setNotice] = useState<string>();
   const [create, setCreate] = useState<'file' | 'directory'>();
   const [name, setName] = useState('');
@@ -343,30 +351,12 @@ export function FileExplorer({
     if (blocked || !files.length) return;
     touch();
     void run(async (signal) => {
-      for (const file of files) {
-        if (signal.aborted) return;
-        if (file.size > MAX_FILE_BYTES) throw new Error(`${file.name} must be 32 MiB or smaller.`);
-        if (
-          /[/\\]/.test(file.name) ||
-          [...file.name].some((character) => character.charCodeAt(0) < 32)
-        )
-          throw new Error('The filename is invalid.');
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        await client.write(
-          agentId,
-          {
-            path: (directory ? `${directory}/` : '') + file.name,
-            content_base64: fileBase64(bytes),
-          },
-          { signal },
-        );
-        await load(directory, signal);
-      }
+      await upload(files, directory, signal, () => load(directory, signal));
+      await load(directory, signal);
       if (!signal.aborted)
         setNotice(`${files.length} file${files.length === 1 ? '' : 's'} uploaded.`);
     });
   };
-
   if (!active) return <p role="status">Checking file access. Your unsaved changes are kept.</p>;
   return (
     <FileExplorerFrame
@@ -433,6 +423,15 @@ export function FileExplorer({
           confirm?.action(selected);
         }}
       />
+      {recovery && !busy && !blocked ? (
+        <UploadRecoveryAlert
+          directory={recovery.directory}
+          onCheck={() =>
+            void run((signal) => navigate(recovery.directory, true, signal, false, load))
+          }
+          onDismiss={() => dismissRecovery(recovery.id)}
+        />
+      ) : null}
       {create ? (
         <FileCreateForm
           kind={create}

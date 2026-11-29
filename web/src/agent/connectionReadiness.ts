@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ConnectionReport } from '../connections/client';
 import { createPreparedConnectionHandoff, readAgentConnections } from '../connections/preparation';
+import type { useConnectionGate } from '../connections/useConnectionGate';
+import type { AgentController } from './controllerTypes';
 
 /** Readiness can overlap loading, but belongs only to this authorized view generation. */
 export function useAgentConnectionReadiness(
@@ -142,4 +144,19 @@ export function useAgentConnectionReadiness(
     },
     retry: () => setRevision((value) => value + 1),
   };
+}
+
+export function reconnectAgentSubscription(
+  connections: Pick<ReturnType<typeof useConnectionGate>, 'run'>,
+  agentId: string,
+  controller: Pick<AgentController, 'clearActionError' | 'reload'>,
+) {
+  connections.run(
+    { type: 'agent', id: agentId },
+    () => {
+      controller.clearActionError();
+      controller.reload();
+    },
+    true,
+  );
 }

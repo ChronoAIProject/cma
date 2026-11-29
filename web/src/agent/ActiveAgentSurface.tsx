@@ -16,7 +16,7 @@ import { OwnerAgentHeader } from './OwnerAgentHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { agentBreadcrumb, agentHeaderMenu, agentHeaderActionHandler } from './headerActions';
 import { AgentStatusPanel, agentPreparation } from './AgentStatusPanel';
-import { ownerTurnAvailability } from './turnPresentation';
+import { ownerTurnAvailability, turnStatus } from './turnPresentation';
 import type { SteeringMode } from './SteeringMode';
 import {
   AgentOpening,
@@ -33,7 +33,7 @@ import { AgentInputQueue } from './AgentInputQueue';
 import type { AgentTransportJournal } from './transport/journal';
 import { agentAttachmentUploader } from './attachmentUpload';
 import { AgentAccessRequests } from './AccessRequestDialog';
-import { useAgentConnectionReadiness } from './connectionReadiness';
+import { reconnectAgentSubscription, useAgentConnectionReadiness } from './connectionReadiness';
 import { useOptimisticMessages } from './optimisticMessages';
 import { queuePresentation } from './queuePresentation';
 import { agentDisplayTitle } from './presentation';
@@ -178,7 +178,7 @@ export function ActiveAgentSurface({
   const status = detail.status;
   const title = agentDisplayTitle(detail);
   const running = conversation.activeRunId !== undefined;
-  const stopping = controller.pending === 'interrupt';
+  const stopping = controller.pending === 'interrupt' && !controller.stopRetryElsewhere;
   const starting = controller.pending === 'send' && !running;
   const historyIncomplete = state.historyLoading === true || state.historyUnavailable === true;
   const controlReady = controller.controlBaselineReady ?? !historyIncomplete;
@@ -223,6 +223,16 @@ export function ActiveAgentSurface({
   const currentSandbox = observed?.sandbox.id === detail.sandbox.id ? observed.sandbox : undefined;
   const parentSandbox = (observed?.stale === false ? currentSandbox : undefined) ?? detail.sandbox;
   const preparation = agentPreparation(detail, state.sandboxEvents);
+  const turnAvailability = ownerTurnAvailability(
+    parentSandbox,
+    status,
+    preparation !== undefined || (recoveryNotice && issue !== undefined && !controller.stopRetry),
+    recoveryNotice || accessUncertain || observed?.stale === true,
+  );
+  const stopRetry =
+    !readOnly && turnStatus(conversation, turnAvailability) !== 'covered'
+      ? controller.stopRetry
+      : undefined;
   const headerMenu = agentHeaderMenu(status, readOnly ? undefined : permissions, {
     sandbox: currentSandbox,
     viewerId,
@@ -271,15 +281,7 @@ export function ActiveAgentSurface({
             ...(signInAgain ? [{ id: SIGN_IN_AGAIN, label: SIGN_IN_AGAIN_LABEL }] : []),
           ]}
           onMenuSelect={(id) => {
-            if (id === SIGN_IN_AGAIN)
-              connections.run(
-                { type: 'agent', id: agentId },
-                () => {
-                  controller.clearActionError();
-                  controller.reload();
-                },
-                true,
-              );
+            if (id === SIGN_IN_AGAIN) reconnectAgentSubscription(connections, agentId, controller);
           }}
           moreActions={headerMenu}
           onReviewEnvironment={reviewEnvironment}
@@ -329,13 +331,8 @@ export function ActiveAgentSurface({
             viewPosition={viewPosition}
             conversation={conversation}
             stopping={!readOnly && stopping}
-            stopPresentation={readOnly ? undefined : controller.stopPresentation}
-            turnAvailability={ownerTurnAvailability(
-              parentSandbox,
-              status,
-              preparation !== undefined || (recoveryNotice && issue !== undefined),
-              historyIncomplete || accessUncertain || observed?.stale === true,
-            )}
+            stopPresentation={readOnly ? undefined : (stopRetry ?? controller.stopPresentation)}
+            turnAvailability={turnAvailability}
             agentStatus={status}
             optimisticMessages={messageQueue.messages}
             arrivalsEnabled={!accessUncertain}
@@ -358,6 +355,7 @@ export function ActiveAgentSurface({
               controller={controller}
               unavailable={readOnly || !controlReady}
               starting={status === 'starting'}
+              stopRetry={stopRetry}
             />
             {preparation && (
               <AgentStatusPanel detail={detail} preparation={preparation} observation={observed} />
@@ -454,7 +452,8 @@ export function ActiveAgentSurface({
             responseStopState={{
               turn: conversation.activeRunId,
               request: controller.stopRequest,
-              statusInConversation: stopping || controller.stopPresentation !== undefined,
+              statusInConversation:
+                stopping || (stopRetry ?? controller.stopPresentation) !== undefined,
             }}
             inputCoolingDown={controller.inputCoolingDown}
             requestPending={

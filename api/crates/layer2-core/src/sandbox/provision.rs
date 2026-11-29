@@ -82,6 +82,34 @@ pub struct RetirementCredentialRecovery {
 }
 
 impl RetirementCredentialRecovery {
+    /// Replace a saved admission only with independently verified current authority.
+    /// Legacy admissions carry the full consent digest in place of the required scope.
+    pub fn replacement_admission(self, authority: RetirementAuthorityVersion) -> Option<Self> {
+        let previous = self.admitted?;
+        let generation = authority.token_generation?;
+        if let Some(old_generation) = previous.token_generation {
+            let same_consent = authority.granted_at_ms == previous.granted_at_ms
+                && authority.grant == previous.grant;
+            let newer_consent = authority.granted_at_ms > previous.granted_at_ms;
+            if authority.scope != previous.scope
+                || generation < old_generation
+                || !(newer_consent || (same_consent && generation > old_generation))
+            {
+                return None;
+            }
+        } else if authority.granted_at_ms <= previous.granted_at_ms {
+            return None;
+        }
+        let replacement = Self {
+            newer_than_ms: previous.granted_at_ms,
+            expected_scope: authority.scope,
+            previous_token_generation: previous.token_generation,
+            authorization_updated: false,
+            admitted: Some(authority),
+        };
+        replacement.admits(authority).then_some(replacement)
+    }
+
     pub fn admits(&self, authority: RetirementAuthorityVersion) -> bool {
         let Some(generation) = authority.token_generation else {
             return self.previous_token_generation.is_none()

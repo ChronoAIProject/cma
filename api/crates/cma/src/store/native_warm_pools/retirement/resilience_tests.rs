@@ -34,7 +34,68 @@ fn release_order_prefers_live_targets_over_retired_same_timestamp_plans() {
         assert_eq!(order.get_i32("retired").unwrap(), 1);
         assert_eq!(order.get_i32("retiring").unwrap(), 1);
         assert_eq!(order.contains_key("machine_plan_activated_at"), machine);
+        assert_eq!(order.contains_key("agent_plan_activated_at"), !machine);
+        if machine {
+            assert_eq!(order.get_i32("machine_plan_activated_at").unwrap(), -1);
+        } else {
+            assert_eq!(order.get_i32("agent_plan_activated_at").unwrap(), -1);
+        }
     }
+}
+
+#[test]
+fn standard_policy_superseded_enforces_strict_asymmetric_generation_and_preserves_operator_sizes() {
+    let mut old_policy = crate::warm_pools::tests::target();
+    old_policy.id = "std-old".into();
+    old_policy.activated_at = Some(DateTime::from_millis(10));
+    old_policy.agent_plan_activated_at = Some(DateTime::from_millis(100));
+    old_policy.plan.config_sha256 = "a".repeat(64);
+
+    let mut new_policy = old_policy.clone();
+    new_policy.id = "std-new".into();
+    new_policy.agent_plan_activated_at = Some(DateTime::from_millis(101));
+    new_policy.plan.config_sha256 = "b".repeat(64);
+    new_policy.plan.pod_policy.service_account = "next-service".into();
+
+    // Strict asymmetry: old is superseded by new, never the reverse.
+    assert!(standard_policy_superseded(&old_policy, &new_policy));
+    assert!(!standard_policy_superseded(&new_policy, &old_policy));
+    assert!(!standard_policy_superseded(&new_policy, &new_policy));
+
+    // Equal or missing selected generation refuses retirement for both sides.
+    let mut tied = new_policy.clone();
+    tied.agent_plan_activated_at = old_policy.agent_plan_activated_at;
+    assert!(!standard_policy_superseded(&old_policy, &tied));
+    assert!(!standard_policy_superseded(&tied, &old_policy));
+    let mut ungenerated = new_policy.clone();
+    ungenerated.agent_plan_activated_at = None;
+    assert!(!standard_policy_superseded(&old_policy, &ungenerated));
+
+    // A retiring or retired selected target cannot authorize retiring its predecessor.
+    let mut retiring_selected = new_policy.clone();
+    retiring_selected.retiring = true;
+    assert!(!standard_policy_superseded(&old_policy, &retiring_selected));
+
+    // An operator-configured extra size on the current policy stays protected,
+    // while an operator-configured size on the old policy is superseded.
+    let mut current_operator_size = new_policy.clone();
+    current_operator_size.id = "std-new-large".into();
+    current_operator_size.activated_at = None;
+    current_operator_size.agent_plan_activated_at = None;
+    current_operator_size.plan.config_sha256 = "c".repeat(64);
+    current_operator_size.plan.spec.memory_mib *= 2;
+    assert!(!standard_policy_superseded(
+        &current_operator_size,
+        &new_policy
+    ));
+
+    let mut old_operator_size = old_policy.clone();
+    old_operator_size.id = "std-old-large".into();
+    old_operator_size.activated_at = None;
+    old_operator_size.agent_plan_activated_at = None;
+    old_operator_size.plan.config_sha256 = "d".repeat(64);
+    old_operator_size.plan.spec.memory_mib *= 2;
+    assert!(standard_policy_superseded(&old_operator_size, &new_policy));
 }
 
 #[test]
@@ -92,12 +153,46 @@ async fn same_image_standard_policy_change_retires_superseded_target_without_dea
     store.activate(&new_policy.id).await.unwrap();
     let new_policy = store.find(&new_policy.id).await.unwrap().unwrap();
     assert_eq!(new_policy.activated_at, old_policy.activated_at);
+    assert!(new_policy.agent_plan_activated_at.is_some());
+    // Rollout settle grace applies to the newly selected Standard policy plan.
+    assert!(store
+        .retirement_homes(&old_policy, &image)
+        .await
+        .unwrap()
+        .is_none());
+    db.collection::<Document>(COLLECTION)
+        .update_one(
+            doc! {"_id": &new_policy.id},
+            doc! {"$set": {"agent_plan_activated_at": DateTime::from_millis(2)}},
+        )
+        .await
+        .unwrap();
+    let new_policy = store.find(&new_policy.id).await.unwrap().unwrap();
+
+    // Old policy cannot usurp selection or pass default pin check.
+    assert!(matches!(
+        store.activate(&old_policy.id).await,
+        Err(WarmPoolError::Conflict)
+    ));
+    assert!(store
+        .default_pin_conflicts(&old_policy.plan, false)
+        .await
+        .unwrap());
+    assert!(!store
+        .default_pin_conflicts(&new_policy.plan, false)
+        .await
+        .unwrap());
 
     // Superseded policy is now authorized to retire without release_settling deadlock.
     assert_eq!(
         store.retirement_homes(&old_policy, &image).await.unwrap(),
         Some(vec![])
     );
+    assert!(store
+        .retirement_homes(&new_policy, &image)
+        .await
+        .unwrap()
+        .is_none());
     let retiring = store.begin_retirement(&old_policy).await.unwrap();
     assert_eq!(
         store.retirement_homes(&retiring, &image).await.unwrap(),
@@ -115,6 +210,121 @@ async fn same_image_standard_policy_change_retires_superseded_target_without_dea
         .is_none());
 
     db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn racing_managers_cannot_retire_both_same_image_standard_pools() {
+    use crate::store::{
+        commit_transaction, is_confirmed_body_retry, start_transaction,
+        transaction_terminal::GuardedTerminal as _, CommitOutcome,
+    };
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set required");
+    let client_a = mongodb::Client::with_uri_str(&uri).await.unwrap();
+    let client_b = mongodb::Client::with_uri_str(&uri).await.unwrap();
+    let name = format!("cma_std_race_{}", uuid::Uuid::new_v4().simple());
+    let db_a = client_a.database(&name);
+    let db_b = client_b.database(&name);
+    let store_a = MongoNativeWarmPools::open(&db_a, "test").await.unwrap();
+    let store_b = MongoNativeWarmPools::open(&db_b, "test").await.unwrap();
+
+    let mut p1 = crate::warm_pools::tests::target();
+    p1.id = "std-policy-1".into();
+    p1.activated_at = Some(DateTime::from_millis(1));
+    p1.plan.config_sha256 = "a".repeat(64);
+    let image = p1.plan.spec.image.uri.clone();
+    store_a.insert(p1.clone()).await.unwrap();
+
+    let mut p2 = p1.clone();
+    p2.id = "std-policy-2".into();
+    p2.plan.config_sha256 = "b".repeat(64);
+    p2.plan.pod_policy.service_account = "policy-2-sa".into();
+    p2.binding = None;
+    store_a.insert(p2.clone()).await.unwrap();
+
+    // Two legacy same-image Standard targets without policy generation cannot retire each other.
+    assert!(matches!(
+        store_a.begin_retirement(&p1).await,
+        Err(WarmPoolError::Conflict)
+    ));
+    assert!(matches!(
+        store_b.begin_retirement(&p2).await,
+        Err(WarmPoolError::Conflict)
+    ));
+
+    // Activate P1 then P2 under the transactional activation fence.
+    store_a.activate(&p1.id).await.unwrap();
+    store_b.activate(&p2.id).await.unwrap();
+    let p1 = store_a.find(&p1.id).await.unwrap().unwrap();
+    let p2 = store_b.find(&p2.id).await.unwrap().unwrap();
+    assert!(p2.agent_plan_activated_at > p1.agent_plan_activated_at);
+
+    // Concurrent begin_retirement from two separate Manager clients: at most one retires.
+    let (res_a, res_b) = tokio::join!(store_a.begin_retirement(&p1), store_b.begin_retirement(&p2));
+    assert!(res_a.unwrap().retiring);
+    assert!(matches!(res_b, Err(WarmPoolError::Conflict)));
+    let after_p1 = store_a.find(&p1.id).await.unwrap().unwrap();
+    let after_p2 = store_b.find(&p2.id).await.unwrap().unwrap();
+    assert!(after_p1.retiring && !after_p2.retiring && !after_p2.retired);
+    let raw_p2 = db_a
+        .collection::<Document>(COLLECTION)
+        .find_one(doc! {"_id": &p2.id})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(raw_p2.get_i64("retirement_guard").unwrap(), 1);
+
+    // Stale-snapshot transaction trying to retire P2 after P3 activates must conflict on fence.
+    let mut p3 = p2.clone();
+    p3.id = "std-policy-3".into();
+    p3.plan.config_sha256 = "c".repeat(64);
+    p3.plan.pod_policy.service_account = "policy-3-sa".into();
+    p3.activated_at = None;
+    p3.agent_plan_activated_at = None;
+    store_a.insert(p3.clone()).await.unwrap();
+    store_a.activate(&p3.id).await.unwrap();
+    let p2_live = store_a.find(&p2.id).await.unwrap().unwrap();
+    let p3_live = store_a.find(&p3.id).await.unwrap().unwrap();
+    assert!(p3_live.agent_plan_activated_at > p2_live.agent_plan_activated_at);
+
+    let mut stale = client_b.start_session().await.unwrap();
+    start_transaction(&mut stale).await.unwrap();
+    assert!(store_b
+        .targets
+        .find_one(doc! {"_id": &p2_live.id})
+        .session(&mut stale)
+        .await
+        .unwrap()
+        .is_some());
+    // Concurrently fence/promote a newer image I2 and retire P3 while `stale` tries to retire P2.
+    let mut next_image = p3_live.clone();
+    next_image.id = "std-next-image".into();
+    next_image.plan.config_sha256 = "d".repeat(64);
+    next_image.plan.spec.image.uri = format!("registry.example/runtime@sha256:{}", "d".repeat(64));
+    next_image.activated_at = Some(DateTime::from_millis(10));
+    next_image.agent_plan_activated_at = Some(DateTime::from_millis(10));
+    store_a.insert(next_image).await.unwrap();
+    let retired_p3 = store_a.begin_retirement(&p3_live).await.unwrap();
+    assert!(retired_p3.retiring);
+
+    match standard_fence::begin_standard_in(&store_b, &p2_live, &mut stale).await {
+        Err(standard_fence::BeginError::Driver(error)) if is_confirmed_body_retry(&error) => {
+            let _ = stale.abort_guarded().await;
+        }
+        Err(standard_fence::BeginError::Authority(WarmPoolError::Conflict)) => {
+            let _ = stale.abort_guarded().await;
+        }
+        Ok(_) => assert!(matches!(
+            commit_transaction(&mut stale).await,
+            CommitOutcome::Retry(_)
+        )),
+        Err(_) => panic!("expected write conflict or authority conflict on stale transaction"),
+    }
+    assert!(!store_b.find(&p2_live.id).await.unwrap().unwrap().retiring);
+    assert_eq!(after_p2.plan.spec.image.uri, image);
+
+    db_a.drop().await.unwrap();
 }
 
 #[tokio::test]

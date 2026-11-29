@@ -72,6 +72,7 @@ mod warmup_transfer_tests;
 mod work_authority_tests;
 mod workspace_adoption_tests;
 mod workspace_prepare_recovery_tests;
+mod workspace_retired_parent_tests;
 
 const PROFILE_TIME: &str = "2026-09-05T00:00:00Z";
 

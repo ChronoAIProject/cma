@@ -3,7 +3,7 @@ import { AgentMascot } from '../brand/AgentMascot';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';
-import { sandboxUnavailableNotice } from './lifecycle';
+import { sandboxPauseWaitExceeded, sandboxUnavailableNotice } from './lifecycle';
 import { SandboxRecoveryNotice, sandboxRecoveryFailed } from './SandboxRecoveryNotice';
 import { sandboxVisual } from './sandboxVisual';
 
@@ -23,6 +23,7 @@ export function SandboxAlerts({
   readonly onViewProgress?: () => void;
 }) {
   const failed = sandbox.status === 'failed';
+  const pauseTimeout = sandboxPauseWaitExceeded(sandbox);
   const visual = sandboxVisual(sandbox, stale);
   // A failure gets its own error alert, so the generic state line would only repeat it.
   const notice = failed ? undefined : sandboxUnavailableNotice(sandbox);
@@ -48,7 +49,8 @@ export function SandboxAlerts({
         ) : null}
         {notice === undefined ? null : (
           <Alert
-            tone="info"
+            tone={pauseTimeout === undefined ? 'info' : 'warning'}
+            title={pauseTimeout === undefined ? undefined : 'Pause reached its wait limit'}
             actions={
               onViewProgress === undefined ? null : (
                 <Button size="sm" onClick={onViewProgress}>
@@ -57,7 +59,11 @@ export function SandboxAlerts({
               )
             }
           >
-            {notice}
+            {pauseTimeout === undefined
+              ? notice
+              : pauseTimeout.continuing
+                ? 'The pause is still running in the background.'
+                : 'The pause is no longer running.'}
           </Alert>
         )}
       </div>

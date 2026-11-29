@@ -62,6 +62,7 @@ mod sandbox_prerequisite;
 pub mod service_authorization;
 pub mod service_portal;
 pub mod session_routes;
+mod sign_in_subject;
 mod signup_options;
 mod silent_preference;
 #[cfg(any(test, feature = "test-support"))]
@@ -81,7 +82,7 @@ pub use middleware::attach_subject;
 pub use records::SignInRecords;
 pub use tokens::ProviderMetadata;
 
-use persistence::{AuthStore, DurableSubjectTokens, SecretDigest, SubjectAuthState};
+use persistence::{AuthStore, SecretDigest, SubjectAuthState};
 use profile::Profile;
 
 pub const AUTH_COOKIE: &str = "cma_session";
@@ -370,48 +371,6 @@ impl AuthState {
                 identity::request_for_bearer(self, token).await
             }
         }
-    }
-
-    pub async fn store_sign_in(
-        &self,
-        subject: SubjectId,
-        tokens: DurableSubjectTokens,
-        authorization: Authorization,
-        profile: Profile,
-    ) -> Result<(), StoreError> {
-        self.identity_store.clear();
-        for _ in 0..32 {
-            let mut next = SubjectAuthState::new(
-                subject.clone(),
-                authorization.clone(),
-                profile.clone(),
-                Some(tokens.clone()),
-            );
-            let current = match self.store.subject(&subject).await {
-                Ok(current) => current,
-                Err(error) => {
-                    if self.store.replace_unfenced_subject(next).await? {
-                        return Ok(());
-                    }
-                    return Err(error);
-                }
-            };
-            let stored = if let Some(current) = current {
-                next.revision = persistence::next_auth_counter(current.revision)?;
-                next.token_generation = persistence::next_auth_counter(current.token_generation)?;
-                self.store
-                    .replace_subject(&current.incarnation, current.revision, next)
-                    .await?
-            } else {
-                self.store.insert_subject(next).await?
-            };
-            if stored {
-                return Ok(());
-            }
-        }
-        Err(StoreError::Unavailable(
-            "subject sign-in remained contended".into(),
-        ))
     }
 }
 
