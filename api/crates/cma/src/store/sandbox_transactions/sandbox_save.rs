@@ -103,8 +103,8 @@ pub(super) async fn apply(
     let retirement_due =
         retirement_stop_wake::retry_due(store, &aggregate, &current, sandbox, event, event_at);
     let mut adjusted = std::borrow::Cow::Borrowed(sandbox);
-    if let Some(ready_at) = &retirement_due {
-        adjusted.to_mut().work.ready_at.clone_from(ready_at);
+    if let Some(wake) = &retirement_due {
+        wake.apply(adjusted.to_mut());
     }
     let sandbox = adjusted.as_ref();
     let mut fields = sandbox_replacement_fields(sandbox).map_err(ApplyError::Domain)?;
@@ -174,6 +174,6 @@ pub(super) async fn apply(
         event,
         revival_receipt,
         activation.is_some(),
-        retirement_due,
+        retirement_due.map(Box::new),
     ))
 }

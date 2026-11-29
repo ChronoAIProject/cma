@@ -413,8 +413,7 @@ pub(super) use super::install_failure::install_failure;
 pub(super) fn dependency_failure(error: SandboxDependencyError) -> WorkerFailure {
     match error {
         SandboxDependencyError::AgentsStopping => {
-            WorkerFailure::retryable("lifecycle dependency unavailable")
-                .with_retry_kind(WorkRetryFailure::Waiting)
+            WorkerFailure::waiting(super::AGENTS_STOPPING_DETAIL)
         }
         SandboxDependencyError::Transient(detail) => WorkerFailure::retryable(
             "lifecycle dependency unavailable",
