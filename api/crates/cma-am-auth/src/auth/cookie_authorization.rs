@@ -139,7 +139,7 @@ pub async fn verify_with_timeout(
         require_current_custody(auth, &state).await?;
     }
     if let Some(receipt) = receipt {
-        check_evidence_lifetime(auth, &receipt.evidence)?;
+        check_evidence_lifetime(auth, &receipt.evidence).map_err(CustodyError::into_store)?;
         super::identity_lifetime::retain(&receipt.evidence);
     }
     Ok(request)
@@ -279,13 +279,14 @@ pub(super) async fn require_current_custody(
 pub(super) enum CustodyError {
     Changed,
     PublicationChanged(ProviderVerificationError),
+    ConsumptionChanged,
     Store(StoreError),
 }
 
 impl CustodyError {
-    fn into_store(self) -> StoreError {
+    pub(super) fn into_store(self) -> StoreError {
         match self {
-            Self::Changed => unavailable(),
+            Self::Changed | Self::ConsumptionChanged => unavailable(),
             Self::PublicationChanged(error) => {
                 error.record_unavailable();
                 unavailable()
@@ -340,14 +341,18 @@ pub(super) fn require_matching_custody(
 pub(super) fn check_evidence_lifetime(
     auth: &AuthState,
     evidence: &identity::VerifiedSubject,
-) -> Result<(), StoreError> {
+) -> Result<(), CustodyError> {
     if let Some(cause) = super::identity_lifetime::failure(auth, evidence) {
         let error = ProviderVerificationError::Unavailable(
             "cookie identity evidence expired or changed".into(),
         );
         let failure = VerificationFailure::new(error, cause);
         identity::verification_failure("cookie_evidence", failure.reason(), failure.status());
-        return Err(unavailable());
+        return Err(if cause == VerificationCause::ConsumptionEpochChanged {
+            CustodyError::ConsumptionChanged
+        } else {
+            unavailable().into()
+        });
     }
     Ok(())
 }

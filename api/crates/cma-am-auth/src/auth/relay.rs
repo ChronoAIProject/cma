@@ -217,6 +217,7 @@ impl RelayCaller {
                 .map_err(|error| match error {
                     cookie_authorization::CustodyError::Changed => StatusCode::UNAUTHORIZED,
                     cookie_authorization::CustodyError::Store(_)
+                    | cookie_authorization::CustodyError::ConsumptionChanged
                     | cookie_authorization::CustodyError::PublicationChanged(_) => {
                         StatusCode::SERVICE_UNAVAILABLE
                     }

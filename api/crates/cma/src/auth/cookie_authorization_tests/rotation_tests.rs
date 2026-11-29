@@ -132,6 +132,7 @@ enum PublicationCase {
     RemoteLogout,
     NewIncarnation,
     SecondPublicationChange,
+    SecondConsumptionChange,
 }
 
 #[tokio::test]
@@ -147,9 +148,11 @@ async fn browser_publication_change_reverifies_only_the_original_live_login() {
             RemoteLogout,
             NewIncarnation,
             SecondPublicationChange,
+            SecondConsumptionChange,
         ] {
             let refresh = matches!(case, LocalRefresh | RemoteRefresh);
-            let retry = refresh || matches!(case, SameCredential | SecondPublicationChange);
+            let second_change = matches!(case, SecondPublicationChange | SecondConsumptionChange);
+            let retry = refresh || second_change || matches!(case, SameCredential);
             let (browser, mut state) = Browser::expecting(joined, refresh).await;
             let original_token = state.tokens.as_ref().unwrap().access_token.clone();
             let provider = browser.hold_provider(StatusCode::OK, permissions).await;
@@ -202,11 +205,26 @@ async fn browser_publication_change_reverifies_only_the_original_live_login() {
                         .auth
                         .invalidate_fixture_token(original_token.expose());
                 }
+                let final_read = matches!(case, SecondConsumptionChange).then(|| {
+                    let gate = Arc::new(ReadGate::default());
+                    *browser.observed.held_read.lock().unwrap() = Some(("join", gate.clone()));
+                    gate
+                });
                 browser.unhold_provider(permissions).await;
                 next.release.notify_one();
+                if let Some(gate) = final_read {
+                    tokio::time::timeout(Duration::from_secs(2), gate.reached.notified())
+                        .await
+                        .unwrap();
+                    browser
+                        .fixture
+                        .auth
+                        .invalidate_fixture_token(original_token.expose());
+                    gate.release.notify_one();
+                }
             }
 
-            let accepted = retry && !matches!(case, SecondPublicationChange);
+            let accepted = retry && !second_change;
             let response = pending.await.unwrap();
             let expected = if accepted {
                 StatusCode::NO_CONTENT

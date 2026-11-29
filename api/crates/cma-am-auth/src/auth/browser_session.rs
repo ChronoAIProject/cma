@@ -73,7 +73,9 @@ impl AuthState {
             .await
         {
             Ok(result) => result,
-            Err(CustodyError::Store(error)) => return Err(error),
+            Err(error @ (CustodyError::Store(_) | CustodyError::ConsumptionChanged)) => {
+                return Err(error.into_store());
+            }
             Err(error @ (CustodyError::Changed | CustodyError::PublicationChanged(_))) => {
                 let allow_current = matches!(error, CustodyError::PublicationChanged(_));
                 let counter = if allow_current {
