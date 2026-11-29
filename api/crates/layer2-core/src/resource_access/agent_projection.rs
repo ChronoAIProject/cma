@@ -37,7 +37,7 @@ impl ResourceAccessService {
         owner: Option<AgentProjectionOwner<'_>>,
     ) -> Result<ResourceAccessSnapshot, ResourceAccessError> {
         let Some(owner) = owner.filter(AgentProjectionOwner::eligible) else {
-            return Ok(self.store.resource_access_snapshot(target).await?);
+            return Ok(self.read_snapshot(target).await?);
         };
         let agent = match self.store.agent_projection_snapshot(target).await {
             Err(ResourceAccessStoreError::AgentSandboxAbsent(agent)) => agent,

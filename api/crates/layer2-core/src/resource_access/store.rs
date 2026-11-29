@@ -316,6 +316,14 @@ pub trait ResourceAccessStore: Send + Sync {
         target: &ResourceTarget,
     ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError>;
 
+    /// Read a coherent authority snapshot using a cancellation-safe read.
+    async fn resource_access_observation_snapshot(
+        &self,
+        _target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+        Err(ResourceAccessStoreError::Unavailable)
+    }
+
     /// Initial detail reads may distinguish an absent joined Sandbox so the
     /// service can seek a separate owner-only refusal. This grants no access.
     async fn agent_projection_snapshot(
