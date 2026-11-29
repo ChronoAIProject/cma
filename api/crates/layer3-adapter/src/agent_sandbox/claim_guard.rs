@@ -38,6 +38,8 @@ pub enum NativeClaimGuardReason {
     ContainerBlocked,
     #[error("runtime container restarted during readiness observation")]
     Restarting,
+    #[error("runtime Pod or Sandbox is terminal or being removed")]
+    Inactive,
 }
 
 pub(super) struct Sample {
@@ -45,6 +47,7 @@ pub(super) struct Sample {
     pod_uid: String,
     restart_count: Option<i32>,
     waiting_failure: Option<NativeClaimGuardReason>,
+    inactive: bool,
 }
 
 pub(super) fn terminal_waiting_reason(pod: &Pod) -> Option<&'static str> {
@@ -93,6 +96,15 @@ pub(super) fn sample(member: &DynamicObject, pod: &Pod) -> Result<Sample> {
         .as_ref()
         .and_then(|status| status.container_statuses.as_ref())
         .and_then(|containers| containers.iter().find(|value| value.name == "runtime"));
+    let inactive = member.metadata.deletion_timestamp.is_some()
+        || pod.metadata.deletion_timestamp.is_some()
+        || pod
+            .status
+            .as_ref()
+            .is_some_and(|status| matches!(status.phase.as_deref(), Some("Failed" | "Succeeded")))
+        || container
+            .and_then(|value| value.state.as_ref())
+            .is_some_and(|state| state.terminated.is_some());
     let waiting_failure = if member.metadata.deletion_timestamp.is_some() {
         None
     } else {
@@ -125,6 +137,7 @@ pub(super) fn sample(member: &DynamicObject, pod: &Pod) -> Result<Sample> {
         pod_uid,
         restart_count: container.map(|value| value.restart_count),
         waiting_failure,
+        inactive,
     })
 }
 
@@ -209,6 +222,12 @@ where
     let deadline = (start + HOME_RECHECK_BUDGET).min(authority);
     let result = tokio::time::timeout_at(deadline, observe()).await;
     let (outcome, binding) = match result {
+        Ok(Ok(sample)) if Instant::now() < deadline && sample.inactive => (
+            "inactive",
+            Err(AdapterError::NativeClaimNotReady(
+                NativeClaimGuardReason::Inactive,
+            )),
+        ),
         Ok(observation) if Instant::now() < deadline => {
             match observation.and_then(|sample| validated_binding(sample, &mut previous)) {
                 Ok(Some(binding)) => ("ready", Ok(binding)),
@@ -278,6 +297,7 @@ pub(super) async fn bounded<T>(
             "container_blocked"
         }
         Err(AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Restarting)) => "restarting",
+        Err(AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Inactive)) => "inactive",
         Err(_) => "error",
     };
     if let Err(AdapterError::NativeClaimNotReady(reason)) = &result {

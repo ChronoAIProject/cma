@@ -8,6 +8,8 @@ use std::{
     },
 };
 
+mod recheck;
+
 fn observed(uid: &str, restarts: i32, ready: bool, crash: bool) -> Sample {
     let (member, pod) = resources(uid, restarts, ready, crash);
     sample(&member, &pod).unwrap()
