@@ -74,6 +74,7 @@ use collections::SANDBOX_COLLECTIONS;
 #[derive(Clone)]
 pub struct MongoSandboxStore {
     pub(crate) retirement_stop_wake_enabled: bool,
+    pub(crate) missing_runtime_stop_enabled: bool,
     pub(super) retirement_wake_subjects: Collection<Document>,
     pub(crate) retirement_wake_admitted: std::sync::Arc<tokio::sync::Notify>,
     pub(super) creation_writer_epoch: Option<String>,

@@ -34,7 +34,21 @@ impl SandboxTransactionStore for MongoSandboxStore {
             }
             _ => false,
         };
+        let child_stop_wake = self.missing_runtime_stop_enabled
+            && matches!(
+                &transaction,
+                SandboxTransaction::SaveSandboxAndAppend {
+                    event: layer2_core::sandbox::SandboxEventKind::StatusChanged {
+                        from: layer2_core::sandbox::SandboxStatus::Retiring,
+                        to: layer2_core::sandbox::SandboxStatus::Retiring,
+                    },
+                    ..
+                }
+            );
         let stop_wake = self.commit_aggregate_transaction(transaction).await?;
+        if child_stop_wake {
+            self.agent_admitted.notify_one();
+        }
         // The successful return includes positively reconciled ambiguous commits.
         // A hint grants no authority; discovery and claims still use durable state.
         if wake || stop_wake {

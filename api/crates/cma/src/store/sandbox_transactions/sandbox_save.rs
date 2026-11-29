@@ -152,6 +152,10 @@ pub(super) async fn apply(
     if advanced.matched_count != 1 {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
+    super::missing_runtime_stop_wake::after_resume(
+        store, session, &current, sandbox, event_at, event,
+    )
+    .await?;
     let event = SandboxEvent {
         sandbox_id: sandbox.id.clone(),
         seq,

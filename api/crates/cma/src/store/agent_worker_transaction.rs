@@ -303,7 +303,8 @@ async fn apply_publication_observed(
             session,
         )
         .await?;
-    } else if (current.status == AgentStatus::Paused
+    } else if ((current.status == AgentStatus::Paused
+        || (store.missing_runtime_stop_enabled && guards.rebuild_parents.is_some()))
         && current.work.step == AgentWorkStep::CloseProcess
         && mutation.agent.work.step == AgentWorkStep::PublishStopped
         || matches!(current.status, AgentStatus::Stopped | AgentStatus::Failed)

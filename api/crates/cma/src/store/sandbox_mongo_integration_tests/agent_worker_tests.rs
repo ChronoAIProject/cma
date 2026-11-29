@@ -283,6 +283,7 @@ async fn agent_work_stale_holder_is_rejected_after_lease_takeover() {
     client.database(&name).drop().await.unwrap();
 }
 
+mod missing_runtime_stop_tests;
 mod publication_tests;
 mod receipt_tests;
 mod retired_runtime_tests;
