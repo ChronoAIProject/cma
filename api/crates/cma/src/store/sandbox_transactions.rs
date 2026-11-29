@@ -20,6 +20,7 @@ use mongodb::options::ReadConcern;
 mod channel_reuse;
 mod command_revival;
 mod commit;
+mod missing_runtime_stop_wake;
 mod repository_failure;
 mod sandbox_save;
 mod workspace_ready;

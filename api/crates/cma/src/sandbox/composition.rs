@@ -291,6 +291,7 @@ impl SandboxLifecycleComposition {
             agent_config.retirement_reporter = Some(dependencies.store.clone());
         }
         agent_config.capture_delivery = capture_delivery;
+        agent_config.native_retirement_finality_enabled = config.native_retirement_finality_enabled;
         let agent_worker = AgentWorker::new(
             AgentWorkerDependencies {
                 store: dependencies.store.clone(),
