@@ -10,7 +10,23 @@ use layer2_core::sandbox::{
     agent_io::{CommandAdmissionError, CommandAuthorizationError, CommandLedgerError},
     AgentReadError,
 };
-use serde_json::json;
+use serde::Serialize;
+use utoipa::ToSchema;
+
+#[derive(Serialize, ToSchema)]
+pub(super) struct ResponsesV2ErrorEnvelope<'a> {
+    error: ResponsesV2Error<'a>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct ResponsesV2Error<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    code: &'a str,
+    message: &'a str,
+    #[schema(required = true)]
+    param: Option<&'a str>,
+}
 
 pub(super) fn error(
     status: StatusCode,
@@ -18,12 +34,21 @@ pub(super) fn error(
     message: &str,
     param: Option<&str>,
 ) -> Response {
+    let kind = if status.is_server_error() {
+        "server_error"
+    } else {
+        "invalid_request_error"
+    };
     let mut response = (
         status,
-        Json(json!({"error": {
-            "type": if status.is_server_error() { "server_error" } else { "invalid_request_error" },
-            "code": code, "message": message, "param": param,
-        }})),
+        Json(ResponsesV2ErrorEnvelope {
+            error: ResponsesV2Error {
+                kind,
+                code,
+                message,
+                param,
+            },
+        }),
     )
         .into_response();
     if matches!(
