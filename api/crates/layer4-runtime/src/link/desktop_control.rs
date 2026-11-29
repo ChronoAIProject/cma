@@ -1,4 +1,5 @@
 use super::{runtime_failure, Supervisor};
+use crate::desktop_process::DesktopState;
 use axum::{extract::State, response::Response, Json};
 use layer3_adapter::desktop_ownership::wire::{DesktopChallengeRequest, DesktopConfirmation};
 use layer3_adapter::DesktopOwnership;
@@ -23,6 +24,17 @@ pub(super) async fn challenge(
     Json(request): Json<DesktopChallengeRequest>,
 ) -> Result<Json<layer3_adapter::DesktopOwnershipChallenge>, Response> {
     let _permit = capacity(&supervisor).map_err(runtime_failure)?;
+    // A new viewer would acquire its durable claim after this challenge.
+    // Defer that claim during startup so retries cannot contend with a viewer
+    // that the display relay was never able to open.
+    if request.previous.is_none()
+        && matches!(
+            supervisor.desktop_state(),
+            Some(DesktopState::Starting | DesktopState::Restarting)
+        )
+    {
+        return Err(super::desktop::unavailable(true));
+    }
     supervisor
         .desktop_ownership
         .challenge(request)

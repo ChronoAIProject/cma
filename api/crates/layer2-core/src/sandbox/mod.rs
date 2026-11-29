@@ -300,12 +300,12 @@ pub use agent_read_types::{
 pub use agent_reads::{
     privacy_export, AgentBufferedEventRequest, AgentConfigurationRead, AgentDetailReading,
     AgentEventStreamAuthorization, AgentEventStreamHeader, AgentEventStreamSnapshot,
-    AgentHistoryCursor, AgentHistoryReading, AgentOriginalRequest, AgentOutputObservation,
-    AgentReadService, AgentReplayEntry, AgentReplayWindow, AgentResponseBinding,
-    AgentResponseObservation, AgentResponseObservationError, AgentRetainedOutput,
-    AgentRetainedOutputAvailability, AgentRetainedOutputPage, AgentSourceReadError,
-    AgentSourceReading, AgentVisibleLogEntry, SharedAgentDetail, SharedAgentOrigin,
-    RETAINED_OUTPUT_CHUNK_BYTES,
+    AgentHistoryCursor, AgentHistoryReading, AgentInventoryItem, AgentOriginalRequest,
+    AgentOutputObservation, AgentReadService, AgentReplayEntry, AgentReplayWindow,
+    AgentResponseBinding, AgentResponseObservation, AgentResponseObservationError,
+    AgentRetainedOutput, AgentRetainedOutputAvailability, AgentRetainedOutputPage,
+    AgentSourceReadError, AgentSourceReading, AgentVisibleLogEntry, SharedAgentDetail,
+    SharedAgentOrigin, RETAINED_OUTPUT_CHUNK_BYTES,
 };
 pub use agent_runtime::{
     AgentRuntimeConnection, AgentRuntimeError, AgentRuntimeInput, AgentRuntimeInputError,

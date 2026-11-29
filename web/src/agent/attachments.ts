@@ -56,6 +56,7 @@ export type UploadAttachment = (
 
 export const attachmentMarker =
   '\n\nAttached files are available in the sandbox. Read the relevant files at these paths; images can be opened with your image tool:\n';
+export const attachmentOnlyPrompt = 'Please review the attached files.';
 
 export interface MessageAttachment {
   readonly name: string;
@@ -94,6 +95,25 @@ export function splitAttachmentMessage(
   }
 }
 
+export interface UserMessagePresentation {
+  readonly text: string;
+  readonly files?: readonly MessageAttachment[];
+  readonly copyText: string;
+}
+
+export function presentUserMessage(content: string): UserMessagePresentation {
+  const message = splitAttachmentMessage(content);
+  if (message === undefined) return { text: content, copyText: content };
+  return {
+    ...message,
+    // Stored messages use the same text for a generated prompt and a matching typed caption.
+    copyText:
+      message.text === '' || message.text === attachmentOnlyPrompt
+        ? message.files.map((file) => file.name).join('\n')
+        : message.text,
+  };
+}
+
 /** The model receives exact server-confirmed paths, never a client-chosen destination. */
 export function attachmentMessage(content: string, items: readonly DraftAttachment[]): string {
   if (items.length === 0) return content.trim();
@@ -104,5 +124,5 @@ export function attachmentMessage(content: string, items: readonly DraftAttachme
     media_type: uploaded!.mediaType,
     size_bytes: uploaded!.size,
   }));
-  return `${content.trim() || 'Please review the attached files.'}${attachmentMarker}${JSON.stringify(manifest, null, 2)}`;
+  return `${content.trim() || attachmentOnlyPrompt}${attachmentMarker}${JSON.stringify(manifest, null, 2)}`;
 }

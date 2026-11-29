@@ -73,7 +73,7 @@ export function ConsoleContent({
   const selectedAgent = route.kind === 'agent' ? route.agentId : undefined;
   const panels = useAgentPanel(user.id, selectedAgent);
   const { panel, setPanel, setComputerOpen, detailsOpen, setDetailsOpen } = panels;
-  const [positions] = useState(() => new AgentViewPositions());
+  const positions = useMemo(() => new AgentViewPositions(user.id), [user.id]);
   const viewPosition = useMemo(() => positions.forAgent(selectedAgent), [positions, selectedAgent]);
   const [artifactPublicationScope] = useState(() => new ArtifactPublicationScope());
   const [revision, setRevision] = useState(0);

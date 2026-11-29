@@ -8,6 +8,7 @@ import { ToolCallRow } from './ToolCallRows';
 import { PlanCard } from './PlanCard';
 import { ApprovalCard } from './ApprovalCard';
 import { UserMessage } from './UserMessage';
+import { presentUserMessage } from './attachments';
 import { visibleUserMessage } from './externalEventMessage';
 import { MessageAvatar, messageIdentity, type MessageUser } from './MessageIdentity';
 import { MessageFooter } from './MessageFooter';
@@ -67,6 +68,12 @@ function StreamEntryView({
 }) {
   if (entry.kind === 'message') {
     const message = entry.item;
+    const userMessage =
+      message.role === 'user'
+        ? presentUserMessage(
+            message.retainedPartial ? message.content : visibleUserMessage(message.content),
+          )
+        : undefined;
     const canDeliver =
       footerMode === 'final' &&
       message.finalAnswer === true &&
@@ -76,12 +83,7 @@ function StreamEntryView({
     const delivery =
       message.role === 'assistant' && !message.retainedPartial
         ? answerProse(message.content, message.status === 'streaming')
-        : {
-            content: message.retainedPartial
-              ? message.content
-              : visibleUserMessage(message.content),
-            references: 0,
-          };
+        : { content: message.content, references: 0 };
     const identity = messageIdentity(message.role, user, unknownUserName);
     const verdict = canDeliver && verdictOnAnswer ? taskAcceptanceLabel(taskAcceptance) : undefined;
     return (
@@ -97,8 +99,8 @@ function StreamEntryView({
           {message.retainedPartial ? (
             <p className="message__delivery">Retained partial output · Failed turn</p>
           ) : null}
-          {message.role === 'user' ? (
-            <UserMessage content={delivery.content} />
+          {userMessage !== undefined ? (
+            <UserMessage message={userMessage} />
           ) : (
             <MessageContent
               content={delivery.content}
@@ -137,7 +139,7 @@ function StreamEntryView({
               showVotes={!retained && message.role === 'assistant' && !message.retainedPartial}
               canVote={footerMode === 'final'}
               at={message.at}
-              content={delivery.content}
+              content={userMessage?.copyText ?? delivery.content}
               committed={
                 !message.liveOnly &&
                 message.status !== 'streaming' &&
