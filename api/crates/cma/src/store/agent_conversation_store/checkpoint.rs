@@ -146,7 +146,14 @@ async fn commit_inner(
     }
     let adoption = match (&authority, mutation.as_ref()) {
         (Authority::Live, Some(mutation)) => {
-            Box::pin(scoped::adoption::prepare(store, mutation, Some(&next))).await?
+            Box::pin(scoped::adoption::prepare(store, mutation, Some(&next)))
+                .await
+                .map_err(|error| match error {
+                    SandboxStoreError::Unavailable(detail) => {
+                        SandboxStoreError::AgentMessageUpdateUnpublished(detail)
+                    }
+                    error => error,
+                })?
         }
         _ => None,
     };
