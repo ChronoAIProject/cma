@@ -103,6 +103,13 @@ pub(in crate::store) async fn project(
         fingerprint: publication::request_digest(command)?,
         appended_at: at.into(),
     };
+    let mut fields = agent_replacement_fields(&next)?;
+    crate::store::agent_conversation_store::carry_checkpoint_fields(
+        &row,
+        &current,
+        &next,
+        &mut fields,
+    )?;
     let recorded = Box::pin(writer_commit::publish_existing(
         store,
         scope,
@@ -116,7 +123,7 @@ pub(in crate::store) async fn project(
         },
         AggregateUpdate {
             filter: doc! {"_id":current.id.as_str(),"channel_history_seal":{"$exists":false}},
-            fields: agent_replacement_fields(&next)?,
+            fields,
         },
     ))
     .await?;
