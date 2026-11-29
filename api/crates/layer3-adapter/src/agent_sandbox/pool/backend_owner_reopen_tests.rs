@@ -75,16 +75,16 @@ fn owner_adapter(fixture: &InspectionFixture, warm: bool) -> (CodexAdapter, Arc<
 }
 
 #[tokio::test]
-async fn retained_owner_reopen_reuses_only_the_adjacent_fallback_home_proof() {
-    for (warm, owner_reopen) in [(false, false), (false, true), (true, true)] {
+async fn native_fallback_reuses_only_the_adjacent_home_proof() {
+    for (warm, admission, consolidated) in [
+        (false, InspectionAdmission::ready(), false),
+        (false, InspectionAdmission::owner_reopen(), true),
+        (false, InspectionAdmission::initial_install(), true),
+        (true, InspectionAdmission::owner_reopen(), true),
+    ] {
         let fixture = inspection_fixture(true).await;
         let (adapter, homes) = owner_adapter(&fixture, warm);
         let before = homes.state.lock().unwrap().assignments.len();
-        let admission = if owner_reopen {
-            InspectionAdmission::owner_reopen()
-        } else {
-            InspectionAdmission::ready()
-        };
         let inspected = adapter
             .inspect_runtime_after(&fixture.adoption, &admission)
             .await
@@ -93,7 +93,7 @@ async fn retained_owner_reopen_reuses_only_the_adjacent_fallback_home_proof() {
         assert_eq!(inspected.observation.handle, fixture.bound.runtime);
         assert!(inspected.status.unwrap().credential_ready);
         assert_eq!(fixture.transport.calls.load(Ordering::SeqCst), 1);
-        let expected = match (warm, owner_reopen) {
+        let expected = match (warm, consolidated) {
             (true, _) => vec![(before, 1)],
             (false, true) => vec![(before, 0), (before + 1, 0), (before + 1, 1)],
             (false, false) => vec![
@@ -108,16 +108,21 @@ async fn retained_owner_reopen_reuses_only_the_adjacent_fallback_home_proof() {
 }
 
 #[tokio::test]
-async fn retained_owner_reopen_refuses_a_replacement_after_status() {
-    let fixture = inspection_fixture(true).await;
-    let (adapter, _) = owner_adapter(&fixture, false);
-    fixture
-        .transport
-        .replace_volume
-        .store(true, Ordering::SeqCst);
-    assert!(adapter
-        .inspect_runtime_after(&fixture.adoption, &InspectionAdmission::owner_reopen())
-        .await
-        .is_err());
-    assert_eq!(fixture.transport.calls.load(Ordering::SeqCst), 1);
+async fn native_fallback_refuses_a_replacement_after_status() {
+    for admission in [
+        InspectionAdmission::owner_reopen(),
+        InspectionAdmission::initial_install(),
+    ] {
+        let fixture = inspection_fixture(true).await;
+        let (adapter, _) = owner_adapter(&fixture, false);
+        fixture
+            .transport
+            .replace_volume
+            .store(true, Ordering::SeqCst);
+        assert!(adapter
+            .inspect_runtime_after(&fixture.adoption, &admission)
+            .await
+            .is_err());
+        assert_eq!(fixture.transport.calls.load(Ordering::SeqCst), 1);
+    }
 }
