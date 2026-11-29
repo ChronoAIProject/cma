@@ -5,15 +5,17 @@ use layer2_core::sandbox::store::{AgentWorkDiscovery, PendingAgentWork, StartupW
 use layer2_core::sandbox::{AgentStatus, AgentWorkStep};
 use layer2_core::{AgentId, SandboxId};
 use mongodb::bson::{doc, Bson, Document};
-use mongodb::options::{ClientOptions, ServerAddress};
+use mongodb::options::{ClientOptions, Hint, ServerAddress};
 use mongodb::Client;
 
 use super::discovery::{
-    filtered_owned_pipeline, filtered_owned_pipeline_scoped, filtered_pipeline,
-    filtered_pipeline_scoped, owned_pipeline, pipeline, DiscoveryScope,
+    filtered_owned_candidates_pipeline_scoped, filtered_owned_pipeline,
+    filtered_owned_pipeline_scoped, filtered_pipeline, filtered_pipeline_scoped, owned_pipeline,
+    pipeline, pipeline_hint, DiscoveryScope,
 };
 use super::discovery_probe::{
-    marker_probe_filter, ordinary_probe_filter, paced_probe_filter, pacing_latest,
+    marker_probe_filter, ordinary_probe_filter, paced_probe_filter, pacing_latest, DUE_WORK_INDEX,
+    PACED_WORK_INDEX,
 };
 use super::ownership;
 use super::FIELD as PACING_FIELD;
@@ -410,7 +412,7 @@ fn probe_filters_stay_pure_indexed_predicates_without_expr_or_lookup() {
                 {"work_lease_expires_at": Bson::Null},
                 {"work_lease_expires_at": {"$lte": NOW}},
             ],
-            format!("{PACING_FIELD}.until"): {"$gt": NOW, "$lte": &latest},
+            format!("{PACING_FIELD}.until"): {"$exists": true, "$gt": NOW, "$lte": &latest},
         }
     );
     assert!(!contains_key(&Bson::Document(paced_unclaimed), "$expr"));
@@ -421,7 +423,7 @@ fn probe_filters_stay_pure_indexed_predicates_without_expr_or_lookup() {
         doc! {
             "document_schema_version": {"$in": [1_i64, 2_i64]},
             "work_pending": true,
-            format!("{PACING_FIELD}.until"): {"$gt": NOW, "$lte": &latest},
+            format!("{PACING_FIELD}.until"): {"$exists": true, "$gt": NOW, "$lte": &latest},
         }
     );
 
@@ -433,4 +435,64 @@ fn probe_filters_stay_pure_indexed_predicates_without_expr_or_lookup() {
         marker_probe_filter(ownership::FIELD),
         doc! {"work_pending": true, ownership::FIELD: {"$exists": true}}
     );
+}
+
+#[tokio::test]
+async fn pipeline_hints_and_owned_candidate_projection_match_active_arms() {
+    let store = test_store(false, false);
+    let holds = BTreeSet::new();
+    let filter = AgentWorkDiscovery::new(&holds, StartupWorkFilter::All);
+    let projection = doc! {"_id": 1, "work_lease_expires_at": 1, "record.work.step": 1};
+    let scope = |ordinary, paced| DiscoveryScope {
+        ordinary,
+        paced,
+        inspection_park: false,
+        ownership_hints: false,
+    };
+    let candidates = |s| {
+        filtered_owned_candidates_pipeline_scoped(
+            &store,
+            NOW,
+            100,
+            None,
+            filter,
+            s,
+            projection.clone(),
+        )
+    };
+    for (ord, paced, expected) in [
+        (false, false, None),
+        (true, false, Some(DUE_WORK_INDEX)),
+        (true, true, Some(DUE_WORK_INDEX)),
+        (false, true, Some(PACED_WORK_INDEX)),
+    ] {
+        assert_eq!(
+            pipeline_hint(scope(ord, paced)),
+            expected.map(|n| Hint::Name(n.into()))
+        );
+    }
+
+    let ord = candidates(scope(true, false));
+    assert!(!has_lookup_as(&ord, "owned_candidate"));
+    assert!(!stage_names(&ord).contains(&"$unwind"));
+    assert!(!stage_names(&ord).contains(&"$replaceWith"));
+    assert_eq!(
+        ord.last().unwrap().get_document("$project").unwrap(),
+        &projection
+    );
+
+    for active in [scope(false, true), scope(true, true)] {
+        let pipe = candidates(active);
+        assert!(has_lookup_as(&pipe, "owned_candidate"));
+        assert!(stage_names(&pipe).contains(&"$unwind"));
+        assert!(stage_names(&pipe).contains(&"$replaceWith"));
+        if !active.ordinary {
+            let until = pipe[0]
+                .get_document("$match")
+                .unwrap()
+                .get_document(format!("{PACING_FIELD}.until"))
+                .unwrap();
+            assert!(until.get_bool("$exists").unwrap());
+        }
+    }
 }
