@@ -237,3 +237,79 @@ async fn each_ambiguous_binding_protects_its_runtime_owner() {
         assert_eq!(store.inner.get_sandbox(&row.id).await.unwrap(), Some(row));
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn terminal_retired_sandboxes_skip_binding_rereads_while_live_rows_reconcile() {
+    let (store, reconciler) = setup(5, Duration::ZERO).await;
+    for index in [0, 2, 4] {
+        let mut row = sandbox(index);
+        row.status = SandboxStatus::Retired;
+        row.retired_at = Some(row.updated_at.clone());
+        row.revision += 1;
+        row.validate().unwrap();
+        store.inner.save_sandbox(1, row).await.unwrap();
+    }
+    complete(&reconciler).await;
+    assert_eq!(store.keys("get"), ["sbx_001", "sbx_003"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn retired_sandbox_with_hold_or_live_runtime_rereads_and_clears_hold() {
+    let (store, reconciler) = setup(2, Duration::ZERO).await;
+    // Sweep 1 fails sbx_000, creating a local binding hold.
+    store.fail("get", "sbx_000", Failure::Unavailable);
+    complete(&reconciler).await;
+    assert!(reconciler.binding_is_held(&SandboxId("sbx_000".into())));
+
+    // Both sandboxes retire before sweep 2; sbx_001 still has an orphan provider runtime.
+    for index in [0, 1] {
+        let mut row = sandbox(index);
+        row.status = SandboxStatus::Retired;
+        row.retired_at = Some(row.updated_at.clone());
+        row.lifecycle.runtime_generation_high_water = 1;
+        row.revision += 1;
+        row.validate().unwrap();
+        store.inner.save_sandbox(1, row).await.unwrap();
+    }
+    let orphan = reconciler
+        .adapter
+        .provision(&SandboxSpec {
+            sandbox_id: "sbx_001".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    // Sweep 2 (after backoff) still rereads sbx_000 (held) and sbx_001 (orphan runtime),
+    // clears sbx_000's hold, and reclaims sbx_001's orphan runtime.
+    tokio::time::advance(Duration::from_secs(30)).await;
+    complete(&reconciler).await;
+    assert!(!reconciler.binding_is_held(&SandboxId("sbx_000".into())));
+    assert!(reconciler
+        .adapter
+        .runtime_inventory()
+        .await
+        .unwrap()
+        .iter()
+        .all(|observed| observed.handle != orphan));
+    let gets_after_sweep2 = store.keys("get");
+    assert_eq!(
+        gets_after_sweep2
+            .iter()
+            .filter(|id| id.as_str() == "sbx_000")
+            .count(),
+        2
+    );
+    assert!(
+        gets_after_sweep2
+            .iter()
+            .filter(|id| id.as_str() == "sbx_001")
+            .count()
+            >= 2
+    );
+
+    // Sweep 3 performs zero get_sandbox rereads for either settled retired sandbox.
+    let before_sweep3 = store.keys("get").len();
+    complete(&reconciler).await;
+    assert_eq!(store.keys("get").len(), before_sweep3);
+}
