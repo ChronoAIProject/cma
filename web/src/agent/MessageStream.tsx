@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import type { TaskAcceptance } from '@cma/client';
 import type { ApprovalDecision } from './controller';
 import type { ConversationState } from './conversation';
-import { StreamEntry } from './StreamEntry';
+import { StreamEntry, type ReplyFooterMode } from './StreamEntry';
 import { createStreamTimeline } from './streamTimeline';
 import { ToolCallGroup } from './ToolCallRows';
 import type { OptimisticMessage } from './optimisticMessages';
@@ -24,7 +24,7 @@ import { messageStreamKey } from './streamTimeline';
 import { acceptanceForTurn } from './taskAcceptance';
 import { currentExternalApproval } from './externalApproval';
 import { TurnRetryAction } from './TurnRetryAction';
-import { TurnMascotContext, useTurnVisual, type TurnPresentation } from './turnVisual';
+import { turnStatus, type TurnAvailability } from './turnPresentation';
 
 interface MessageStreamProps {
   readonly retained?: boolean;
@@ -50,7 +50,7 @@ interface MessageStreamProps {
   readonly deliverables?: AnswerDeliveryAccess;
   /** Local interrupt admission is pending; terminal state still comes from the event stream. */
   readonly stopping?: boolean;
-  readonly turnPresentation?: TurnPresentation;
+  readonly turnAvailability?: TurnAvailability;
 }
 
 export function MessageStream({
@@ -75,7 +75,7 @@ export function MessageStream({
   media,
   deliverables,
   stopping = false,
-  turnPresentation,
+  turnAvailability,
 }: MessageStreamProps) {
   const activeRunId = historyOnly ? undefined : conversation.activeRunId;
   const latestTurnId = conversation.latestTurnId;
@@ -83,26 +83,6 @@ export function MessageStream({
     activeRunId === undefined &&
     latestTurnId !== undefined &&
     conversation.turnOutcomes?.[latestTurnId] === 'completed';
-  const {
-    client: turnClient,
-    agentId: turnAgent,
-    viewerId: turnViewer,
-    authority: turnAccess,
-  } = retainedOutput ?? {};
-  const epoch = turnPresentation?.authEpoch;
-  const turnAuthority = useMemo(
-    () =>
-      turnClient && epoch !== undefined
-        ? { turnClient, turnAgent, turnViewer, turnAccess, epoch }
-        : undefined,
-    [turnClient, turnAgent, turnViewer, turnAccess, epoch],
-  );
-  const turnVisual = useTurnVisual(
-    historyOnly ? undefined : turnPresentation,
-    turnAuthority,
-    conversation,
-    taskAcceptance,
-  );
   const {
     agentId: deliveryAgent,
     viewerId,
@@ -209,7 +189,6 @@ export function MessageStream({
               key={messageStreamKey(entry)}
               entry={entry}
               approvalBusy={approvalBusy}
-              hideApprovalCharacter={turnAuthority !== undefined}
               approvalReadOnly={
                 approvalReadOnly ||
                 (entry.kind === 'approval' &&
@@ -219,6 +198,9 @@ export function MessageStream({
               }
               onApproval={onApproval}
               activeRunId={activeRunId}
+              footerMode={
+                entry.kind === 'message' ? replyFooterMode(entry.item, conversation) : undefined
+              }
               approvalActive={
                 entry.kind === 'approval' &&
                 entry.item.source === 'external' &&
@@ -262,7 +244,10 @@ export function MessageStream({
           ))}
         </div>
         {historyOnly ? null : (
-          <ActiveThinking conversation={conversation} stopping={stopping} brand={turnVisual} />
+          <ActiveThinking
+            conversation={conversation}
+            status={turnStatus(conversation, turnAvailability, stopping)}
+          />
         )}
         {optimisticMessages?.map((message, index) => (
           <article
@@ -306,7 +291,7 @@ export function MessageStream({
             </Button>
           </div>
         ) : null}
-        <TurnMascotContext value={turnVisual !== undefined}>{children}</TurnMascotContext>
+        {children}
         {feedback?.error ? (
           <div className="message-footer__error" role="status">
             <span>{feedback.error}</span>
@@ -340,4 +325,24 @@ function MessageResources({
       <MessageMediaContext.Provider value={media}>{children}</MessageMediaContext.Provider>
     </AnswerDeliveryContext.Provider>
   );
+}
+
+function replyFooterMode(
+  message: ConversationState['messages'][number],
+  conversation: ConversationState,
+): ReplyFooterMode {
+  if (message.role === 'user') return 'copy';
+  const outcome =
+    message.runId === undefined ? undefined : conversation.turnOutcomes?.[message.runId];
+  if (
+    message.liveOnly ||
+    message.status === 'streaming' ||
+    (message.runId !== undefined &&
+      message.runId === conversation.activeRunId &&
+      outcome === undefined)
+  )
+    return 'hidden';
+  return message.finalAnswer && outcome !== 'failed' && outcome !== 'interrupted'
+    ? 'final'
+    : 'copy';
 }

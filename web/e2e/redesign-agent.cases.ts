@@ -80,8 +80,11 @@ export function registerAgentRedesignCases() {
         await appearance(page, theme);
         await fixture.route(page, baseURL!);
         await page.goto('/agents/agt_contract');
-        const activity = page.getByRole('region', { name: 'Agent activity', exact: true });
-        await expect(activity.getByRole('heading', { name: 'Working on it' })).toBeVisible();
+        await expect(page.getByRole('region', { name: 'Agent activity', exact: true })).toHaveCount(
+          0,
+        );
+        const activity = page.getByRole('region', { name: 'What the agent is working through' });
+        await expect(activity.getByRole('status')).toHaveText('Working');
         await expect(
           page.getByText('I’m reviewing the project files.', { exact: true }),
         ).toBeVisible();

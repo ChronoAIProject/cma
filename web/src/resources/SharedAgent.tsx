@@ -47,7 +47,6 @@ interface Props {
 }
 
 export function SharedAgent({
-  authEpoch,
   viewerId,
   client,
   web,
@@ -433,8 +432,12 @@ export function SharedAgent({
             unknownUserName="Participant"
             emptyMessage="No messages yet."
             conversation={conversation}
-            turnPresentation={
-              observedLoaded && authEpoch !== undefined ? { status, authEpoch } : undefined
+            turnAvailability={
+              !['ready', 'working', 'waiting_approval'].includes(status) || historyError
+                ? 'covered'
+                : observedLoaded
+                  ? 'available'
+                  : 'unconfirmed'
             }
             approvalBusy={busy}
             approvalReadOnly={!can('resolve_approval')}
