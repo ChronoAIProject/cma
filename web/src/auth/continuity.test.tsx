@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { agentDraftKey, saveAgentDraft } from '../agent/draftStorage';
 import { AuthContextProvider, useAuth } from './context';
@@ -137,9 +137,15 @@ it('keeps the exact draft node through outage, automatic retries and recovery', 
 it('retries initial identity failure and stops retries after explicit rejection', async () => {
   const { current } = setup(outage);
   await act(async () => {});
-  expect(screen.getByRole('heading')).toHaveTextContent(
-    'identity service is temporarily unavailable',
+  const alert = screen.getByRole('alert');
+  expect(within(alert).getByRole('heading')).toHaveTextContent(
+    'The identity service is temporarily unavailable',
   );
+  expect(alert.textContent?.match(/identity service is temporarily unavailable/g)).toHaveLength(1);
+  expect(
+    within(alert).getByText('Retrying automatically. You can also try again now.'),
+  ).toBeVisible();
+  expect(within(alert).queryByText(outage.message)).not.toBeInTheDocument();
   current.mockResolvedValue({ status: 'anonymous' });
   await act(async () => {
     await vi.advanceTimersByTimeAsync(3000);
