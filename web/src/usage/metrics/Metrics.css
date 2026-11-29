@@ -90,6 +90,12 @@
   color: var(--dsw-alias-label-secondary);
   font: var(--dsw-font-xs-13);
 }
+.usage-filter-range-error {
+  grid-column: 1 / -1;
+  order: 2;
+  color: var(--dsw-alias-state-error-primary);
+  font: var(--dsw-font-xs-13);
+}
 .usage-filter-submit {
   min-width: 0;
 }
@@ -327,7 +333,8 @@
   }
 }
 @container (max-width: 479px) {
-  .usage-metric-filters[data-dropdowns='true'] {
+  .usage-metric-filters[data-dropdowns='true'],
+  .usage-metric-filters[data-range='custom'] {
     grid-template-columns: minmax(0, 1fr);
   }
   .usage-metric-filters[data-admin='false'] > .usage-filter-discovery,

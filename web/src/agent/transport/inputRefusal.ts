@@ -22,21 +22,18 @@ export function inputRefusalJournal(
   readInput: () => InputRecord | null,
 ) {
   const cooldownKey = `${key}:retry-at`;
-  const evidence = (input: InputRecord) =>
-    JSON.stringify({ key: input.key, body: responseBody(input) });
-  const matches = (input: InputRecord) => {
+  const evidence = (input: InputRecord, aborted?: true) =>
+    JSON.stringify({ key: input.key, body: responseBody(input), aborted });
+  const pending = (input: InputRecord) => {
     const current = readInput();
-    return (
-      current?.state === 'pending' &&
-      sameInput(current, input) &&
-      storage.getItem(key) === evidence(input)
-    );
+    return current?.state === 'pending' && sameInput(current, input);
   };
+  const matches = (input: InputRecord, aborted?: true) =>
+    pending(input) && storage.getItem(key) === evidence(input, aborted);
 
   return {
     remember(input: InputRecord, retryAfterMs?: number) {
-      const current = readInput();
-      if (current?.state !== 'pending' || !sameInput(current, input)) return false;
+      if (!pending(input)) return false;
       // Persist the deadline before evidence can authorize journal release.
       if (retryAfterMs !== undefined)
         storage.setItem(cooldownKey, String(Date.now() + retryAfterMs));
@@ -44,11 +41,25 @@ export function inputRefusalJournal(
       return true;
     },
     matches,
+    rememberAborted(input: InputRecord) {
+      if (pending(input)) storage.setItem(key, evidence(input, true));
+    },
+    canRetryAborted(input: InputRecord) {
+      return matches(input, true);
+    },
+    consumeAborted(input: InputRecord) {
+      if (!matches(input, true)) return false;
+      // Spending the proof before dispatch keeps a lost retry in receipt-only recovery.
+      storage.removeItem(key);
+      return true;
+    },
     clear(input: InputRecord) {
       readInput();
       // The settled input's evidence is already unusable even if cleanup fails.
       try {
-        if (storage.getItem(key) === evidence(input)) storage.removeItem(key);
+        const current = storage.getItem(key);
+        if (current === evidence(input) || current === evidence(input, true))
+          storage.removeItem(key);
       } catch {
         /* Keep the durable settlement. */
       }

@@ -113,6 +113,12 @@ pub struct PersonalAgentInventoryFence {
     pub parents: Vec<ResourceAccessSnapshot>,
 }
 
+/// Current evidence for the personal list when an exact Sandbox is absent.
+pub struct PersonalAgentOrphanFence {
+    pub complete: Vec<ResourceAccessSnapshot>,
+    pub orphaned: Vec<crate::sandbox::Agent>,
+}
+
 impl ResourceAccessSnapshot {
     pub fn scope(
         &self,
@@ -214,6 +220,15 @@ pub trait ResourceAccessStore: Send + Sync {
         &self,
         _agents: &[crate::sandbox::Agent],
     ) -> Result<Option<Vec<ResourceAccessSnapshot>>, ResourceAccessStoreError> {
+        Ok(None)
+    }
+
+    /// Only a confirmed absent Sandbox with intact personal ancestry can
+    /// yield an orphan. Other inventory and resource reads still need a root.
+    async fn personal_agent_orphan_fence(
+        &self,
+        _agents: &[crate::sandbox::Agent],
+    ) -> Result<Option<PersonalAgentOrphanFence>, ResourceAccessStoreError> {
         Ok(None)
     }
 

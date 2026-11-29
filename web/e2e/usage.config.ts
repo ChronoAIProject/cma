@@ -15,6 +15,7 @@ export default defineConfig({
     'operations-usage.check.ts',
     'binding-holds.check.ts',
     'usage-settings.check.ts',
+    'usage-date-range.check.ts',
     'usage-redesign.check.ts',
     'usage-narrow.check.ts',
     'usage-coverage.check.ts',

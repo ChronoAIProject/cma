@@ -157,12 +157,17 @@ impl PersonalCommandAdmissionAuthority for AuthState {
             if state.subject != caller.subject
                 || !state.tokens.as_ref().is_some_and(|tokens| {
                     tokens.access_token.expose() == credential
-                        && tokens.expires_at > SystemTime::now()
+                        && super::bearer::permits_personal_authority(credential)
                 })
             {
                 return Err(CommandAuthorizationError::Revoked);
             }
             let authority = self.command_authority_revision(&state)?;
+            // The worker renews this custody before its first use. Resolve a
+            // due renewal through the request login before creating work.
+            if super::refresh::due(&state) {
+                return Err(CommandAuthorizationError::RenewalRequired);
+            }
             self.verify_human_state(state).await?;
             Ok(authority)
         })

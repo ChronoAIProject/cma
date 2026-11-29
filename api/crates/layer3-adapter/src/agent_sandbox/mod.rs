@@ -23,6 +23,7 @@ pub use capacity::{
 pub use claim_guard::NativeClaimGuardReason;
 mod readiness_observation;
 mod retirement;
+pub use claim_guard::with_initial_native_home_readiness_recheck;
 pub use readiness_observation::NativeReadinessObservation;
 mod receiver_incarnation;
 pub(crate) use receiver_incarnation::ReceiverIncarnation;

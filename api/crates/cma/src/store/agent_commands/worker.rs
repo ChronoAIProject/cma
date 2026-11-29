@@ -11,6 +11,7 @@ use super::ApplyError;
 use crate::store::agent_log_segments::{
     command_worker, terminal, transaction_scope::TransactionScope,
 };
+use crate::telemetry::command_reconcile::{self, Outcome, SettlementConfirmation};
 
 pub(in crate::store) enum Change {
     Reconcile(layer2_core::ids::AgentCommandId),
@@ -136,16 +137,24 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
         &self,
         id: &layer2_core::ids::AgentCommandId,
     ) -> Result<AdmittedAgentCommand, CommandLedgerError> {
-        let (command, outcome) = transaction_observed(self, Change::Reconcile(id.clone())).await?;
+        let ((command, outcome), transaction_attempt) =
+            transaction_observed(self, Change::Reconcile(id.clone())).await?;
         if let Some(outcome) = outcome {
             outcome.record();
-            if let crate::telemetry::command_reconcile::Outcome::Blocked(block) = outcome {
-                block.log(
+            match (outcome, command.as_ref()) {
+                (Outcome::Settled, Some(command)) => {
+                    command_reconcile::settled(
+                        id,
+                        transaction_attempt,
+                        command.status,
+                        SettlementConfirmation::CommitAcknowledged,
+                    );
+                }
+                (Outcome::Blocked(block), command) => block.log(
                     id.as_str(),
-                    command
-                        .as_ref()
-                        .map(|row| row.receipt.envelope.agent_id.as_str()),
-                );
+                    command.map(|row| row.receipt.envelope.agent_id.as_str()),
+                ),
+                _ => {}
             }
         }
         command.ok_or(CommandLedgerError::NotFound)
@@ -249,19 +258,17 @@ async fn transaction(
 ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
     transaction_observed(store, change)
         .await
-        .map(|(command, _)| command)
+        .map(|((command, _), _)| command)
 }
 
-pub(in crate::store) type TransactionResult = (
-    Option<AdmittedAgentCommand>,
-    Option<crate::telemetry::command_reconcile::Outcome>,
-);
+pub(in crate::store) type TransactionResult = (Option<AdmittedAgentCommand>, Option<Outcome>);
 
 async fn transaction_observed(
     store: &MongoSandboxStore,
     change: Change,
-) -> Result<TransactionResult, CommandLedgerError> {
-    for _ in 0..TRANSACTION_ATTEMPTS {
+) -> Result<(TransactionResult, usize), CommandLedgerError> {
+    let reconciling = matches!(&change, Change::Reconcile(_));
+    for attempt in 1..=TRANSACTION_ATTEMPTS {
         let mut session = store
             .client
             .start_session()
@@ -270,13 +277,14 @@ async fn transaction_observed(
         let mut scope = TransactionScope::start(&mut session)
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
+        if reconciling {
+            command_reconcile::transaction_started(attempt);
+        }
         let applied = Box::pin(command_worker::worker(store, &change, &mut scope)).await;
         let session = scope.release();
         let (result, receipt) = match applied {
             Ok(result) => result,
-            Err(ApplyError::Domain(CommandLedgerError::Conflict))
-                if matches!(&change, Change::Reconcile(_)) =>
-            {
+            Err(ApplyError::Domain(CommandLedgerError::Conflict)) if reconciling => {
                 let _ = session.abort_guarded().await;
                 tokio::task::yield_now().await;
                 continue;
@@ -295,14 +303,10 @@ async fn transaction_observed(
             }
         };
         match commit_transaction(session).await {
-            CommitOutcome::Committed => return Ok(result),
+            CommitOutcome::Committed => return Ok((result, attempt)),
             CommitOutcome::Retry(_) => continue,
             CommitOutcome::Unknown(_) => {
-                if let (
-                    Some(command),
-                    Some(crate::telemetry::command_reconcile::Outcome::Blocked(block)),
-                ) = &result
-                {
+                if let (Some(command), Some(Outcome::Blocked(block))) = &result {
                     if super::reconcile_park::confirmed(
                         store,
                         command.receipt.envelope.command_id.as_str(),
@@ -311,12 +315,21 @@ async fn transaction_observed(
                     )
                     .await?
                     {
-                        return Ok(result);
+                        return Ok((result, attempt));
                     }
                     return Err(CommandLedgerError::Unavailable);
                 }
                 if terminal::reconcile(store, receipt.as_ref(), session.operation_time()).await? {
-                    return Ok(result);
+                    return Ok((result, attempt));
+                }
+                if let (Some(command), Some(Outcome::Settled)) = &result {
+                    Box::pin(super::reconcile_readback::observe(
+                        store,
+                        command,
+                        attempt,
+                        session.operation_time(),
+                    ))
+                    .await;
                 }
                 return Err(CommandLedgerError::Unavailable);
             }

@@ -72,6 +72,8 @@ pub trait AgentCommandAdmissionAuthority: Send + Sync {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CommandAuthorizationError {
+    #[error("refresh the sign-in before submitting a command")]
+    RenewalRequired,
     #[error("the authority that admitted this command is no longer available")]
     Revoked,
     #[error("current command authority could not be verified")]

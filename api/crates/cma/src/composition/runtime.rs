@@ -171,6 +171,9 @@ pub(super) fn lifecycle_config(
         retry_single_marker_enabled: config.features.retry_single_marker_enabled,
         work_retry_policy_enabled: config.features.work_retry_policy_enabled,
         native_create_retry_enabled: config.features.native_create_retry_enabled,
+        native_home_readiness_recheck_enabled: config
+            .features
+            .native_home_readiness_recheck_enabled,
         reopen_output_refusal_enabled: config.features.reopen_output_refusal_enabled,
         park_runtime_update_sandbox: config.runtime.staging_sandbox.park_runtime_update.clone(),
         cleanup_continuation_enabled: config.features.cleanup_continuation_enabled,

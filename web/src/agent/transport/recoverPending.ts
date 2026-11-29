@@ -6,5 +6,5 @@ export async function recoverPendingV2Action(session: AgentV2Session, signal: Ab
   if (session.journal.readControl()?.commandId === null) await recoverV2Control(session, signal);
   if (session.journal.interruption.read()?.receipt === null)
     await recoverV2Interruption(session, signal);
-  if (session.journal.read()?.state === 'pending') return session.recover(() => {}, signal);
+  if (session.journal.read()?.state === 'pending') return session.recover(() => {}, signal, true);
 }

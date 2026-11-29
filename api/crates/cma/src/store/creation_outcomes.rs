@@ -39,6 +39,7 @@ pub(crate) struct CreationOutcomes {
     config: CreationOutcomesConfig,
     records: Collection<Document>,
     coverage_held: bool,
+    contain_documents: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -116,6 +117,7 @@ impl CreationOutcomes {
             config,
             records,
             coverage_held: false,
+            contain_documents,
         };
         store.coverage_held = !store.initialize_coverage(contain_documents).await?;
         tracing::info!(

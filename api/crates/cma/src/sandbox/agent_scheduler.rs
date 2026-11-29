@@ -47,6 +47,9 @@ trait AgentScheduleWork: Send + Sync {
     }
 
     async fn due(&self, now: SystemTime, limit: u16) -> Result<Vec<AgentId>, SandboxStoreError>;
+    async fn workspace_wait_retry_superseded(&self, _id: &AgentId, _revision: u64) -> bool {
+        false
+    }
     async fn reconcile(&self, now: SystemTime) -> Result<usize, SandboxStoreError>;
     async fn reconcile_slice(
         &self,
@@ -71,6 +74,10 @@ impl AgentScheduleWork for AgentWorker {
         layer2_core::diagnostic_context::DiagnosticContext::background("scheduler")
             .scope(self.due_work(now, limit))
             .await
+    }
+
+    async fn workspace_wait_retry_superseded(&self, id: &AgentId, revision: u64) -> bool {
+        AgentWorker::workspace_wait_retry_superseded(self, id, revision).await
     }
 
     async fn reconcile(&self, now: SystemTime) -> Result<usize, SandboxStoreError> {
@@ -262,6 +269,7 @@ async fn deadline_wake(deadline: Option<Instant>) {
 enum TaskKind {
     Due,
     Reconcile,
+    ClaimRetryReap,
     Agent(AgentId),
 }
 
@@ -270,6 +278,7 @@ enum TaskOutput {
     Completed(usize),
     Agent(ScheduleOutcome),
     Reconciled(bool),
+    ReapedClaimRetries(Vec<claim_retry::SpentRetry>),
 }
 
 type TaskResult = Result<TaskOutput, LifecycleTaskFailure>;
@@ -283,7 +292,7 @@ impl TaskMetadata {
     fn new(kind: TaskKind) -> Self {
         let (phase, agent) = match &kind {
             TaskKind::Due => (Phase::Discovery, None),
-            TaskKind::Reconcile => (Phase::Reconciliation, None),
+            TaskKind::Reconcile | TaskKind::ClaimRetryReap => (Phase::Reconciliation, None),
             TaskKind::Agent(id) => (Phase::Execution, Some(id)),
         };
         Self {
@@ -354,6 +363,7 @@ impl ScheduledWork {
             self.reconcile();
         }
         self.discover();
+        self.reap_claim_retries();
     }
 
     fn reconcile(&mut self) {
@@ -432,51 +442,6 @@ impl ScheduledWork {
                 }));
             self.kinds.insert(task.id(), metadata);
             self.polling = true;
-        }
-    }
-
-    fn fill_slots(&mut self) {
-        while self.has_execution_slot() {
-            let (id, retry) = if let Some((id, retry)) = self.claim_retries.take_due() {
-                (id, Some(retry))
-            } else {
-                let Some(id) = self.queued.pop_front() else {
-                    break;
-                };
-                if self.claim_retries.pending(&id) {
-                    continue;
-                }
-                (id, None)
-            };
-            if !self.in_flight.insert(id.clone()) {
-                continue;
-            }
-            let worker = Arc::clone(&self.worker);
-            let priority = self.reconciliation.clone();
-            let work_id = id.clone();
-            let mut metadata = TaskMetadata::new(TaskKind::Agent(id));
-            if let Some(retry) = retry {
-                metadata.attempt = metadata
-                    .attempt
-                    .with_workspace_wait_revision(retry.revision);
-            }
-            let attempt = metadata.attempt.clone();
-            let enqueued_at = self.enqueued_at;
-            let discovery_id = self.queued_discovery_id;
-            let task = self.tasks.spawn(async move {
-                if let Some(retry) = retry {
-                    diagnostics::claim_retry_started(&attempt, retry);
-                } else {
-                    diagnostics::slot_started(&attempt, enqueued_at.elapsed(), discovery_id);
-                }
-                let _priority = priority.foreground();
-                // The query and local queue confer no authority; claim using fresh time.
-                worker
-                    .run_one(&work_id, SystemTime::now(), &attempt)
-                    .await
-                    .map(TaskOutput::Agent)
-            });
-            self.kinds.insert(task.id(), metadata);
         }
     }
 }

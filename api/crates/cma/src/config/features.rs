@@ -178,6 +178,10 @@ impl FeatureFlags {
                 lookup,
                 "CHRONO_SANDBOX_NATIVE_CREATE_RETRY_ENABLED",
             )?,
+            native_home_readiness_recheck_enabled: flag(
+                lookup,
+                "CHRONO_SANDBOX_NATIVE_HOME_READINESS_RECHECK_ENABLED",
+            )?,
             reopen_output_refusal_enabled: flag(
                 lookup,
                 "CHRONO_RUNTIME_UPDATE_REOPEN_OUTPUT_REFUSAL_ENABLED",

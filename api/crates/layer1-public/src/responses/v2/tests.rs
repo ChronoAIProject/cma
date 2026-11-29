@@ -1,12 +1,16 @@
 use layer2_core::{sandbox::agent_io::AgentCommand, AgentId};
 use serde_json::json;
 
+#[path = "openapi_contract_tests.rs"]
+mod openapi_contract_tests;
 #[path = "page_tests.rs"]
 mod page_tests;
 #[path = "replay_tests.rs"]
 mod replay_tests;
 #[path = "shared_tests.rs"]
 mod shared_tests;
+#[path = "submission_admission_tests.rs"]
+mod submission_admission_tests;
 #[path = "submission_tests.rs"]
 mod submission_tests;
 

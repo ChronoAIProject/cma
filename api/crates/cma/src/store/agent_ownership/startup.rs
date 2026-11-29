@@ -46,6 +46,11 @@ impl MongoAgentOwnership {
         Ok(store)
     }
 
+    #[cfg(test)]
+    pub(in crate::store) fn handles(client: &Client, name: &str) -> Self {
+        Self::from_database(client, client.database(name), false)
+    }
+
     fn from_database(
         client: &Client,
         database: Database,

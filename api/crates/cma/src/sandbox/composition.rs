@@ -57,6 +57,7 @@ pub(crate) struct SandboxLifecycleConfig {
     pub retry_single_marker_enabled: bool,
     pub work_retry_policy_enabled: bool,
     pub native_create_retry_enabled: bool,
+    pub native_home_readiness_recheck_enabled: bool,
     pub reopen_output_refusal_enabled: bool,
     pub park_runtime_update_sandbox: Option<layer2_core::SandboxId>,
     pub cleanup_continuation_enabled: bool,
@@ -333,6 +334,8 @@ impl SandboxLifecycleComposition {
         .with_native_create_retry(config.native_create_retry_enabled)
         .with_home_policy(config.home_policy);
         sandbox_config.retirement_finalizer = Some(retirement_finalizer);
+        sandbox_config.native_home_readiness_recheck_enabled =
+            config.native_home_readiness_recheck_enabled;
         sandbox_config.reopen_output_refusal_enabled = config.reopen_output_refusal_enabled;
         sandbox_config.park_runtime_update_sandbox = config.park_runtime_update_sandbox;
         let sandbox_worker = SandboxWorker::new_with_funding(
@@ -430,42 +433,59 @@ impl SandboxLifecycleComposition {
         }
         if let Some(scheduler) = self.capacity_recovery {
             shutdown.push(
+                "agent_capacity_recovery",
                 scheduler
                     .spawn_supervised(shutdown.subscribe(), workers.get("agent_capacity_recovery")),
             );
         }
         if let Some(scheduler) = self.retirement_wakes {
-            shutdown.push(scheduler.spawn_supervised(
-                shutdown.subscribe(),
-                workers.get("sandbox_retirement_wakes"),
-            ));
+            let name = "sandbox_retirement_wakes";
+            shutdown.push(
+                name,
+                scheduler.spawn_supervised(shutdown.subscribe(), workers.get(name)),
+            );
         }
         if let Some(worker) = self.stale_turns {
-            shutdown.push(worker.spawn(
-                shutdown.subscribe(),
-                workers.get("agent_stale_turn_reconciliation"),
-            ));
+            shutdown.push(
+                "agent_stale_turn_reconciliation",
+                worker.spawn(
+                    shutdown.subscribe(),
+                    workers.get("agent_stale_turn_reconciliation"),
+                ),
+            );
         }
         shutdown.push(
+            "agent_turn_timeout",
             self.turn_timeouts
                 .spawn(shutdown.subscribe(), workers.get("agent_turn_timeout")),
         );
-        shutdown.push(self.warmup.spawn(shutdown.subscribe()));
+        shutdown.push(
+            "legacy_warmup_cleanup",
+            self.warmup.spawn(shutdown.subscribe()),
+        );
         let signal = shutdown.subscribe();
         shutdown.push(
+            "sandbox_reconciliation",
             self.reconciliation
                 .spawn_supervised(signal, workers.get("sandbox_reconciliation")),
         );
         shutdown.push(
+            "agents",
             self.agent
                 .spawn_supervised(shutdown.subscribe(), workers.get("agents")),
         );
-        shutdown.push(self.titles.spawn(shutdown.subscribe()));
-        shutdown.push(self.funding_renewal.spawn(shutdown.subscribe()));
-        shutdown.push(self.suggestions.spawn(shutdown.subscribe()));
+        shutdown.push("agent_titles", self.titles.spawn(shutdown.subscribe()));
+        shutdown.push(
+            "sandbox_funding_renewal",
+            self.funding_renewal.spawn(shutdown.subscribe()),
+        );
+        shutdown.push(
+            "agent_suggestions",
+            self.suggestions.spawn(shutdown.subscribe()),
+        );
         for (scheduler, name) in [(self.sandbox, "sandboxes"), (self.workspace, "workspaces")] {
             let signal = shutdown.subscribe();
-            shutdown.push(scheduler.spawn_supervised(signal, workers.get(name)));
+            shutdown.push(name, scheduler.spawn_supervised(signal, workers.get(name)));
         }
     }
 }

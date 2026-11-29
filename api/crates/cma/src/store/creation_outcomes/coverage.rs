@@ -20,6 +20,10 @@ impl CreationOutcomes {
         format!("coverage:{}:{epoch}", self.config.deployment)
     }
 
+    fn coverage_hold_id(&self, epoch: &str) -> String {
+        format!("coverage-hold:{}:{epoch}", self.config.deployment)
+    }
+
     fn coverage_filter(&self) -> Document {
         doc! {"_id": self.coverage_id(&self.config.epoch), "document_schema_version": VERSION, "first_day": self.config.first_day}
     }
@@ -28,19 +32,8 @@ impl CreationOutcomes {
         &self,
         contain_documents: bool,
     ) -> Result<bool, StoreError> {
-        if contain_documents {
-            if let Some(healthy) = self.read_coverage_health().await? {
-                return Ok(healthy);
-            }
-        } else if self
-            .records
-            .find_one(self.coverage_filter())
-            .max_time(IO_BUDGET)
-            .await
-            .map_err(driver)?
-            .is_some()
-        {
-            return Ok(true);
+        if let Some(healthy) = self.read_coverage_health(contain_documents).await? {
+            return Ok(healthy);
         }
         // Initialization cannot certify a past day after data loss or restore.
         if self.config.first_day != self.database_day().await? + 1 {
@@ -55,7 +48,7 @@ impl CreationOutcomes {
             matches!(error.kind.as_ref(),
                 mongodb::error::ErrorKind::Write(mongodb::error::WriteFailure::WriteError(write)) if write.code == 11000)
         }) {
-            if let Some(healthy) = self.read_coverage_health().await? {
+            if let Some(healthy) = self.read_coverage_health(contain_documents).await? {
                 return Ok(healthy);
             }
         }
@@ -63,14 +56,37 @@ impl CreationOutcomes {
         Ok(true)
     }
 
-    async fn read_coverage_health(&self) -> Result<Option<bool>, StoreError> {
+    async fn read_coverage_health(
+        &self,
+        contain_documents: bool,
+    ) -> Result<Option<bool>, StoreError> {
+        let hold_id = self.coverage_hold_id(&self.config.epoch);
+        if self
+            .records
+            .find_one(doc! {"_id": &hold_id})
+            .projection(doc! {"_id": 1})
+            .max_time(IO_BUDGET)
+            .await
+            .map_err(driver)?
+            .is_some()
+        {
+            return Ok(Some(false));
+        }
+        let filter = if contain_documents {
+            doc! {"_id": self.coverage_id(&self.config.epoch)}
+        } else {
+            self.coverage_filter()
+        };
         let row = self
             .records
-            .find_one(doc! {"_id": self.coverage_id(&self.config.epoch)})
+            .find_one(filter)
             .max_time(IO_BUDGET)
             .await
             .map_err(driver)?;
         let Some(row) = row else { return Ok(None) };
+        if !contain_documents {
+            return Ok(Some(true));
+        }
         let first_day = self.config.first_day;
         let valid_identity = row.get_i64("first_day").ok() == Some(first_day)
             && integer_field(&row, "admissions").is_some_and(|count| count >= 0)
@@ -82,6 +98,16 @@ impl CreationOutcomes {
                 _ => false,
             };
         if !healthy {
+            // Preserve the original certificate. A successor must still refuse
+            // it after rotation, even when a previously future day has elapsed.
+            self.records
+                .update_one(
+                    doc! {"_id": hold_id},
+                    doc! {"$setOnInsert": {"document_schema_version": VERSION}},
+                )
+                .upsert(true)
+                .await
+                .map_err(driver)?;
             schema::log_held_document(COLLECTION, row.get("_id"));
         }
         Ok(Some(healthy))
@@ -161,18 +187,49 @@ impl CreationOutcomes {
             // that were durably closed while that epoch was configured.
             doc! {"_id":self.coverage_id(period.epoch), "document_schema_version":VERSION}
         };
+        // A hold remains authoritative across flag changes and epoch rotation.
+        if records
+            .find_one(doc! {"_id": self.coverage_hold_id(period.epoch)})
+            .projection(doc! {"_id": 1})
+            .max_time(IO_BUDGET)
+            .session(&mut *session)
+            .await
+            .map_err(unavailable)?
+            .is_some()
+        {
+            return Ok(false);
+        }
+        let projection = if self.contain_documents {
+            doc! {"first_day":1,"closed_day":1,"admissions":1}
+        } else {
+            doc! {"first_day":1,"closed_day":1}
+        };
         let row = records
             .find_one(filter)
-            .projection(doc! {"first_day":1,"closed_day":1})
+            .projection(projection)
             .max_time(IO_BUDGET)
             .session(session)
             .await
             .map_err(unavailable)?;
         let Some(row) = row else { return Ok(false) };
-        let first_day = row.get_i64("first_day").map_err(unavailable)?;
-        let closed_day =
-            integer_field(&row, "closed_day").ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-        Ok(period.day >= first_day && period.day <= closed_day)
+        let first_day = row.get_i64("first_day").ok();
+        let closed_day = integer_field(&row, "closed_day");
+        if self.contain_documents {
+            let Some((first_day, closed_day)) = first_day.zip(closed_day) else {
+                return Ok(false);
+            };
+            if first_day < 0
+                || closed_day < first_day
+                || integer_field(&row, "admissions").is_none_or(|count| count < 0)
+                || closed_day > self.database_day().await.map_err(unavailable)? - 2
+            {
+                return Ok(false);
+            }
+        }
+        Ok(
+            period.day >= first_day.ok_or(StatusCode::SERVICE_UNAVAILABLE)?
+                && period.day <= closed_day.ok_or(StatusCode::SERVICE_UNAVAILABLE)?,
+        )
     }
 }
 

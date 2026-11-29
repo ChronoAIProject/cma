@@ -4,11 +4,25 @@ use crate::{AdapterError, Result, RuntimeHandle};
 use k8s_openapi::api::core::v1::{Pod, PodCondition};
 use kube::{api::DynamicObject, api::ListParams, ResourceExt};
 use std::{future::Future, time::Duration};
+use tokio::time::Instant;
 
 mod scheduling;
 
 pub(super) const BUDGET: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(100);
+const HOME_RECHECK_BUDGET: Duration = Duration::from_secs(1);
+
+tokio::task_local! {
+    static INITIAL_HOME_AUTHORITY_DEADLINE: Option<Instant>;
+}
+
+/// Scope the extra read to a caller holding initial Sandbox work authority.
+pub async fn with_initial_native_home_readiness_recheck<T>(
+    deadline: Option<Instant>,
+    work: impl Future<Output = T>,
+) -> T {
+    INITIAL_HOME_AUTHORITY_DEADLINE.scope(deadline, work).await
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NativeClaimGuardReason {
@@ -24,6 +38,8 @@ pub enum NativeClaimGuardReason {
     ContainerBlocked,
     #[error("runtime container restarted during readiness observation")]
     Restarting,
+    #[error("runtime Pod or Sandbox is terminal or being removed")]
+    Inactive,
 }
 
 pub(super) struct Sample {
@@ -31,6 +47,7 @@ pub(super) struct Sample {
     pod_uid: String,
     restart_count: Option<i32>,
     waiting_failure: Option<NativeClaimGuardReason>,
+    inactive: bool,
 }
 
 pub(super) fn terminal_waiting_reason(pod: &Pod) -> Option<&'static str> {
@@ -79,6 +96,15 @@ pub(super) fn sample(member: &DynamicObject, pod: &Pod) -> Result<Sample> {
         .as_ref()
         .and_then(|status| status.container_statuses.as_ref())
         .and_then(|containers| containers.iter().find(|value| value.name == "runtime"));
+    let inactive = member.metadata.deletion_timestamp.is_some()
+        || pod.metadata.deletion_timestamp.is_some()
+        || pod
+            .status
+            .as_ref()
+            .is_some_and(|status| matches!(status.phase.as_deref(), Some("Failed" | "Succeeded")))
+        || container
+            .and_then(|value| value.state.as_ref())
+            .is_some_and(|state| state.terminated.is_some());
     let waiting_failure = if member.metadata.deletion_timestamp.is_some() {
         None
     } else {
@@ -111,6 +137,7 @@ pub(super) fn sample(member: &DynamicObject, pod: &Pod) -> Result<Sample> {
         pod_uid,
         restart_count: container.map(|value| value.restart_count),
         waiting_failure,
+        inactive,
     })
 }
 
@@ -137,40 +164,41 @@ fn unschedulable_condition<'a>(member: &DynamicObject, pod: &'a Pod) -> Option<&
     })
 }
 
-pub(super) async fn wait<F, Fut>(stage: &'static str, mut observe: F) -> Result<PodBinding>
+pub(super) async fn wait_home<F, Fut>(observe: F) -> Result<PodBinding>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<Sample>>,
+{
+    let deadline = INITIAL_HOME_AUTHORITY_DEADLINE
+        .try_with(|deadline| *deadline)
+        .ok()
+        .flatten();
+    wait_with_recheck("home", deadline, observe).await
+}
+
+async fn wait<F, Fut>(stage: &'static str, observe: F) -> Result<PodBinding>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<Sample>>,
+{
+    wait_with_recheck(stage, None, observe).await
+}
+
+async fn wait_with_recheck<F, Fut>(
+    stage: &'static str,
+    recheck_authority_deadline: Option<Instant>,
+    mut observe: F,
+) -> Result<PodBinding>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<Sample>>,
 {
     let readiness = super::NativeReadinessObservation::default();
-    bounded(stage, &readiness, async {
-        let mut previous: Option<(String, i32)> = None;
+    let mut previous = None;
+    let initial = bounded(stage, &readiness, async {
         loop {
             match readiness
-                .observe(async {
-                    match observe().await {
-                        Ok(observed) => {
-                            if let Some(reason) = observed.waiting_failure {
-                                return Err(AdapterError::NativeClaimNotReady(reason));
-                            }
-                            if let Some(count) = observed.restart_count {
-                                if previous.as_ref().is_some_and(|(uid, prior)| {
-                                    uid == &observed.pod_uid && count > *prior
-                                }) {
-                                    return Err(AdapterError::NativeClaimNotReady(
-                                        NativeClaimGuardReason::Restarting,
-                                    ));
-                                }
-                                previous = Some((observed.pod_uid, count));
-                            }
-                            if let Some(binding) = observed.binding {
-                                return Ok(Some(binding));
-                            }
-                            Ok(None)
-                        }
-                        Err(error) => Err(error),
-                    }
-                })
+                .observe(async { validated_binding(observe().await?, &mut previous) })
                 .await
             {
                 Ok(Some(binding)) => return Ok(binding),
@@ -180,7 +208,71 @@ where
             tokio::time::sleep(POLL).await;
         }
     })
-    .await
+    .await;
+    let (Err(AdapterError::NativeClaimNotReady(NativeClaimGuardReason::TimedOut)), Some(authority)) =
+        (&initial, recheck_authority_deadline)
+    else {
+        return initial;
+    };
+    let start = Instant::now();
+    if start >= authority {
+        return initial;
+    }
+    // Only a completed, freshly validated read can recover an ambiguous timeout.
+    let deadline = (start + HOME_RECHECK_BUDGET).min(authority);
+    let result = tokio::time::timeout_at(deadline, observe()).await;
+    let (outcome, binding) = match result {
+        Ok(Ok(sample)) if Instant::now() < deadline && sample.inactive => (
+            "inactive",
+            Err(AdapterError::NativeClaimNotReady(
+                NativeClaimGuardReason::Inactive,
+            )),
+        ),
+        Ok(observation) if Instant::now() < deadline => {
+            match observation.and_then(|sample| validated_binding(sample, &mut previous)) {
+                Ok(Some(binding)) => ("ready", Ok(binding)),
+                Ok(None) => (
+                    "pending",
+                    Err(AdapterError::NativeClaimNotReady(
+                        NativeClaimGuardReason::Pending,
+                    )),
+                ),
+                Err(AdapterError::Unavailable(_) | AdapterError::AtCapacity(_)) => {
+                    ("unavailable", initial)
+                }
+                Err(error) => ("refused", Err(error)),
+            }
+        }
+        _ => ("timeout", initial),
+    };
+    metrics::counter!("cma_native_home_readiness_recheck_total", "outcome" => outcome).increment(1);
+    tracing::debug!(
+        outcome,
+        elapsed_ms = start.elapsed().as_millis() as u64,
+        "Native home readiness rechecked"
+    );
+    binding
+}
+
+fn validated_binding(
+    observed: Sample,
+    previous: &mut Option<(String, i32)>,
+) -> Result<Option<PodBinding>> {
+    if let Some(reason) = observed.waiting_failure {
+        return Err(AdapterError::NativeClaimNotReady(reason));
+    }
+    if let Some(count) = observed.restart_count {
+        if previous
+            .as_ref()
+            .is_some_and(|(uid, prior)| uid == &observed.pod_uid && count > *prior)
+        {
+            return Err(AdapterError::NativeClaimNotReady(
+                NativeClaimGuardReason::Restarting,
+            ));
+        }
+        *previous = Some((observed.pod_uid, count));
+    }
+    Ok(observed.binding)
 }
 
 /// Read-only waits can be cancelled without losing an effect acknowledgement.
@@ -205,6 +297,7 @@ pub(super) async fn bounded<T>(
             "container_blocked"
         }
         Err(AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Restarting)) => "restarting",
+        Err(AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Inactive)) => "inactive",
         Err(_) => "error",
     };
     if let Err(AdapterError::NativeClaimNotReady(reason)) = &result {
