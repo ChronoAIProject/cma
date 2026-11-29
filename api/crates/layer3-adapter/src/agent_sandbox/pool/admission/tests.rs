@@ -182,7 +182,7 @@ async fn native_pool_admission_keeps_partial_configure_after_a_later_read_fails(
     let digest = client.plan(&spec).unwrap().config_sha256;
     let admission = Arc::new(Admission::default());
     client.set_admission(admission.clone());
-    let (status, response) = super::super::read_fixture::failure(503);
+    let (status, response) = super::super::read_fixture::failure(403);
     fixture.state.lock().unwrap().read_replies.push_back((
         format!(
             "{}/sandboxwarmpools/{}",
