@@ -469,4 +469,12 @@ impl InMemorySandboxStore {
         self.machine_runtime_update_scope_blocked = blocked;
         self
     }
+
+    pub fn set_admitted_runtime_release(
+        &self,
+        id: SandboxId,
+        release: layer3_adapter::ReleasedRuntime,
+    ) {
+        self.lock().admitted_runtime_releases.insert(id, release);
+    }
 }

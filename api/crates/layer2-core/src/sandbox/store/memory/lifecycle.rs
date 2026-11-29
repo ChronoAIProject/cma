@@ -113,6 +113,17 @@ impl SandboxAdmissionStore for InMemorySandboxStore {
 
 #[async_trait]
 impl SandboxWorkerStore for InMemorySandboxStore {
+    async fn admitted_runtime_release(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Option<layer3_adapter::ReleasedRuntime>, SandboxStoreError> {
+        Ok(self
+            .lock()
+            .admitted_runtime_releases
+            .get(&sandbox.id)
+            .cloned())
+    }
+
     async fn due_sandbox_work(
         &self,
         now: &str,
