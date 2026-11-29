@@ -184,6 +184,40 @@ pub(in crate::store) async fn orphan_fence(
     Ok(PersonalAgentOrphanFence { complete, orphaned })
 }
 
+pub(super) async fn confirm_agent_projection_orphan(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+) -> Result<bool, ResourceAccessStoreError> {
+    async fn confirm(store: &MongoSandboxStore, agent: &Agent) -> Result<bool, ReadError> {
+        let mut session = store.client.start_session().snapshot(true).await?;
+        let current = crate::store::snapshot_collection::collection(&store.agents, true)
+            .find_one(doc! {"_id":agent.id.as_str(), "owner":agent.owner.as_str()})
+            .max_time(Duration::from_secs(3))
+            .session(&mut session)
+            .await?
+            .ok_or(ResourceAccessStoreError::Conflict)?;
+        let current = crate::store::agents::read_agent(&current)
+            .map_err(|_| ResourceAccessStoreError::Corrupt)?;
+        if &current != agent {
+            return Err(ResourceAccessStoreError::Conflict.into());
+        }
+        let agents = std::slice::from_ref(&current);
+        let mut orphaned = Vec::new();
+        let complete = read_sources(
+            &store.agents,
+            agents,
+            &mut session,
+            true,
+            query::plan(store, agents, true),
+            |_, _| Err(ResourceAccessStoreError::Corrupt),
+            Some(&mut orphaned),
+        )
+        .await?;
+        Ok(complete.is_empty() && orphaned.as_slice() == agents)
+    }
+    confirm(store, agent).await.map_err(error)
+}
+
 #[tracing::instrument(
     level = "debug",
     target = "cma.agent_inventory",

@@ -5,12 +5,14 @@ use std::{collections::BTreeSet, sync::Arc, time::SystemTime};
 
 use crate::{Authorization, SubjectId};
 
-use super::*;
+use super::{agent_projection::AgentProjectionOwner, *};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ResourceAccessError {
     #[error("account deletion is in progress")]
     AccountDeletionInProgress,
+    #[error("the personal Agent's Sandbox is missing")]
+    OwnerAgentSandboxMissing,
     #[error(transparent)]
     Access(#[from] AccessError),
     #[error(transparent)]
@@ -63,6 +65,38 @@ impl ResourceAccessService {
         capability: ResourceCapability,
         purpose: AccessPurpose,
     ) -> Result<AuthorizedResource, ResourceAccessError> {
+        self.authorize_initial(context, credential, target, capability, purpose, None)
+            .await
+    }
+
+    pub(crate) async fn authorize_agent_projection(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        runtime: crate::RuntimeCapability,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
+        self.authorize_initial(
+            context,
+            credential,
+            target,
+            capability,
+            AccessPurpose::Read,
+            Some(runtime),
+        )
+        .await
+    }
+
+    async fn authorize_initial(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        purpose: AccessPurpose,
+        runtime: Option<crate::RuntimeCapability>,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
         if !context.validate_principal() {
             return Err(AccessError::NotFound.into());
         }
@@ -77,7 +111,17 @@ impl ResourceAccessService {
         if context.credential_source == CredentialSource::Binding {
             return self.authorize_binding(context, target, capability).await;
         }
-        let snapshot = self.store.resource_access_snapshot(target).await?;
+        let snapshot = self
+            .opening_snapshot(
+                target,
+                runtime.map(|runtime| AgentProjectionOwner {
+                    caller: &context.caller,
+                    context: Some(context),
+                    capability,
+                    runtime,
+                }),
+            )
+            .await?;
         let scope = snapshot.scope(target)?;
         let mut current = context.clone();
         // Admission/stream callers cannot smuggle old evidence into a new check.
