@@ -15,6 +15,8 @@ use super::agent_worker::{AgentWorker, ConnectionSweep, ScheduleOutcome};
 use super::lifecycle_failure::{
     LifecycleAttempt, LifecycleTaskFailure, Origin, Phase, DISCOVERY_BATCH, DISCOVERY_DEADLINE,
 };
+#[path = "agent_scheduler_claim_retry.rs"]
+mod claim_retry;
 #[path = "agent_scheduler_completion.rs"]
 mod completion;
 #[path = "agent_scheduler_diagnostics.rs"]
@@ -187,6 +189,10 @@ impl AgentScheduler {
                             break;
                         }
                         let startup_probe = work.worker.next_startup_probe();
+                        let claim_retry = work
+                            .has_execution_slot()
+                            .then(|| work.claim_retries.next())
+                            .flatten();
                         tokio::select! {
                             changed = shutdown.changed() => {
                                 if changed.is_err() || *shutdown.borrow() {
@@ -215,7 +221,8 @@ impl AgentScheduler {
                             // Keep one coalesced hint through a full queue, full capacity,
                             // or an in-progress discovery that may predate the admission.
                             _ = admitted.notified(), if work.can_discover() => work.discover(),
-                            _ = startup_probe_wake(startup_probe), if startup_probe.is_some() && work.can_discover() => work.discover(),
+                            _ = deadline_wake(startup_probe), if startup_probe.is_some() && work.can_discover() => work.discover(),
+                            _ = deadline_wake(claim_retry), if claim_retry.is_some() => {},
                         }
                         if !*shutdown.borrow() {
                             work.fill_slots();
@@ -246,7 +253,7 @@ impl AgentScheduler {
     }
 }
 
-async fn startup_probe_wake(deadline: Option<Instant>) {
+async fn deadline_wake(deadline: Option<Instant>) {
     if let Some(deadline) = deadline {
         tokio::time::sleep_until(deadline).await;
     }
@@ -306,6 +313,7 @@ struct ScheduledWork {
     enqueued_at: Instant,
     queued_discovery_id: Option<Uuid>,
     pending_rediscovery: Option<RediscoveryHint>,
+    claim_retries: claim_retry::ClaimRetries,
     polling: bool,
     reconciling: bool,
 }
@@ -335,6 +343,7 @@ impl ScheduledWork {
             enqueued_at: Instant::now(),
             queued_discovery_id: None,
             pending_rediscovery: None,
+            claim_retries: claim_retry::ClaimRetries::default(),
             polling: false,
             reconciling: false,
         }
@@ -385,8 +394,12 @@ impl ScheduledWork {
         }
     }
 
+    fn has_execution_slot(&self) -> bool {
+        self.in_flight.len() < self.concurrency
+    }
+
     fn can_discover(&self) -> bool {
-        !self.polling && self.queued.is_empty() && self.in_flight.len() < self.concurrency
+        !self.polling && self.queued.is_empty() && self.has_execution_slot()
     }
 
     fn discover(&mut self) {
@@ -423,9 +436,17 @@ impl ScheduledWork {
     }
 
     fn fill_slots(&mut self) {
-        while self.in_flight.len() < self.concurrency {
-            let Some(id) = self.queued.pop_front() else {
-                break;
+        while self.has_execution_slot() {
+            let (id, retry) = if let Some((id, retry)) = self.claim_retries.take_due() {
+                (id, Some(retry))
+            } else {
+                let Some(id) = self.queued.pop_front() else {
+                    break;
+                };
+                if self.claim_retries.pending(&id) {
+                    continue;
+                }
+                (id, None)
             };
             if !self.in_flight.insert(id.clone()) {
                 continue;
@@ -433,12 +454,21 @@ impl ScheduledWork {
             let worker = Arc::clone(&self.worker);
             let priority = self.reconciliation.clone();
             let work_id = id.clone();
-            let metadata = TaskMetadata::new(TaskKind::Agent(id));
+            let mut metadata = TaskMetadata::new(TaskKind::Agent(id));
+            if let Some(retry) = retry {
+                metadata.attempt = metadata
+                    .attempt
+                    .with_workspace_wait_revision(retry.revision);
+            }
             let attempt = metadata.attempt.clone();
             let enqueued_at = self.enqueued_at;
             let discovery_id = self.queued_discovery_id;
             let task = self.tasks.spawn(async move {
-                diagnostics::slot_started(&attempt, enqueued_at.elapsed(), discovery_id);
+                if let Some(retry) = retry {
+                    diagnostics::claim_retry_started(&attempt, retry);
+                } else {
+                    diagnostics::slot_started(&attempt, enqueued_at.elapsed(), discovery_id);
+                }
                 let _priority = priority.foreground();
                 // The query and local queue confer no authority; claim using fresh time.
                 worker
@@ -460,3 +490,7 @@ mod tests;
 mod diagnostic_tests;
 #[cfg(test)]
 pub(super) use diagnostic_tests::Output as DiagnosticOutput;
+
+#[cfg(test)]
+#[path = "agent_scheduler_claim_retry_tests.rs"]
+mod claim_retry_tests;

@@ -10,6 +10,7 @@ pub(super) struct ClaimDiagnostics {
     pub(super) phase: &'static str,
     attempt: usize,
     started: Instant,
+    only_parent_write_conflicts: bool,
 }
 
 impl ClaimDiagnostics {
@@ -22,6 +23,7 @@ impl ClaimDiagnostics {
             phase: "start",
             attempt: 0,
             started: Instant::now(),
+            only_parent_write_conflicts: true,
         }
     }
 
@@ -30,12 +32,17 @@ impl ClaimDiagnostics {
         self.phase = "start";
     }
 
-    pub(super) fn transient(&self, error: &Error) -> String {
+    pub(super) fn exhausted_on_parent_write_conflicts(&self) -> bool {
+        self.only_parent_write_conflicts
+    }
+
+    pub(super) fn transient(&mut self, error: &Error) -> String {
         let code = match error.kind.as_ref() {
             ErrorKind::Command(error) => Some(error.code),
             ErrorKind::Write(WriteFailure::WriteError(error)) => Some(error.code),
             _ => None,
         };
+        self.only_parent_write_conflicts &= self.phase == "parent_fence" && code == Some(112);
         tracing::info!(
             child_kind = self.kind,
             phase = self.phase,
