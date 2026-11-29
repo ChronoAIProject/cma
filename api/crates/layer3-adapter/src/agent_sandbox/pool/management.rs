@@ -1,6 +1,7 @@
 //! Discover and resize original pools without replacing their admission policy.
 use std::collections::BTreeSet;
 
+use futures_util::{stream, StreamExt};
 use kube::{
     api::{DynamicObject, ListParams, Patch, PatchParams},
     ResourceExt,
@@ -12,6 +13,8 @@ use super::{
     api_error, model, rejected, unavailable, AgentSandboxConfig, AgentSandboxPools,
     NativePoolBinding, NativePoolPodPolicy, NativePoolSpec, NativePoolStatus, Result, OWNER_LABEL,
 };
+
+pub(super) const INVENTORY_DISCOVERY_CONCURRENCY: usize = 16;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -221,15 +224,20 @@ impl AgentSandboxPools {
                 return Err(unavailable("native pool inventory changed between pages"));
             }
             version = Some(observed_version);
-            for pool in page.items {
+            for pool in &page.items {
                 if !names.insert(pool.name_any()) || !uids.insert(pool.uid()) {
                     return Err(rejected("native pool inventory repeats an identity"));
                 }
                 if names.len() > 10_000 {
                     return Err(unavailable("native pool inventory exceeds its bound"));
                 }
-                if let Some(discovered) = self.discover_for_inventory(&pool).await? {
-                    result.push(discovered);
+            }
+            let mut discovered = stream::iter(page.items)
+                .map(|pool| async move { self.discover_for_inventory(&pool).await })
+                .buffer_unordered(INVENTORY_DISCOVERY_CONCURRENCY);
+            while let Some(item) = discovered.next().await {
+                if let Some(status) = item? {
+                    result.push(status);
                 }
             }
             let Some(cursor) = page.metadata.continue_.filter(|v| !v.is_empty()) else {

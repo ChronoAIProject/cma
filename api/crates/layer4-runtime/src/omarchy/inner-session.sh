@@ -2,6 +2,16 @@
 set -euo pipefail
 desktop_ready_file=$1
 rfb_socket=$2
+if ! { : >&3; } 2>/dev/null; then
+  exec 3>&2
+fi
+startup_started_us=${EPOCHREALTIME/./}
+startup_stage=environment
+startup_event() {
+  startup_stage=$1
+  printf 'omarchy desktop startup phase=%s elapsed_ms=%s\n' "$startup_stage" \
+    "$(( (${EPOCHREALTIME/./} - startup_started_us) / 1000 ))" >&3
+}
 export OMARCHY_PATH=/usr/share/omarchy
 export PATH=/home/cma/.local/bin:/usr/local/bin:/usr/share/omarchy/bin:/usr/bin
 export XDG_CURRENT_DESKTOP=Hyprland XDG_SESSION_TYPE=wayland LANG=en_US.UTF-8
@@ -30,6 +40,10 @@ stop() {
   local status=$?
   trap - EXIT INT TERM
   if ((status != 0)); then
+    if [[ "$startup_stage" != compositor_ready ]]; then
+      printf 'omarchy desktop startup failed failure_stage=%s failure_reason=launcher_exit elapsed_ms=%s\n' \
+        "$startup_stage" "$(( (${EPOCHREALTIME/./} - startup_started_us) / 1000 ))" >&3
+    fi
     {
       printf 'Viewer display: %s\n' "$DISPLAY"
       xwininfo -root -tree || true
@@ -72,6 +86,7 @@ cat > /tmp/cma-labwc/rc.xml <<'XML'
   <windowRules><windowRule identifier="aquamarine" serverDecoration="no" /></windowRules>
 </labwc_config>
 XML
+startup_event host_compositor
 labwc --config-dir /tmp/cma-labwc --debug >/tmp/cma-labwc.log 2>&1 &
 children+=("$!")
 export WAYLAND_DISPLAY=wayland-0
@@ -94,6 +109,7 @@ if [[ -n "$rfb_socket" ]]; then
   rfb_listener=(--unix-socket "$rfb_socket")
   rfb_viewer="$rfb_socket"
 fi
+startup_event rfb_listener
 wayvnc --config /dev/null --output HEADLESS-1 --max-fps 30 "${rfb_listener[@]}" >/tmp/cma-wayvnc.log 2>&1 &
 children+=("$!")
 python3 -c 'import os,socket,sys,time
@@ -119,6 +135,7 @@ while True:
             sys.exit(1)
         time.sleep(.05)' "$rfb_socket" "${children[1]}"
 # FLTK must use X11 even though the compositor's client environment is Wayland.
+startup_event capture_helper
 env -u WAYLAND_DISPLAY FLTK_BACKEND=x11 vncviewer -display :99 -Shared -SecurityTypes None -FullScreen=0 \
   -RemoteResize=0 -ShortcutModifiers= -AcceptClipboard=0 -SendClipboard=0 \
   -geometry 1280x800+0+0 "$rfb_viewer" >/tmp/cma-vncviewer.log 2>&1 &
@@ -135,6 +152,7 @@ done
 xdotool set_window --name CMA-Omarchy-Transport "$window"
 xdotool windowsize "$window" 1280 800 windowmove "$window" 0 0
 export WAYLAND_DISPLAY=wayland-0
+startup_event compositor_output
 AQ_WL_FULLSCREEN=1 Hyprland --config /usr/share/cma-omarchy/hyprland.lua >/tmp/cma-hyprland.log 2>&1 &
 children+=("$!")
 hypr_pid=$!
@@ -155,6 +173,7 @@ done
 # A running compositor on its fallback headless output does not prove that the
 # Omarchy desktop is connected to the output being streamed to its owner.
 hyprctl -j monitors | tee /tmp/cma-hyprland-monitors.log | jq -e 'any(.[]; (.name | startswith("WAYLAND-")) and .width == 1280 and .height == 800)' >/dev/null
+startup_event browser_window
 for ((i=0;i<300;i++)); do
   hyprctl -j clients 2>/dev/null | jq -e 'any(.[]; .class | ascii_downcase | contains("chromium"))' >/dev/null && break
   kill -0 "$hypr_pid"
@@ -163,5 +182,6 @@ done
 hyprctl -j clients | jq -e 'any(.[]; .class | ascii_downcase | contains("chromium"))' >/dev/null
 xdotool windowfocus --sync "$window"
 touch -- "$desktop_ready_file"
+startup_event compositor_ready
 wait -n "${children[@]}" "$browser_manager"
 exit 1

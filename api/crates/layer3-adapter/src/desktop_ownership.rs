@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod diagnostics;
 pub mod wire;
 
 /// Concrete transport reached through the existing adapter/backend selection.
