@@ -177,16 +177,19 @@ impl AuthState {
         self
     }
 
-    pub(super) async fn wake_retirement(&self, owner: &SubjectId) {
+    pub fn retirement_wake_enabled(&self) -> bool {
+        self.retirement_wake.is_some()
+    }
+
+    pub(super) async fn wake_retirement(&self, owner: &SubjectId) -> Result<(), StoreError> {
         let Some(wake) = &self.retirement_wake else {
-            return;
+            return Ok(());
         };
-        if !matches!(
-            tokio::time::timeout(Duration::from_secs(3), wake.wake_retirement(owner)).await,
-            Ok(Ok(()))
-        ) {
-            tracing::warn!("Could not wake parked retirement after an owner authorization update");
-        }
+        tokio::time::timeout(Duration::from_secs(3), wake.wake_retirement(owner))
+            .await
+            .map_err(|_| {
+                StoreError::Unavailable("retirement wake acknowledgement timed out".into())
+            })?
     }
 
     pub fn with_service_authorization(
