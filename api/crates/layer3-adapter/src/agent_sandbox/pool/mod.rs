@@ -1,4 +1,5 @@
 //! Native extension resources; pool members carry no tenant configuration.
+mod admission;
 mod claim_guard;
 #[cfg(test)]
 mod claim_guard_tests;
@@ -47,6 +48,7 @@ use kube::{
 use super::{api_error, rejected, unavailable, AgentSandboxConfig, OWNER_LABEL};
 use crate::{HomeVolumePolicy, Result};
 
+pub use admission::{NativePoolAdmissionFence, NativePoolAllocation};
 pub use cleanup::{NativePoolCleanup, NativePoolMember};
 pub use cold_retirement::ColdPoolHold;
 pub use control::{
@@ -69,6 +71,7 @@ const DEFINITION_ANNOTATION: &str = "cma/native-pool-definition";
 
 #[derive(Clone)]
 pub struct AgentSandboxPools {
+    admission: Option<std::sync::Arc<dyn NativePoolAdmissionFence>>,
     templates: Api<DynamicObject>,
     pools: Api<DynamicObject>,
     claims: Api<DynamicObject>,
@@ -94,6 +97,7 @@ impl AgentSandboxPools {
             )
         };
         Self {
+            admission: None,
             templates: extensions("SandboxTemplate", "sandboxtemplates"),
             pools: extensions("SandboxWarmPool", "sandboxwarmpools"),
             claims: extensions("SandboxClaim", "sandboxclaims"),
@@ -243,22 +247,45 @@ fn cluster_resource(
 }
 
 async fn ensure(api: &Api<DynamicObject>, desired: &DynamicObject) -> Result<DynamicObject> {
+    ensure_observed(api, desired, &mut Default::default()).await
+}
+
+async fn ensure_observed(
+    api: &Api<DynamicObject>,
+    desired: &DynamicObject,
+    outcome: &mut admission::DispatchOutcome,
+) -> Result<DynamicObject> {
     match api.get_opt(&desired.name_any()).await.map_err(api_error)? {
         Some(actual) => {
             model::verify(&actual, desired)?;
             Ok(actual)
         }
-        None => create(api, desired).await,
+        None => create_observed(api, desired, outcome).await,
     }
 }
 
 async fn create(api: &Api<DynamicObject>, desired: &DynamicObject) -> Result<DynamicObject> {
+    create_observed(api, desired, &mut Default::default()).await
+}
+
+async fn create_observed(
+    api: &Api<DynamicObject>,
+    desired: &DynamicObject,
+    outcome: &mut admission::DispatchOutcome,
+) -> Result<DynamicObject> {
+    outcome.issued = true;
     let actual = match api.create(&PostParams::default(), desired).await {
         Ok(actual) => actual,
-        Err(error) => match api.get_opt(&desired.name_any()).await.map_err(api_error)? {
-            Some(actual) => actual,
-            None => return Err(api_error(error)),
-        },
+        Err(error) => {
+            // An exact readback reconciles the resource. A transport error can
+            // still leave the original write in flight at the API server.
+            outcome.uncertain |=
+                !matches!(&error, kube::Error::Api(response) if response.code == 409);
+            match api.get_opt(&desired.name_any()).await.map_err(api_error)? {
+                Some(actual) => actual,
+                None => return Err(api_error(error)),
+            }
+        }
     };
     model::verify(&actual, desired)?;
     Ok(actual)
