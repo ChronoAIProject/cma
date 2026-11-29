@@ -20,6 +20,7 @@ impl MongoSandboxStore {
 pub(super) async fn read(
     store: &MongoSandboxStore,
     target: &ResourceTarget,
+    observe_absence: bool,
 ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
     let snapshot_session = store.access_snapshot_session;
     tracing::debug!(parent: None, snapshot_session, "reading resource authorization snapshot");
@@ -39,8 +40,14 @@ pub(super) async fn read(
             }
             return Err(ResourceAccessStoreError::Unavailable);
         }
-        let result =
-            snapshot::read_with_concern(store, target, &mut session, snapshot_session).await;
+        let result = snapshot::read_with_concern(
+            store,
+            target,
+            &mut session,
+            snapshot_session,
+            observe_absence,
+        )
+        .await;
         if let Some(cleanup) = cleanup {
             cleanup.disarm();
         }

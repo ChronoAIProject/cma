@@ -24,6 +24,7 @@ pub(crate) enum InstanceProblem {
     Connection(layer2_core::sandbox::SandboxCredentialPrerequisiteError),
     Forbidden,
     AgentNotFound,
+    AgentSandboxMissing,
     WorkspaceNotFound,
     AgentProfileNotFound,
     InvalidQuery,
@@ -134,6 +135,7 @@ impl From<AgentReadError> for InstanceProblem {
             AgentReadError::Access(error) => Self::ResourceAccess(error),
             AgentReadError::Forbidden => Self::Forbidden,
             AgentReadError::NotFound => Self::AgentNotFound,
+            AgentReadError::SandboxMissing => Self::AgentSandboxMissing,
             AgentReadError::InvalidPage => Self::InvalidQuery,
             AgentReadError::TranscriptPaginationRequired => Self::TranscriptPaginationRequired,
             AgentReadError::CapabilityUnsupported { capability } => {
@@ -214,6 +216,22 @@ impl IntoResponse for InstanceProblem {
         };
         let (status, slug, detail, code): (_, _, &str, _) = match &problem {
             Self::ConfigurationWrite(..) => unreachable!("only an instance problem is annotated"),
+            Self::AgentSandboxMissing => {
+                let status = StatusCode::CONFLICT;
+                let mut body = problem_document(
+                    status,
+                    "agent-sandbox-missing",
+                    "This Agent’s Sandbox is missing, so these details are unavailable.",
+                    "agent_sandbox_missing",
+                );
+                body["title"] = "Agent Sandbox missing".into();
+                let mut response = problem_response(status, body);
+                response.headers_mut().insert(
+                    axum::http::header::CACHE_CONTROL,
+                    axum::http::HeaderValue::from_static("private, no-store"),
+                );
+                return response;
+            }
             Self::RuntimeCapacity(capacity) => return super::problems::runtime_capacity(*capacity),
             Self::HistoryExport(error) => return super::agent_history::problem(*error),
             Self::AdmissionPaused => return super::admission_problem::paused(),

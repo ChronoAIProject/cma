@@ -1,6 +1,8 @@
 use super::*;
 #[path = "fences/owner.rs"]
 mod owner;
+#[path = "fences/owner_orphan.rs"]
+mod owner_orphan;
 
 struct PolicyStore {
     inner: Arc<InMemorySandboxStore>,
