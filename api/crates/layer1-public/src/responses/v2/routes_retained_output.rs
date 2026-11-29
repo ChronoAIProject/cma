@@ -20,7 +20,7 @@ pub(in crate::responses::v2) async fn read(
             "Use the returned retained-output cursor.",
         );
     };
-    let (authority, status) = match authorize(&state, &auth, &AgentResponseId(id)).await {
+    let (authority, status) = match authorize(&state, &auth, &AgentResponseId(id), None).await {
         Ok(value) => value,
         Err(value) => return *value,
     };

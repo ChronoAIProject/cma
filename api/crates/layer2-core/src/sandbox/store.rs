@@ -28,7 +28,9 @@ pub use agent_log::{AgentLogFinalAnswer, AgentLogStore};
 #[cfg(any(test, feature = "test-support"))]
 pub mod agent_log_contract;
 mod agent_response_log;
-pub use agent_response_log::{indexed, AgentResponseLogStore, AgentResponseLogWindow};
+pub use agent_response_log::{
+    indexed, AgentResponseCapture, AgentResponseLogStore, AgentResponseLogWindow,
+};
 mod agent_log_publication;
 pub use agent_log_publication::AgentLogPublicationIdentity;
 mod sandbox_worker;
