@@ -120,6 +120,14 @@ pub(super) async fn production_adapter(
         )
         .await
         .map_err(|e| e.to_string())?;
+        let pool_admission =
+            crate::store::native_pool_admission::MongoNativePoolAdmission::for_sandbox_store(
+                &store,
+                &connection.authority,
+                &settings.namespace,
+                &settings.deployment,
+            )
+            .map_err(|e| e.to_string())?;
         if separate_native {
             if let Some(policy) = &config.runtime.agent_sandbox_home_policy {
                 let homes: Arc<dyn layer3_adapter::HomeVolumeStore> = if policy.is_native_vct() {
@@ -158,7 +166,8 @@ pub(super) async fn production_adapter(
             runtime_capacity.clone(),
         )
         .map_err(|e| e.to_string())?
-        .with_staging_startup_failure(config.staging_startup_failure.clone());
+        .with_staging_startup_failure(config.staging_startup_failure.clone())
+        .with_native_pool_admission(Arc::new(pool_admission));
         client
             .inventory()
             .await

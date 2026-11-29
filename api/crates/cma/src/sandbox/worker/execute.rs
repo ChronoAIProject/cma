@@ -119,12 +119,49 @@ impl SandboxWorker {
         };
         if requires_adoption {
             let inspection_started = std::time::Instant::now();
-            let attached = crate::sandbox::runtime_attachment::adopt_bound_runtime(
+            let initial_install = sandbox.work.step == SandboxWorkStep::RunInstall
+                && sandbox.status == layer2_core::sandbox::SandboxStatus::Installing
+                && sandbox.lifecycle.operation.is_none()
+                && sandbox.runtime.as_ref().is_some_and(|binding| {
+                    binding.provision_generation == Some(1) && binding.boot_id.is_some()
+                })
+                && sandbox.lifecycle.home.as_ref().is_some_and(|home| {
+                    home.native_pool.is_some()
+                        && home.receipt.is_some()
+                        && home.request.policy.is_native_vct()
+                })
+                && sandbox.credential.key_generation == 0
+                && !sandbox.credential.delivered
+                && sandbox.credential.pending.is_none()
+                && sandbox.credential.current.is_none();
+            let consolidated_fallback =
+                initial_install && self.config.native_install_fallback_enabled;
+            let admission = if consolidated_fallback {
+                layer3_adapter::InspectionAdmission::initial_install()
+            } else {
+                layer3_adapter::InspectionAdmission::ready()
+            };
+            let inspect = crate::sandbox::runtime_attachment::inspect_bound_runtime_after(
                 self.dependencies.adapter.as_ref(),
                 &sandbox,
                 &self.config.deployment_id,
-            )
-            .await;
+                &admission,
+            );
+            let attached = if initial_install {
+                let trace = layer3_adapter::reopen_diagnostics::Trace::new(
+                    uuid::Uuid::new_v4(),
+                    "initial_install",
+                );
+                tracing::info!(
+                    sandbox_id = %sandbox.id,
+                    attempt_id = %trace.attempt(),
+                    consolidated_fallback,
+                    "Initial native Install inspection started"
+                );
+                trace.run(inspect).await
+            } else {
+                inspect.await
+            };
             tracing::info!(
                 sandbox_id = %sandbox.id,
                 step = ?sandbox.work.step,

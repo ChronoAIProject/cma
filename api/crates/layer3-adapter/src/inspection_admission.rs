@@ -11,6 +11,7 @@ enum Mode {
     Ready,
     Pending(watch::Receiver<bool>),
     OwnerReopen,
+    InitialInstall,
 }
 
 pub struct InspectionRelease(watch::Sender<bool>);
@@ -30,14 +31,19 @@ impl InspectionAdmission {
         Self(Mode::OwnerReopen)
     }
 
-    pub(crate) fn is_owner_reopen(&self) -> bool {
-        matches!(self.0, Mode::OwnerReopen)
+    /// Marks admitted inspection immediately before the first fenced Install.
+    pub fn initial_install() -> Self {
+        Self(Mode::InitialInstall)
+    }
+
+    pub(crate) fn uses_consolidated_native_fallback(&self) -> bool {
+        matches!(self.0, Mode::OwnerReopen | Mode::InitialInstall)
     }
 
     pub(crate) fn is_ready(&self) -> bool {
         match &self.0 {
             Mode::Pending(receiver) => *receiver.borrow(),
-            Mode::Ready | Mode::OwnerReopen => true,
+            Mode::Ready | Mode::OwnerReopen | Mode::InitialInstall => true,
         }
     }
 

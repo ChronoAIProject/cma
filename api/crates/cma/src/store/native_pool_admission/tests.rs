@@ -1,0 +1,191 @@
+use super::*;
+use crate::store::native_cold_pool_retirements::tests::binding;
+use crate::store::sandbox_mongo_integration_tests::{
+    sandbox_lifecycle_tests::claimed_pause_fixture, work_lease_deadline,
+};
+use layer2_core::sandbox::store::{
+    ClaimedWork, SandboxStoreError, SandboxWorkerStore, WorkAuthority,
+};
+
+async fn stores() -> (Database, MongoNativePoolAdmission, MongoNativePoolAdmission) {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set required");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let db = client.database(&format!(
+        "cma_pool_admission_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let writer = MongoNativePoolAdmission::open(&db, "fixture", "ns", "deployment").unwrap();
+    let collector = MongoNativePoolAdmission::open(&db, "fixture", "ns", "deployment").unwrap();
+    (db, writer, collector)
+}
+
+fn allocation(binding: &NativePoolBinding) -> NativePoolAllocation<'_> {
+    NativePoolAllocation {
+        sandbox_id: "sbx_fixture",
+        generation: 1,
+        config_sha256: &binding.config_sha256,
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn native_pool_admission_orders_selection_claim_and_retirement() {
+    let (db, writer, collector) = stores().await;
+    let binding = binding();
+    let allocation = allocation(&binding);
+    let selection = writer.reserve(&allocation).await.unwrap();
+    assert!(!collector.close_for_retirement(&binding).await.unwrap());
+    writer.selected(&selection, &binding).await.unwrap();
+    assert!(!collector.close_for_retirement(&binding).await.unwrap());
+
+    let claim = writer.reserve(&allocation).await.unwrap();
+    writer
+        .claimed(&allocation, &binding, Some(&claim))
+        .await
+        .unwrap();
+    assert!(collector.close_for_retirement(&binding).await.unwrap());
+    assert!(collector.retirement_closed(&binding).await.unwrap());
+    assert!(writer.reserve(&allocation).await.is_err());
+
+    // A retained, exact Claim can still be replayed after an external hold.
+    writer.claimed(&allocation, &binding, None).await.unwrap();
+    let mut replacement = binding.clone();
+    replacement.uid = "different-pool".into();
+    assert!(!collector.close_for_retirement(&replacement).await.unwrap());
+    assert!(!collector.retirement_closed(&replacement).await.unwrap());
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn native_pool_admission_keeps_prior_dispatch_after_retry_and_uid_change() {
+    let (db, writer, collector) = stores().await;
+    let binding = binding();
+    let allocation = allocation(&binding);
+    let uncertain = writer.reserve(&allocation).await.unwrap();
+    let selection = writer.reserve(&allocation).await.unwrap();
+    writer.selected(&selection, &binding).await.unwrap();
+
+    let mut replacement = binding.clone();
+    replacement.template_uid = "different-template".into();
+    let claim = writer.reserve(&allocation).await.unwrap();
+    writer
+        .claimed(&allocation, &replacement, Some(&claim))
+        .await
+        .unwrap();
+    assert!(!collector.close_for_retirement(&binding).await.unwrap());
+
+    let retry = writer.reserve(&allocation).await.unwrap();
+    writer
+        .claimed(&allocation, &binding, Some(&retry))
+        .await
+        .unwrap();
+    assert!(!collector.close_for_retirement(&binding).await.unwrap());
+    let retained = writer
+        .rows
+        .find_one(doc! {"_id": &uncertain})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained.get_str("state").unwrap(), "dispatched");
+    assert!(writer
+        .rows
+        .find_one(doc! {"_id": selection})
+        .await
+        .unwrap()
+        .is_none());
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn native_pool_admission_first_write_race_has_one_winner() {
+    let (db, writer, collector) = stores().await;
+    let binding = binding();
+    let allocation = allocation(&binding);
+    let (permit, retirement) = tokio::join!(
+        writer.reserve(&allocation),
+        collector.close_for_retirement(&binding)
+    );
+    // A transaction write conflict can surface as a retryable store error.
+    // Durable readback decides which side won before either starts provider I/O.
+    if let Ok(permit) = permit {
+        assert!(!retirement.unwrap_or(false));
+        assert!(!collector.close_for_retirement(&binding).await.unwrap());
+        writer.release(&permit).await.unwrap();
+        assert!(collector.close_for_retirement(&binding).await.unwrap());
+    } else {
+        assert!(retirement.unwrap_or(false));
+        assert!(writer.reserve(&allocation).await.is_err());
+    }
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn native_pool_admission_rejects_a_non_scalar_gate() {
+    let (db, writer, collector) = stores().await;
+    let binding = binding();
+    let gate = writer.gate(&binding.config_sha256).unwrap();
+    assert!(collector.close_for_retirement(&binding).await.unwrap());
+    writer
+        .rows
+        .update_one(doc! {"_id":gate}, doc! {"$set":{"active":[0_i64]}})
+        .await
+        .unwrap();
+    assert!(!collector.close_for_retirement(&binding).await.unwrap());
+    assert!(!collector.retirement_closed(&binding).await.unwrap());
+    assert!(writer.reserve(&allocation(&binding)).await.is_err());
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn native_pool_admission_uses_the_worker_publication_session() {
+    let (db, _, _) = stores().await;
+    let store = crate::store::MongoSandboxStore::open(db.client(), db.name())
+        .await
+        .unwrap()
+        .with_renewable_work(true);
+    let writer =
+        MongoNativePoolAdmission::for_sandbox_store(&store, "fixture", "ns", "deployment").unwrap();
+    let (claimed, _) = claimed_pause_fixture(&store, "pool_admission").await;
+    let binding = binding();
+    let allocation = NativePoolAllocation {
+        sandbox_id: &claimed.id.0,
+        ..allocation(&binding)
+    };
+    let authority = WorkAuthority::new(
+        ClaimedWork::Sandbox(Box::new(claimed.clone())),
+        tokio::time::Instant::now(),
+    );
+    crate::store::work_publication::scope(
+        &store,
+        authority.run(
+            async {
+                let permit = writer.reserve(&allocation).await.unwrap();
+                writer.release(&permit).await.unwrap();
+                Ok::<_, SandboxStoreError>(())
+            },
+            || async {
+                store
+                    .renew_sandbox_authority(
+                        &claimed,
+                        &layer2_core::now_rfc3339(),
+                        &work_lease_deadline(),
+                    )
+                    .await
+            },
+        ),
+    )
+    .await
+    .unwrap();
+    let row = store
+        .sandboxes
+        .find_one(doc! {"_id": &claimed.id.0})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get_i64("work_publication_fence").unwrap(), 2);
+    db.drop().await.unwrap();
+}

@@ -251,3 +251,29 @@ fn native_prepared_guidance_alignment_uses_the_same_boolean_gate_from_either_sou
         );
     }
 }
+
+#[test]
+fn native_install_fallback_uses_the_same_boolean_gate_from_either_source() {
+    const SWITCH: &str = "CHRONO_SANDBOX_NATIVE_INSTALL_FALLBACK_ENABLED";
+    assert!(
+        !configured(&[])
+            .unwrap()
+            .features
+            .native_install_fallback_enabled
+    );
+    for (value, expected, override_value) in [("true", true, "false"), ("false", false, "true")] {
+        let bundle = format!("{SWITCH}={value}");
+        let bundled = configured(&[(BUNDLE, &bundle)]).unwrap();
+        let standalone = configured(&[(SWITCH, value)]).unwrap();
+        assert_eq!(bundled.features, standalone.features);
+        assert_eq!(bundled.features.native_install_fallback_enabled, expected);
+
+        let overridden = configured(&[(BUNDLE, &bundle), (SWITCH, override_value)]).unwrap();
+        assert_eq!(
+            overridden.features.native_install_fallback_enabled,
+            !expected
+        );
+    }
+    assert!(configured(&[(BUNDLE, &format!("{SWITCH}=TRUE"))]).is_err());
+    assert!(configured(&[(SWITCH, "TRUE")]).is_err());
+}
