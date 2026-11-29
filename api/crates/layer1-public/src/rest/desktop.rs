@@ -113,9 +113,13 @@ async fn websocket(
         Ok(connection) => connection,
         Err(error) => return problem(error),
     };
+    let permit = crate::request_custody::retain();
     ws.max_message_size(8 * 1024 * 1024)
         .max_frame_size(8 * 1024 * 1024)
-        .on_upgrade(move |socket| relay(state.service, caller, id, socket, connection))
+        .on_upgrade(move |socket| async move {
+            let _permit = permit;
+            relay(state.service, caller, id, socket, connection).await;
+        })
         .into_response()
 }
 

@@ -25,6 +25,9 @@ pub(super) struct Ownership {
     pub block_renewal: AtomicBool,
     pub renewal_entered: Notify,
     pub resume_renewal: Notify,
+    pub block_release: AtomicBool,
+    pub release_entered: Notify,
+    pub resume_release: Notify,
 }
 
 #[derive(Default)]
@@ -189,6 +192,10 @@ impl SandboxSessionStore for Ownership {
         &self,
         owner: &DesktopOwnership,
     ) -> Result<(), SandboxStoreError> {
+        if self.block_release.load(Ordering::SeqCst) {
+            self.release_entered.notify_one();
+            self.resume_release.notified().await;
+        }
         let mut state = self.state.lock().unwrap();
         if state
             .claim
