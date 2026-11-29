@@ -160,6 +160,7 @@ pub(crate) mod pending_launch_homes;
 pub(crate) mod test_visibility;
 #[cfg(test)]
 pub(crate) use mongo_diagnostics::attach_readiness_fixture;
+mod fresh_machine_origin;
 mod managed_machine_origin;
 pub(crate) mod mongo_latency;
 pub(crate) mod mongo_read_telemetry;
@@ -273,6 +274,8 @@ pub use auth::MongoAuthStore;
 pub(crate) use bindings::{MongoBindingCredentials, MongoProviderToolSource};
 pub use checkpoint_objects::MongoCheckpointObjectStore;
 pub(crate) use checkpoint_storage::CheckpointBlobStore;
+#[cfg(test)]
+pub(crate) use checkpoint_storage::RetiredCheckpointStorage;
 pub(crate) use codex_subscriptions::MongoSubscriptionStore;
 pub(crate) use default_profiles::DefaultProfileSpec;
 pub use directory::MongoUserDirectoryStore;

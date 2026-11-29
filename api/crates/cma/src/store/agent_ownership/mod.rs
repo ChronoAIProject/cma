@@ -23,7 +23,8 @@ mod membership;
 mod records;
 mod renewal_batch;
 mod work_discovery;
-use records::{member_from, owner_from, token_filter};
+pub(super) use records::member_from;
+use records::{owner_from, token_filter};
 
 pub(super) const MEMBERS: &str = "cma_agent_manager_members";
 pub(super) const OWNERS: &str = "cma_agent_manager_owners";

@@ -21,7 +21,7 @@ pub(super) async fn credentials(
             provider.clone(),
             DEPLOYMENT_ID,
         )),
-        Arc::new(environment::LocalIdentity),
+        Arc::new(super::super::authority::LocalIdentity),
         database.stores.sandbox_credentials.clone(),
     );
     (credentials, provider_task, provider)

@@ -78,7 +78,7 @@ pub(crate) async fn erase_records(
 }
 
 #[cfg(test)]
-async fn erase_records_for_test(
+pub(in crate::store) async fn erase_records_for_test(
     db: &Database,
     targets: &[Target<'_>],
     cursor: &mut Cursor,
@@ -289,4 +289,6 @@ mod scan_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(in crate::store) use tests::try_drain_execution as test_try_drain_execution;
+pub(in crate::store) use tests::{
+    acknowledge_test_batch, try_drain_execution as test_try_drain_execution,
+};

@@ -138,6 +138,8 @@ export interface SandboxRuntimeUpdate {
   readonly failure?: { readonly code: string; readonly message: string };
   readonly schedule: { readonly timezone: 'Asia/Singapore'; readonly localTime: '02:00' };
   readonly preservesHome: boolean;
+  readonly automaticUpdateEligible?: boolean;
+  readonly automaticUpdateBlockedReason?: string;
 }
 
 export interface WorkspaceSummary {

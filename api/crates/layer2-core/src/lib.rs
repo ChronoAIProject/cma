@@ -105,3 +105,6 @@ pub use sequence::Sequences;
 
 pub mod dependency_diagnostics;
 pub mod event_workers;
+
+// Shared process diagnostics for the adapter, recorder and event transport.
+pub use layer3_adapter::terminal_observation;

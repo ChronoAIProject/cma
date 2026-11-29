@@ -1,8 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import markMarkup from '../assets/brand/cma-mark.svg?raw';
 import { elapsedTime } from './workspaceTime';
 import { ThinkingProgress, type recordedTurnActivity } from './ThinkingProgress';
-const markHtml = { __html: markMarkup };
 import './Thinking.css';
 
 export interface ThinkingActivityBody {
@@ -23,7 +21,7 @@ export interface ThinkingActivity {
 }
 
 interface ThinkingProps {
-  readonly branded?: boolean;
+  readonly showTitle?: boolean;
   readonly waitingForResponse?: boolean;
   readonly progressKey?: string;
   readonly text?: string;
@@ -50,7 +48,7 @@ export function activitySummary(activity: ThinkingActivity): string {
 
 /** Active-turn liveness, with a clock anchored to the public turn record rather than mount. */
 export function Thinking({
-  branded = false,
+  showTitle = true,
   text = '',
   activities = [],
   startedAt,
@@ -86,22 +84,15 @@ export function Thinking({
   return (
     <section className="thinking" aria-label="What the agent is working through">
       <div className="thinking__key">
-        {branded ? null : (
-          <>
-            <span
-              className="thinking__logo"
-              aria-hidden="true"
-              dangerouslySetInnerHTML={markHtml}
-            />
-            <span className="thinking__title" role="status">
-              {waitingForResponse ? 'Waiting for a response' : 'Thinking'}
-            </span>
-          </>
-        )}
+        {showTitle ? (
+          <span className="thinking__title" role="status">
+            {waitingForResponse ? 'Waiting for a response' : 'Thinking'}
+          </span>
+        ) : null}
         {seconds === undefined ? null : (
           <span className="thinking__elapsed">{elapsedTime(seconds * 1000)}</span>
         )}
-        {branded && seconds === undefined ? null : <span aria-hidden="true">·</span>}
+        {showTitle || seconds !== undefined ? <span aria-hidden="true">·</span> : null}
         <button
           type="button"
           className="thinking__activity-toggle"

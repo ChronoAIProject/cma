@@ -39,7 +39,8 @@ pub(super) async fn compose(config: &Config, stores: Arc<MongoStores>) -> Result
             auth,
             crate::auth::attach_subject,
         ));
-    Ok(router(public, crate::health::backend_free_router(stores))
+    let probe = routes::mongo_readiness(config).await?;
+    Ok(router(public, crate::health::backend_free_router(probe))
         .layer(middleware::from_fn_with_state(
             limits,
             crate::rate_limit::admit,

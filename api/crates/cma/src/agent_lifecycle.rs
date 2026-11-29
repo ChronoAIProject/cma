@@ -445,3 +445,18 @@ impl AgentLifecycleProvisioner for InlineAgentLifecycle {
         .await
     }
 }
+
+#[cfg(test)]
+impl InlineAgentLifecycle {
+    pub(crate) async fn hold_worker_slots(&self) -> tokio::sync::OwnedSemaphorePermit {
+        self.worker_slots
+            .clone()
+            .acquire_many_owned(crate::store::DISCOVERY_BATCH as u32)
+            .await
+            .unwrap()
+    }
+
+    pub(crate) async fn recover_lifecycle_for_test(&self, id: &str) {
+        self.run_worker(id).await.unwrap();
+    }
+}

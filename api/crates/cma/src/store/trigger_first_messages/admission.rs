@@ -4,13 +4,6 @@ use layer2_core::resource_access::{ResourceOwner, ResourcePolicyFence};
 use layer2_core::sandbox::store::AgentAdmission;
 use layer2_core::trigger_domain::Launch;
 
-impl MongoSandboxStore {
-    pub(crate) fn with_onboarding_command_admission(mut self, enabled: bool) -> Self {
-        self.onboarding_command_admission = enabled;
-        self
-    }
-}
-
 /// Shares the Agent creation/reuse transaction, after its aggregate is written.
 pub(in crate::store) async fn attach(
     store: &MongoSandboxStore,
