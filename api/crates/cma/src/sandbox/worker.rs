@@ -293,12 +293,7 @@ impl SandboxWorker {
         let mut completed = 0;
         let mut first_error = None;
         for id in due {
-            let at = if self.config.renewable_work {
-                now + started.elapsed()
-            } else {
-                now
-            };
-            match self.run_scheduled(&id, at).await {
+            match self.run_scheduled(&id, now + started.elapsed()).await {
                 Ok(true) => completed += 1,
                 Ok(false) => {}
                 Err(error) => {
