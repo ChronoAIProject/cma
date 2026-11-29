@@ -6,6 +6,7 @@ import { useMemo, useState } from 'react';
 import type { ResourceViewsClient } from './client';
 import type { AppRoute } from '../routing/routes';
 import { useAuthorizedRead } from './useAuthorizedRead';
+import { useAgentInventoryRefresh } from './AgentInventoryRefresh';
 import { ResourceLink } from './ResourceLink';
 import { Button } from '../ui/Button';
 import { creationLabels } from '../agent/provenance';
@@ -92,6 +93,8 @@ export function SharedAgentNavigation({
     [client, cursor, organization, shared, statusFilter],
   );
   const current = useAuthorizedRead(read, true);
+  const scope = scopeValue(organization, shared);
+  const refresh = useAgentInventoryRefresh(scope, current.reload);
   const page = current.state.status === 'ready' ? current.state.value : undefined;
   const stale = current.state.status === 'ready' && current.state.stale;
   const accessSummaries = useAccessSummaries(
@@ -100,7 +103,7 @@ export function SharedAgentNavigation({
     current.state.status === 'ready' && !current.state.stale
       ? current.state.value.items.map((row) => row.agent_id)
       : [],
-    scopeValue(organization, shared),
+    scope,
   );
   const accessPending =
     accessSummaries.pending ||
@@ -112,7 +115,7 @@ export function SharedAgentNavigation({
       <ResourceLink route={{ kind: 'inventory', shared, organization }} onNavigate={onNavigate}>
         All authorized Agents
       </ResourceLink>
-      <Button size="sm" onClick={current.reload}>
+      <Button size="sm" onClick={refresh}>
         Refresh Agents
       </Button>
       {current.state.status === 'loading' ? (
