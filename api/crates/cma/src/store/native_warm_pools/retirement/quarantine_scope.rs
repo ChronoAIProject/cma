@@ -8,13 +8,14 @@
 
 use layer2_core::sandbox::store::RuntimeMigrationAdmissionBasis;
 use layer2_core::sandbox::{
-    RuntimeBinding, SandboxCustomRuntimeState, SandboxHome, SandboxHomeRecovery, SandboxNativePool,
+    RuntimeBinding, SandboxCustomRuntimeState, SandboxHome, SandboxHomeRecovery,
     SandboxRuntimeUpdateState, SandboxStatus,
 };
 use layer2_core::{seconds_from_rfc3339, SandboxId};
-use layer3_adapter::agent_sandbox::{NativePoolBinding, NativePoolClaim};
+use layer3_adapter::agent_sandbox::NativePoolBinding;
 use mongodb::bson::{deserialize_from_bson, Bson, Document};
 
+use crate::store::native_home_claims::native_pool_allocation_unresolved;
 use crate::warm_pools::PoolTarget;
 
 const BLOCKING_LIFECYCLE_FIELDS: &[&str] = &[
@@ -356,67 +357,6 @@ fn home_blocks_target(
         || native_pool_allocation_unresolved(&home, native)
         || home_recovery_blocks(lifecycle, status, &home)
         || pool_blocks_target(&native.request.pool, target)
-}
-
-fn claim_identity_invalid(claim: &NativePoolClaim, native: &SandboxNativePool) -> bool {
-    claim.request != native.request
-        || claim.name.trim().is_empty()
-        || claim.uid.trim().is_empty()
-        || claim.resource_version.trim().is_empty()
-        || claim
-            .sandbox_name
-            .as_deref()
-            .is_some_and(|name| name.trim().is_empty())
-}
-
-fn claims_disagree(expected: &NativePoolClaim, observed: &NativePoolClaim) -> bool {
-    observed.uid != expected.uid
-        || observed.name != expected.name
-        || (expected.sandbox_name.is_some() && observed.sandbox_name != expected.sandbox_name)
-}
-
-fn native_pool_allocation_unresolved(home: &SandboxHome, native: &SandboxNativePool) -> bool {
-    if native.claim.is_none() && !native.cleaned {
-        return true;
-    }
-    if native
-        .claim
-        .as_ref()
-        .is_some_and(|claim| claim_identity_invalid(claim, native))
-    {
-        return true;
-    }
-    if let Some(cleanup) = &native.cleanup {
-        if cleanup
-            .claim
-            .as_ref()
-            .is_some_and(|claim| claim_identity_invalid(claim, native))
-            || native.claim.as_ref().is_some_and(|claim| {
-                cleanup
-                    .claim
-                    .as_ref()
-                    .is_none_or(|observed| claims_disagree(claim, observed))
-            })
-        {
-            return true;
-        }
-    }
-    home.receipt
-        .as_ref()
-        .and_then(|receipt| receipt.native_authority.as_deref())
-        .is_some_and(|origin| {
-            claim_identity_invalid(&origin.claim, native)
-                || native
-                    .claim
-                    .as_ref()
-                    .is_some_and(|claim| claims_disagree(claim, &origin.claim))
-                || native.cleanup.as_ref().is_some_and(|cleanup| {
-                    cleanup
-                        .claim
-                        .as_ref()
-                        .is_none_or(|observed| claims_disagree(&origin.claim, observed))
-                })
-        })
 }
 
 /// A settled `Paused` native-home Sandbox retains `home_recovery` pointing at

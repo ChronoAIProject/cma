@@ -311,6 +311,7 @@ mod legacy_sandbox;
 pub(crate) mod runtime_routing;
 
 pub(crate) mod native_cold_pool_retirements;
+mod native_home_claims;
 pub(crate) mod native_pool_admission;
 pub(crate) mod native_warm_pools;
 pub(crate) mod released_runtimes;
