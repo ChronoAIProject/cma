@@ -3,6 +3,7 @@ import { ApiError, type AgentEnvironment, type EnvironmentFeature } from '@cma/c
 import type { AgentFilesClient } from '../../api/agentFiles';
 import { useAuthorizedRead } from '../../resources/useAuthorizedRead';
 import type { useAgentAccess } from '../../resources/agentAccess';
+import { Alert } from '../../ui/Alert';
 import { Button } from '../../ui/Button';
 import { ComputerToolsHelp } from './ComputerToolsHelp';
 
@@ -186,6 +187,22 @@ export function FileAvailability({
   return <p role="status">File access is unavailable for this Agent.</p>;
 }
 
+function hasScreenAvailabilityRetry(feature: EnvironmentFeature): boolean {
+  return (
+    feature.state === 'temporarily_unavailable' &&
+    feature.reason !== 'browser_paused' &&
+    feature.reason !== 'browser_disconnected'
+  );
+}
+
+export function showScreenReconnect(feature?: EnvironmentFeature): boolean {
+  if (!feature) return true;
+  return (
+    feature.state === 'available' ||
+    (feature.state === 'temporarily_unavailable' && !hasScreenAvailabilityRetry(feature))
+  );
+}
+
 export function FeatureAvailability({
   name,
   feature,
@@ -214,6 +231,22 @@ export function FeatureAvailability({
     );
   if (name === 'Browser' && feature.reason === 'browser_disconnected')
     return <p role="status">Browser disconnected.</p>;
+  if (name === 'Browser' && hasScreenAvailabilityRetry(feature))
+    return (
+      <div className="agent-computer__guidance">
+        <Alert
+          tone="info"
+          title="Live screen is temporarily unavailable."
+          actions={
+            onRetry && (
+              <Button size="sm" variant="primary" onClick={onRetry}>
+                Try again
+              </Button>
+            )
+          }
+        />
+      </div>
+    );
   if (feature.state === 'not_enabled' && (name === 'Browser' || name === 'Files'))
     return (
       <div className="agent-computer__guidance">
@@ -251,7 +284,7 @@ export function FeatureAvailability({
     unsupported: `${display} is not supported by this environment.`,
     not_enabled: `${display} is not enabled for this environment.`,
     forbidden: `${display} access is not permitted.`,
-    temporarily_unavailable: `${display} is temporarily unavailable. Try again.`,
+    temporarily_unavailable: `${display} is temporarily unavailable.`,
   }[feature.state];
   return (
     <>
