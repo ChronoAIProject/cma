@@ -15,6 +15,9 @@ mod ownership;
 #[path = "worker_pacing.rs"]
 mod pacing;
 
+#[path = "worker_renew.rs"]
+mod renew;
+
 use pacing::{
     api_message_recheck_delay, is_channel_message, scope_recheck_delay, unclaimed_cooldown,
     unclaimed_recheck_delay,
@@ -22,9 +25,7 @@ use pacing::{
 
 pub(super) const IO_BOUND: Duration = Duration::from_secs(15);
 const ATTEMPT_BOUND: Duration = Duration::from_secs(45);
-const LEASE_LIFETIME: Duration = Duration::from_secs(30);
-const RENEW_INTERVAL: Duration = Duration::from_secs(10);
-const RENEW_BOUND: Duration = Duration::from_secs(5);
+pub(super) const LEASE_LIFETIME: Duration = Duration::from_secs(30);
 pub(super) const UNCLAIMED_RECHECK_DELAY: Duration = Duration::from_secs(15);
 const ATTACHMENT_CONTROL_RETRY_DELAY: Duration = Duration::from_millis(500);
 
@@ -261,6 +262,7 @@ impl AgentCommandWorker {
         id: &AgentCommandId,
         candidate: AdmittedAgentCommand,
     ) -> Result<Duration, CommandLedgerError> {
+        let claim_started_at = tokio::time::Instant::now();
         let now = SystemTime::now();
         let selected = bounded(self.store.claim_observed_command(
             CommandClaimRequest {
@@ -358,32 +360,29 @@ impl AgentCommandWorker {
                 )
                 .await;
         }
-        let attempt = self.drive(&command, &claim).await;
+        let attempt = self.drive(&command, &claim, claim_started_at).await;
         self.settle(&command, &claim, attempt).await
     }
 
-    async fn drive(&self, command: &AdmittedAgentCommand, claim: &CommandClaim) -> CommandAttempt {
-        let renew = async {
-            loop {
-                tokio::time::sleep(RENEW_INTERVAL).await;
-                let now = SystemTime::now();
-                let renewed = tokio::time::timeout(
-                    RENEW_BOUND,
-                    self.store.renew_command_claim(
-                        claim,
-                        rfc3339_at(now),
-                        rfc3339_at(now + LEASE_LIFETIME),
-                    ),
-                )
-                .await;
-                if !matches!(renewed, Ok(Ok(()))) {
-                    return;
-                }
-            }
-        };
+    async fn drive(
+        &self,
+        command: &AdmittedAgentCommand,
+        claim: &CommandClaim,
+        claim_started_at: tokio::time::Instant,
+    ) -> CommandAttempt {
+        if tokio::time::Instant::now() >= renew::abort_deadline(claim_started_at) {
+            renew::log_abort_before_execute(claim);
+            return CommandAttempt::Retry;
+        }
+        let renew = Box::pin(renew::maintain_claim_lease(
+            self.store.as_ref(),
+            claim,
+            claim_started_at,
+        ));
         tokio::select! {
-            result = tokio::time::timeout(ATTEMPT_BOUND, self.execution.execute(command)) => result.unwrap_or(CommandAttempt::Retry),
+            biased;
             () = renew => CommandAttempt::Retry,
+            result = tokio::time::timeout(ATTEMPT_BOUND, self.execution.execute(command)) => result.unwrap_or(CommandAttempt::Retry),
         }
     }
 
