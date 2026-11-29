@@ -1,3 +1,4 @@
+use super::ColdPoolHold;
 use super::{
     AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest,
     NativePoolCleanup, NativePoolConfiguration, NativePoolSpec, NativePoolStatus, Result,
@@ -28,6 +29,46 @@ pub enum NativePoolRetirement {
 /// Native pool effects exposed to durable control-plane workers and operators.
 #[async_trait::async_trait]
 pub trait NativePoolControl: Send + Sync {
+    async fn cold_pool_discovery(
+        &self,
+        _bindings: &[NativePoolBinding],
+        _created_before: i64,
+    ) -> Result<Vec<Option<ColdPoolHold>>> {
+        Err(crate::AdapterError::Unsupported(
+            "cold pool discovery is unavailable".into(),
+        ))
+    }
+
+    async fn cold_pool_hold(
+        &self,
+        _binding: &NativePoolBinding,
+        _created_before: i64,
+        _resuming: bool,
+    ) -> Result<Option<ColdPoolHold>> {
+        Err(crate::AdapterError::Unsupported(
+            "cold pool retirement is unavailable".into(),
+        ))
+    }
+
+    async fn begin_cold_retirement(
+        &self,
+        _binding: &NativePoolBinding,
+        _created_before: i64,
+    ) -> Result<bool> {
+        Err(crate::AdapterError::Unsupported(
+            "cold pool retirement is unavailable".into(),
+        ))
+    }
+
+    async fn retire_cold_pool_outcome(
+        &self,
+        _binding: &NativePoolBinding,
+    ) -> Result<NativePoolRetirement> {
+        Err(crate::AdapterError::Unsupported(
+            "cold pool retirement is unavailable".into(),
+        ))
+    }
+
     /// Freeze new admission before the caller rechecks its durable allocations.
     async fn begin_retirement(&self, _binding: &NativePoolBinding) -> Result<()> {
         Err(crate::AdapterError::Unsupported(
@@ -182,6 +223,38 @@ pub trait NativePoolControl: Send + Sync {
 
 #[async_trait::async_trait]
 impl NativePoolControl for AgentSandboxPools {
+    async fn cold_pool_discovery(
+        &self,
+        bindings: &[NativePoolBinding],
+        created_before: i64,
+    ) -> Result<Vec<Option<ColdPoolHold>>> {
+        self.cold_pool_discovery(bindings, created_before).await
+    }
+
+    async fn cold_pool_hold(
+        &self,
+        binding: &NativePoolBinding,
+        created_before: i64,
+        resuming: bool,
+    ) -> Result<Option<ColdPoolHold>> {
+        self.cold_pool_hold(binding, created_before, resuming).await
+    }
+
+    async fn begin_cold_retirement(
+        &self,
+        binding: &NativePoolBinding,
+        created_before: i64,
+    ) -> Result<bool> {
+        self.begin_cold_retirement(binding, created_before).await
+    }
+
+    async fn retire_cold_pool_outcome(
+        &self,
+        binding: &NativePoolBinding,
+    ) -> Result<NativePoolRetirement> {
+        self.retire_cold_pool_outcome(binding).await
+    }
+
     async fn begin_retirement(&self, binding: &NativePoolBinding) -> Result<()> {
         self.begin_retirement(binding).await
     }

@@ -14,7 +14,11 @@ use crate::HomeVolumeAttachment;
 pub(super) const RETIRING: &str = "cma/native-pool-retiring";
 
 pub(super) fn admitting(pool: &DynamicObject) -> Result<()> {
-    if pool.annotations().contains_key(RETIRING) {
+    if pool.annotations().contains_key(RETIRING)
+        || pool
+            .annotations()
+            .contains_key(super::cold_retirement::RETIRING)
+    {
         return Err(rejected(
             "native pool is retiring and refuses new admission",
         ));
@@ -70,12 +74,22 @@ impl AgentSandboxPools {
         binding: &NativePoolBinding,
         retained_homes: &[HomeVolumeAttachment],
     ) -> Result<NativePoolRetirement> {
+        self.retire_definitions(binding, retained_homes, |_, pool| retirement_target(pool))
+            .await
+    }
+
+    pub(super) async fn retire_definitions(
+        &self,
+        binding: &NativePoolBinding,
+        retained_homes: &[HomeVolumeAttachment],
+        check_pool: fn(&NativePoolBinding, &DynamicObject) -> Result<bool>,
+    ) -> Result<NativePoolRetirement> {
         let (_, pool) = self.retirement_definitions(binding).await?;
         let pool_deleting = pool
             .as_ref()
             .is_some_and(|pool| pool.metadata.deletion_timestamp.is_some());
         if let Some(pool) = &pool {
-            let zero = retirement_target(pool)?;
+            let zero = check_pool(binding, pool)?;
             if pool_deleting {
                 return Ok(NativePoolRetirement::PendingDeletion);
             }
@@ -94,7 +108,7 @@ impl AgentSandboxPools {
         let (_, pool) = self.retirement_definitions(binding).await?;
         self.prove_retirement_homes(binding, retained_homes).await?;
         if let Some(pool) = pool {
-            if !retirement_target(&pool)? {
+            if !check_pool(binding, &pool)? {
                 return Ok(NativePoolRetirement::PendingDrain);
             }
             if !delete_definition(&self.pools, &pool).await? {
@@ -268,11 +282,19 @@ async fn delete_definition(api: &Api<DynamicObject>, original: &DynamicObject) -
     if original.metadata.deletion_timestamp.is_some() {
         return Ok(false);
     }
+    let (Some(uid), Some(resource_version)) = (
+        original.uid().filter(|uid| !uid.is_empty()),
+        original
+            .resource_version()
+            .filter(|version| !version.is_empty()),
+    ) else {
+        return Err(rejected("native retirement definition has no CAS identity"));
+    };
     let params = DeleteParams {
         propagation_policy: Some(PropagationPolicy::Foreground),
         preconditions: Some(Preconditions {
-            uid: original.uid(),
-            resource_version: original.resource_version(),
+            uid: Some(uid),
+            resource_version: Some(resource_version),
         }),
         ..Default::default()
     };

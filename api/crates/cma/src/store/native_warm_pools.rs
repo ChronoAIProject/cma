@@ -17,6 +17,7 @@ use crate::warm_pools::{
 
 pub(super) const COLLECTION: &str = "native_warm_pool_targets";
 mod activation;
+mod cold_retirement;
 mod create_cutover;
 mod failure;
 mod fixed_prewarm;
