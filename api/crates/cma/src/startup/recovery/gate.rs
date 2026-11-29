@@ -1,6 +1,6 @@
 //! Publish a router and take request custody under the same process-drain latch.
 use crate::{
-    agent_manager::{relay::Relay, AgentManager},
+    agent_manager::{relay::Relay, AgentManager, DrainCause},
     startup::admission::unavailable,
 };
 use axum::{
@@ -32,8 +32,14 @@ const GENERATION_REQUESTS: u32 = 65_536;
 pub(super) struct Gate {
     state: Arc<Mutex<Service>>,
     done: watch::Sender<Option<bool>>,
-    stop: watch::Sender<Option<Instant>>,
+    stop: watch::Sender<Option<Stop>>,
     bounded: Arc<Semaphore>,
+}
+
+#[derive(Clone, Copy)]
+struct Stop {
+    deadline: Instant,
+    cause: DrainCause,
 }
 
 enum Service {
@@ -81,6 +87,10 @@ impl Gate {
     }
 
     pub(super) fn close(&self) {
+        self.close_for(DrainCause::Shutdown);
+    }
+
+    pub(super) fn close_for(&self, cause: DrainCause) {
         let mut state = self.state.lock().unwrap();
         if !matches!(*state, Service::Draining(_)) {
             let relay = match &*state {
@@ -88,8 +98,10 @@ impl Gate {
                 _ => None,
             };
             *state = Service::Draining(relay);
-            self.stop
-                .send_replace(Some(Instant::now() + super::PRESTOP_LIMIT));
+            self.stop.send_replace(Some(Stop {
+                deadline: Instant::now() + super::PRESTOP_LIMIT,
+                cause,
+            }));
         }
     }
 
@@ -98,7 +110,11 @@ impl Gate {
     }
 
     pub(super) fn stop_deadline(&self) -> Option<Instant> {
-        *self.stop.borrow()
+        self.stop.borrow().map(|stop| stop.deadline)
+    }
+
+    pub(super) fn stop_cause(&self) -> Option<DrainCause> {
+        self.stop.borrow().map(|stop| stop.cause)
     }
 
     pub(super) async fn stopped(&self) {
@@ -106,7 +122,7 @@ impl Gate {
     }
 
     pub(super) async fn drain(&self) -> Result<(), String> {
-        self.close();
+        self.close_for(DrainCause::PreStop);
         if self
             .done
             .subscribe()

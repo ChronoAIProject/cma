@@ -256,17 +256,14 @@ async fn teardown(
     let deadline = gate
         .stop_deadline()
         .unwrap_or_else(|| Clock::now() + PRESTOP_LIMIT);
+    let cause = gate.stop_cause().unwrap_or(DrainCause::OwnershipFailure);
     if let Some(manager) = manager {
         manager.stop_admission();
     }
     finish_drain(gate, deadline, async {
         let ownership = async {
             match manager {
-                Some(manager) => {
-                    manager
-                        .drain_contained(DrainCause::Shutdown, deadline)
-                        .await
-                }
+                Some(manager) => manager.drain_contained(cause, deadline).await,
                 None => Ok(()),
             }
         };

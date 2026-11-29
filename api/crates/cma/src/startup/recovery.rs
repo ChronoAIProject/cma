@@ -93,7 +93,7 @@ async fn serve_on(
             }
         },
         result = &mut server => {
-            gate.close();
+            gate.close_for(agent_manager::DrainCause::HttpFailure);
             return http_result(result).and(owner.await)
                 .and(Err("HTTP server exited before the recovery supervisor".into()));
         },
