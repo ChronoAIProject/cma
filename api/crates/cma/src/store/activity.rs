@@ -78,7 +78,6 @@ impl MongoActivityStore {
         observer: &mut StartupObserver,
     ) -> Result<Self, StoreError> {
         let database = client.database(database);
-        document_schema::verify_existing_collections(&database, &[ACTIVITY]).await?;
         let assessment = observer
             .assess(Contract::Activity, schema::inspect(&database, retention))
             .await?;
@@ -108,8 +107,12 @@ impl ActivityStore for MongoActivityStore {
         self.entries
             .find_one(doc! {"_id": &id.0})
             .await
-            .map(|document| document.map(|entry| entry.record))
-            .map_err(|_| StoreError::Unavailable("activity lookup unavailable".into()))
+            .map_err(|_| StoreError::Unavailable("activity lookup unavailable".into()))?
+            .map(|entry| {
+                document_schema::require_current(entry.document_schema_version)?;
+                Ok(entry.record)
+            })
+            .transpose()
     }
 
     async fn identify_attempt(&self, record: &ActivityRecord) -> Result<(), StoreError> {
@@ -184,6 +187,8 @@ impl ActivityStore for MongoActivityStore {
 
 fn open_attempt(id: &ActivityId) -> Document {
     doc! {"_id": &id.0, "record.outcome.status": "failed",
+    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+    "$expr": {"$in": [{"$type":"$document_schema_version"}, ["int", "long"]]},
     "record.outcome.code": ACTIVITY_OUTCOME_UNCONFIRMED}
 }
 
