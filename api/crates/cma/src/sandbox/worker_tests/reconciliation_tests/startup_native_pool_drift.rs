@@ -230,8 +230,6 @@ async fn startup_native_pool_drift_or_absence_preserves_retained_binding() {
         .unwrap()
         .unwrap();
         assert_eq!(fixture.control.other_settled.load(Ordering::SeqCst), 8);
-        fixture.control.assert_no_cleanup();
-        assert!(fixture.reconciler.binding_is_held(&fixture.original.id));
         assert_eq!(
             fixture
                 .store
@@ -241,6 +239,23 @@ async fn startup_native_pool_drift_or_absence_preserves_retained_binding() {
                 .unwrap(),
             Some(fixture.original.clone())
         );
+        if !template_absent {
+            // An intact original template authorizes the retained binding
+            // after pool removal. Startup can then check orphan authority.
+            assert!(!fixture.reconciler.binding_is_held(&fixture.original.id));
+            let state = fixture.native.api.state.lock().unwrap();
+            assert_eq!(state.assignments.len(), 1);
+            for resource in [fixture.native.claim_path.as_str(), api::MEMBER, api::VOLUME] {
+                assert!(state.rows.contains_key(resource));
+                assert!(!state
+                    .calls
+                    .iter()
+                    .any(|(method, path)| { method == "DELETE" && path == resource }));
+            }
+            continue;
+        }
+        fixture.control.assert_no_cleanup();
+        assert!(fixture.reconciler.binding_is_held(&fixture.original.id));
 
         fixture
             .control
