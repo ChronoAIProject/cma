@@ -157,6 +157,8 @@ impl AgentManager {
         registry.install_ownership(coordinator.clone());
         Arc::new(Self {
             serving: AtomicBool::new(coordinator.is_ready()),
+            confirmed_ownership: Mutex::new(Instant::now()),
+            failed_by_expiry: AtomicBool::new(false),
             coordinator,
             store,
             registry,
