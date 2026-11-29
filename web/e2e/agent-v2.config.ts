@@ -24,6 +24,7 @@ export default defineConfig({
   testDir: '.',
   testMatch: [
     'agent-v2.check.ts',
+    'agent-admission-recovery.check.ts',
     'agent-draft-binding.check.ts',
     'agent-draft-identity-refresh.check.ts',
     'agent-v2-cjk.check.ts',
