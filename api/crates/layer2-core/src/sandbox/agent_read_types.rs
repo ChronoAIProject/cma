@@ -177,6 +177,8 @@ pub enum AgentReadError {
     Forbidden,
     #[error("agent not found")]
     NotFound,
+    #[error("the Agent's Sandbox is missing")]
+    SandboxMissing,
     #[error("invalid page request")]
     InvalidPage,
     #[error("transcript exceeds the complete result budget; request limit=32 and follow next")]
@@ -204,6 +206,7 @@ impl AgentReadError {
             Self::Access(_) => "resource_access_failed",
             Self::Forbidden => "forbidden",
             Self::NotFound => "agent_not_found",
+            Self::SandboxMissing => "agent_sandbox_missing",
             Self::InvalidPage => "invalid_page",
             Self::TranscriptPaginationRequired => "transcript_pagination_required",
             Self::CapabilityUnsupported { .. } => "agent_capability_unsupported",

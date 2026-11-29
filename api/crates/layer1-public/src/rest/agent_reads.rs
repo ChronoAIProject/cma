@@ -128,7 +128,8 @@ pub(crate) async fn events(
         ("after" = Option<u64>, Query, description = "Continuation source sequence from next."),
         ("through" = Option<u64>, Query, description = "Fixed source high-water mark from next. Changed histories require a fresh first page.")
     ),
-    responses((status = 200, body = AgentTranscriptView))
+    responses((status = 200, body = AgentTranscriptView),
+        (status = 409, description = "The personal Agent's Sandbox is missing", body = crate::rest::ProblemDocument, content_type = "application/problem+json"))
 )]
 pub(crate) async fn transcript(
     State(state): State<AgentRoutesState>,
@@ -249,7 +250,8 @@ pub(crate) async fn history(
     path = "/api/v1/agents/{id}/usage",
     tag = "agent usage",
     params(("id" = String, Path)),
-    responses((status = 200, body = AgentUsageView))
+    responses((status = 200, body = AgentUsageView),
+        (status = 409, description = "The personal Agent's Sandbox is missing", body = crate::rest::ProblemDocument, content_type = "application/problem+json"))
 )]
 pub(crate) async fn usage(
     State(state): State<AgentRoutesState>,

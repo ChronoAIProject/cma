@@ -196,6 +196,8 @@ pub enum ResourceAccessStoreError {
     Conflict,
     #[error("resource authorization data is inconsistent")]
     Corrupt,
+    #[error("Agent authorization snapshot is missing its Sandbox")]
+    AgentSandboxAbsent(Box<crate::sandbox::Agent>),
     #[error("resource authorization store is unavailable")]
     Unavailable,
     #[error("interactive Agent sharing requires independent isolation or a compatible whole-Sandbox grant")]
@@ -313,6 +315,22 @@ pub trait ResourceAccessStore: Send + Sync {
         &self,
         target: &ResourceTarget,
     ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError>;
+
+    /// Initial detail reads may distinguish an absent joined Sandbox so the
+    /// service can seek a separate owner-only refusal. This grants no access.
+    async fn agent_projection_snapshot(
+        &self,
+        target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+        self.resource_access_snapshot(target).await
+    }
+
+    async fn confirm_agent_projection_orphan(
+        &self,
+        _agent: &crate::sandbox::Agent,
+    ) -> Result<bool, ResourceAccessStoreError> {
+        Ok(false)
+    }
 
     /// Read several current snapshots under one store transaction. Implementors
     /// should keep the reads in one session so inventory release validation does

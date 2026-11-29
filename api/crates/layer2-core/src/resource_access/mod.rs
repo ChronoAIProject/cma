@@ -11,6 +11,7 @@ mod identity;
 mod inventory;
 mod inventory_memberships;
 pub(crate) use inventory_memberships::InventoryMemberships;
+mod agent_projection;
 mod lineage;
 mod observation;
 mod personal;
