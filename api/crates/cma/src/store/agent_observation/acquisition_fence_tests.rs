@@ -31,6 +31,55 @@ async fn pin_lease(observer: &MongoAgentObservation, agent: &Agent) -> mongodb::
 
 #[tokio::test]
 #[ignore = "requires the disposable Mongo replica-set runner"]
+async fn ordinary_observation_acquisition_survives_a_held_member_write() {
+    let (db, observer, agent) = setup().await;
+    let mut member_write = db.client().start_session().await.unwrap();
+    start_transaction(&mut member_write).await.unwrap();
+    let member = doc! {"_id": &observer.coordinator.instance_id};
+    assert_eq!(
+        observer
+            .members
+            .update_one(member, doc! {"$inc": {"effect_revision": 1_i64}})
+            .session(&mut member_write)
+            .await
+            .unwrap()
+            .matched_count,
+        1
+    );
+
+    // Cold placement and normal expiry are independent of writes to the
+    // member shared by every Agent assigned to this replica.
+    let first = observer.destination(&agent.id, &agent.created_at).await;
+    let renewed = if let Ok(first) = &first {
+        let expired = mongodb::bson::DateTime::from_millis(0);
+        assert_eq!(
+            observer
+                .leases
+                .update_one(
+                    lease::filter(&first.authority.token).unwrap(),
+                    doc! {"$set": {"expires_at": expired, "next_refresh_at": expired}},
+                )
+                .await
+                .unwrap()
+                .matched_count,
+            1
+        );
+        Some(observer.destination(&agent.id, &agent.created_at).await)
+    } else {
+        None
+    };
+    member_write.abort_guarded().await.unwrap();
+    let first = first.unwrap();
+    let renewed = renewed.unwrap().unwrap();
+    assert_eq!(first.member.instance_id, observer.coordinator.instance_id);
+    assert_eq!(first.authority.token.epoch, 1);
+    assert_eq!(renewed.authority.token.epoch, 2);
+    assert_eq!(renewed.member.instance_id, first.member.instance_id);
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable Mongo replica-set runner"]
 async fn observation_reselection_fences_a_candidate_draining_or_heartbeating_after_snapshot() {
     for draining in [false, true] {
         let (db, observer, agent) = setup().await;

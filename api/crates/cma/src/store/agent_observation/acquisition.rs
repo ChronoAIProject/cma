@@ -179,7 +179,15 @@ impl MongoAgentObservation {
             true => return Ok(current),
             false => false,
         };
-        self.fence_member(instance, true, session).await?;
+        // Early takeover needs to serialize with both members. Ordinary
+        // acquisition already has a per-Agent fence and rechecks membership
+        // before routing. Writing the member here couples every cold Agent
+        // on the same replica to a single transaction lock.
+        if takeover {
+            self.fence_member(instance, true, session).await?;
+        } else if self.member_serving(instance, session).await? != Some(true) {
+            return Err(Error::MemberUnavailable);
+        }
         let mut filter = lease::filter(&token)?;
         let next_refresh_fits = doc! {"$lte": ["$next_refresh_at", {"$add": ["$$NOW", LEASE_MS]}]};
         let cadence = if takeover {
