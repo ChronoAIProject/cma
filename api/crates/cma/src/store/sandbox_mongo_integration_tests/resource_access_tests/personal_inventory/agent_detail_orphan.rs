@@ -41,11 +41,18 @@ async fn assert_owner_detail_read_contract(orphan_status: AgentStatus) {
             AgentStatus::Deleted
         };
         agent.deleted_at = (agent.status == AgentStatus::Deleted).then_some(NOW.into());
+        if agent.status == AgentStatus::Paused {
+            agent.conversation.conversation_id = Some("retained-conversation".into());
+            agent.conversation.runtime_generation = Some(1);
+            agent.ready_at = Some(NOW.into());
+            agent.work.step = AgentWorkStep::None;
+        }
         agent.capabilities = layer2_core::RuntimeCapabilities::new([
             layer2_core::RuntimeCapability::Conversation,
             layer2_core::RuntimeCapability::Usage,
         ]);
         agent.conversation.last_seq = 1;
+        agent.validate_conversation().unwrap();
         f.store
             .agents
             .replace_one(
