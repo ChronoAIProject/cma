@@ -238,6 +238,9 @@
   gap: 8px;
   align-items: center;
   min-width: 0;
+  /* Keep the shared focus ring inside the sidebar's clipping edge. */
+  padding-block-start: 4px;
+  padding-inline: 4px;
 }
 .navigation-filters__views {
   display: flex;
