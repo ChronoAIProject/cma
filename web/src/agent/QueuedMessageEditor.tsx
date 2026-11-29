@@ -7,6 +7,7 @@ import {
   attachmentMarker,
   describeAttachment,
   splitAttachmentMessage,
+  toMessageAttachment,
   transferredFiles,
   type DraftAttachment,
   type UploadAttachment,
@@ -73,18 +74,7 @@ export function QueuedMessageEditor({
     attachments.add(incoming);
   };
   function draftMessage() {
-    const added = attachments.items.flatMap((item) =>
-      item.uploaded
-        ? [
-            {
-              name: item.uploaded.name,
-              path: item.uploaded.path,
-              media_type: item.uploaded.mediaType,
-              size_bytes: item.uploaded.size,
-            },
-          ]
-        : [],
-    );
+    const added = attachments.items.map(toMessageAttachment).filter((entry) => entry !== undefined);
     const manifest = [...existing, ...added];
     return manifest.length
       ? `${text.trim() || 'Please review the attached files.'}${attachmentMarker}${JSON.stringify(manifest, null, 2)}`

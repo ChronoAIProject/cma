@@ -94,15 +94,21 @@ export function splitAttachmentMessage(
   }
 }
 
-/** The model receives exact server-confirmed paths, never a client-chosen destination. */
+/** Keep the display name from the draft and the destination from the upload receipt. */
+export function toMessageAttachment(item: DraftAttachment): MessageAttachment | undefined {
+  const { uploaded } = item;
+  if (item.status !== 'ready' || uploaded === undefined) return undefined;
+  return {
+    name: describeAttachment(item).name,
+    path: uploaded.path,
+    media_type: uploaded.mediaType,
+    size_bytes: uploaded.size,
+  };
+}
+
 export function attachmentMessage(content: string, items: readonly DraftAttachment[]): string {
   if (items.length === 0) return content.trim();
-  if (items.some((item) => item.status !== 'ready' || item.uploaded === undefined)) return '';
-  const manifest = items.map(({ uploaded }) => ({
-    name: uploaded!.name,
-    path: uploaded!.path,
-    media_type: uploaded!.mediaType,
-    size_bytes: uploaded!.size,
-  }));
+  const manifest = items.map(toMessageAttachment);
+  if (manifest.includes(undefined)) return '';
   return `${content.trim() || 'Please review the attached files.'}${attachmentMarker}${JSON.stringify(manifest, null, 2)}`;
 }
