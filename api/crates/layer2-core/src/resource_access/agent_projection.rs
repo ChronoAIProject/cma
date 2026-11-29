@@ -44,7 +44,6 @@ impl ResourceAccessService {
             other => return Ok(other?),
         };
         if !matches!(target, ResourceTarget::Agent { agent_id } if agent.id == *agent_id)
-            || agent.status != crate::sandbox::AgentStatus::Deleted
             || !AccessDecision::personal(owner.caller, &agent.owner).allows(owner.capability)
             || agent.capabilities.require([owner.runtime]).is_err()
         {

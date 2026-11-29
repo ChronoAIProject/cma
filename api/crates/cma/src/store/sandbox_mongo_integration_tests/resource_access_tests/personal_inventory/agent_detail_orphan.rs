@@ -8,6 +8,16 @@ use tower::ServiceExt;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn owner_detail_reads_report_only_a_confirmed_missing_agent_sandbox() {
+    assert_owner_detail_read_contract(AgentStatus::Deleted).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn owner_detail_reads_report_only_a_confirmed_missing_agent_sandbox_for_paused_agent() {
+    assert_owner_detail_read_contract(AgentStatus::Paused).await;
+}
+
+async fn assert_owner_detail_read_contract(orphan_status: AgentStatus) {
     let f = fixture::Fixture::readers(2, 3, true).await;
     let root = f
         .store
@@ -25,8 +35,12 @@ async fn owner_detail_reads_report_only_a_confirmed_missing_agent_sandbox() {
             .unwrap()
             .unwrap();
         let mut agent = crate::store::agents::read_agent(&document).unwrap();
-        agent.status = AgentStatus::Deleted;
-        agent.deleted_at = Some(NOW.into());
+        agent.status = if id == "agt_list_0000" {
+            orphan_status
+        } else {
+            AgentStatus::Deleted
+        };
+        agent.deleted_at = (agent.status == AgentStatus::Deleted).then_some(NOW.into());
         agent.capabilities = layer2_core::RuntimeCapabilities::new([
             layer2_core::RuntimeCapability::Conversation,
             layer2_core::RuntimeCapability::Usage,
@@ -171,7 +185,22 @@ async fn owner_detail_reads_report_only_a_confirmed_missing_agent_sandbox() {
         )
         .await
         .unwrap();
-    f.store.sandboxes.insert_one(root).await.unwrap();
+    let mut malformed = root.clone();
+    malformed.remove("record");
+    f.store.sandboxes.insert_one(malformed).await.unwrap();
+    let (status, unreadable_parent) =
+        public::request(&app, "/api/v1/agents/agt_list_0000/transcript").await;
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{unreadable_parent}"
+    );
+    assert_eq!(unreadable_parent["code"], "resource_access_unavailable");
+    f.store
+        .sandboxes
+        .replace_one(doc! {"_id":"sbx_list_0000"}, root)
+        .await
+        .unwrap();
     let (status, repaired) = public::request(&app, "/api/v1/agents/agt_list_0000/transcript").await;
     assert_eq!(status, StatusCode::OK, "{repaired}");
     f.close().await;
