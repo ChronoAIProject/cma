@@ -177,6 +177,15 @@ pub(in crate::store) async fn inspect(
     Ok(pending)
 }
 
+#[cfg(test)]
+pub(in crate::store) async fn prepare_test_database(database: &Database) {
+    for (collection, definition) in inspect(database).await.expect("inspect test startup floor") {
+        create(database, collection, definition)
+            .await
+            .expect("install test startup floor");
+    }
+}
+
 pub(in crate::store) async fn create(
     database: &Database,
     collection: &str,
