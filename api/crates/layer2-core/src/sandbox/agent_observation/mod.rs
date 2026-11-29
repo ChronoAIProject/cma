@@ -361,6 +361,10 @@ impl AgentObservationSubscription {
                 .service
                 .upgrade()
                 .is_none_or(|service| !service.store.ready())
+            || matches!(
+                self.receiver.borrow().as_ref(),
+                Some(Err(AgentReadError::Unavailable(_)))
+            )
     }
 }
 impl Drop for AgentObservationSubscription {
