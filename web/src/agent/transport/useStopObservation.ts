@@ -1,15 +1,16 @@
-import { useMemo, type RefObject } from 'react';
+import { useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import type { AgentResourceState } from '../controllerTypes';
 import type { ConversationState } from '../model';
 import type { AgentV2Session } from './client';
 import { useControlStatus } from './controlStatus';
-import { StopObservation } from './stopObservation';
+import { backgrounded, StopObservation } from './stopObservation';
 
 export function useStopObservation(
   session: AgentV2Session | undefined,
   binding: ConversationState['responseBinding'],
   state: RefObject<AgentResourceState>,
   onIdentityChange: (error: unknown) => boolean,
+  reload: () => void,
 ) {
   const stop = useMemo(
     () =>
@@ -42,5 +43,39 @@ export function useStopObservation(
       }),
     [state],
   );
-  return { controlStatus: useControlStatus(session, binding, onIdentityChange, stop), stop };
+  const visibleSession = useRef<AgentV2Session | undefined>(undefined);
+  useLayoutEffect(() => {
+    visibleSession.current = session;
+    return () => {
+      visibleSession.current = undefined;
+    };
+  }, [session]);
+  const { notice, stopRequest, presentation, stopOwnsNotice } = useControlStatus(
+    session,
+    binding,
+    onIdentityChange,
+    stop,
+  );
+  const stopPresentation = presentation && {
+    phase: presentation.phase,
+    delivered: presentation.delivered,
+    onCheckStatus: () => {
+      const current = state.current;
+      if (
+        current.status === 'ready' &&
+        current.v2 === visibleSession.current &&
+        !backgrounded() &&
+        stop.isCurrent(presentation.receipt)
+      )
+        reload();
+    },
+  };
+  return {
+    controlStatus: {
+      controlNotice: stopOwnsNotice ? undefined : notice,
+      stopRequest,
+      stopPresentation,
+    },
+    stop,
+  };
 }

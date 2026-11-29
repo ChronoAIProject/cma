@@ -50,13 +50,14 @@ function View() {
 }
 function setup(initial: AuthState = signedIn) {
   const current = vi.fn<() => Promise<AuthState>>().mockResolvedValue(initial);
-  const provider: AuthProvider = { current, signIn: async () => {}, signOut: async () => {} };
+  const signOut = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+  const provider: AuthProvider = { current, signIn: async () => {}, signOut };
   const view = render(
     <AuthContextProvider provider={provider}>
       <View />
     </AuthContextProvider>,
   );
-  return { current, ...view };
+  return { current, signOut, ...view };
 }
 beforeEach(() => {
   vi.useFakeTimers();
@@ -200,4 +201,36 @@ it('ignores a pending result after sign-out and cancels timers on unmount', asyn
     await vi.advanceTimersByTimeAsync(60000);
   });
   expect(current).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  new TypeError('Failed to fetch'),
+  new DOMException('Operation timed out', 'TimeoutError'),
+  new Error('Sign-out did not complete. Please try again.'),
+])('keeps a failed sign-out available for an explicit retry (%s)', async (failure) => {
+  const { current, signOut } = setup();
+  signOut.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
+  await act(async () => {});
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' })));
+
+  expect(screen.getByRole('heading', { name: 'Sign-out did not complete' })).toBeVisible();
+  expect(screen.getByText(/Your session may still be active/)).toBeVisible();
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  await act(async () => {
+    fireEvent(window, new Event('online'));
+    fireEvent(window, new Event('focus'));
+    fireEvent(window, new PageTransitionEvent('pagehide', { persisted: true }));
+    fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }));
+    await vi.advanceTimersByTimeAsync(30000);
+  });
+  expect(current).toHaveBeenCalledTimes(1);
+  expect(signOut).toHaveBeenCalledTimes(1);
+
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Retry sign-out' })));
+  expect(signOut).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole('heading', { name: 'Sign-out did not complete' })).toBeVisible();
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Retry sign-out' })));
+  expect(signOut).toHaveBeenCalledTimes(3);
+  expect(current).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('anonymous')).toBeVisible();
 });

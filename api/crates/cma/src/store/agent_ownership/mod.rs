@@ -10,7 +10,6 @@ use layer2_core::AgentId;
 use mongodb::bson::{doc, Document};
 use mongodb::{Client, ClientSession, Collection, Database};
 
-use super::durability::majority_collection;
 use super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, start_transaction, CommitOutcome,
 };
@@ -22,6 +21,7 @@ mod failure;
 mod membership;
 mod records;
 mod renewal_batch;
+mod startup;
 mod work_discovery;
 pub(super) use records::member_from;
 use records::{owner_from, token_filter};
@@ -70,87 +70,6 @@ impl FenceError {
 }
 
 impl MongoAgentOwnership {
-    pub(crate) async fn open(client: &Client, name: &str) -> Result<Self, OwnershipError> {
-        let receiver_diagnostics_enabled = failure::diagnostics_enabled(std::env::var(
-            "CHRONO_AGENT_MANAGER_OWNERSHIP_DIAGNOSTICS_ENABLED",
-        ))?;
-        let database = client.database(name);
-        super::schema::initialize_collections(&database, &[MEMBERS, OWNERS])
-            .await
-            .map_err(unavailable)?;
-        let store = Self::from_database(client, database, receiver_diagnostics_enabled);
-        store
-            .members
-            .create_index(
-                mongodb::IndexModel::builder()
-                    .keys(doc! {"expires_at": 1})
-                    .options(
-                        mongodb::options::IndexOptions::builder()
-                            .name("agent_manager_members_expiry".to_owned())
-                            .expire_after(std::time::Duration::ZERO)
-                            .build(),
-                    )
-                    .build(),
-            )
-            .await
-            .map_err(unavailable)?;
-        // Never expire owner rows: their epoch is the permanent high watermark.
-        store
-            .owners
-            .create_index(
-                mongodb::IndexModel::builder()
-                    .keys(doc! {"instance_id": 1, "expires_at": 1})
-                    .build(),
-            )
-            .await
-            .map_err(unavailable)?;
-        Ok(store)
-    }
-
-    fn from_database(
-        client: &Client,
-        database: Database,
-        receiver_diagnostics_enabled: bool,
-    ) -> Self {
-        Self {
-            client: client.clone(),
-            receiver_diagnostics_enabled,
-            startup_document_containment: false,
-            members: majority_collection(&database, MEMBERS),
-            owners: majority_collection(&database, OWNERS),
-            database,
-        }
-    }
-
-    #[cfg(feature = "qualification-hooks")]
-    pub(crate) async fn prepare_qualification_renewal(
-        uri: &str,
-        name: &str,
-    ) -> Result<std::sync::Arc<dyn OwnershipStore>, &'static str> {
-        let mut options = mongodb::options::ClientOptions::parse(uri)
-            .await
-            .map_err(|_| "qualification MongoDB configuration refused")?;
-        options.app_name = Some("cma-qualification-renewal".into());
-        options.min_pool_size = Some(0);
-        options.max_pool_size = Some(1);
-        super::transaction_barrier::bind(&mut options, name);
-        let client =
-            Client::with_options(options).map_err(|_| "qualification MongoDB client refused")?;
-        let database = client.database(name);
-        // Open and verify this separate pool before the local plan can arm.
-        // The ordinary composition owns collections, indexes and all other calls.
-        tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            database.run_command(doc! {"ping": 1}),
-        )
-        .await
-        .map_err(|_| "qualification MongoDB startup timed out")?
-        .map_err(|_| "qualification MongoDB startup failed")?;
-        Ok(std::sync::Arc::new(Self::from_database(
-            &client, database, false,
-        )))
-    }
-
     async fn server_now(&self) -> Result<i64, OwnershipError> {
         self.database
             .run_command(doc! {"hello": 1})

@@ -10,7 +10,7 @@ import type { Metric, MetricsClient } from './model';
 import { sandboxCount } from './sandboxCount';
 import { MetricsNotice } from './MetricsNotice';
 import './UsageInventory.css';
-import type { MetricsFailure } from './failure';
+import { invalidatesUsageReport, type MetricsFailure } from './failure';
 import type { AllocationCoverageEvidence } from './allocationCoverage';
 
 export function MetricTable({
@@ -65,7 +65,7 @@ export function MetricTable({
   const records = useUsageRead(load, active && !(cursor === undefined && initialPage), api);
   const page = cursor === undefined && initialPage ? initialPage : records.data;
   useEffect(() => {
-    if (records.error?.denied || records.error?.expired) onFailure(records.error);
+    if (records.error && invalidatesUsageReport(records.error)) onFailure(records.error);
   }, [records.error, onFailure]);
   const column = (header: string, key?: UsageMetricSort): TableColumn => ({
     header,
