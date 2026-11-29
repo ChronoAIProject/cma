@@ -99,6 +99,7 @@ impl FeatureFlags {
             command_cancel_wake: flag(lookup, "CHRONO_COMMAND_CANCEL_WAKE_ENABLED")?,
             ownership_cleanup_pacing: flag(lookup, "CHRONO_OWNERSHIP_CLEANUP_PACING_ENABLED")?,
             batch_ownership_renewal: flag(lookup, "CHRONO_AM_BATCH_OWNERSHIP_RENEWAL")?,
+            am_member_write_admission: flag(lookup, "CHRONO_AM_MEMBER_WRITE_ADMISSION_ENABLED")?,
             am_failure_containment_enabled: flag(
                 lookup,
                 "CHRONO_AGENT_MANAGER_FAILURE_CONTAINMENT_ENABLED",

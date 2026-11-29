@@ -1,5 +1,7 @@
 //! Optional, proven source windows for command-bound response observations.
 
+use crate::sandbox::agent_io::CommandOutputBinding;
+
 use super::{Agent, AgentLogEntry, SandboxStoreError};
 
 pub mod indexed;
@@ -66,6 +68,42 @@ pub trait AgentResponseLogStore: Send + Sync {
             .agent_output_reader(agent, turn)
             .await?
             .map(AgentResponseCapture::exact))
+    }
+
+    /// Open the indexed source and verify the binding inside that reader.
+    async fn agent_bound_output_capture(
+        &self,
+        agent: &Agent,
+        binding: &CommandOutputBinding,
+        allow_advance: bool,
+    ) -> Result<
+        Option<AgentResponseCapture<Box<dyn indexed::AgentOutputReader + '_>>>,
+        SandboxStoreError,
+    > {
+        let turn = Some(binding.turn_sequence);
+        let capture = if allow_advance {
+            self.agent_output_capture(agent, turn).await?
+        } else {
+            self.agent_output_reader(agent, turn)
+                .await?
+                .map(AgentResponseCapture::exact)
+        };
+        let Some(mut capture) = capture else {
+            return Ok(None);
+        };
+        capture.source.verify_command(binding).await?;
+        Ok(Some(capture))
+    }
+
+    /// A bound legacy optimization must verify the fence and turn in the
+    /// same snapshot as every returned row. None requests a full capture.
+    async fn agent_bound_response_window(
+        &self,
+        _agent: &Agent,
+        _binding: &CommandOutputBinding,
+        _allow_advance: bool,
+    ) -> Result<AgentResponseCapture<Option<AgentResponseLogWindow>>, SandboxStoreError> {
+        Ok(AgentResponseCapture::exact(None))
     }
 
     /// Extend a previously verified immutable interval. A compatible reader

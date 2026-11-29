@@ -33,6 +33,7 @@ pub(super) async fn open<'a>(
     agent: &Agent,
     turn: Option<u64>,
     allow_advance: bool,
+    binding: Option<&CommandOutputBinding>,
 ) -> Result<Option<AgentResponseCapture<Box<dyn AgentOutputReader + 'a>>>, SandboxStoreError> {
     let mut session = store
         .client
@@ -90,6 +91,14 @@ pub(super) async fn open<'a>(
             index: None,
         },
     };
+    if let Some(binding) = binding {
+        if binding.agent_id != snapshot_agent.id
+            || binding.turn_sequence > reader.captured.through()
+        {
+            return Err(SandboxStoreError::CommandOutputMismatch);
+        }
+        reader.verify_command(binding).await?;
+    }
     if let Some(turn) = turn {
         reader.load_turn(turn).await?;
     }
