@@ -1,5 +1,5 @@
 import { responseRequestId, resolveRequestId, type ResolvedConfig } from '../config.js';
-import { ApiError, ProtocolError, TransportError } from '../errors.js';
+import { ApiError, ProtocolError, RequestAborted, TransportError } from '../errors.js';
 import { raceWithAbortSignal, throwIfSignalAborted, withOperationDeadline } from '../http.js';
 import { identity, query, read, segment } from '../resources.js';
 import { eventStream } from '../streaming.js';
@@ -143,6 +143,9 @@ export async function submitResponseStream(
     if (outcome !== undefined) return outcome;
     throw new V2PrematureEof();
   } catch (cause) {
+    if (options.signal?.aborted === true) {
+      throw new RequestAborted(undefined, { cause: options.signal.reason });
+    }
     if (!receipt || interruptedRequestId === undefined || !recoverable(cause)) throw cause;
     if (outcome !== undefined) return outcome;
     failure = cause;
