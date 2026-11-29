@@ -45,11 +45,30 @@ async fn receiver(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
 async fn former_receiver_cannot_publish_or_ack_preflight_retry_after_takeover() {
+    retry_after_takeover(false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
+async fn successor_acks_durable_receipt_once_after_lost_commit_reply() {
+    retry_after_takeover(true).await;
+}
+
+async fn retry_after_takeover(lose_terminal_reply: bool) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
     let name = format!("cma_retry_takeover_{}", uuid::Uuid::new_v4().simple());
     let mut options = ClientOptions::parse(&uri).await.unwrap();
     options.app_name = Some(name.clone());
     options.default_database = Some(name.clone());
+    let ambiguous_replies = Arc::new(AtomicUsize::new(0));
+    let observed = ambiguous_replies.clone();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if matches!(event, CommandEvent::Succeeded(reply)
+            if reply.command_name == "commitTransaction" && reply.reply.contains_key("writeConcernError"))
+        {
+            observed.fetch_add(1, Ordering::SeqCst);
+        }
+    }));
     let client = Client::with_options(options).unwrap();
     let admin = Client::with_uri_str(&uri).await.unwrap().database("admin");
     let off = MongoSandboxStore::open(&client, &name).await.unwrap();
@@ -79,6 +98,7 @@ async fn former_receiver_cannot_publish_or_ack_preflight_retry_after_takeover() 
     let (errors, mut failed) = mpsc::unbounded_channel();
     let barrier = Arc::new(RetryBarrier {
         recorder: DurableAgentUpdateRecorder::new(Arc::new(first_store)),
+        lose_terminal_reply,
         first: AtomicBool::new(true),
         errors,
         release: Notify::new(),
@@ -119,24 +139,58 @@ async fn former_receiver_cannot_publish_or_ack_preflight_retry_after_takeover() 
         1
     );
 
+    let failure = if lose_terminal_reply {
+        // MongoDB executes the commit and returns a write concern error. The
+        // barrier drops the recorder's recovered result before it reaches ACK.
+        doc! { "failCommands": ["commitTransaction"], "appName": &name,
+        "writeConcernError": { "code": 50_i32, "codeName": "MaxTimeMSExpired",
+                              "errmsg": "injected uncertain terminal commit" } }
+    } else {
+        doc! { "failCommands": ["aggregate"], "appName": &name, "errorCode": 50_i32 }
+    };
     admin
         .run_command(doc! {
             "configureFailPoint": "failCommand", "mode": { "times": 1_i32 },
-            "data": { "failCommands": ["aggregate"], "appName": &name, "errorCode": 50_i32 },
+            "data": failure,
         })
         .await
         .unwrap();
-    old.send(retained(2, terminal(), first_ack)).await.unwrap();
-    let preflight = tokio::time::timeout(within, failed.recv()).await;
+    let terminal_update = retained(2, terminal(), first_ack);
+    let ConversationUpdate::RuntimeOutput { receipt, .. } = &terminal_update else {
+        unreachable!();
+    };
+    let terminal_source = receipt.source.clone();
+    old.send(terminal_update).await.unwrap();
+    let first_failure = tokio::time::timeout(within, failed.recv()).await;
     admin
         .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
         .await
         .unwrap();
-    assert!(preflight
-        .unwrap()
-        .unwrap()
-        .contains("Agent log adoption preflight is unavailable"));
+    let first_failure = first_failure.unwrap().unwrap();
+    if lose_terminal_reply {
+        assert!(
+            first_failure.contains("lost terminal commit reply"),
+            "{first_failure}"
+        );
+        assert_eq!(ambiguous_replies.load(Ordering::SeqCst), 1);
+    } else {
+        assert!(
+            first_failure.contains("Agent log adoption preflight is unavailable"),
+            "{first_failure}"
+        );
+    }
     assert!(first_output.try_recv().is_err());
+    if lose_terminal_reply {
+        let durable = store
+            .agent_message_snapshot(&agent.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(durable.agent.conversation.active_turn, None);
+        let checkpoint = durable.checkpoint.unwrap();
+        assert_eq!(checkpoint.output.as_ref(), Some(&terminal_source));
+        assert!(checkpoint.outcome.turn_closed);
+    }
 
     ownership.release(&first.token).await.unwrap();
     let successor_coordinator = OwnershipCoordinator::register(ownership.clone(), order[0].clone())
@@ -159,13 +213,15 @@ async fn former_receiver_cannot_publish_or_ack_preflight_retry_after_takeover() 
     }));
     let mut successor_store = store.clone();
     successor_store.agent_manager_instance = Some(successor.token.instance_id.clone());
-    successor
-        .run(super::super::anchor::publish_connection(
-            &successor_store,
-            &agent.id,
-        ))
-        .await
-        .unwrap();
+    if !lose_terminal_reply {
+        successor
+            .run(super::super::anchor::publish_connection(
+                &successor_store,
+                &agent.id,
+            ))
+            .await
+            .unwrap();
+    }
     let before = store
         .agent_message_snapshot(&agent.id)
         .await
@@ -173,41 +229,46 @@ async fn former_receiver_cannot_publish_or_ack_preflight_retry_after_takeover() 
         .unwrap();
     let history = store.agent_log(&agent.id, 0, 100).await.unwrap();
     assert!(before.agent.conversation.last_seq > agent.conversation.last_seq);
-    assert_eq!(
-        before.agent.conversation.active_turn,
-        agent.conversation.active_turn
-    );
-    assert_eq!(
-        before
-            .checkpoint
-            .as_ref()
+    if !lose_terminal_reply {
+        assert_eq!(
+            before.agent.conversation.active_turn,
+            agent.conversation.active_turn
+        );
+        assert_eq!(
+            before
+                .checkpoint
+                .as_ref()
+                .unwrap()
+                .output
+                .as_ref()
+                .unwrap()
+                .cursor,
+            1
+        );
+        // Let the old receiver retry before it sees local revocation so the
+        // durable transaction fence must refuse publication.
+        assert!(first.is_current());
+        barrier.release.notify_one();
+        let retry = tokio::time::timeout(within, failed.recv())
+            .await
             .unwrap()
-            .output
-            .as_ref()
-            .unwrap()
-            .cursor,
-        1
-    );
-
-    // The old process has yet to observe revocation. Give its live consumer
-    // time to retry so the durable transaction fence must refuse publication.
-    assert!(first.is_current());
-    barrier.release.notify_one();
-    let retry = tokio::time::timeout(within, failed.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(
-        retry.contains("conversation changed during every commit attempt"),
-        "{retry}"
-    );
-    assert!(first.is_current());
-    assert!(first_output.try_recv().is_err());
-    assert_eq!(
-        store.agent_message_snapshot(&agent.id).await.unwrap(),
-        Some(before)
-    );
-    assert_eq!(store.agent_log(&agent.id, 0, 100).await.unwrap(), history);
+            .unwrap();
+        assert!(
+            retry.contains("conversation changed during every commit attempt"),
+            "{retry}"
+        );
+        assert!(first.is_current());
+        assert!(first_output.try_recv().is_err());
+        assert_eq!(
+            store
+                .agent_message_snapshot(&agent.id)
+                .await
+                .unwrap()
+                .as_ref(),
+            Some(&before)
+        );
+        assert_eq!(store.agent_log(&agent.id, 0, 100).await.unwrap(), history);
+    }
     first.revoke();
     tokio::time::timeout(within, old.closed()).await.unwrap();
     assert!(first_output.recv().await.is_none());
@@ -224,9 +285,8 @@ async fn former_receiver_cannot_publish_or_ack_preflight_retry_after_takeover() 
         tokio::time::timeout(within, new_output.recv())
             .await
             .unwrap()
-            .unwrap()
-            .cursor,
-        2
+            .unwrap(),
+        terminal_source
     );
     drop(new);
     assert!(tokio::time::timeout(within, new_output.recv())
@@ -241,7 +301,12 @@ async fn former_receiver_cannot_publish_or_ack_preflight_retry_after_takeover() 
     assert_eq!(advanced.agent.conversation.active_turn, None);
     let logs = store.agent_log(&agent.id, 0, 100).await.unwrap();
     let turn = agent.conversation.active_turn.unwrap();
-    assert!(logs.starts_with(&history));
+    if lose_terminal_reply {
+        assert_eq!(advanced, before);
+        assert_eq!(logs, history);
+    } else {
+        assert!(logs.starts_with(&history));
+    }
     assert_eq!(
         logs.iter()
             .filter(|entry| matches!(&entry.kind,
