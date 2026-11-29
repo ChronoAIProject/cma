@@ -23,6 +23,7 @@ mod queued_input;
 pub(in crate::store) mod reconcile;
 mod reconcile_heads;
 pub(super) mod reconcile_park;
+pub(in crate::store) mod reconcile_readback;
 pub(in crate::store) mod records;
 pub(in crate::store) mod reserve;
 mod retry;
