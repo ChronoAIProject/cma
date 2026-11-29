@@ -190,16 +190,24 @@ impl AgentWorker {
             }
         }
         let started = timing.start_claim();
-        let claimed = self
-            .dependencies
-            .store
-            .claim_agent_work_observed(
-                id,
-                &self.config.holder,
-                rfc3339_at(now),
-                rfc3339_at(now + self.config.lease_duration),
-            )
-            .await;
+        let store = &self.dependencies.store;
+        let due_at = rfc3339_at(now);
+        let lease_expires_at = rfc3339_at(now + self.config.lease_duration);
+        let claimed = if let Some(revision) = attempt.workspace_wait_revision() {
+            store
+                .retry_workspace_wait_claim(
+                    id,
+                    &self.config.holder,
+                    due_at,
+                    lease_expires_at,
+                    revision,
+                )
+                .await
+        } else {
+            store
+                .claim_agent_work_observed(id, &self.config.holder, due_at, lease_expires_at)
+                .await
+        };
         timing.claim_ms = Some(elapsed_ms(started));
         timing.outcome = "claim";
         let Some(agent) = claimed.map_err(|error| attempt.claim(error))? else {

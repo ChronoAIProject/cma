@@ -37,6 +37,14 @@ fn only_registered_exact_details_at_their_boundaries_are_retained() {
         DetailCode::DiscoveryDeadline
     );
     assert!(discovery.observation.detail_retained && !discovery.observation.detail_suppressed);
+    let owned_discovery = attempt.store(
+        Origin::Discovery,
+        SandboxStoreError::Unavailable(OWNED_AGENT_DISCOVERY_DEADLINE.into()),
+    );
+    assert_eq!(
+        owned_discovery.observation.detail_code,
+        DetailCode::OwnedAgentDiscoveryDeadline
+    );
     for (origin, text, code) in [
         (
             Origin::OwnershipAcquire,

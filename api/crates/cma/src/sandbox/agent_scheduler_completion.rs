@@ -28,6 +28,13 @@ impl ScheduledWork {
                 TaskKind::Reconcile => self.reconciling = false,
                 TaskKind::Agent(id) => {
                     self.in_flight.remove(id);
+                    if admitted.is_some() {
+                        if let Ok((_, Err(error))) = &result {
+                            if let Some(revision) = error.workspace_wait_retry_revision {
+                                self.claim_retries.submit(id, revision, task.attempt.id());
+                            }
+                        }
+                    }
                     let (slot_result, wake, hint_id) = match &result {
                         Ok((_, Ok(TaskOutput::Agent(ScheduleOutcome::RediscoverDueWait)))) => {
                             let (wake, hint_id) = self.submit_rediscovery(&task.attempt, admitted);
