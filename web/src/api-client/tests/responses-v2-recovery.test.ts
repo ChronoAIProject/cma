@@ -28,6 +28,50 @@ const methods = (fetch: ReturnType<typeof harness>['fetch']) =>
 afterEach(() => vi.useRealTimers());
 
 describe('Responses v2 admitted stream recovery', () => {
+  it('reports caller cancellation while acknowledging an initial POST frame', async () => {
+    const t = harness();
+    const caller = new AbortController();
+    const reason = new Error('caller cancelled');
+    const onReceipt = vi.fn();
+    const onRecovery = vi.fn();
+    const onEvent = vi.fn(async () => {
+      await Promise.resolve();
+      caller.abort(reason);
+    });
+    t.fetch.mockResolvedValueOnce(sse());
+
+    const outcome = t.client.responsesV2.create(request, {
+      signal: caller.signal,
+      onReceipt,
+      onEvent,
+      onRecovery,
+    });
+
+    await expect(outcome).rejects.toBeInstanceOf(RequestAborted);
+    await expect(outcome).rejects.toMatchObject({ cause: reason });
+    expect(onReceipt).toHaveBeenCalledTimes(1);
+    expect(onEvent).toHaveBeenCalledExactlyOnceWith(events()[0]);
+    expect(onRecovery).not.toHaveBeenCalled();
+    expect(methods(t.fetch)).toEqual(['POST']);
+  });
+
+  it('reports an initial POST callback refusal as a protocol error', async () => {
+    const t = harness();
+    const caller = new AbortController();
+    const cause = new Error('frame refused');
+    t.fetch.mockResolvedValueOnce(sse());
+
+    await expect(
+      t.client.responsesV2.create(request, {
+        signal: caller.signal,
+        onEvent: async () => {
+          throw cause;
+        },
+      }),
+    ).rejects.toMatchObject({ name: 'ProtocolError', cause });
+    expect(methods(t.fetch)).toEqual(['POST']);
+  });
+
   it('replays a dropped response body with current authorization and a fresh request id', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>();
     const credentials = vi.fn().mockResolvedValueOnce('first').mockResolvedValueOnce('second');
