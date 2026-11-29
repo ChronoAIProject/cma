@@ -22,8 +22,11 @@ use super::support::{lifecycle_lease, model_error};
 use crate::sandbox::live_agents::{LiveAgentAttachment, LiveAgentRegistryError};
 use crate::sandbox::runtime_mapping::{runtime_capabilities, runtime_options};
 
+#[path = "conversations_readback.rs"]
+mod readback;
 #[path = "conversations_validation.rs"]
 mod validation;
+use readback::measure_ready_readback;
 use validation::validate_reopen_set;
 
 const UPDATE_BUFFER: usize = 256;
@@ -371,17 +374,21 @@ impl SandboxWorker {
         }
         let durable = match committed {
             Ok(()) => true,
-            Err(error) => match self.lifecycle_state_matches(&next).await {
-                Ok(true) => true,
-                Ok(false) => {
-                    rollback_attachments(self, &attachments);
-                    return Err(error);
+            Err(error) => {
+                match measure_ready_readback(&reopen_traces, self.lifecycle_state_matches(&next))
+                    .await
+                {
+                    Ok(true) => true,
+                    Ok(false) => {
+                        rollback_attachments(self, &attachments);
+                        return Err(error);
+                    }
+                    Err(reconcile_error) => {
+                        rollback_attachments(self, &attachments);
+                        return Err(reconcile_error);
+                    }
                 }
-                Err(reconcile_error) => {
-                    rollback_attachments(self, &attachments);
-                    return Err(reconcile_error);
-                }
-            },
+            }
         };
         debug_assert!(durable);
         for attachment in &attachments {
