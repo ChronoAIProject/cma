@@ -100,7 +100,7 @@ async fn serve_on(
         result = &mut owner => result,
     };
     http_stop.send_replace(true);
-    let limit = if config.features.am_failure_containment_enabled {
+    let limit = if owner_result.is_err() || config.features.am_failure_containment_enabled {
         shutdown::CONTAINED_HTTP_LIMIT
     } else {
         HTTP_DRAIN_TIMEOUT

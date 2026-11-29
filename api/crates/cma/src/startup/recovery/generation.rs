@@ -7,6 +7,7 @@ use crate::{
 use std::sync::Arc;
 
 const READY_POLL: Duration = Duration::from_millis(100);
+const NO_STARTUP_PROGRESS: Duration = Duration::from_secs(300);
 
 pub(super) enum Outcome {
     Stopped,
@@ -204,19 +205,33 @@ async fn finish_startup<T>(
     admission: Option<&Admission>,
     work: impl Future<Output = Result<T, String>>,
 ) -> Result<Result<T, String>, &'static str> {
+    let progress = crate::startup_timing::Progress::new();
+    let work = progress.scope(work);
     tokio::pin!(work);
-    tokio::select! {
+    let stalled = tokio::select! {
         biased;
-        () = gate.stopped() => {
-            if let Some(admission) = admission {
-                admission.close();
-            }
-            // Startup may already have issued writes. Join it before cleanup.
-            let deadline = gate.stop_deadline().expect("process drain is latched");
-            timeout_at(deadline, &mut work).await.map_err(|_| "Agent Manager startup did not quiesce")
-        }
-        result = &mut work => Ok(result),
+        () = gate.stopped() => false,
+        result = &mut work => return Ok(result),
+        () = progress.stalled(NO_STARTUP_PROGRESS) => true,
+    };
+    if stalled {
+        gate.close();
     }
+    if let Some(admission) = admission {
+        admission.close();
+    }
+    // Startup may already have issued writes. Join them by the first process
+    // deadline and preserve an unsuccessful outcome if cleanup is unconfirmed.
+    let deadline = gate.stop_deadline().expect("process drain is latched");
+    let outcome = timeout_at(deadline, &mut work)
+        .await
+        .map_err(|_| "Agent Manager startup did not quiesce")?;
+    if stalled {
+        return Ok(Err(
+            "Agent Manager startup exceeded its progress deadline".into()
+        ));
+    }
+    Ok(outcome)
 }
 
 async fn initialize(
@@ -248,10 +263,13 @@ async fn teardown(
 ) -> Result<(), String> {
     gate.withdraw();
     if !config.features.am_failure_containment_enabled {
-        let drained = shutdown.drain_agent_manager(manager.map(Arc::as_ref)).await;
-        gate.drained(&drained);
-        let requests = service.join(Clock::now() + HTTP_DRAIN_TIMEOUT).await;
-        return finish(shutdown, drained.and(requests)).await;
+        let deadline = Clock::now() + HTTP_DRAIN_TIMEOUT;
+        return finish_drain(gate, deadline, async {
+            let drained = shutdown.drain_agent_manager(manager.map(Arc::as_ref)).await;
+            let requests = service.join(deadline).await;
+            finish(shutdown, drained.and(requests)).await
+        })
+        .await;
     }
     let deadline = gate
         .stop_deadline()
@@ -348,5 +366,69 @@ mod tests {
         let ((), result) = tokio::join!(request, teardown);
         assert!(result.is_err());
         assert_eq!(starting.elapsed(), Duration::from_secs(4) + PRESTOP_LIMIT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn slow_startup_can_complete_after_a_new_progress_checkpoint() {
+        let gate = Gate::new();
+        let checkpoint_interval = Duration::from_secs(225);
+        let result = finish_startup(&gate, None, async {
+            tokio::time::sleep(checkpoint_interval).await;
+            crate::startup_timing::record_progress();
+            tokio::time::sleep(checkpoint_interval).await;
+            Ok("composed")
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(result, "composed");
+        assert!(!gate.stopping());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_startup_closes_admission_and_bounds_the_join() {
+        let gate = Gate::new();
+        let admission = Admission::new();
+        let started = Clock::now();
+        let result = finish_startup::<()>(&gate, Some(&admission), std::future::pending()).await;
+        assert_eq!(result.unwrap_err(), "Agent Manager startup did not quiesce");
+        assert_eq!(started.elapsed(), NO_STARTUP_PROGRESS + PRESTOP_LIMIT);
+        assert!(gate.stopping());
+        assert!(admission.is_draining());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn signed_drain_reports_success_only_after_legacy_workers_join() {
+        assert_legacy_ack(Some(Duration::from_secs(3))).await;
+        assert_legacy_ack(None).await;
+    }
+
+    async fn assert_legacy_ack(worker_delay: Option<Duration>) {
+        let gate = Gate::new();
+        let config = crate::config::test_fixture::configured(&[]).unwrap();
+        let service = gate::Generation::new(Router::new(), None, None, None);
+        let mut shutdown = ShutdownCoordinator::new();
+        let stop = shutdown.subscribe();
+        let mut worker = tokio::spawn(async move {
+            signalled(stop).await;
+            match worker_delay {
+                Some(delay) => tokio::time::sleep(delay).await,
+                None => std::future::pending().await,
+            }
+        });
+        let handle = worker.abort_handle();
+        shutdown.push(tokio::spawn(async move {
+            let _ = (&mut worker).await;
+        }));
+        let owner = async {
+            gate.stopped().await;
+            let result = teardown(&config, &gate, service, None, shutdown).await;
+            gate.drained(&result);
+        };
+        let starting = Clock::now();
+        let ((), result) = tokio::join!(owner, gate.drain());
+        handle.abort();
+        assert_eq!(result.is_ok(), worker_delay.is_some());
+        assert_eq!(starting.elapsed(), worker_delay.unwrap_or(PRESTOP_LIMIT));
     }
 }
