@@ -8,6 +8,7 @@ import type { AgentResourceState } from './controller';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { Composer } from './Composer';
 import { SessionSettings } from './SessionSettings';
+import { settingsApplyBlock } from './settingsApplyBlock';
 import { modelCatalogReady } from './modelReadiness';
 import { useMessageFeedback } from './useMessageFeedback';
 import { OwnerMessageStream } from './OwnerMessageStream';
@@ -181,6 +182,7 @@ export function ActiveAgentSurface({
   const stopping = controller.pending === 'interrupt' && !controller.stopRetryElsewhere;
   const starting = controller.pending === 'send' && !running;
   const historyIncomplete = state.historyLoading === true || state.historyUnavailable === true;
+  const settingsPending = controller.pending !== undefined || historyIncomplete;
   const controlReady = controller.controlBaselineReady ?? !historyIncomplete;
   const submitMessage = messageSubmission({
     controller,
@@ -416,7 +418,7 @@ export function ActiveAgentSurface({
                   viewerId={viewerId}
                   active={!accessUncertain}
                   runtimeReady={modelCatalogReady(detail, observed, state.sandboxEvents)}
-                  busy={status !== 'ready' || controller.pending !== undefined || historyIncomplete}
+                  applyBlockedBy={settingsApplyBlock(status, running, settingsPending)}
                 />
               )
             }
