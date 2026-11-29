@@ -150,7 +150,7 @@ impl SandboxWorker {
         let exhausted = self.retirement_retry_exhausted(&sandbox, &failure).await?;
         let recovery = super::retirement_credentials::park_reauthorization(
             &mut sandbox,
-            failure.reauthorization,
+            failure.reauthorization.as_deref().copied(),
             exhausted,
             now,
         );
@@ -271,7 +271,7 @@ pub(super) struct WorkerFailure {
     detail: String,
     retryable: bool,
     retry_kind: WorkRetryFailure,
-    reauthorization: Option<OwnerReauthorization>,
+    reauthorization: Option<Box<OwnerReauthorization>>,
     pub(super) native_claim_pending: bool,
     pub(super) startup_hold: bool,
     pub(super) credential_issuance_pending: bool,
@@ -411,7 +411,7 @@ pub(super) fn credential_failure(error: CredentialError) -> WorkerFailure {
                 "verified owner reauthorization is required",
                 false,
             );
-            failure.reauthorization = Some(OwnerReauthorization { previous, missing });
+            failure.reauthorization = Some(Box::new(OwnerReauthorization { previous, missing }));
             failure
         }
         CredentialError::Uncertain => {
