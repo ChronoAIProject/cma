@@ -32,12 +32,13 @@ use tokio::time::Instant;
 
 pub(crate) struct AgentManager {
     pub coordinator: Arc<OwnershipCoordinator>,
-    store: Arc<MongoSandboxStore>,
+    store: Arc<dyn AgentStore>,
     registry: Arc<LiveAgentRegistry>,
     serving: AtomicBool,
     confirmed_ownership: Mutex<Instant>,
     failed_by_expiry: AtomicBool,
     retired_cursor: std::sync::atomic::AtomicUsize,
+    unconfirmed_cursor: std::sync::atomic::AtomicUsize,
     retired_since: Mutex<BTreeMap<AgentId, Instant>>,
     drain: tokio::sync::Mutex<bool>,
     drain_episode: OnceLock<drain_episode::DrainEpisode>,
@@ -132,6 +133,7 @@ impl AgentManager {
             confirmed_ownership: Mutex::new(Instant::now()),
             failed_by_expiry: AtomicBool::new(false),
             retired_cursor: std::sync::atomic::AtomicUsize::new(0),
+            unconfirmed_cursor: std::sync::atomic::AtomicUsize::new(0),
             retired_since: Mutex::default(),
             drain: tokio::sync::Mutex::new(false),
             drain_episode: OnceLock::new(),
@@ -144,6 +146,33 @@ impl AgentManager {
             supervisor_outcome: OnceLock::new(),
         });
         Ok(manager)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        coordinator: Arc<OwnershipCoordinator>,
+        store: Arc<dyn AgentStore>,
+        registry: Arc<LiveAgentRegistry>,
+    ) -> Arc<Self> {
+        registry.install_ownership(coordinator.clone());
+        Arc::new(Self {
+            serving: AtomicBool::new(coordinator.is_ready()),
+            coordinator,
+            store,
+            registry,
+            retired_cursor: std::sync::atomic::AtomicUsize::new(0),
+            unconfirmed_cursor: std::sync::atomic::AtomicUsize::new(0),
+            retired_since: Mutex::default(),
+            drain: tokio::sync::Mutex::new(false),
+            drain_episode: OnceLock::new(),
+            handoffs: Mutex::new(BTreeMap::new()),
+            contained: Default::default(),
+            lifecycle: OnceLock::new(),
+            retirement_capture: OnceLock::new(),
+            containment_times: Mutex::default(),
+            supervisor: tokio::sync::Mutex::new(None),
+            supervisor_outcome: OnceLock::new(),
+        })
     }
 
     /// Extend legacy receiver containment to transient lease release failures.

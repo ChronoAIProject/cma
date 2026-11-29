@@ -36,6 +36,7 @@ pub(crate) struct MongoAgentOwnership {
     members: Collection<Document>,
     owners: Collection<Document>,
     receiver_diagnostics_enabled: bool,
+    startup_document_containment: bool,
 }
 
 /// Preserve driver labels until the owning transaction decides whether it can retry.
@@ -114,6 +115,7 @@ impl MongoAgentOwnership {
         Self {
             client: client.clone(),
             receiver_diagnostics_enabled,
+            startup_document_containment: false,
             members: majority_collection(&database, MEMBERS),
             owners: majority_collection(&database, OWNERS),
             database,
@@ -299,10 +301,26 @@ impl OwnershipStore for MongoAgentOwnership {
             .try_collect()
             .await
             .map_err(unavailable)?;
-        let membership = Membership {
-            now_ms,
-            members: rows.iter().map(member_from).collect::<Result<_, _>>()?,
-        };
+        let mut members = Vec::with_capacity(rows.len());
+        for row in &rows {
+            match member_from(row) {
+                Ok(member) => members.push(member),
+                Err(OwnershipError::Invalid(_)) if self.startup_document_containment => {
+                    // A malformed relay is never selected, but its identifiable
+                    // live protocol still participates in the compatibility fence.
+                    let protocol = row
+                        .get_i64("protocol")
+                        .ok()
+                        .or_else(|| row.get_i32("protocol").ok().map(i64::from));
+                    if protocol.is_some_and(|version| version != i64::from(PROTOCOL_VERSION)) {
+                        return Err(OwnershipError::IncompatibleProtocol);
+                    }
+                    super::schema::log_held_document(MEMBERS, row.get("_id"));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let membership = Membership { now_ms, members };
         membership.require_compatible()?;
         Ok(membership)
     }

@@ -18,7 +18,7 @@ use tokio::{
 pub mod capture;
 #[path = "../support/database.rs"]
 pub mod database;
-#[path = "runner_startup.rs"]
+#[path = "../support/gateway_startup.rs"]
 mod startup;
 pub struct Process {
     _database: Option<Arc<database::DatabaseFixture>>,

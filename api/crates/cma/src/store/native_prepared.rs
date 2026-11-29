@@ -108,8 +108,12 @@ impl MongoSandboxStore {
         &self,
         id: &SandboxId,
     ) -> Result<Option<Record>, SandboxStoreError> {
+        let mut filter = doc! {"_id":id.as_str()};
+        if !self.startup_document_containment {
+            filter.insert("kind", "reservation");
+        }
         self.native_prepared
-            .find_one(doc! {"_id":id.as_str(),"kind":"reservation"})
+            .find_one(filter)
             .await
             .map_err(unavailable)?
             .as_ref()

@@ -115,7 +115,13 @@ impl RuntimePointerController {
                     .ensure_bootstrap_pool(lane, image, can_publish, current.is_some())
                     .await
                 {
-                    Err(WarmPoolError::Conflict) => Ok(None),
+                    Err(WarmPoolError::Conflict) => {
+                        let held = self
+                            .pools
+                            .hold_corrupt_default_target(image, machine)
+                            .await?;
+                        Ok(held.then_some(()))
+                    }
                     result => result.map(Some),
                 }
             })

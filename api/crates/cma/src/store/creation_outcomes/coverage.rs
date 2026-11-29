@@ -7,6 +7,14 @@ fn current_day() -> Document {
     doc! {"$toLong": {"$floor": {"$divide": [{"$toLong": "$$NOW"}, DAY_MS]}}}
 }
 
+fn integer_field(row: &Document, field: &str) -> Option<i64> {
+    match row.get(field) {
+        Some(Bson::Int64(value)) => Some(*value),
+        Some(Bson::Int32(value)) => Some(i64::from(*value)),
+        _ => None,
+    }
+}
+
 impl CreationOutcomes {
     fn coverage_id(&self, epoch: &str) -> String {
         format!("coverage:{}:{epoch}", self.config.deployment)
@@ -16,8 +24,15 @@ impl CreationOutcomes {
         doc! {"_id": self.coverage_id(&self.config.epoch), "document_schema_version": VERSION, "first_day": self.config.first_day}
     }
 
-    pub(super) async fn initialize_coverage(&self) -> Result<(), StoreError> {
-        if self
+    pub(super) async fn initialize_coverage(
+        &self,
+        contain_documents: bool,
+    ) -> Result<bool, StoreError> {
+        if contain_documents {
+            if let Some(healthy) = self.read_coverage_health().await? {
+                return Ok(healthy);
+            }
+        } else if self
             .records
             .find_one(self.coverage_filter())
             .max_time(IO_BUDGET)
@@ -25,9 +40,54 @@ impl CreationOutcomes {
             .map_err(driver)?
             .is_some()
         {
-            return Ok(());
+            return Ok(true);
         }
         // Initialization cannot certify a past day after data loss or restore.
+        if self.config.first_day != self.database_day().await? + 1 {
+            return Err(StoreError::Malformed(
+                "creation coverage must start on the next UTC day".into(),
+            ));
+        }
+        let result = self.records.update_one(self.coverage_filter(), doc! {"$setOnInsert": {
+            "document_schema_version": VERSION, "first_day": self.config.first_day, "closed_day": self.config.first_day - 1, "admissions": 0_i64
+        }}).upsert(true).await;
+        if contain_documents && result.as_ref().is_err_and(|error| {
+            matches!(error.kind.as_ref(),
+                mongodb::error::ErrorKind::Write(mongodb::error::WriteFailure::WriteError(write)) if write.code == 11000)
+        }) {
+            if let Some(healthy) = self.read_coverage_health().await? {
+                return Ok(healthy);
+            }
+        }
+        result.map_err(driver)?;
+        Ok(true)
+    }
+
+    async fn read_coverage_health(&self) -> Result<Option<bool>, StoreError> {
+        let row = self
+            .records
+            .find_one(doc! {"_id": self.coverage_id(&self.config.epoch)})
+            .max_time(IO_BUDGET)
+            .await
+            .map_err(driver)?;
+        let Some(row) = row else { return Ok(None) };
+        let first_day = self.config.first_day;
+        let valid_identity = row.get_i64("first_day").ok() == Some(first_day)
+            && integer_field(&row, "admissions").is_some_and(|count| count >= 0)
+            && super::super::sandbox_mongo::require_version(&row).is_ok();
+        let healthy = valid_identity
+            && match integer_field(&row, "closed_day") {
+                Some(day) if day == first_day - 1 => true,
+                Some(day) if day >= first_day => day <= self.database_day().await? - 2,
+                _ => false,
+            };
+        if !healthy {
+            schema::log_held_document(COLLECTION, row.get("_id"));
+        }
+        Ok(Some(healthy))
+    }
+
+    async fn database_day(&self) -> Result<i64, StoreError> {
         let clock = self
             .database
             .run_command(doc! {"hello":1, "maxTimeMS":750})
@@ -36,18 +96,13 @@ impl CreationOutcomes {
         let now = clock
             .get_datetime("localTime")
             .map_err(|_| StoreError::Malformed("database clock unavailable".into()))?;
-        if self.config.first_day != now.timestamp_millis().div_euclid(DAY_MS) + 1 {
-            return Err(StoreError::Malformed(
-                "creation coverage must start on the next UTC day".into(),
-            ));
-        }
-        self.records.update_one(self.coverage_filter(), doc! {"$setOnInsert": {
-            "document_schema_version": VERSION, "first_day": self.config.first_day, "closed_day": self.config.first_day - 1, "admissions": 0_i64
-        }}).upsert(true).await.map_err(driver)?;
-        Ok(())
+        Ok(now.timestamp_millis().div_euclid(DAY_MS))
     }
 
     pub(crate) async fn close_elapsed_days(&self) -> Result<(), StoreError> {
+        if self.coverage_held {
+            return Ok(());
+        }
         let mut filter = self.coverage_filter();
         let last_closed = doc! {"$subtract": [current_day(), 2_i64]};
         filter.insert("$expr", doc! {"$lt": ["$closed_day", last_closed.clone()]});
@@ -63,6 +118,9 @@ impl CreationOutcomes {
         day: i64,
         session: &mut ClientSession,
     ) -> Result<Option<DateTime>, mongodb::error::Error> {
+        if self.coverage_held {
+            return Ok(None);
+        }
         let mut filter = self.coverage_filter();
         filter.insert(
             "$expr",
@@ -94,6 +152,9 @@ impl CreationOutcomes {
         session: &mut ClientSession,
     ) -> Result<bool, StatusCode> {
         let filter = if period.epoch == self.config.epoch {
+            if self.coverage_held {
+                return Ok(false);
+            }
             self.coverage_filter()
         } else {
             // A retired epoch's certificate can prove absence only for days
@@ -109,11 +170,8 @@ impl CreationOutcomes {
             .map_err(unavailable)?;
         let Some(row) = row else { return Ok(false) };
         let first_day = row.get_i64("first_day").map_err(unavailable)?;
-        let closed_day = match row.get("closed_day") {
-            Some(Bson::Int64(day)) => *day,
-            Some(Bson::Int32(day)) => i64::from(*day),
-            _ => return Err(StatusCode::SERVICE_UNAVAILABLE),
-        };
+        let closed_day =
+            integer_field(&row, "closed_day").ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
         Ok(period.day >= first_day && period.day <= closed_day)
     }
 }

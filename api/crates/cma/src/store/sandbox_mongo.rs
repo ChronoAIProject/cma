@@ -15,14 +15,15 @@ pub(super) use records::{
     string_field_matches, unsigned,
 };
 
+use super::durability::majority_collection;
 use super::MongoCheckpointObjectStore;
-use super::{durability::majority_collection, schema::initialize_collections};
 
 #[path = "sandbox_mongo_transactions.rs"]
 mod transactions;
 pub(super) use transactions::commit_checkpoint;
 pub(super) use transactions::{
-    abort_with_acknowledgment, commit_transaction_with_refusal, is_transient, PrecommitRefusal,
+    abort_with_acknowledgment, commit_transaction_with_refusal, is_transient,
+    transient_retry_delay, PrecommitRefusal,
 };
 pub(crate) use transactions::{
     commit_transaction, is_confirmed_body_retry, is_duplicate_key, start_transaction, CommitOutcome,
@@ -74,6 +75,7 @@ use collections::SANDBOX_COLLECTIONS;
 pub struct MongoSandboxStore {
     pub(super) creation_writer_epoch: Option<String>,
     pub(super) usage_capture: Option<super::sandbox_usage_export::CaptureStore>,
+    pub(super) startup_document_containment: bool,
     pub(super) initial_settings: super::settings_defaults::InitialSettings,
     pub(super) agent_inspection_parking: bool,
     pub(super) ownership_retry_hints_enabled: bool,
@@ -290,6 +292,7 @@ impl MongoSandboxStore {
             objects,
             &mut super::schema::StartupObserver::new(Default::default()),
             Default::default(),
+            false,
         )
         .await
     }
@@ -300,14 +303,22 @@ impl MongoSandboxStore {
         objects: std::sync::Arc<dyn super::CheckpointBlobStore>,
         observer: &mut super::schema::StartupObserver,
         initial_settings: super::settings_defaults::InitialSettings,
+        startup_document_containment: bool,
     ) -> Result<Self, StoreError> {
         let database = client.database(name);
         require_transaction_topology(&database).await?;
-        initialize_collections(&database, SANDBOX_COLLECTIONS).await?;
+        super::schema::ensure_collections(&database, SANDBOX_COLLECTIONS).await?;
+        super::schema::verify_sandbox_collections(
+            &database,
+            SANDBOX_COLLECTIONS,
+            startup_document_containment,
+        )
+        .await?;
         let checkpoint_objects =
             MongoCheckpointObjectStore::open_with_storage(client, name, objects).await?;
         let bindings = super::bindings::BindingCollections::open(&database, observer).await?;
-        let store = Self::handles(client, name, checkpoint_objects, bindings, initial_settings);
+        let mut store = Self::handles(client, name, checkpoint_objects, bindings, initial_settings);
+        store.startup_document_containment = startup_document_containment;
         super::budget::initialize_settings(&store, initial_settings).await?;
         super::sandboxes::ensure_indexes(&store.sandboxes).await?;
         super::sandbox_sessions::ensure_indexes(&store.sandbox_sessions).await?;

@@ -46,3 +46,5 @@ mod shared;
 
 #[path = "indexed_tests/combined_observation.rs"]
 mod combined_observation;
+#[path = "indexed_tests/observation_recovery.rs"]
+mod observation_recovery;

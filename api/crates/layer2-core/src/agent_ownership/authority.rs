@@ -140,7 +140,7 @@ impl Authority {
         authority
     }
 
-    pub(super) fn is_unpublished(&self) -> bool {
+    pub fn is_unpublished(&self) -> bool {
         self.observe_validity() == Validity::Unpublished
     }
 
