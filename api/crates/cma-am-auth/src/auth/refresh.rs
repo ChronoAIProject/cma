@@ -80,7 +80,7 @@ pub async fn refresh_if_needed(
     }
 }
 
-fn due(state: &SubjectAuthState) -> bool {
+pub(super) fn due(state: &SubjectAuthState) -> bool {
     let Some(tokens) = state.tokens.as_ref() else {
         return false;
     };

@@ -187,6 +187,12 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
             "invalid_response_input",
             "The Agent accepts bounded text input; this input is invalid or unsupported.",
         ),
+        CommandAdmissionError::Authority(CommandAuthorizationError::RenewalRequired) => error(
+            StatusCode::UNAUTHORIZED,
+            "session_renewal_required",
+            "Refresh your sign-in, then retry with the same idempotency key.",
+            None,
+        ),
         CommandAdmissionError::Authority(CommandAuthorizationError::Revoked) => error(
             StatusCode::FORBIDDEN,
             "command_authority_required",
