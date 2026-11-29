@@ -1,6 +1,6 @@
 //! Reclaim late allocations using fresh warm authority before owned authority.
 
-use layer2_core::sandbox::store::ReconciliationSandbox;
+use layer2_core::sandbox::store::{ReconciliationHomeReservation, ReconciliationSandbox};
 use layer2_core::sandbox::SandboxStoreError;
 use layer2_core::SandboxId;
 
@@ -115,19 +115,17 @@ impl SandboxReconciler {
         claim: &layer3_adapter::agent_sandbox::NativePoolClaim,
     ) -> Result<(), SandboxStoreError> {
         let id = SandboxId(claim.request.home.sandbox_id.clone());
-        if self
-            .store
-            .unowned_home_reservation(&id)
-            .await?
-            .is_some_and(|home| {
-                !home.released
-                    && home
-                        .native_pool
-                        .as_ref()
-                        .is_some_and(|native| !native.cleaned && native.request == claim.request)
-            })
-        {
-            return Ok(());
+        match self.store.unowned_home_reservation(&id).await? {
+            ReconciliationHomeReservation::Held => return Ok(()),
+            ReconciliationHomeReservation::Present(home)
+                if !home.released
+                    && home.native_pool.as_ref().is_some_and(|native| {
+                        !native.cleaned && native.request == claim.request
+                    }) =>
+            {
+                return Ok(())
+            }
+            _ => {}
         }
         let current = self.store.reconciliation_sandbox(&id).await?;
         if matches!(current, ReconciliationSandbox::Quarantined) {

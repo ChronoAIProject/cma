@@ -14,6 +14,18 @@ pub use cma_am_mongo_primitives::transactions::{
 
 pub(crate) type CommitOutcome = CommitResolution<Error>;
 
+/// Bounded jittered backoff for confirmed-aborted transient Mongo transactions.
+pub(in crate::store) fn transient_retry_delay(attempt: usize) -> std::time::Duration {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static JITTER: AtomicU64 = AtomicU64::new(0);
+    if attempt == 0 {
+        return std::time::Duration::ZERO;
+    }
+    let base_ms = 10_u64 << (attempt - 1).min(3);
+    let jitter_ms = JITTER.fetch_add(1, Ordering::Relaxed) % 8;
+    std::time::Duration::from_millis(base_ms + jitter_ms)
+}
+
 struct GuardedCommit<'a> {
     session: &'a mut ClientSession,
     observe_checkpoint: bool,

@@ -249,6 +249,10 @@ impl FeatureFlags {
                 lookup,
                 "CHRONO_BOUNDED_INACTIVITY_LEGACY_LOG_ENABLED",
             )?,
+            startup_document_containment: flag(
+                lookup,
+                "CHRONO_STARTUP_DOCUMENT_CONTAINMENT_ENABLED",
+            )?,
             strict_inactivity_session_evidence: flag(
                 lookup,
                 "CHRONO_STRICT_INACTIVITY_SESSION_EVIDENCE_ENABLED",
