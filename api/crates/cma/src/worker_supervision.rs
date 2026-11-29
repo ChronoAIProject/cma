@@ -30,6 +30,7 @@ impl Workers {
                 ("sandbox_commands", true),
                 ("agents", true),
                 ("sandboxes", true),
+                ("sandbox_retirement_wakes", false),
                 ("workspaces", true),
                 ("sandbox_reconciliation", true),
                 ("agent_capacity_recovery", true),

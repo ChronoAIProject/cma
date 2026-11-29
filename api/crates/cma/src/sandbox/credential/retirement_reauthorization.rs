@@ -23,7 +23,7 @@ impl ManagedSandboxCredentials {
             .retirement_authority_version(sandbox, token)
             .await
         {
-            Ok(version) => version,
+            Ok(observed) => observed.map(|observed| observed.version),
             Err(_) => {
                 tracing::debug!(sandbox_id = %sandbox.id, "Owner scope evidence unavailable during credential issuance");
                 None
@@ -179,6 +179,7 @@ impl ManagedSandboxCredentials {
         self.tokens
             .retirement_authority_version(sandbox, &token)
             .await
+            .map(|observed| observed.map(|observed| observed.version))
     }
 
     pub(super) async fn revoke_managed_key(
@@ -218,11 +219,15 @@ impl ManagedSandboxCredentials {
         let Some(token) = token else {
             return Err(issued_under.map_or_else(
                 || CredentialError::Security("the owner has no renewable NyxID authority".into()),
-                |previous| CredentialError::OwnerReauthorization {
-                    previous: recovery
+                |baseline| {
+                    let previous = recovery
                         .and_then(|state| state.admitted)
-                        .unwrap_or(previous),
-                    missing: true,
+                        .filter(|admitted| !uses_legacy_consent_scope(admitted, &baseline))
+                        .unwrap_or(baseline);
+                    CredentialError::OwnerReauthorization {
+                        previous,
+                        missing: true,
+                    }
                 },
             ));
         };
@@ -236,26 +241,14 @@ impl ManagedSandboxCredentials {
             observed?
         };
         if let Some(recovery) = recovery {
-            let Some(admitted) = recovery.admitted.filter(|admitted| {
-                issued_under.is_some_and(|previous| previous.scope == admitted.scope)
-            }) else {
-                return Err(CredentialError::Security(
-                    "retirement credential scope could not be verified".into(),
-                ));
-            };
-            if observed != Some(admitted) {
-                return Err(CredentialError::OwnerReauthorization {
-                    previous: admitted,
-                    missing: false,
-                });
-            }
+            verify_retirement_admission(recovery.admitted, issued_under, observed)?;
         } else if !uses_original {
             let Some(previous) = issued_under else {
                 return Err(CredentialError::Security(
                     "retirement key custody could not be verified".into(),
                 ));
             };
-            if observed.is_none_or(|proof| proof.scope != previous.scope) {
+            if observed.is_none_or(|proof| proof.version.scope != previous.scope) {
                 return Err(CredentialError::OwnerReauthorization {
                     previous,
                     missing: true,
@@ -272,6 +265,7 @@ impl ManagedSandboxCredentials {
                 };
                 if let Some(baseline) = baseline {
                     if let Some(previous) = observed
+                        .map(|proof| proof.version)
                         .filter(|proof| proof.scope == baseline.scope)
                         .or_else(|| baseline.token_generation.map(|_| baseline))
                     {
@@ -286,6 +280,58 @@ impl ManagedSandboxCredentials {
             result => result.map_err(classify_issuer),
         }
     }
+}
+
+fn uses_legacy_consent_scope(
+    admitted: &RetirementAuthorityVersion,
+    baseline: &RetirementAuthorityVersion,
+) -> bool {
+    admitted.token_generation.is_none() && baseline.token_generation.is_some()
+}
+
+fn verify_retirement_admission(
+    admitted: Option<RetirementAuthorityVersion>,
+    baseline: Option<RetirementAuthorityVersion>,
+    observed: Option<RetirementAuthorityObservation>,
+) -> Result<(), CredentialError> {
+    let (Some(admitted), Some(baseline)) = (admitted, baseline) else {
+        return Err(CredentialError::Security(
+            "retirement credential scope could not be verified".into(),
+        ));
+    };
+    if uses_legacy_consent_scope(&admitted, &baseline) {
+        // Older admissions stored the full provider consent digest. Verify that
+        // exact admission and the current required Sandbox scope at dispatch.
+        let observed = observed.filter(|proof| {
+            proof.version.scope == baseline.scope
+                && proof.version.token_generation >= baseline.token_generation
+        });
+        if observed.is_some_and(|proof| {
+            RetirementAuthorityVersion {
+                scope: proof.consent_scope,
+                token_generation: None,
+                ..proof.version
+            } == admitted
+        }) {
+            return Ok(());
+        }
+        return Err(CredentialError::OwnerReauthorization {
+            previous: observed.map_or(baseline, |proof| proof.version),
+            missing: observed.is_none(),
+        });
+    }
+    if baseline.scope != admitted.scope {
+        return Err(CredentialError::Security(
+            "retirement credential scope could not be verified".into(),
+        ));
+    }
+    if observed.is_none_or(|proof| proof.version != admitted) {
+        return Err(CredentialError::OwnerReauthorization {
+            previous: admitted,
+            missing: false,
+        });
+    }
+    Ok(())
 }
 
 pub(in crate::sandbox) fn retain_strongest_refusal(

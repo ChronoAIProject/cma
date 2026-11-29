@@ -121,6 +121,7 @@ export function useAgentController(
     [agentId, setState],
   );
   const reload = useAgentReload(
+    client,
     agentId,
     stateRef,
     setState,
@@ -254,7 +255,6 @@ export function useAgentController(
     suspended,
     metadataVersion,
   ]);
-
   const historyUnavailable =
     state.status === 'ready' && state.detail.id === agentId && state.historyUnavailable === true;
   const historyLoading =
@@ -268,6 +268,7 @@ export function useAgentController(
     responseTarget,
     stateRef,
     onIdentityChange,
+    reload,
   );
   useHistoryRetry({
     agentId,
@@ -450,8 +451,7 @@ export function useAgentController(
     retained,
     ...retainedInputs,
     queuedInputs: v2 === undefined ? undefined : queuedInputs,
-    controlNotice: controlStatus.notice,
-    stopRequest: controlStatus.stopRequest,
+    ...controlStatus,
     controlBaselineReady: controlReady,
     responseControls,
     controlsUnavailable: controlReadiness.controlsUnavailable(state, v2 !== undefined, suspended),

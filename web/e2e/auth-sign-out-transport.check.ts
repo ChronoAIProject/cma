@@ -156,7 +156,10 @@ for (const [name, logoutStatus, landingStatus] of [
       await composer(sibling).fill('Synthetic private draft');
       await signOut(page);
       if (logoutStatus === 503) {
-        await expect(page.getByText('Sign-out did not complete. Please try again.')).toBeVisible();
+        await expect(
+          page.getByRole('heading', { name: 'Sign-out did not complete' }),
+        ).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Retry sign-out' })).toBeVisible();
         await expect(composer(sibling)).toHaveValue('Synthetic private draft');
         expect(await sibling.evaluate((key) => localStorage.getItem(key), noticeKey)).toBeNull();
         expect(server.signOutSequence()).toEqual([{ path: '/auth/logout', status: 503 }]);
@@ -175,6 +178,66 @@ for (const [name, logoutStatus, landingStatus] of [
       await server.close();
     }
   });
+}
+
+for (const width of [390, 1600]) {
+  for (const colorScheme of ['light', 'dark'] as const) {
+    test(`LOCAL retry failed sign-out at ${width}px in ${colorScheme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      const server = await logoutServer(baseURL!, 303, 200);
+      let logoutAttempts = 0;
+      const authRequests: string[] = [];
+      try {
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await page.addInitScript(
+          (theme) => localStorage.setItem('cma:appearance', theme),
+          colorScheme,
+        );
+        await prepare(page, server.origin);
+        await page.route(`${server.origin}/auth/logout`, (route) => {
+          logoutAttempts++;
+          return logoutAttempts === 1 ? route.abort('internetdisconnected') : route.continue();
+        });
+        page.on('request', (request) => {
+          const path = new URL(request.url()).pathname;
+          if (path === '/auth/logout' || path === '/auth/session') authRequests.push(path);
+        });
+        await page.goto(`${server.origin}/agents/agt_contract`);
+        await expect(composer(page)).toBeVisible();
+        if (width === 390) {
+          await page.getByRole('button', { name: 'Show navigation', exact: true }).click();
+        }
+        authRequests.length = 0;
+        await signOut(page);
+
+        const retry = page.getByRole('button', { name: 'Retry sign-out' });
+        await expect(
+          page.getByRole('heading', { name: 'Sign-out did not complete' }),
+        ).toBeVisible();
+        await expect(page.getByText(/Your session may still be active/)).toBeVisible();
+        await expect(composer(page)).toHaveCount(0);
+        await page.evaluate(() => window.dispatchEvent(new Event('online')));
+        await expect(retry).toBeInViewport();
+        await expect(page.locator('html')).toHaveCSS('color-scheme', colorScheme);
+        await page.screenshot({ path: info.outputPath('sign-out-error.png') });
+        await retry.click();
+
+        await expect(page).toHaveURL(`${server.origin}/`);
+        await expect(page.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
+        expect(logoutAttempts).toBe(2);
+        expect(authRequests.slice(0, 3)).toEqual(['/auth/logout', '/auth/logout', '/auth/session']);
+        expect(server.signOutSequence().slice(0, 2)).toEqual([
+          { path: '/auth/logout', status: 303 },
+          { path: '/auth/session', status: 401 },
+        ]);
+      } finally {
+        await server.close();
+      }
+    });
+  }
 }
 
 test('LOCAL storage failure still signs out live tabs and masks restored tabs until reverified', async ({

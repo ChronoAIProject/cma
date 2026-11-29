@@ -13,6 +13,7 @@ import { UsageAllocationOverview } from './UsageAllocationOverview';
 import { MetricTable } from './MetricTable';
 import { MetricsNotice } from './MetricsNotice';
 import { useUsageReport, useUsageVisible } from './useReport';
+import { clearReportOwner } from './reportCache';
 import {
   UsageReportOwnerContext,
   anonymousReportOwner,
@@ -107,11 +108,21 @@ function MetricsDashboardContent({
   const initialCharts = initial?.charts;
   const onFailure = useCallback(
     (failure: MetricsFailure) => {
-      if (reportId) setBlocked({ report: reportId, failure });
+      if (failure.signInRequired) {
+        clearReportOwner(api, principal.cacheKey, failure);
+      } else if (reportId) {
+        setBlocked({ report: reportId, failure });
+      }
     },
-    [reportId],
+    [api, principal.cacheKey, reportId],
   );
   const failure = blocked?.report === reportId ? blocked?.failure : undefined;
+  if (state.error?.signInRequired)
+    return (
+      <div className="usage-metrics" data-usage-state="error">
+        <MetricsNotice failure={state.error} onRetry={state.refresh} />
+      </div>
+    );
   const report = !failure ? displayedReport : undefined;
   const safeActions = actions
     ? (row: UsageMetricRow) => actions(row, state.busy || state.stale || !!state.error || !!preview)
