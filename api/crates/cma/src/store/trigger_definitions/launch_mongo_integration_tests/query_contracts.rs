@@ -285,20 +285,23 @@ async fn ready_admission_handoffs_indexes_and_corruption_are_strict() {
     ));
     database
         .collection::<Document>(SERVICE_HANDOFFS)
-        .insert_one(doc! {
-            "_id": "hnd_future",
-            "document_schema_version": 2_i64,
-        })
+        .update_one(
+            doc! {"_id": created.id.as_str()},
+            doc! {"$set": {"document_schema_version": 2_i64}},
+        )
         .await
         .unwrap();
+    let reopened =
+        MongoTriggerDefinitionStore::open(&seed.client, &seed.database, Arc::clone(&seed.profiles))
+            .await
+            .unwrap();
     assert!(matches!(
-        MongoTriggerDefinitionStore::open(
-            &seed.client,
-            &seed.database,
-            Arc::clone(&seed.profiles),
-        )
-        .await,
-        Err(StoreError::Malformed(_))
+        reopened.handoff(&created.id, &created.owner).await,
+        Err(LaunchStoreError::Corrupt(_))
+    ));
+    assert!(matches!(
+        crate::store::schema::refuse_unknown_versions(&database, &[SERVICE_HANDOFFS]).await,
+        Err(layer2_core::StoreError::Malformed(_))
     ));
     database.drop().await.unwrap();
 }

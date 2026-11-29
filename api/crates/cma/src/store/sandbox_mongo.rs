@@ -308,12 +308,7 @@ impl MongoSandboxStore {
         let database = client.database(name);
         require_transaction_topology(&database).await?;
         super::schema::ensure_collections(&database, SANDBOX_COLLECTIONS).await?;
-        super::schema::verify_sandbox_collections(
-            &database,
-            SANDBOX_COLLECTIONS,
-            startup_document_containment,
-        )
-        .await?;
+        super::schema::verify_existing_collections(&database, SANDBOX_COLLECTIONS).await?;
         let checkpoint_objects =
             MongoCheckpointObjectStore::open_with_storage(client, name, objects).await?;
         let bindings = super::bindings::BindingCollections::open(&database, observer).await?;

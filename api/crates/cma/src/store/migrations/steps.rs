@@ -7,6 +7,8 @@ use super::{
 };
 use mongodb::bson::{doc, Document};
 
+use crate::store::schema::floor_indexes;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Step {
     Activity,
@@ -26,10 +28,11 @@ pub(super) enum Step {
     UsageProjections,
     MeasuredBatches,
     MeasuredIndex,
+    StartupFloorIndexes,
 }
 
 impl Step {
-    pub(super) const ALL: [Self; 17] = [
+    pub(super) const ALL: [Self; 18] = [
         Self::AgentLogActiveProofs,
         Self::MeasuredIndex,
         Self::MeasuredBatches,
@@ -47,6 +50,7 @@ impl Step {
         Self::BindingIndexes,
         Self::CommandCohort,
         Self::UsageProjections,
+        Self::StartupFloorIndexes,
     ];
     pub(super) fn parse(id: &str) -> Result<Self> {
         Self::ALL
@@ -56,6 +60,7 @@ impl Step {
     }
     pub(super) fn id(self) -> &'static str {
         match self {
+            Self::StartupFloorIndexes => floor_indexes::MIGRATION,
             Self::CommandCohort => command_cohort_index::ID,
             Self::MeasuredCustody => measured_custody::ID,
             Self::UsageProjections => usage_projections::ID,
@@ -77,6 +82,7 @@ impl Step {
     }
     pub(super) fn checksum(self) -> String {
         match self {
+            Self::StartupFloorIndexes => floor_indexes::checksum(),
             Self::CommandCohort => command_cohort_index::checksum(),
             Self::MeasuredCustody => measured_custody::checksum(),
             Self::UsageProjections => usage_projections::checksum(),
@@ -101,6 +107,7 @@ impl Step {
     }
     pub(super) fn max_changes(self) -> i64 {
         match self {
+            Self::StartupFloorIndexes => 5,
             Self::CommandCohort => 1,
             Self::MeasuredCustody | Self::MeasuredBatches | Self::AgentLogActiveProofs => 1,
             Self::MeasuredIndex => 5,
@@ -119,6 +126,7 @@ impl Step {
     }
     pub(super) fn collections(self) -> &'static [&'static str] {
         match self {
+            Self::StartupFloorIndexes => &floor_indexes::COLLECTIONS,
             Self::MeasuredCustody => &[measured_custody::COLLECTION],
             Self::UsageProjections => &[usage_projections::COLLECTION],
             Self::MeasuredBatches => &[measured_batches::COLLECTION],
@@ -156,6 +164,7 @@ impl Step {
             | Self::MeasuredBatches
             | Self::MeasuredIndex
             | Self::AgentLogActiveProofs
+            | Self::StartupFloorIndexes
             | Self::BindingIndexes => "created_indexes",
         }
     }
@@ -164,6 +173,7 @@ impl Step {
         database: &mongodb::Database,
     ) -> Result<Vec<(&'static str, Document)>> {
         match self {
+            Self::StartupFloorIndexes => floor_indexes::inspect(database).await,
             Self::CommandCohort => Ok(command_cohort_index::inspect(database)
                 .await?
                 .into_iter()
@@ -218,6 +228,7 @@ impl Step {
         index: Document,
     ) -> Result<bool> {
         match self {
+            Self::StartupFloorIndexes => floor_indexes::create(database, collection, index).await,
             Self::CommandCohort if collection == "agent_commands" => {
                 command_cohort_index::create(database, index).await
             }

@@ -14,9 +14,7 @@ use mongodb::{
 
 use super::durability::majority_collection;
 use super::sandbox_mongo::{is_duplicate_key, MongoSandboxStore};
-use super::schema::{
-    verify_existing_collections, Contract, StartupObserver, DOCUMENT_SCHEMA_VERSION,
-};
+use super::schema::{Contract, StartupObserver, DOCUMENT_SCHEMA_VERSION};
 #[cfg(test)]
 use mongodb::IndexModel;
 mod admission;
@@ -78,7 +76,6 @@ impl BindingCollections {
         database: &Database,
         observer: &mut StartupObserver,
     ) -> Result<Self, StoreError> {
-        verify_existing_collections(database, schema::COLLECTIONS).await?;
         let assessment = observer
             .assess(Contract::Binding, schema::inspect(database))
             .await?;

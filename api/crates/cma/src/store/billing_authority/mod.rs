@@ -24,6 +24,7 @@ pub(in crate::store) async fn require_legacy_compatible(
     let mut cursor = database
         .collection::<Document>(super::settings::SETTINGS)
         .find(doc! {"_id":{"$in":[format_v1::STATE_ID,format_v1::FLOOR_ID]}})
+        .hint(mongodb::options::Hint::Name("_id_".into()))
         .limit(3)
         .max_time(Duration::from_secs(2))
         .session(&mut session)

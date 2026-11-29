@@ -8,9 +8,12 @@ use mongodb::bson::{doc, Document};
 use mongodb::Database;
 
 pub(super) const DOCUMENT_SCHEMA_VERSION: i64 = 1;
+mod audit;
+pub(super) mod floor_indexes;
 pub(in crate::store) mod index_contract_v1;
+pub(super) use audit::audit_command;
 
-/// Create every collection in a fresh database, then reject unsupported rows.
+/// Create collections for unconverted stores, then verify startup floors.
 pub(super) async fn initialize_collections(
     database: &Database,
     collections: &[&str],
@@ -19,28 +22,15 @@ pub(super) async fn initialize_collections(
     verify_existing_collections(database, collections).await
 }
 
-/// Preserve reader guards without bootstrapping collections for converted stores.
+/// Verify required singleton and writer floors. Stored rows are validated when
+/// read. The exhaustive version audit is an explicit migration command.
 pub(super) async fn verify_existing_collections(
     database: &Database,
     collections: &[&str],
 ) -> Result<(), StoreError> {
-    refuse_unknown_versions(database, collections).await?;
-    verify_floors(database, collections).await
-}
-
-pub(super) async fn verify_sandbox_collections(
-    database: &Database,
-    collections: &[&str],
-    contain_documents: bool,
-) -> Result<(), StoreError> {
-    if !contain_documents {
-        return verify_existing_collections(database, collections).await;
+    if collections.contains(&super::settings::SETTINGS) {
+        super::billing_authority::require_legacy_compatible(database).await?;
     }
-    refuse_unknown_versions_with_quarantine(database, collections, true).await?;
-    verify_floors(database, collections).await
-}
-
-async fn verify_floors(database: &Database, collections: &[&str]) -> Result<(), StoreError> {
     if collections.contains(&super::work_schema::floor::COLLECTION) {
         super::work_schema::floor::verify(database).await?;
     }
@@ -92,7 +82,7 @@ pub(super) async fn refuse_unknown_versions(
     refuse_unknown_versions_with_quarantine(database, collections, false).await
 }
 
-async fn refuse_unknown_versions_with_quarantine(
+pub(super) async fn refuse_unknown_versions_with_quarantine(
     database: &Database,
     collections: &[&str],
     contain_documents: bool,
