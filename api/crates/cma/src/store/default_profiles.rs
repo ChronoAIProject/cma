@@ -220,7 +220,7 @@ impl MongoProfileStore {
         &self,
         expected: &DefaultProfileRecords,
     ) -> Result<bool, StoreError> {
-        let mut healthy = verify_profile(
+        let agent = verify_profile(
             &self.agent_profiles,
             expected.agent.id.as_str(),
             &expected.agent,
@@ -229,7 +229,7 @@ impl MongoProfileStore {
             self.startup_document_containment,
         )
         .await?;
-        healthy &= verify_revision(
+        let agent_revision = verify_revision(
             &self.agent_revisions,
             expected.agent.id.as_str(),
             &expected.agent_revision,
@@ -237,7 +237,7 @@ impl MongoProfileStore {
             self.startup_document_containment,
         )
         .await?;
-        healthy &= verify_profile(
+        let workspace = verify_profile(
             &self.workspace_profiles,
             expected.workspace.id.as_str(),
             &expected.workspace,
@@ -246,7 +246,7 @@ impl MongoProfileStore {
             self.startup_document_containment,
         )
         .await?;
-        healthy &= verify_revision(
+        let workspace_revision = verify_revision(
             &self.workspace_revisions,
             expected.workspace.id.as_str(),
             &expected.workspace_revision,
@@ -254,7 +254,7 @@ impl MongoProfileStore {
             self.startup_document_containment,
         )
         .await?;
-        healthy &= verify_profile(
+        let sandbox = verify_profile(
             &self.sandbox_profiles,
             expected.sandbox.id.as_str(),
             &expected.sandbox,
@@ -263,7 +263,7 @@ impl MongoProfileStore {
             self.startup_document_containment,
         )
         .await?;
-        healthy &= verify_revision(
+        let sandbox_revision = verify_revision(
             &self.sandbox_revisions,
             expected.sandbox.id.as_str(),
             &expected.sandbox_revision,
@@ -271,6 +271,25 @@ impl MongoProfileStore {
             self.startup_document_containment,
         )
         .await?;
+        let held: Vec<_> = [
+            (expected.agent.id.as_str(), agent && agent_revision),
+            (
+                expected.workspace.id.as_str(),
+                workspace && workspace_revision,
+            ),
+            (expected.sandbox.id.as_str(), sandbox && sandbox_revision),
+        ]
+        .into_iter()
+        .filter(|(_, healthy)| !healthy)
+        .map(|(id, _)| id.to_string())
+        .collect();
+        let healthy = held.is_empty();
+        if self.startup_document_containment {
+            *self
+                .held_default_profiles
+                .write()
+                .expect("default Profile holds") = held;
+        }
         Ok(healthy)
     }
 }

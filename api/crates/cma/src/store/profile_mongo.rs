@@ -27,6 +27,7 @@ const PROFILE_COLLECTIONS: &[&str] = &[
 pub struct MongoProfileStore {
     pub(super) client: Client,
     pub(super) startup_document_containment: bool,
+    pub(super) held_default_profiles: std::sync::Arc<std::sync::RwLock<Vec<String>>>,
     pub(super) agent_profiles: Collection<Document>,
     pub(super) agent_revisions: Collection<Document>,
     pub(super) workspace_profiles: Collection<Document>,
@@ -42,6 +43,7 @@ impl MongoProfileStore {
         let store = Self {
             client: client.clone(),
             startup_document_containment: false,
+            held_default_profiles: Default::default(),
             agent_profiles: majority_collection(&database, AGENT_PROFILES),
             agent_revisions: majority_collection(&database, AGENT_PROFILE_REVISIONS),
             workspace_profiles: majority_collection(&database, WORKSPACE_PROFILES),
