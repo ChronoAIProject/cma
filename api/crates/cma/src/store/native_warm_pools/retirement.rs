@@ -27,6 +27,9 @@ pub(super) fn release_order(machine: bool) -> Document {
     if machine {
         order.insert("machine_plan_activated_at", -1);
     }
+    // Prefer a live target over a retiring/retired same-timestamp policy plan.
+    order.insert("retired", 1);
+    order.insert("retiring", 1);
     order
 }
 
@@ -147,6 +150,32 @@ async fn authorized(
             return Ok(false);
         }
         selected_at
+    } else if !target.machine && same_image {
+        // A superseded same-image Standard policy/home plan shares the image's
+        // release timestamp with its live replacement. Require another live
+        // target on the same image with a different plan digest.
+        if target.activated_at.is_some_and(|at| at > latest) {
+            return Ok(false);
+        }
+        let mut replacement = release_scope(store, false);
+        replacement.extend(doc! {
+            "activated_at": latest,
+            "plan.spec.image.uri": image,
+            "retiring": {"$ne": true},
+            "retired": {"$ne": true},
+            "_id": {"$ne": &target.id},
+            "plan.config_sha256": {"$ne": &target.plan.config_sha256},
+        });
+        if store
+            .targets
+            .find_one(replacement)
+            .await
+            .map_err(|_| WarmPoolError::Unavailable)?
+            .is_none()
+        {
+            return Ok(false);
+        }
+        latest
     } else {
         if target.activated_at.is_some_and(|at| at >= latest) {
             return Ok(false);
@@ -163,23 +192,15 @@ async fn authorized(
         return Ok(false);
     }
     // A same-millisecond tie between different releases is ambiguous. Retired
-    // Desktop plans on the selected image do not invalidate its selected plan.
+    // plans on the selected image do not invalidate its live replacement.
     let mut conflict = release_scope(store, target.machine);
     conflict.insert("activated_at", latest);
-    if target.machine && selected.machine_plan_activated_at.is_some() {
-        conflict.insert("plan.spec.image.uri", doc! {"$ne": image});
-        if machine_selection_ambiguous(store, &selected).await? {
-            return Ok(false);
-        }
-    } else {
-        conflict.insert(
-            "$or",
-            vec![
-                doc! {"retiring":true},
-                doc! {"retired":true},
-                doc! {"plan.spec.image.uri":{"$ne":image}},
-            ],
-        );
+    conflict.insert("plan.spec.image.uri", doc! {"$ne": image});
+    if target.machine
+        && selected.machine_plan_activated_at.is_some()
+        && machine_selection_ambiguous(store, &selected).await?
+    {
+        return Ok(false);
     }
     Ok(store
         .targets
@@ -258,7 +279,7 @@ async fn scan(
     }
     let mut evidence = NativePoolDrain::default();
     let mut quarantined = false;
-    for document in documents(store, "sandboxes", doc! {}).await? {
+    for document in documents(store, "sandboxes", retirement_sandbox_filter()).await? {
         if crate::store::sandbox_quarantine::contains(&document) {
             // Ownership is unknown. Preserve the hold while checking for
             // independent blockers that must still fail startup admission.
@@ -408,7 +429,34 @@ pub(super) fn tombstone(target: &PoolTarget) -> Document {
     }}
 }
 
+/// Exclude settled historical Retired records so scans stay bounded as
+/// retired Sandboxes accumulate. Quarantined, non-retired, or unreleased-home
+/// rows remain included for strict ownership and corruption checks.
+pub(super) fn retirement_sandbox_filter() -> Document {
+    doc! {
+        "$nor": [
+            {
+                "status": "retired",
+                "record.status": "retired",
+                crate::store::sandbox_quarantine::FIELD: {"$exists": false},
+                "record.lifecycle.home.released": true,
+            },
+            {
+                "status": "retired",
+                "record.status": "retired",
+                crate::store::sandbox_quarantine::FIELD: {"$exists": false},
+                "record.lifecycle.home": mongodb::bson::Bson::Null,
+                "record.runtime": mongodb::bson::Bson::Null,
+                "record.lifecycle.suspended_runtime": mongodb::bson::Bson::Null,
+                "record.lifecycle.runtime_update": mongodb::bson::Bson::Null,
+            },
+        ]
+    }
+}
+
 #[cfg(test)]
 pub(super) mod eligibility_tests;
+#[cfg(test)]
+mod resilience_tests;
 #[cfg(test)]
 mod tests;

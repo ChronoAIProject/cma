@@ -17,6 +17,14 @@ pub enum NativePoolDrainStatus {
     Pending,
 }
 
+/// Outcome of attempting to delete retired immutable pool definitions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativePoolRetirement {
+    Removed,
+    PendingDeletion,
+    PendingDrain,
+}
+
 /// Native pool effects exposed to durable control-plane workers and operators.
 #[async_trait::async_trait]
 pub trait NativePoolControl: Send + Sync {
@@ -57,6 +65,19 @@ pub trait NativePoolControl: Send + Sync {
         Err(crate::AdapterError::Unsupported(
             "native pool retirement is unavailable".into(),
         ))
+    }
+    /// Distinguish pending foreground garbage collection from pending spare
+    /// drain so callers do not attempt to patch a terminating pool.
+    async fn retire_pool_outcome(
+        &self,
+        binding: &NativePoolBinding,
+        retained_homes: &[HomeVolumeAttachment],
+    ) -> Result<NativePoolRetirement> {
+        if self.retire_pool(binding, retained_homes).await? {
+            Ok(NativePoolRetirement::Removed)
+        } else {
+            Ok(NativePoolRetirement::PendingDrain)
+        }
     }
     /// Recover the exact original binding, or prove its definitions and dependants absent.
     async fn recover_retirement_binding(
@@ -186,6 +207,13 @@ impl NativePoolControl for AgentSandboxPools {
         retained_homes: &[HomeVolumeAttachment],
     ) -> Result<bool> {
         self.retire_pool(binding, retained_homes).await
+    }
+    async fn retire_pool_outcome(
+        &self,
+        binding: &NativePoolBinding,
+        retained_homes: &[HomeVolumeAttachment],
+    ) -> Result<NativePoolRetirement> {
+        self.retire_pool_outcome(binding, retained_homes).await
     }
     async fn recover_retirement_binding(
         &self,
