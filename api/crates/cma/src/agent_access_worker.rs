@@ -93,7 +93,11 @@ impl AgentAccessWorker {
         if *shutdown.borrow() {
             return Ok(());
         }
-        let Some(mut record) = self.store.claim_access_request(&self.holder).await? else {
+        let Some(mut record) = self
+            .store
+            .claim_access_request_until(&self.holder, Some(shutdown))
+            .await?
+        else {
             return Ok(());
         };
         let lease = record.lease.clone().ok_or(AgentAccessError::Conflict)?;
@@ -113,11 +117,19 @@ impl AgentAccessWorker {
                     tokio::select! {
                         result = &mut work => break result.unwrap_or(Err(AgentAccessError::Unavailable)),
                         _ = heartbeat.tick() => {
-                            self.store.renew_access_lease(&lease).await?;
+                            let started = tokio::time::Instant::now();
+                            tracing::debug!(target: "cma_worker_transactions", worker = "agent_access", phase = "renewal", "transaction phase entered");
+                            let renewed = self.store.renew_access_lease(&lease).await;
+                            tracing::debug!(target: "cma_worker_transactions", worker = "agent_access", phase = "renewal",
+                                elapsed_ms = started.elapsed().as_millis(), "transaction phase completed");
+                            renewed?;
                         }
                     }
                 }
             };
+            if *shutdown.borrow() {
+                return Ok(());
+            }
             if result.is_ok() {
                 let Some(current) = self.store.agent_access_request(&record.id).await? else {
                     return Err(AgentAccessError::NotFound);
@@ -137,6 +149,9 @@ impl AgentAccessWorker {
                     record = current;
                     continue;
                 }
+            }
+            if *shutdown.borrow() {
+                return Ok(());
             }
             match result {
                 Ok(()) | Err(AgentAccessError::Conflict | AgentAccessError::Unavailable) => {

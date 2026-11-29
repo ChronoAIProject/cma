@@ -56,8 +56,26 @@ pub(crate) async fn start_transaction(session: &mut ClientSession) -> Result<(),
         .write_concern(WriteConcern::majority())
         .await?;
     // Read before the work-publication fence's Sandbox or Workspace write.
-    if let Err(error) = crate::store::transaction_barrier::open(session).await {
-        if let Err(abort) = session.abort_guarded().await {
+    let barrier = crate::store::contention::transaction_phase(
+        "transaction_barrier",
+        "read",
+        crate::store::transaction_barrier::open(session),
+    )
+    .await;
+    if let Err(error) = barrier {
+        // This was the first command. Server selection failed before it could
+        // reach MongoDB, so there is no mutation to abort synchronously.
+        let aborted = if crate::store::contention::server_selection_failed(&error) {
+            Ok(())
+        } else {
+            crate::store::contention::transaction_phase(
+                "transaction_barrier",
+                "abort",
+                session.abort_guarded(),
+            )
+            .await
+        };
+        if let Err(abort) = aborted {
             tracing::warn!(error = %abort, "ordinary work transaction abort was not acknowledged");
         }
         return Err(error);

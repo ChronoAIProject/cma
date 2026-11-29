@@ -35,6 +35,7 @@ const APPLYING: [&str; 6] = [
 pub(in crate::store) enum Error {
     Domain(AgentAccessError),
     Driver(mongodb::error::Error),
+    DiscoveryStopped,
 }
 impl From<AgentAccessError> for Error {
     fn from(value: AgentAccessError) -> Self {
@@ -57,11 +58,20 @@ fn provenance_error(error: super::resource_access::ReadError) -> Error {
 
 macro_rules! transaction {
     ($store:expr, $session:ident, $body:block) => {{
-        transaction!($store, $session, |_: &mongodb::error::Error| true, $body)
+        transaction!(
+            $store,
+            $session,
+            |_: &mongodb::error::Error| true,
+            None,
+            |_| false,
+            $body
+        )
     }};
-    ($store:expr, $session:ident, $retry:expr, $body:block) => {{
+    ($store:expr, $session:ident, $retry:expr, $stop:expr, $read_only:expr, $body:block) => {{
         let store = $store;
         let retry = $retry;
+        let read_only = $read_only;
+        let stop = $stop;
         let mut outcome = Err(AgentAccessError::Unavailable);
         for attempt in 0..TRANSACTION_ATTEMPTS {
             crate::store::contention::backoff(attempt).await;
@@ -76,36 +86,49 @@ macro_rules! transaction {
                 }
                 Err(_) => break,
             };
-            if let Err(error) = start_transaction(&mut owned_session).await {
+            let start =
+                crate::store::contention::discover(stop, start_transaction(&mut owned_session));
+            let Some(started) = access_transaction_phase(stop, "start", start).await else {
+                break;
+            };
+            if let Err(error) = started {
                 if crate::store::sandbox_mongo::is_transient(&error) && retry(&error) {
                     continue;
                 }
                 break;
             }
             let $session = &mut owned_session;
-            let result: TxResult<_> = async { $body }.await;
+            let result: TxResult<_> = access_transaction_phase(stop, "body", async { $body }).await;
             let value = match result {
                 Ok(value) => value,
-                Err(error) => {
-                    let _ = owned_session.abort_guarded().await;
-                    match error {
-                        Error::Driver(error)
-                            if is_confirmed_body_retry(&error) && retry(&error) =>
-                        {
-                            continue;
-                        }
-                        Error::Driver(_) => {
-                            outcome = Err(AgentAccessError::Unavailable);
-                            break;
-                        }
-                        Error::Domain(error) => {
-                            outcome = Err(error);
-                            break;
-                        }
+                Err(Error::DiscoveryStopped) => break,
+                Err(Error::Driver(error)) => {
+                    let _ = access_transaction_phase(stop, "abort", owned_session.abort_guarded())
+                        .await;
+                    if is_confirmed_body_retry(&error) && retry(&error) {
+                        continue;
                     }
+                    outcome = Err(AgentAccessError::Unavailable);
+                    break;
+                }
+                Err(Error::Domain(error)) => {
+                    let _ = access_transaction_phase(stop, "abort", owned_session.abort_guarded())
+                        .await;
+                    outcome = Err(error);
+                    break;
                 }
             };
-            match commit_transaction(&mut owned_session).await {
+            let commit =
+                access_transaction_phase(stop, "commit", commit_transaction(&mut owned_session));
+            let committed = if read_only(&value) {
+                match crate::store::contention::discover(stop, commit).await {
+                    Some(result) => result,
+                    None => break,
+                }
+            } else {
+                commit.await
+            };
+            match committed {
                 CommitOutcome::Committed => {
                     outcome = Ok(value);
                     break;
@@ -119,6 +142,18 @@ macro_rules! transaction {
         }
         outcome
     }};
+}
+
+async fn access_transaction_phase<T>(
+    stop: Option<&tokio::sync::watch::Receiver<bool>>,
+    phase: &'static str,
+    work: impl std::future::Future<Output = T>,
+) -> T {
+    if stop.is_some() {
+        crate::store::contention::transaction_phase("agent_access", phase, work).await
+    } else {
+        work.await
+    }
 }
 
 mod authority;

@@ -148,18 +148,24 @@ impl NativePreparedWorker {
         };
         let now = now_rfc3339();
         self.store
-            .reconcile_native_prepared_release(agent.as_ref(), self.target, &now, false, &release)
+            .reconcile_native_prepared_until(
+                agent.as_ref(),
+                self.target,
+                &now,
+                false,
+                (&release, Some(shutdown)),
+            )
             .await?;
         if *shutdown.borrow() {
             return Ok(());
         }
         self.store
-            .reconcile_native_prepared_release(
+            .reconcile_native_prepared_until(
                 machine.as_ref(),
                 self.machine_target,
                 &now,
                 true,
-                &release,
+                (&release, Some(shutdown)),
             )
             .await
     }
@@ -208,11 +214,17 @@ impl NativePreparedWorker {
                         !probes.values().any(|machine: &bool| !*machine),
                         !probes.values().any(|machine| *machine),
                     ];
-                    match worker
-                        .store
-                        .claim_native_prepared_work_for(&now_rfc3339(), &after(60), ready_classes)
-                        .await
-                    {
+                    let claim = tokio::select! {
+                        biased;
+                        () = crate::shutdown::signalled(shutdown.clone()) => break,
+                        result = async {
+                            worker.store.claim_native_prepared_work_for(&now_rfc3339(), &after(60), ready_classes).await
+                        } => result,
+                    };
+                    // A claim whose acknowledgement was lost is only an
+                    // expiring Mongo reservation. Provider work requires the
+                    // returned token and its first successful renewal.
+                    match claim {
                         Ok(Some(claim)) => {
                             if *shutdown.borrow() {
                                 // No effect started. The reservation token expires normally.

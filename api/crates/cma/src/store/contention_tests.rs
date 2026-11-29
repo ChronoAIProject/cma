@@ -111,3 +111,20 @@ async fn a_worker_defers_unavailable_selection_to_the_next_sweep() {
     ));
     assert!(!super::can_retry_in_sweep(&error));
 }
+
+#[tokio::test]
+async fn shutdown_releases_an_in_flight_discovery_before_write_admission() {
+    use std::future::pending;
+    let (stop, shutdown) = tokio::sync::watch::channel(false);
+    let (entered, waiting) = tokio::sync::oneshot::channel();
+    let worker = tokio::spawn(async move {
+        super::discover(Some(&shutdown), async {
+            entered.send(()).unwrap();
+            pending::<()>().await;
+        })
+        .await
+    });
+    waiting.await.unwrap();
+    stop.send_replace(true);
+    assert_eq!(worker.await.unwrap(), None);
+}

@@ -32,9 +32,18 @@ impl MongoSandboxStore {
         })
     }
 
+    #[cfg(test)]
     pub(crate) async fn claim_access_request(
         &self,
         holder: &str,
+    ) -> Result<Option<AgentAccessRecord>, AgentAccessError> {
+        self.claim_access_request_until(holder, None).await
+    }
+
+    pub(crate) async fn claim_access_request_until(
+        &self,
+        holder: &str,
+        stop: Option<&tokio::sync::watch::Receiver<bool>>,
     ) -> Result<Option<AgentAccessRecord>, AgentAccessError> {
         if holder.trim().is_empty() || holder.len() > 128 {
             return Err(AgentAccessError::Invalid);
@@ -57,17 +66,27 @@ impl MongoSandboxStore {
             self,
             session,
             crate::store::contention::can_retry_in_sweep,
+            stop,
+            Option::is_none,
             {
-                let Some(value) = self.agent_access_requests.find_one(doc! {
+                let query = self.agent_access_requests.find_one(doc! {
                 "record.phase":{"$in":ACTIVE}, "record.retry_at":{"$lte":now},
                 "$and":[
                     {"$or":[{"record.phase":{"$ne":"pending"}},{"record.created_at":{"$lte":&expiry}}]},
                     {"$or":[{"record.lease":null},{"record.lease.expires_at":{"$lte":now}}]},
                 ],
-            }).sort(doc! {"record.retry_at":1,"record.created_at":1,"_id":1}).session(&mut *session).await? else {
-                self.empty_discovery.observed(super::super::empty_discovery::Kind::Access, true);
-                return Ok(None);
-            };
+            }).sort(doc! {"record.retry_at":1,"record.created_at":1,"_id":1}).session(&mut *session);
+                let observed = crate::store::contention::discover(stop, async { query.await })
+                    .await
+                    .ok_or(Error::DiscoveryStopped)?;
+                let Some(value) = observed? else {
+                    self.empty_discovery
+                        .observed(super::super::empty_discovery::Kind::Access, true);
+                    return Ok(None);
+                };
+                if stop.is_some_and(|stop| *stop.borrow()) {
+                    return Err(Error::DiscoveryStopped);
+                }
                 self.empty_discovery
                     .observed(super::super::empty_discovery::Kind::Access, false);
                 let mut record = read(&value)?;
