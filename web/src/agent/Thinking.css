@@ -1,9 +1,3 @@
-/* The composer keeps its seat; ephemeral Thinking belongs to the message stream. */
-.agent-surface__input {
-  grid-row: 4;
-  min-width: 0;
-}
-
 .active-thinking {
   flex: 1 1 12rem;
 }
