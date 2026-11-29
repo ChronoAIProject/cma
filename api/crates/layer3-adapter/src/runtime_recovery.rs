@@ -35,6 +35,23 @@ pub struct RuntimeRecoveryInspection {
     pub runtime_process_absent: bool,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum RuntimeRecoveryInspectionError {
+    #[error("original runtime recovery evidence is incomplete or changed")]
+    Refused,
+    #[error(transparent)]
+    Adapter(#[from] AdapterError),
+}
+
+impl From<RuntimeRecoveryInspectionError> for AdapterError {
+    fn from(error: RuntimeRecoveryInspectionError) -> Self {
+        match error {
+            RuntimeRecoveryInspectionError::Refused => Self::Rejected(error.to_string()),
+            RuntimeRecoveryInspectionError::Adapter(error) => error,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct RuntimeRecoveryQuiescenceRequest {
     pub source: RuntimeRecoveryInspectionRequest,
@@ -128,7 +145,7 @@ pub trait RuntimeRecovery: Send + Sync {
     async fn inspect_recovery(
         &self,
         request: &RuntimeRecoveryInspectionRequest,
-    ) -> Result<RuntimeRecoveryInspection>;
+    ) -> std::result::Result<RuntimeRecoveryInspection, RuntimeRecoveryInspectionError>;
 
     /// Execute/replay a durable recovery plan after admission. The provider must
     /// journal before effects and retain all original history and user files.

@@ -439,23 +439,34 @@ pub(super) fn retirement_sandbox_filter() -> Document {
     }
 }
 
-/// Exclude settled terminal prepared reservations so scans use the
-/// `(kind, state, check_after, lease_until)` index instead of reading every
-/// historical claimed/retired payload or hitting `MAX_RECORDS`. Missing,
-/// unknown, or active states remain included for strict corruption checks.
+/// Exclude settled terminal prepared reservations ONLY when top-level `state`
+/// and payload `record.payload.state` agree on `claimed` or `retired`.
+/// Each `$or` branch aligns with `(kind, state, record.payload.state)` so valid
+/// terminal rows are never fetched while active, missing, unknown, or
+/// disagreeing rows (e.g. top-level `retired` with payload `retiring`) remain
+/// read and hold retirement fail-closed.
 pub(super) fn retirement_prepared_filter() -> Document {
     doc! {
-        "kind": "reservation",
-        "state": { "$nin": ["claimed", "retired"] },
+        "$or": [
+            { "kind": "reservation", "state": { "$nin": ["claimed", "retired"] } },
+            { "kind": "reservation", "state": "claimed", "record.payload.state": { "$ne": "claimed" } },
+            { "kind": "reservation", "state": "retired", "record.payload.state": { "$ne": "retired" } },
+        ],
     }
 }
 
-/// Exclude settled terminal legacy warm sandboxes so scans use the
-/// `(state, check_after, lease_until)` index and stay bounded as history
-/// grows. Missing, unknown, or active states remain included.
+/// Exclude settled terminal legacy warm sandboxes ONLY when top-level `state`
+/// and payload `record.state` agree on `claimed` or `retired`.
+/// Each `$or` branch aligns with `(state, record.state)` so valid terminal rows
+/// are never fetched while active, missing, unknown, or disagreeing rows remain
+/// read and hold retirement fail-closed.
 pub(super) fn retirement_warm_filter() -> Document {
     doc! {
-        "state": { "$nin": ["claimed", "retired"] },
+        "$or": [
+            { "state": { "$nin": ["claimed", "retired"] } },
+            { "state": "claimed", "record.state": { "$ne": "claimed" } },
+            { "state": "retired", "record.state": { "$ne": "retired" } },
+        ],
     }
 }
 

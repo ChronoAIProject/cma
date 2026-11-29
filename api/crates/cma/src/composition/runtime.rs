@@ -131,6 +131,9 @@ impl RuntimeServices {
                     crate::sandbox::unpublished_recovery::UnpublishedRuntimeRecovery::new(
                         adapter,
                         config.deployment_id.clone(),
+                    )
+                    .with_refusal_diagnostics(
+                        config.runtime.staging_sandbox.log_recovery_refusal.clone(),
                     ),
                 )),
             ),
@@ -176,6 +179,7 @@ pub(super) fn lifecycle_config(
             .native_home_readiness_recheck_enabled,
         reopen_output_refusal_enabled: config.features.reopen_output_refusal_enabled,
         park_runtime_update_sandbox: config.runtime.staging_sandbox.park_runtime_update.clone(),
+        log_recovery_refusal_sandbox: config.runtime.staging_sandbox.log_recovery_refusal.clone(),
         cleanup_continuation_enabled: config.features.cleanup_continuation_enabled,
         owner_stop_settlement_enabled: config.features.owner_stop_settlement_enabled,
         bounded_live_fragments: config.features.bounded_live_fragments,
