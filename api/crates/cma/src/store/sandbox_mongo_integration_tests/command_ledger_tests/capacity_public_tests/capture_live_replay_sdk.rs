@@ -145,8 +145,13 @@ async fn exercise(writer_on: bool) {
             " part B",
         )
         .await;
-        let quiet = writer.get_agent(&before.id).await.unwrap().unwrap();
-        assert_eq!(quiet.conversation.last_seq, before.conversation.last_seq);
+        let durable = writer
+            .agent_log(&before.id, before.conversation.last_seq, 32)
+            .await
+            .unwrap();
+        assert!(durable
+            .iter()
+            .all(|entry| !matches!(entry.kind, AgentLogKind::AgentMessageDelta { .. })));
         resume.send(()).unwrap();
     }
     complete(&recorder, &before, &mut assembly).await;
@@ -159,6 +164,7 @@ async fn exercise(writer_on: bool) {
     fixture
         .assert_settled(&writer, &before, "part A part B")
         .await;
+    eprintln!("Web SDK cursor-1 replay passed with incremental text {writer_on}");
     server.abort();
     let _ = server.await;
     fixture.client.database(&fixture.name).drop().await.unwrap();
