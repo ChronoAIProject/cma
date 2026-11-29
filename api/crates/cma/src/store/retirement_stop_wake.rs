@@ -1,5 +1,7 @@
 //! Wake the parent at the durable publication boundary of its last Agent stop.
 use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::work_retry::WorkRetryFailure;
+use layer2_core::sandbox::RetirementCredentialRecovery;
 use layer2_core::sandbox::{AgentStatus, Sandbox, SandboxEvent, SandboxEventKind, SandboxWorkStep};
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
@@ -94,6 +96,18 @@ pub(super) async fn after_agent_stop(
     Ok(ready)
 }
 
+pub(super) struct RetryWake {
+    ready_at: String,
+    recovery: Option<RetirementCredentialRecovery>,
+}
+
+impl RetryWake {
+    pub(super) fn apply(&self, sandbox: &mut Sandbox) {
+        sandbox.work.ready_at.clone_from(&self.ready_at);
+        sandbox.work.retirement_credential_recovery = self.recovery;
+    }
+}
+
 pub(super) fn retry_due(
     store: &MongoSandboxStore,
     row: &Document,
@@ -101,30 +115,54 @@ pub(super) fn retry_due(
     next: &Sandbox,
     event: &SandboxEventKind,
     at: &str,
-) -> Option<String> {
+) -> Option<RetryWake> {
     let fence = current.work.lease.as_ref()?.fence;
+    let SandboxEventKind::WorkStepFailed {
+        step: SandboxWorkStep::StopAgents,
+        failure,
+    } = event
+    else {
+        return None;
+    };
     if !store.retirement_stop_wake_enabled
+        || !refreshable(current)
         || next.work.lease.is_some()
-        || !refreshable(next)
+        || !eligible(next)
         || next.work.ready_at.as_str() <= at
         || row
             .get_i64(LEASE_WAKE)
             .ok()
             .and_then(|fence| u64::try_from(fence).ok())
             != Some(fence)
-        || !matches!(event, SandboxEventKind::WorkStepFailed {
-            step: SandboxWorkStep::StopAgents, failure,
-        } if failure.class == "retryable_transient")
+        || failure.class != "retryable_transient"
     {
         return None;
     }
-    Some(at.to_owned())
+    // The child stop was committed under this claim. A final observation of
+    // live children can be stale even when the claim itself is still current.
+    let recovery = if next.retirement_retry_exhausted() {
+        if failure.detail != crate::sandbox::worker::AGENTS_STOPPING_DETAIL
+            || current.work.attempts < WorkRetryFailure::Waiting.retry_budget()
+        {
+            return None;
+        }
+        current.work.retirement_credential_recovery
+    } else {
+        next.work.retirement_credential_recovery
+    };
+    Some(RetryWake {
+        ready_at: at.to_owned(),
+        recovery,
+    })
 }
 
 fn refreshable(sandbox: &Sandbox) -> bool {
+    sandbox.work.ready_at.as_str() < STOPPED && eligible(sandbox)
+}
+
+fn eligible(sandbox: &Sandbox) -> bool {
     sandbox.status == layer2_core::sandbox::SandboxStatus::Retiring
         && sandbox.work.step == SandboxWorkStep::StopAgents
-        && sandbox.work.ready_at.as_str() < STOPPED
         && !sandbox.retirement_archive_pending()
         && sandbox
             .work
