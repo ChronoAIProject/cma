@@ -5,6 +5,13 @@ use layer2_core::sandbox::store::AgentResponseCapture;
 use serde_json::{json, Value};
 use std::sync::Mutex as TraceMutex;
 
+#[path = "capture_live_replay_fixture.rs"]
+mod fixture;
+use fixture::ReplayFixture;
+
+#[path = "capture_live_replay_sdk.rs"]
+mod sdk;
+
 struct ReplayCapture {
     gate: CaptureBarrier,
     allow_advance: bool,
@@ -106,45 +113,15 @@ async fn live_replay_after_two_consecutive_writer_commits() {
 }
 
 async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chunks: usize) {
-    let failures = Arc::new(TraceMutex::new(Vec::new()));
-    let (client, name) = database("live_indexed_replay").await;
-    let (store, agent, _, execution, authority, sends) = composed_with_history(
-        &client,
-        &name,
-        Arc::new(FixedSandboxCredentialPrerequisite::Ready),
-        active_sandbox("sbx_commands"),
-        Some((100, true)),
-    )
-    .await;
-    let connection = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
-    let mut opened_readers = Vec::new();
-    for _ in 0..2 {
-        let client = Client::with_uri_str(&connection).await.unwrap();
-        let store = Arc::new(
-            MongoSandboxStore::open(&client, &name)
-                .await
-                .unwrap()
-                .with_fleet_log_percentage(100)
-                .with_bounded_response_reads(true),
-        );
-        let source = Arc::new(ReplayCapture {
-            gate: CaptureBarrier {
-                store: store.clone(),
-                indexed,
-                gate: Mutex::new(None),
-            },
-            allow_advance,
-        });
-        opened_readers.push((
-            router(store, authority.clone(), source.clone(), failures.clone()),
-            source,
-        ));
-    }
-    let (reader, source) = opened_readers.pop().unwrap();
-    let (submitter, _) = opened_readers.pop().unwrap();
-    let post = submitter
+    let fixture = ReplayFixture::open(indexed, allow_advance).await;
+    let agent = &fixture.agent;
+    let source = &fixture.source;
+    let reader = &fixture.reader;
+    let post = fixture
+        .submitter
+        .clone()
         .oneshot(request(
-            &agent,
+            agent,
             Method::POST,
             "/api/v2/responses",
             Some(json!({"conversation":agent.id, "input":"question", "stream":true})),
@@ -157,31 +134,7 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
         .unwrap()
         .to_owned();
     let command_id = AgentCommandId(post.headers()["x-cma-command-id"].to_str().unwrap().into());
-    let writer_client = Client::with_uri_str(&connection).await.unwrap();
-    let writer = Arc::new(
-        MongoSandboxStore::open(&writer_client, &name)
-            .await
-            .unwrap()
-            .prepare_bounded_admission(std::slice::from_ref(&agent.id))
-            .await
-            .unwrap(),
-    );
-    AgentCommandWorker::new(store.clone(), execution, "live-replay-worker".into())
-        .unwrap()
-        .run_one(&command_id)
-        .await
-        .unwrap();
-    if indexed {
-        let active = store.get_agent(&agent.id).await.unwrap().unwrap();
-        super::super::super::runtime_loss_budget::adopt(
-            &store,
-            &active,
-            AgentLogKind::ModeChanged {
-                mode: "fixture-mode".into(),
-            },
-        )
-        .await;
-    }
+    let writer = fixture.dispatch(&command_id).await;
     let recorder = DurableAgentUpdateRecorder::with_incremental_output_policy(
         writer.clone(),
         Arc::default(),
@@ -204,12 +157,12 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
     let active = writer.get_agent(&agent.id).await.unwrap().unwrap();
     let generation = active.conversation.runtime_generation.unwrap();
     for _ in 0..warmup_chunks {
-        append(&recorder, &agent, generation, &mut assembly, "x").await;
+        append(&recorder, agent, generation, &mut assembly, "x").await;
     }
     let expected = format!("{}part A part B", "x".repeat(warmup_chunks));
 
     let path = format!("/api/v2/responses/{response_id}/events?starting_after=1");
-    let mut get = request(&agent, Method::GET, &path, None);
+    let mut get = request(agent, Method::GET, &path, None);
     get.headers_mut()
         .insert("x-request-id", REPLAY_REQUEST_ID.parse().unwrap());
     let response = reader.clone().oneshot(get).await.unwrap();
@@ -227,7 +180,7 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
     let before = captured.await.unwrap();
     let turn = before.conversation.active_turn.unwrap();
     let generation = before.conversation.runtime_generation.unwrap();
-    append(&recorder, &agent, generation, &mut assembly, "part A").await;
+    append(&recorder, agent, generation, &mut assembly, "part A").await;
     if writer_on {
         let after_a = assert_advanced(&before, &writer, turn, "part A").await;
         if warmup_chunks > 0 {
@@ -243,12 +196,12 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
         let (captured, release_second) = source.gate.arm().await;
         resume.send(()).unwrap();
         let second = captured.await.unwrap();
-        append(&recorder, &agent, generation, &mut assembly, " part B").await;
+        append(&recorder, agent, generation, &mut assembly, " part B").await;
         assert_advanced(&second, &writer, turn, " part B").await;
         release_second.send(()).unwrap();
     } else {
         let after_a = writer.get_agent(&agent.id).await.unwrap().unwrap();
-        append(&recorder, &agent, generation, &mut assembly, " part B").await;
+        append(&recorder, agent, generation, &mut assembly, " part B").await;
         let after = writer.get_agent(&agent.id).await.unwrap().unwrap();
         assert_eq!(after.conversation.last_seq, after_a.conversation.last_seq);
         let quiet = writer
@@ -292,7 +245,7 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
         values.extend(frame(&bytes).map(|(_, value)| value));
     }
     reading.await.unwrap();
-    let observed = std::mem::take(&mut *failures.lock().unwrap());
+    let observed = std::mem::take(&mut *fixture.failures.lock().unwrap());
     if allow_advance {
         assert!(observed.is_empty(), "{observed:?}");
     } else {
@@ -313,7 +266,8 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
     }
 
     let replay = reader
-        .oneshot(request(&agent, Method::GET, &path, None))
+        .clone()
+        .oneshot(request(agent, Method::GET, &path, None))
         .await
         .unwrap();
     assert_eq!(replay.status(), StatusCode::OK);
@@ -326,34 +280,12 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
     if allow_advance {
         assert_eq!(values, retained);
     }
-    let durable = writer
-        .agent_log(&agent.id, before.conversation.last_seq, 32)
-        .await
-        .unwrap();
-    let final_messages: Vec<_> = durable
-        .iter()
-        .filter_map(|row| match &row.kind {
-            AgentLogKind::AgentMessage { content } => Some(content.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(final_messages, [expected.as_str()]);
-    assert_eq!(
-        durable
-            .iter()
-            .filter(|row| matches!(row.kind, AgentLogKind::TurnCompleted { .. }))
-            .count(),
-        1
-    );
-    let after = writer.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(after.status, AgentStatus::Ready);
-    assert_eq!(after.conversation.active_turn, None);
-    assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 1);
+    fixture.assert_settled(&writer, &before, &expected).await;
     eprintln!(
         "indexed={indexed} writer_on={writer_on} live_capture={allow_advance} warmup_chunks={warmup_chunks} retained_frames={}",
         retained.len()
     );
-    client.database(&name).drop().await.unwrap();
+    fixture.client.database(&fixture.name).drop().await.unwrap();
 }
 
 async fn append(
