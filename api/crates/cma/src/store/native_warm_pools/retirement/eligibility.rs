@@ -27,13 +27,40 @@ pub(super) fn owned_home(
     {
         return Ok(Owned::Blocked);
     }
-    // Two Desktop sizing plans can use the same image. Once a durable home
-    // has selected another exact pool, its image alone does not reserve spare
-    // capacity from the superseded plan.
-    if target.machine && target.plan.spec.image.uri == image {
+    // Once a durable home has selected another non-canary pool, its image alone
+    // does not reserve spare capacity from a superseded Standard or Desktop plan,
+    // including after the image has subsequently promoted.
+    if let Some(native) = home.and_then(|home| home.native_pool.as_ref()) {
+        if !native.request.pool.spec.cold_canary
+            && selected_other_pool(target, &native.request.pool)?
+            && !sandbox.runtime_update_request().is_some_and(|r| {
+                r.completed_at.is_none() && r.target_version == target.plan.spec.image.uri
+            })
+        {
+            return Ok(Owned::Unrelated);
+        }
+    }
+    // A Failed Sandbox whose native resources are already cleaned, or that
+    // failed before recording any Claim or adopted home, cannot consume a spare
+    // after the pool is marked retiring and has no retained home to protect.
+    if sandbox.status == SandboxStatus::Failed
+        && sandbox.lifecycle.operation.is_none()
+        && sandbox
+            .runtime_update_request()
+            .is_none_or(|r| r.completed_at.is_some())
+    {
         if let Some(native) = home.and_then(|home| home.native_pool.as_ref()) {
-            if selected_other_pool(target, &native.request.pool)? {
-                return Ok(Owned::Unrelated);
+            if native.request.pool.config_sha256 == target.plan.config_sha256 {
+                if target.binding.as_ref() != Some(&native.request.pool) {
+                    return Err(WarmPoolError::Conflict);
+                }
+                if native.cleaned
+                    || (native.claim.is_none()
+                        && home.is_some_and(|home| home.receipt.is_none())
+                        && native.cleanup.is_none())
+                {
+                    return Ok(Owned::Unrelated);
+                }
             }
         }
     }
@@ -131,7 +158,7 @@ fn selected_other_pool(
 pub(super) fn warm_blocks(
     warm: &WarmSandbox,
     target: &PoolTarget,
-    image: &str,
+    _image: &str,
 ) -> Result<bool, WarmPoolError> {
     if matches!(
         warm.state,
@@ -143,11 +170,11 @@ pub(super) fn warm_blocks(
         .home
         .as_ref()
         .and_then(|home| home.native_pool.as_ref());
-    if target.machine && target.plan.spec.image.uri == image {
-        if let Some(native) = native {
-            if selected_other_pool(target, &native.request.pool)? {
-                return Ok(false);
-            }
+    if let Some(native) = native {
+        if !native.request.pool.spec.cold_canary
+            && selected_other_pool(target, &native.request.pool)?
+        {
+            return Ok(false);
         }
     }
     Ok(warm.plan.runtime_version == target.plan.spec.image.uri

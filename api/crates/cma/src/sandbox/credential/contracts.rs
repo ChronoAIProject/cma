@@ -1,6 +1,6 @@
 use crate::auth::{persistence::SecretValue, AuthState};
 use layer2_core::{
-    sandbox::{Sandbox, SandboxCredentialAuthority},
+    sandbox::{RetirementAuthorityVersion, Sandbox, SandboxCredentialAuthority},
     SandboxId, ServiceId, SubjectId,
 };
 use layer3_adapter::{CredentialFrame, RuntimeCredential};
@@ -214,13 +214,28 @@ pub(crate) enum CredentialError {
     Security(String),
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct RetirementAuthorityObservation {
+    pub version: RetirementAuthorityVersion,
+    pub consent_scope: [u8; 32],
+}
+
 #[async_trait::async_trait]
 pub(crate) trait OwnerTokenSource: Send + Sync {
+    async fn retirement_baseline(
+        &self,
+        _sandbox: &Sandbox,
+    ) -> Result<Option<layer2_core::sandbox::RetirementAuthorityVersion>, CredentialError> {
+        Ok(None)
+    }
+    async fn retirement_token(&self, sandbox: &Sandbox) -> Result<Option<SecretValue>, String> {
+        self.token_for_sandbox(sandbox).await
+    }
     async fn retirement_authority_version(
         &self,
         _sandbox: &Sandbox,
         _token: &SecretValue,
-    ) -> Result<Option<layer2_core::sandbox::RetirementAuthorityVersion>, CredentialError> {
+    ) -> Result<Option<RetirementAuthorityObservation>, CredentialError> {
         Ok(None)
     }
     async fn token_for(&self, owner: &SubjectId) -> Result<Option<SecretValue>, String>;

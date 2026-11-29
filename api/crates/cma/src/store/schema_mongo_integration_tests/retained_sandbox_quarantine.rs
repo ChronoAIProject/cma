@@ -238,18 +238,31 @@ async fn startup_document_containment_keeps_schema_and_authority_checks() {
     rows.update_one(key, doc! {"$set":{"document_schema_version":99_i64}})
         .await
         .unwrap();
-    assert!(schema::verify_sandbox_collections(&db, &[SANDBOXES], true)
-        .await
-        .is_ok());
+    assert!(
+        schema::refuse_unknown_versions_with_quarantine(&db, &[SANDBOXES], true)
+            .await
+            .is_ok()
+    );
     assert!(schema::refuse_unknown_versions(&db, &[SANDBOXES])
         .await
         .is_err());
-    rows.insert_one(doc! {"_id":"sbx_future","document_schema_version":99_i64})
-        .await
-        .unwrap();
-    assert!(schema::verify_sandbox_collections(&db, &[SANDBOXES], true)
-        .await
-        .is_err());
+    let future = doc! {"_id":"sbx_future","document_schema_version":99_i64};
+    rows.insert_one(future.clone()).await.unwrap();
+    assert_eq!(
+        sandbox_quarantine::retained(&rows, future.clone())
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        rows.find_one(doc! {"_id":"sbx_future"}).await.unwrap(),
+        Some(future)
+    );
+    assert!(
+        schema::refuse_unknown_versions_with_quarantine(&db, &[SANDBOXES], true)
+            .await
+            .is_err()
+    );
     db.drop().await.unwrap();
 }
 

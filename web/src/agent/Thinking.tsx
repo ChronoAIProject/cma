@@ -3,6 +3,7 @@ import { elapsedTime } from './workspaceTime';
 import { THINKING_NO_PROGRESS_THRESHOLD_MS, type recordedTurnActivity } from './ThinkingProgress';
 import { relativeMessageTime } from './relativeTime';
 import type { TurnStatus } from './turnPresentation';
+import type { StopPresentation } from './transport/stopPresentation';
 import './Thinking.css';
 
 export interface ThinkingActivityBody {
@@ -24,6 +25,7 @@ export interface ThinkingActivity {
 
 interface ThinkingProps {
   readonly status?: TurnStatus;
+  readonly stopPresentation?: StopPresentation;
   readonly now: number;
   readonly observationAge: number;
   readonly text?: string;
@@ -57,6 +59,7 @@ export function Thinking({
   now,
   observationAge,
   recordedActivity,
+  stopPresentation,
 }: ThinkingProps) {
   const [open, setOpen] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -92,12 +95,25 @@ export function Thinking({
       <div className="thinking__key">
         <span className="thinking__phase">
           <span role="status" aria-live="polite">
-            {label}
+            {stopPresentation?.phase === 'overdue'
+              ? 'Interruption is not confirmed yet.'
+              : stopPresentation?.phase === 'delivery-failed'
+                ? 'The Stop request could not be delivered.'
+                : label}
           </span>
           {stalled ? (
             <span aria-live="off"> for {Math.floor(observationAge / 60_000)}m</span>
           ) : null}
         </span>
+        {stopPresentation && stopPresentation.phase !== 'waiting' ? (
+          <button
+            type="button"
+            className="thinking__activity-toggle"
+            onClick={stopPresentation.onCheckStatus}
+          >
+            Check status
+          </button>
+        ) : null}
         {showElapsed ? (
           <>
             <span aria-hidden="true">·</span>
@@ -119,6 +135,11 @@ export function Thinking({
       </div>
       {open ? (
         <div id={bodyId}>
+          {stopPresentation?.delivered ? (
+            <p className="message__delivery">
+              The Stop request was delivered; the reply has not ended yet.
+            </p>
+          ) : null}
           {recordedActivity === undefined ? null : (
             <dl className="thinking__facts">
               <dt>Current phase</dt>

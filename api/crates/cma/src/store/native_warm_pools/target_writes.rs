@@ -1,10 +1,58 @@
-//! Validate each due target before changing its lease.
-use super::*;
+//! Target insertion and lease acquisition.
+
+use futures_util::TryStreamExt;
+use mongodb::{
+    bson::{doc, DateTime, Document},
+    options::{ReadConcern, ReturnDocument, WriteConcern},
+};
+
+use super::{
+    decode_target, majority_collection, validate, MongoNativeWarmPools, PoolTarget, PoolTargetStore,
+    WarmPoolError, COLLECTION, MAX_TARGETS,
+};
+
 use crate::store::sandbox_mongo::is_transient;
 use crate::store::{commit_transaction, transaction_terminal::GuardedTerminal as _, CommitOutcome};
-use mongodb::options::{ReadConcern, WriteConcern};
 
 impl MongoNativeWarmPools {
+    pub(super) async fn insert_target(
+        &self,
+        target: PoolTarget,
+        fenced: bool,
+    ) -> Result<PoolTarget, WarmPoolError> {
+        let mut row = mongodb::bson::serialize_to_document(&target)
+            .map_err(|_| WarmPoolError::Unavailable)?;
+        if fenced && target.binding.is_none() {
+            row.insert("provider_create_never_dispatched", true);
+        }
+        let targets = majority_collection::<Document>(&self.database, COLLECTION);
+        match targets.insert_one(row).await {
+            Ok(_) => Ok(target),
+            Err(_) => {
+                // Includes a lost acknowledgement: the key remains authoritative.
+                let mut filter = self.scope();
+                filter.insert("plan.config_sha256", &target.plan.config_sha256);
+                if self.held_plan(filter.clone()).await? {
+                    return Err(WarmPoolError::Conflict);
+                }
+                if let Some(existing) = self.find(&target.id).await? {
+                    return Ok(existing);
+                }
+                if self
+                    .targets
+                    .find_one(filter)
+                    .await
+                    .map_err(|_| WarmPoolError::Unavailable)?
+                    .is_some()
+                {
+                    Err(WarmPoolError::Conflict)
+                } else {
+                    Err(WarmPoolError::Unavailable)
+                }
+            }
+        }
+    }
+
     pub(super) async fn claim_matching(
         &self,
         id: Option<&str>,

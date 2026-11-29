@@ -225,7 +225,12 @@ export function Composer({
       inputRef.current?.focus({ preventScroll: true });
   }, [usable]);
 
-  useComposerResize(inputRef, visibleContent);
+  const inputPlaceholder = preparing
+    ? 'Message Agent'
+    : running && queueWhileRunning
+      ? "Add a follow-up — it'll be queued while the agent works"
+      : placeholder(status, onRestart !== undefined);
+  useComposerResize(inputRef, visibleContent || inputPlaceholder);
   const submit = (quickMessage?: string) => {
     const message = quickMessage ?? messageContent;
     const prepare = quickMessage === undefined && canPrepareFirstSend;
@@ -394,13 +399,7 @@ export function Composer({
             aria-expanded={commands.open}
             aria-controls={commands.open ? commands.id : undefined}
             aria-activedescendant={commands.activeId}
-            placeholder={
-              preparing
-                ? 'Message Agent'
-                : running && queueWhileRunning
-                  ? "Add a follow-up — it'll be queued while the agent works"
-                  : placeholder(status, onRestart !== undefined)
-            }
+            placeholder={inputPlaceholder}
             onChange={(event) => {
               firstTextSend?.cancel();
               editorRef?.current?.discardUndo();

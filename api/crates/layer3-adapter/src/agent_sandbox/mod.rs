@@ -72,7 +72,7 @@ pub use pool::{NativeHomeVolumes, NativePoolHomeOrigin};
 pub use pool::{NativePoolCleanup, NativePoolMember};
 pub use pool::{
     NativePoolConfiguration, NativePoolControl, NativePoolDrain, NativePoolDrainStatus,
-    NativePoolTarget,
+    NativePoolRetirement, NativePoolTarget,
 };
 pub(crate) use pool::{NATIVE_HOME_ANNOTATION, NATIVE_HOME_REQUEST_LABEL};
 pub use relay_readiness_retry::with_initial_relay_readiness_retry;

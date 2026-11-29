@@ -69,24 +69,19 @@ pub(super) async fn retained(
                 return Err("cannot recheck retained Sandbox before quarantine".into());
             }
         };
-        // A newer writer may have published since startup verified this
-        // collection. Only a supported envelope is eligible for quarantine.
-        if let Some(current) = &current {
-            if let Err(error) = super::work_schema::require(current) {
-                let _ = session.abort_guarded().await;
-                return Err(error);
-            }
+        let Some(current) = current else {
+            let _ = session.abort_guarded().await;
+            return Ok(None);
+        };
+        // An older reader cannot establish corruption in an unknown envelope.
+        if super::work_schema::require(&current).is_err() {
+            let _ = session.abort_guarded().await;
+            super::schema::log_held_document("sandboxes", Some(id));
+            return Ok(None);
         }
-        match current.as_ref().map(super::sandboxes::read_sandbox) {
-            None => {
-                let _ = session.abort_guarded().await;
-                return Ok(None);
-            }
-            Some(Ok(sandbox)) => {
-                let _ = session.abort_guarded().await;
-                return Ok(Some(sandbox));
-            }
-            Some(Err(_)) => {}
+        if let Ok(sandbox) = super::sandboxes::read_sandbox(&current) {
+            let _ = session.abort_guarded().await;
+            return Ok(Some(sandbox));
         }
         if let Err(error) = rows
             .update_one(exclude(identity.clone()), update.clone())

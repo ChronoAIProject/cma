@@ -73,6 +73,8 @@ use collections::SANDBOX_COLLECTIONS;
 /// share a client session and therefore a real Mongo transaction.
 #[derive(Clone)]
 pub struct MongoSandboxStore {
+    pub(super) retirement_wake_subjects: Collection<Document>,
+    pub(crate) retirement_wake_admitted: std::sync::Arc<tokio::sync::Notify>,
     pub(super) creation_writer_epoch: Option<String>,
     pub(super) usage_capture: Option<super::sandbox_usage_export::CaptureStore>,
     pub(super) startup_document_containment: bool,
@@ -308,12 +310,7 @@ impl MongoSandboxStore {
         let database = client.database(name);
         require_transaction_topology(&database).await?;
         super::schema::ensure_collections(&database, SANDBOX_COLLECTIONS).await?;
-        super::schema::verify_sandbox_collections(
-            &database,
-            SANDBOX_COLLECTIONS,
-            startup_document_containment,
-        )
-        .await?;
+        super::schema::verify_existing_collections(&database, SANDBOX_COLLECTIONS).await?;
         let checkpoint_objects =
             MongoCheckpointObjectStore::open_with_storage(client, name, objects).await?;
         let bindings = super::bindings::BindingCollections::open(&database, observer).await?;

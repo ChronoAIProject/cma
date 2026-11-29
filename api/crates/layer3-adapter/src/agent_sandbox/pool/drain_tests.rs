@@ -435,7 +435,7 @@ async fn unmarked_zero_target_requires_current_generation_and_no_ready_spares() 
 }
 
 #[tokio::test]
-async fn spare_drain_requests_the_provider_without_downscaling_and_replays_a_lost_response() {
+async fn spare_drain_downscales_detached_pool_with_cas_and_replays_a_lost_response() {
     let (fixture, home) = fixture(false).await;
     let pool = binding(&home);
     let request = "cma/native-pool-spare-drain-v1";
@@ -450,7 +450,7 @@ async fn spare_drain_requests_the_provider_without_downscaling_and_replays_a_los
         );
     }
     let row = fixture.row("sandboxwarmpools", &pool.name);
-    assert_eq!(row["spec"]["replicas"], 2);
+    assert_eq!(row["spec"]["replicas"], 0);
     assert_eq!(row["metadata"]["annotations"][request], pool.uid);
     {
         let state = fixture.state.lock().unwrap();
@@ -464,11 +464,10 @@ async fn spare_drain_requests_the_provider_without_downscaling_and_replays_a_los
         assert!(call.starts_with("PATCH "));
         assert_eq!(patch["metadata"]["uid"], pool.uid);
         assert!(patch["metadata"]["resourceVersion"].as_str().is_some());
-        assert!(patch.get("spec").is_none());
+        assert_eq!(patch["spec"]["replicas"], 0);
     }
 
     fixture.edit("sandboxwarmpools", &pool.name, |row| {
-        row["spec"]["replicas"] = json!(0);
         row["metadata"]["generation"] = json!(8);
         row["status"]["observedGeneration"] = json!(7);
     });

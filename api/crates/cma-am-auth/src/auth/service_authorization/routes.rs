@@ -144,6 +144,14 @@ async fn callback(
         None => Outcome::Unknown,
     };
     live_session(&auth, &key, &intent.subject).await?;
+    if matches!(outcome, Outcome::ConsentConfirmed) {
+        auth.wake_retirement(&intent.subject)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "Could not record the consented owner's retirement wake");
+                RecoveryError::Unknown
+            })?;
+    }
     Ok(outcome.page(&return_to))
 }
 

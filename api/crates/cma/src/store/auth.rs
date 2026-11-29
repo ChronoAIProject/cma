@@ -150,6 +150,22 @@ impl MongoAuthStore {
             .map_err(|_| StoreError::Unavailable("API bearer custody expiry index".into()))?;
         store.ensure_bearer_subject_index().await?;
         store
+            .subjects
+            .create_index(
+                IndexModel::builder()
+                    .keys(doc! { "retirement_wake.due_at": 1, "_id": 1 })
+                    .options(
+                        IndexOptions::builder()
+                            .partial_filter_expression(
+                                doc! { "retirement_wake.due_at": { "$type": "date" } },
+                            )
+                            .build(),
+                    )
+                    .build(),
+            )
+            .await
+            .map_err(|_| StoreError::Unavailable("retirement wake index".into()))?;
+        store
             .actor_links
             .create_index(
                 IndexModel::builder()
@@ -327,9 +343,11 @@ impl AuthStore for MongoAuthStore {
 
     async fn replace_unfenced_subject(&self, state: SubjectAuthState) -> Result<bool, StoreError> {
         let document = self.subject_to_doc(state)?;
+        let replacement = mongodb::bson::serialize_to_document(&document)
+            .map_err(|_| StoreError::Malformed("cannot encode subject auth".into()))?;
         let result = self
             .subjects
-            .replace_one(
+            .update_one(
                 doc! {
                     "_id": &document.subject,
                     "document_schema_version": DOCUMENT_SCHEMA_VERSION,
@@ -338,7 +356,7 @@ impl AuthStore for MongoAuthStore {
                     "token_generation": { "$exists": false },
                     "refresh_lease": { "$exists": false },
                 },
-                document,
+                super::retirement_wake::preserve_retirement_wake(replacement),
             )
             .await
             .map_err(|error| {
@@ -355,8 +373,10 @@ impl AuthStore for MongoAuthStore {
     ) -> Result<bool, StoreError> {
         state.validate_replacement(expected_revision)?;
         let subject = state.subject.0.clone();
+        let replacement = mongodb::bson::serialize_to_document(&self.subject_to_doc(state)?)
+            .map_err(|_| StoreError::Malformed("cannot encode subject auth".into()))?;
         let result = self.subjects
-            .replace_one(
+            .update_one(
                 doc! {
                     "_id": &subject,
                     "document_schema_version": DOCUMENT_SCHEMA_VERSION,
@@ -364,7 +384,7 @@ impl AuthStore for MongoAuthStore {
                     "revision": i64::try_from(expected_revision)
                         .map_err(|_| StoreError::Malformed("subject auth revision exceeds BSON".into()))?,
                 },
-                self.subject_to_doc(state)?,
+                super::retirement_wake::preserve_retirement_wake(replacement),
             )
             .await
             .map_err(|error| StoreError::Unavailable(format!("replace subject auth: {error}")))?;
