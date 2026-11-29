@@ -92,7 +92,13 @@ impl Browser {
         path: &'static str,
         method: &'static str,
     ) -> tokio::task::JoinHandle<Response> {
-        Self::request_as(app, &self.session, path, method)
+        Self::request_as(
+            app,
+            &self.session,
+            path,
+            method,
+            Some("Bearer fixture-fallback"),
+        )
     }
 
     fn request_as(
@@ -100,15 +106,17 @@ impl Browser {
         session: &str,
         path: &'static str,
         method: &'static str,
+        authorization: Option<&str>,
     ) -> tokio::task::JoinHandle<Response> {
         let app = app.clone();
-        let request = Request::builder()
+        let mut request = Request::builder()
             .uri(path)
             .method(method)
-            .header(header::COOKIE, format!("cma_session={session}"))
-            .header(header::AUTHORIZATION, "Bearer fixture-fallback")
-            .body(Body::empty())
-            .unwrap();
+            .header(header::COOKIE, format!("cma_session={session}"));
+        if let Some(authorization) = authorization {
+            request = request.header(header::AUTHORIZATION, authorization);
+        }
+        let request = request.body(Body::empty()).unwrap();
         tokio::spawn(async move { app.oneshot(request).await.unwrap() })
     }
 
@@ -274,7 +282,7 @@ async fn logout_releases_only_the_exact_login_from_durable_custody() {
             .await
             .unwrap();
         let held = browser.hold_provider(StatusCode::OK, permissions).await;
-        let surviving = Browser::request_as(&browser.app, &sibling, EFFECT, "POST");
+        let surviving = Browser::request_as(&browser.app, &sibling, EFFECT, "POST", None);
         reached(&held).await;
         assert_eq!(
             browser
@@ -290,12 +298,15 @@ async fn logout_releases_only_the_exact_login_from_durable_custody() {
         assert_eq!(browser.effects.load(Ordering::SeqCst), 1);
         assert_eq!(browser.fixture.control.requests.load(Ordering::SeqCst), 2);
         assert_eq!(
-            browser.request(EFFECT, "POST").await.unwrap().status(),
+            Browser::request_as(&browser.app, &browser.session, EFFECT, "POST", None)
+                .await
+                .unwrap()
+                .status(),
             StatusCode::UNAUTHORIZED
         );
 
         let held = browser.hold_provider(StatusCode::OK, permissions).await;
-        let revoked = Browser::request_as(&browser.app, &sibling, EFFECT, "POST");
+        let revoked = Browser::request_as(&browser.app, &sibling, EFFECT, "POST", None);
         reached(&held).await;
         let final_read = Arc::new(ReadGate::default());
         *browser.observed.held_read.lock().unwrap() = Some(("join", final_read.clone()));
@@ -312,7 +323,7 @@ async fn logout_releases_only_the_exact_login_from_durable_custody() {
             browser.fixture.store.clone(),
         ));
         assert_eq!(
-            Browser::request_as(&replica, &sibling, "/auth/logout", "GET")
+            Browser::request_as(&replica, &sibling, "/auth/logout", "GET", None)
                 .await
                 .unwrap()
                 .status(),
