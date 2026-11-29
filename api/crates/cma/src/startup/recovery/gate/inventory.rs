@@ -14,9 +14,12 @@ const HEADER_BUDGET: Duration = Duration::from_secs(8);
 const HEALTH_INTERVAL: Duration = Duration::from_millis(100);
 
 pub(super) fn route(request: &Request) -> Option<&'static str> {
-    match (*request.method(), request.uri().path()) {
-        (Method::GET | Method::HEAD, PROVENANCE) => Some(PROVENANCE),
-        (Method::GET | Method::HEAD, SANDBOXES) => Some(SANDBOXES),
+    if !matches!(*request.method(), Method::GET | Method::HEAD) {
+        return None;
+    }
+    match request.uri().path() {
+        PROVENANCE => Some(PROVENANCE),
+        SANDBOXES => Some(SANDBOXES),
         _ => None,
     }
 }
