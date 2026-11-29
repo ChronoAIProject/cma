@@ -226,3 +226,126 @@ for (const exit of ['explicit sign-out', 'session expiry'] as const) {
     }
   });
 }
+
+for (const theme of ['light', 'dark']) {
+  for (const fault of ['server refusal', 'network failure'] as const) {
+    test(`LOCAL ${theme}: ${fault} during sign-out preserves the verified owner's draft`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      const fixture = new LocalAgentV2();
+      let releaseLogout!: () => void;
+      let releaseIdentity!: () => void;
+      const logout = new Promise<void>((resolve) => (releaseLogout = resolve));
+      const identity = new Promise<void>((resolve) => (releaseIdentity = resolve));
+      try {
+        await page.addInitScript((value) => {
+          localStorage.setItem('cma:appearance', value);
+          Object.defineProperty(window, 'WebGL2RenderingContext', { value: undefined });
+        }, theme);
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await fixture.route(page, baseURL!);
+        const uploadedOnce = await openDraft(page);
+        const stored = await savedDraft(page);
+        expect(stored).not.toBeNull();
+
+        let logoutAttempts = 0;
+        await page.route(
+          new URL('/auth/logout', baseURL!).href,
+          async (route) => {
+            logoutAttempts++;
+            await logout;
+            if (fault === 'network failure') await route.abort('failed');
+            else await route.fulfill({ status: 503, json: { code: 'service_unavailable' } });
+          },
+          { times: 1 },
+        );
+        const signOut = async () => {
+          if (page.viewportSize()!.width < 600)
+            await page.getByRole('button', { name: 'Show navigation', exact: true }).click();
+          await page.getByRole('button', { name: /Account menu for/ }).click();
+          await page.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
+        };
+        await signOut();
+        await expect.poll(() => logoutAttempts).toBe(1);
+        await expect(composer(page)).toHaveCount(0);
+        expect(await savedDraft(page)).toBe(stored);
+        releaseLogout();
+        await expect(
+          page.getByRole('heading', { name: 'Sign-out did not complete' }),
+        ).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Retry sign-out' })).toBeEnabled();
+        await expect(composer(page)).toHaveCount(0);
+        expect(await savedDraft(page)).toBe(stored);
+
+        let checks = 0;
+        await page.route(
+          '**/auth/session',
+          async (route) => {
+            checks++;
+            await identity;
+            await route.fallback();
+          },
+          { times: 1 },
+        );
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await expect.poll(() => checks).toBe(1);
+        await expect(composer(page)).toHaveCount(0);
+        expect(await savedDraft(page)).toBe(stored);
+        releaseIdentity();
+
+        await expect(composer(page)).toHaveValue(message);
+        await expect(page.getByRole('list', { name: 'Attachments' })).toContainText(attachmentName);
+        await expect(page.getByRole('list', { name: 'Attachments' })).toContainText('Ready');
+        await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(
+          theme === 'dark' ? 1 : 0,
+        );
+        expect(await savedDraft(page)).toBe(stored);
+        for (const width of [390, 1600]) {
+          await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+          await expect(composer(page)).toBeInViewport();
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          ).toBe(true);
+          await page.screenshot({
+            path: info.outputPath(`recovered-draft-${theme}-${String(width)}.png`),
+            animations: 'disabled',
+          });
+        }
+
+        if (fault === 'server refusal') {
+          let signedOut = false;
+          await page.route('**/auth/session', (route) =>
+            signedOut
+              ? route.fulfill({ status: 401, json: { authenticated: false } })
+              : route.fallback(),
+          );
+          await fixture.routeSignOut(page, () => {
+            signedOut = true;
+          });
+          await signOut();
+          await expect(page).toHaveURL(new URL('/', baseURL!).href);
+          await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+          expect(await savedDraft(page)).toBeNull();
+          signedOut = false;
+          await page.goto(agentPath);
+        } else {
+          fixture.owner = 'second-owner';
+          fixture.boundary.sandbox = { ...fixture.boundary.sandbox, owner: fixture.owner };
+          await page.reload();
+        }
+        await expect(composer(page)).toHaveValue('');
+        await expect(page.getByRole('list', { name: 'Attachments' })).toHaveCount(0);
+        expect(await savedDraft(page)).toBeNull();
+        expect(fixture.writes).toEqual([]);
+        uploadedOnce();
+        expectClean(fixture);
+      } finally {
+        releaseLogout();
+        releaseIdentity();
+        await fixture.close(page);
+      }
+    });
+  }
+}
