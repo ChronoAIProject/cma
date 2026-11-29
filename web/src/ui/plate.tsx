@@ -61,6 +61,7 @@ export function usePlateFocus(
   onClose: () => void,
   enabled = true,
   getReturnFocus?: () => HTMLElement | null,
+  recoverFocusOnContentChange = false,
 ): void {
   const closeRef = useRef(onClose);
 
@@ -74,20 +75,19 @@ export function usePlateFocus(
     // control they opened this from rather than the top of the document.
     const opener = document.activeElement as HTMLElement | null;
     const panel = panelRef.current;
-    const modal = panel?.getAttribute('aria-modal') === 'true';
     const focusFirst = () => {
       if (panel === null) return;
       const reachable = focusable(panel);
       const first =
         reachable.find((element) => element.dataset.initialFocus === 'true') ?? reachable[0];
-      (first ?? (modal ? panel : undefined))?.focus();
+      (first ?? (recoverFocusOnContentChange ? panel : undefined))?.focus();
     };
     focusFirst();
 
     // A state change can remove or disable the focused control without a Tab
     // event. Recover focus after the DOM update while this modal is still open.
     const observer =
-      modal && panel !== null
+      recoverFocusOnContentChange && panel !== null
         ? new MutationObserver(() => {
             if (
               document.activeElement === document.body &&
@@ -127,8 +127,8 @@ export function usePlateFocus(
       const wrap = event.shiftKey ? reachable[reachable.length - 1] : reachable[0];
       const active = document.activeElement;
       const outside = !panel.contains(active);
-      const target = wrap ?? (modal ? panel : undefined);
-      const recover = modal && (active === panel || outside);
+      const target = wrap ?? (recoverFocusOnContentChange ? panel : undefined);
+      const recover = recoverFocusOnContentChange && (active === panel || outside);
       if (
         target !== undefined &&
         (active === edge || recover || (getReturnFocus !== undefined && outside))
@@ -144,5 +144,5 @@ export function usePlateFocus(
       document.removeEventListener('keydown', onKeyDown);
       (getReturnFocus?.() ?? opener)?.focus();
     };
-  }, [panelRef, enabled, getReturnFocus]);
+  }, [panelRef, enabled, getReturnFocus, recoverFocusOnContentChange]);
 }
