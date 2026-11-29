@@ -195,6 +195,7 @@ function SettingsEditor({
   const editors = settingEditors(draft, disabled, fieldError, update);
   const spend = spendEditors({
     value: draft.model_budget,
+    persisted: spendBudget(base.model_budget),
     disabled: disabled || !writesAvailable,
     writesAvailable,
     requestWritesAvailable: availability.model_request_budget_writes_available === true,
@@ -203,6 +204,14 @@ function SettingsEditor({
     onChange: (model_budget) => {
       update({ ...draft, model_budget });
       setSpendErrors({});
+    },
+    onCancelPlatformPeriod: (model_budget) => {
+      update({ ...draft, model_budget });
+      setSpendErrors((previous) =>
+        Object.fromEntries(
+          Object.entries(previous).filter(([key]) => !key.startsWith('platform.')),
+        ),
+      );
     },
   });
   return (
@@ -296,6 +305,8 @@ function SettingsEditor({
               change={displayed.setting_changes?.[setting.id]}
               canReadAudit={canReadAudit}
               disabled={disabled}
+              onCancel={spendEditor?.onCancel}
+              showCancel={spendEditor?.showCancel}
             >
               {spendEditor?.editor ?? editors[setting.id]}
             </SettingCard>
