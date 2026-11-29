@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
+use sha2::{digest::Output, Digest, Sha256};
 use tokio::time::Instant;
 
 const MAX_LINE: usize = 1024;
@@ -25,7 +25,8 @@ struct State {
 }
 
 struct Pending {
-    id: i64,
+    id: Output<Sha256>,
+    capture_stderr: bool,
     deadline: Instant,
     rpc_error: Option<i64>,
     line: Vec<u8>,
@@ -51,14 +52,25 @@ struct RpcError {
 }
 
 impl Frame<'_> {
-    fn numeric_id(&self) -> Option<i64> {
-        serde_json::from_str(self.id?.get()).ok()
+    fn call_id(&self) -> Option<Output<Sha256>> {
+        // Normalize JSON escaping and keep numeric and string IDs distinct.
+        let id = self.id?.get();
+        let mut hash = Sha256::new();
+        if id.starts_with('"') {
+            let decoded: String = serde_json::from_str(id).ok()?;
+            hash.update(b"string:");
+            hash.update(decoded.as_bytes());
+        } else {
+            let decoded: i64 = serde_json::from_str(id).ok()?;
+            hash.update(b"integer:");
+            hash.update(decoded.to_be_bytes());
+        }
+        Some(hash.finalize())
     }
 
     fn is_open(&self) -> bool {
         self.jsonrpc == Some("2.0")
             && matches!(self.method.as_deref(), Some("session/new" | "session/load"))
-            && self.id.is_some()
     }
 }
 
@@ -83,16 +95,16 @@ impl OpenDiagnostics {
         // End the failed call's drain window before sending any new input.
         let failed = state.take_failure();
         if let Some(frame) = frame.filter(Frame::is_open) {
-            if state.pending.take().is_some() {
+            let id = frame.call_id();
+            if state.pending.take().is_some() || id.is_none() {
                 // An unresolved open may still write to the shared stderr pipe.
                 state.overlapping_opens = true;
             }
-            if let Some(id) = frame.numeric_id().filter(|_| {
-                !state.overlapping_opens && frame.method.as_deref() == Some("session/new")
-            }) {
+            if let Some(id) = id.filter(|_| !state.overlapping_opens) {
                 state.attempt = state.attempt.saturating_add(1);
                 state.pending = Some(Pending {
                     id,
+                    capture_stderr: frame.method.as_deref() == Some("session/new"),
                     deadline: Instant::now() + CAPTURE_WINDOW,
                     rpc_error: None,
                     line: Vec::new(),
@@ -112,7 +124,7 @@ impl OpenDiagnostics {
         let Some(pending) = state.pending.as_mut() else {
             return;
         };
-        if Instant::now() >= pending.deadline {
+        if !pending.capture_stderr || Instant::now() >= pending.deadline {
             return;
         }
         for &byte in bytes {
@@ -142,12 +154,15 @@ impl OpenDiagnostics {
         };
         if frame.jsonrpc != Some("2.0")
             || frame.method.is_some()
-            || frame.numeric_id() != Some(pending.id)
+            || frame.call_id() != Some(pending.id)
             || frame.result.is_some() == frame.error.is_some()
         {
             return;
         }
-        let Some(error) = frame.error.filter(|_| Instant::now() < pending.deadline) else {
+        let Some(error) = frame
+            .error
+            .filter(|_| pending.capture_stderr && Instant::now() < pending.deadline)
+        else {
             state.pending = None;
             return;
         };
@@ -182,7 +197,7 @@ impl OpenDiagnostics {
         };
         pending.finish_line();
         tracing::warn!(target: "runtime_acp_startup", parent: None,
-            agent_sha256 = %self.agent_sha256, attempt, rpc_id = pending.id,
+            agent_sha256 = %self.agent_sha256, attempt, rpc_id_sha256 = %format_args!("{:x}", pending.id),
             rpc_error, stderr_tail = ?pending.tail,
             "ACP session/new rejected");
     }
