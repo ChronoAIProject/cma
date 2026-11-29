@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { agentMascotAssets } from '../brand/agentMascotAssets';
 import type { SandboxDetail } from '../api/types';
 import type { TreePermissions } from '../shell/Tree';
 import { agentClient } from '../test/agent';
@@ -61,6 +62,24 @@ it('opens Overview for an unknown tab and for a settled Sandbox without one', as
     'true',
   );
   expect(screen.getByRole('heading', { name: 'Environment' })).toBeVisible();
+});
+
+it('shows the environment status poster across all four tabs', async () => {
+  const { container } = page();
+  const tab = await screen.findByRole('tab', { name: 'Overview' });
+  const artwork = container.querySelector('[data-sandbox-alerts] .agent-mascot__artwork');
+  expect(artwork?.querySelector('img')).toHaveAttribute(
+    'src',
+    agentMascotAssets.ready.light.posters[48],
+  );
+  expect(artwork).toHaveAttribute('aria-hidden', 'true');
+  for (const name of ['Workspaces', 'Access', 'Activity']) {
+    fireEvent.click(screen.getByRole('tab', { name }));
+    expect(screen.getByRole('tab', { name })).toHaveAttribute('aria-selected', 'true');
+    expect(container.querySelector('[data-sandbox-alerts] .agent-mascot__artwork')).toBe(artwork);
+  }
+  fireEvent.click(tab);
+  expect(tab).toHaveAttribute('aria-selected', 'true');
 });
 
 it('opens a Sandbox that is still being prepared on its Activity', async () => {

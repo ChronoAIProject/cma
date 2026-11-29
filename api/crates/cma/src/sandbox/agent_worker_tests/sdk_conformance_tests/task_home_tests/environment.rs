@@ -1,6 +1,6 @@
 use super::*;
-use crate::auth::{keys::KeyIssuer, persistence::SecretValue};
-use crate::sandbox::credential::{ManagedSandboxCredentials, OwnerTokenSource};
+use crate::auth::keys::KeyIssuer;
+use crate::sandbox::credential::ManagedSandboxCredentials;
 use crate::sandbox::live_agent_stopper::DurableLiveAgentStopper;
 use crate::sandbox::worker::{SandboxWorker, SandboxWorkerConfig, SandboxWorkerDependencies};
 use crate::sandbox::workspace_worker::{
@@ -15,16 +15,7 @@ use axum::{
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use ring::rand::{SecureRandom, SystemRandom};
 
-pub(super) struct LocalIdentity;
-
 use super::repository_connection_tests::{RepositoryConnection, RepositoryRefusal};
-
-#[async_trait::async_trait]
-impl OwnerTokenSource for LocalIdentity {
-    async fn token_for(&self, _: &SubjectId) -> Result<Option<SecretValue>, String> {
-        Ok(Some(SecretValue::new("local-task-owner".into())))
-    }
-}
 
 pub(super) async fn identity_provider() -> (String, tokio::task::JoinHandle<()>) {
     let routes = Router::new()
@@ -176,7 +167,7 @@ pub(super) async fn initial_task_environment(
             provider,
             DEPLOYMENT_ID,
         )),
-        Arc::new(LocalIdentity),
+        Arc::new(authority::LocalIdentity),
         stores.sandbox_credentials.clone(),
     );
     let profiles = Arc::new(
@@ -414,11 +405,14 @@ pub(super) async fn initial_task_environment(
         )
         .await;
         phase = String::from("waiting for the first task to be delivered");
+        let command =
+            first_task::BoundFirstTask::open(&harness, &agent_id, "task-environment").await;
         loop {
             if retry_unavailable.agent(&harness, &agent_id).await.is_none() {
                 tokio::time::sleep(Duration::from_millis(20)).await;
                 continue;
             }
+            command.run().await;
             let transcript: Value = serde_json::from_str(
                 &cross_interface_tests::read(&service, &transcript_path).await,
             )

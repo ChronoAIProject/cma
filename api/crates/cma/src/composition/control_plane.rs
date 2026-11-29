@@ -140,7 +140,12 @@ impl ControlPlaneComposition {
         let hierarchy = HierarchyReadService::new(stores.sandbox_model.clone())
             .with_detail_timings(config.features.sandbox_detail_timings)
             .with_resource_access(resource_access.clone());
-        let runtime = runtime::RuntimeServices::new(config, &stores, adapter.clone())?;
+        let runtime = runtime::RuntimeServices::new(
+            config,
+            &stores,
+            adapter.clone(),
+            sandbox_policy.clone(),
+        )?;
         let native_warm_pools = runtime.warm_pools.clone();
         let admin = runtime_inventory::admin_state(
             config.features,
@@ -308,6 +313,8 @@ impl ControlPlaneComposition {
                 task_experience: config.task_experience.clone(),
                 github_connection_approval: config.features.github_connection_approval,
                 runtime_adapter: adapter.clone(),
+                computer_recovery_enabled: config.features.computer_recovery_enabled,
+                recovery_desktop_admitted: config.agent_manager_replicas.is_some(),
             },
         );
         let projections = projections.with_commands(agent_access.commands.clone());
@@ -423,7 +430,10 @@ impl ControlPlaneComposition {
             auth.clone(),
             recorder,
             (limits, config),
-            (routes::health(&stores, &workers, config)?, tool_routes),
+            (
+                routes::health(&stores, &workers, config).await?,
+                tool_routes,
+            ),
             relay.as_ref(),
         );
         let router = binding_diagnostics::router(binding_diagnostics, router);
