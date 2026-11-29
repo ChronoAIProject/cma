@@ -39,6 +39,7 @@ pub(crate) struct Node {
     pub partitions: Partitions,
     pub worker: Option<Worker>,
     pub control: Control,
+    pub readiness: Readiness,
     counter: Option<Arc<CommandCounter>>,
 }
 impl Node {
@@ -66,6 +67,45 @@ impl Node {
     }
 }
 impl Fixture {
+    pub async fn delay_next_find(&self) {
+        self.admin
+            .database("admin")
+            .run_command(doc! {
+                "configureFailPoint": "failCommand",
+                "mode": {"times": 1},
+                "data": {"appName": &self.database, "failCommands": ["find"],
+                    "blockConnection": true, "blockTimeMS": 2500}
+            })
+            .await
+            .unwrap();
+    }
+
+    pub async fn obscure_next_commit(&self) {
+        self.admin
+            .database("admin")
+            .run_command(doc! {
+                "configureFailPoint": "failCommand",
+                "mode": {"times": 2},
+                "data": {"appName": &self.database, "failCommands": ["commitTransaction"],
+                    "writeConcernError": {"code": 64, "errmsg": "synthetic commit uncertainty"},
+                    "errorLabels": ["UnknownTransactionCommitResult"]}
+            })
+            .await
+            .unwrap();
+    }
+
+    pub async fn member_version(&self) -> i64 {
+        self.admin
+            .database(&self.database)
+            .collection::<mongodb::bson::Document>(mongo::INTERACTIONS)
+            .find_one(doc! {"replica.kind": "member"})
+            .await
+            .unwrap()
+            .unwrap()
+            .get_i64("version")
+            .unwrap()
+    }
+
     pub fn keys(&self) -> Arc<MasterKeyRing> {
         self.keys.clone()
     }
@@ -139,6 +179,7 @@ impl Fixture {
                 .build(),
         );
         options.max_pool_size = Some(4);
+        options.app_name = Some(self.database.clone());
         options.command_event_handler = handler;
         Client::with_options(options)
             .unwrap_or_else(|_| panic!("fixture client configuration failed"))
@@ -196,7 +237,7 @@ impl Fixture {
         let (membership, worker) = Membership::join(
             store.clone(),
             "https://replica-fixture.invalid",
-            readiness,
+            readiness.clone(),
             format!("http://127.0.0.1:{port}"),
             control.clone(),
         )
@@ -206,6 +247,7 @@ impl Fixture {
             partitions: Partitions::new(store, membership),
             worker: Some(worker),
             control,
+            readiness,
             counter,
         }
     }
