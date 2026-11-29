@@ -189,4 +189,93 @@ describe('legal consent after sign-in', () => {
     ]);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
+  it.each(['conflict prompt', 'reload failure'])(
+    'keeps reverse Tab inside the terms dialog after %s',
+    async (point) => {
+      const api = client(
+        vi
+          .fn<() => Promise<LegalConsent>>()
+          .mockResolvedValueOnce(consent(null))
+          .mockRejectedValueOnce(refusal(503, 'store_failed')),
+        vi
+          .fn<() => Promise<LegalConsent>>()
+          .mockRejectedValue(refusal(409, 'legal_terms_version_mismatch')),
+      );
+      const actor = userEvent.setup();
+      render(
+        <>
+          <button>Background action</button>
+          <LegalConsentDialog terms={terms} client={api} onSignOut={vi.fn()} />
+        </>,
+      );
+      await actor.click(await screen.findByRole('button', { name: 'Accept and continue' }));
+      if (point === 'reload failure') {
+        await actor.click(await screen.findByRole('button', { name: 'Load current terms' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+          'could not load the current terms',
+        );
+      }
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveFocus();
+      const load = screen.getByRole('button', { name: 'Load current terms' });
+      const signOut = screen.getByRole('button', { name: 'Sign out' });
+      await actor.tab({ shift: true });
+      expect(load).toHaveFocus();
+      await actor.tab();
+      expect(signOut).toHaveFocus();
+      alert.focus();
+      await actor.tab();
+      expect(signOut).toHaveFocus();
+      await actor.tab({ shift: true });
+      expect(load).toHaveFocus();
+      expect(api.accept).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([refusal(403, 'legal_consent_sign_in_required'), new Error('Network failed')])(
+    'failed consent acceptance keeps keyboard focus inside the active dialog ($message)',
+    async (failure) => {
+      let rejectAcceptance!: (reason: unknown) => void;
+      const pending = new Promise<LegalConsent>((_, reject) => {
+        rejectAcceptance = reject;
+      });
+      const api = client(
+        async () => consent(null),
+        () => pending,
+      );
+      const actor = userEvent.setup();
+      render(
+        <>
+          <button>Background action</button>
+          <LegalConsentDialog terms={terms} client={api} onSignOut={vi.fn()}>
+            <button>Your usage</button>
+          </LegalConsentDialog>
+        </>,
+      );
+      const accept = await screen.findByRole('button', { name: 'Accept and continue' });
+      accept.focus();
+      await actor.keyboard('{Enter}');
+      expect(screen.getByRole('button', { name: 'Accepting…' })).toBeDisabled();
+      expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement);
+      for (const shift of [false, true]) {
+        await actor.tab({ shift });
+        expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement);
+      }
+      rejectAcceptance(failure);
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveFocus();
+      expect(accept).toBeEnabled();
+      expect(screen.getAllByRole('dialog')).toHaveLength(1);
+      expect(screen.queryByRole('button', { name: 'Your usage' })).toBeNull();
+      for (const shift of [false, true]) {
+        for (let index = 0; index < 6; index++) {
+          await actor.tab({ shift });
+          expect(screen.getByRole('dialog')).toContainElement(
+            document.activeElement as HTMLElement,
+          );
+        }
+      }
+      expect(api.accept).toHaveBeenCalledOnce();
+    },
+  );
 });

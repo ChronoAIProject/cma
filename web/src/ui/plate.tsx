@@ -25,6 +25,20 @@ export function focusable(root: HTMLElement): HTMLElement[] {
   );
 }
 
+const activePlates: { panel: HTMLElement; layer: 'drawer' | 'modal' }[] = [];
+
+function topPlate() {
+  // Portalled modals sit above the frame's drawers even when a drawer mounts later.
+  return activePlates.filter((plate) => plate.layer === 'modal').at(-1) ?? activePlates.at(-1);
+}
+
+function focusInitial(panel: HTMLElement) {
+  const reachable = focusable(panel);
+  const first =
+    reachable.find((element) => element.dataset.initialFocus === 'true') ?? reachable[0];
+  (first ?? panel).focus();
+}
+
 /**
  * The scrim behind a plate. Click outside the plate to dismiss — written once
  * here; the keyboard route is Escape, which usePlateFocus carries.
@@ -61,6 +75,7 @@ export function usePlateFocus(
   onClose: () => void,
   enabled = true,
   getReturnFocus?: () => HTMLElement | null,
+  layer: 'drawer' | 'modal' = 'drawer',
 ): void {
   const closeRef = useRef(onClose);
 
@@ -69,28 +84,33 @@ export function usePlateFocus(
   }, [onClose]);
 
   useEffect(() => {
-    if (!enabled) return;
+    const panel = panelRef.current;
+    if (!enabled || panel === null) return;
     // Remembered before focus moves, so closing returns the user to the
     // control they opened this from rather than the top of the document.
     const opener = document.activeElement as HTMLElement | null;
-    const panel = panelRef.current;
-    const reachable = panel === null ? [] : focusable(panel);
-    const first =
-      reachable.find((element) => element.dataset.initialFocus === 'true') ?? reachable[0];
-    first?.focus();
+    const plate = { panel, layer };
+    activePlates.push(plate);
+    if (topPlate() === plate) focusInitial(panel);
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || topPlate() !== plate) return;
       const dialog =
         event.target instanceof Element ? event.target.closest('[role="dialog"]') : null;
-      if (dialog !== null && dialog !== panel && !dialog.contains(panel)) return;
+      if (
+        dialog !== null &&
+        dialog !== panel &&
+        !dialog.contains(panel) &&
+        !activePlates.some((other) => other.panel === dialog)
+      )
+        return;
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
         closeRef.current();
         return;
       }
-      if (event.key !== 'Tab' || panel === null) {
+      if (event.key !== 'Tab') {
         return;
       }
       // Trapped rather than merely started here: Tab out of a plate lands on
@@ -99,19 +119,22 @@ export function usePlateFocus(
       const edge = event.shiftKey ? reachable[0] : reachable[reachable.length - 1];
       const wrap = event.shiftKey ? reachable[reachable.length - 1] : reachable[0];
       const active = document.activeElement;
-      if (
-        wrap !== undefined &&
-        (active === edge || (getReturnFocus !== undefined && !panel.contains(active)))
-      ) {
+      if (active === edge || !reachable.some((element) => element === active)) {
         event.preventDefault();
-        wrap.focus();
+        (wrap ?? panel).focus();
       }
     };
 
     document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('keydown', onKeyDown);
-      (getReturnFocus?.() ?? opener)?.focus();
+      const wasTop = topPlate() === plate;
+      activePlates.splice(activePlates.indexOf(plate), 1);
+      if (!wasTop) return;
+      const remaining = topPlate();
+      const target = getReturnFocus?.() ?? opener;
+      if (remaining && !remaining.panel.contains(target)) focusInitial(remaining.panel);
+      else target?.focus();
     };
-  }, [panelRef, enabled, getReturnFocus]);
+  }, [panelRef, enabled, getReturnFocus, layer]);
 }

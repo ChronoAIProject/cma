@@ -347,6 +347,7 @@ export function AppFrame({
         hidden={phone && !sidebarOverlay}
         role={sidebarOverlay ? 'dialog' : undefined}
         aria-modal={sidebarOverlay || undefined}
+        tabIndex={sidebarOverlay ? -1 : undefined}
         aria-label={sidebarOverlay ? 'Navigation' : undefined}
         style={
           sidebarOverlay
@@ -388,6 +389,7 @@ export function AppFrame({
         inert={sidebarOverlay || undefined}
         role={detailsModal ? 'dialog' : undefined}
         aria-modal={detailsModal || undefined}
+        tabIndex={detailsModal ? -1 : undefined}
         aria-label={detailsModal ? 'Agent panel' : undefined}
       >
         {details}
