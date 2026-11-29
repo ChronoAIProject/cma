@@ -37,6 +37,7 @@ mod pods;
 mod pool;
 mod pool_runtime;
 pub(crate) mod provision_timing;
+mod resume_placement;
 pub(crate) mod resume_timing;
 mod runtime_recovery;
 mod runtime_stream;
@@ -95,6 +96,7 @@ pub(crate) enum WaitReadyOutcome {
 
 #[derive(Clone)]
 pub struct AgentSandboxClient {
+    resume_attachments: Option<resume_placement::AttachmentReader>,
     pools: std::sync::Arc<AgentSandboxPools>,
     sandboxes: Api<DynamicObject>,
     pods: Api<Pod>,
@@ -166,6 +168,9 @@ impl AgentSandboxClient {
             &[authority, &config.namespace, &config.deployment],
         )?;
         Ok(Self {
+            resume_attachments: config
+                .native_resume_placement_enabled
+                .then(|| resume_placement::AttachmentReader::new(client.clone())),
             pools: std::sync::Arc::new(AgentSandboxPools::new(client.clone(), config.clone())),
             sandboxes: Api::namespaced_with(client.clone(), &config.namespace, &resource),
             pods: Api::namespaced(client.clone(), &config.namespace),
