@@ -2,7 +2,7 @@
 use super::{classify_write, read_agent, signed, ApplyError, MongoSandboxStore, SandboxStoreError};
 use layer2_core::sandbox::store::{missing_runtime_stop_is_eligible, MAX_SANDBOX_LIFECYCLE_AGENTS};
 use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxStatus, SandboxWorkStep};
-use mongodb::bson::doc;
+use mongodb::bson::{doc, Bson};
 use mongodb::ClientSession;
 
 pub(super) async fn after_resume(
@@ -36,8 +36,10 @@ pub(super) async fn after_resume(
         "status": { "$in": ["ready", "working", "waiting_approval"] },
         "work_pending": true,
         "record.work.step": "close_process",
-        "work_ready_at": { "$gt": at },
-        "work_lease_expires_at": null,
+        "$or": [
+            { "work_ready_at": { "$gt": at } },
+            { "work_lease_expires_at": { "$type": "string" } },
+        ],
         "channel_reuse_cleanup_execution": { "$exists": false },
         "channel_history_seal": { "$exists": false },
     };
@@ -66,14 +68,18 @@ pub(super) async fn after_resume(
             .revision
             .checked_add(1)
             .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-        // Keep the attempt counter and action fence. An active claimant's
-        // lease takes precedence, including when it wins a transaction retry.
+        // The original binding is gone. Fence the previous CloseProcess
+        // claim so its proof or retry cannot publish across this resume.
+        // The next claim still receives a strictly higher work fence.
         let update = doc! { "$set": {
             "revision": revision(wake_revision)?,
             "record.revision": revision(wake_revision)?,
             "work_ready_at": at,
             "record.work.ready_at": at,
-        }};
+            "work_lease_holder": Bson::Null,
+            "work_lease_fence": Bson::Null,
+            "work_lease_expires_at": Bson::Null,
+        }, "$unset": { "record.work.lease": "" }};
         let result = store
             .agents
             .update_one(exact, update)

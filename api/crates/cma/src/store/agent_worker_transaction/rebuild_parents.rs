@@ -75,10 +75,8 @@ pub(super) async fn fence(
             "owned_workspace_cleanup_admission_v1": { "$exists": false },
         };
         let mut filter = if agent.work.step == AgentWorkStep::CloseProcess
-            && matches!(
-                mutation.agent.work.step,
-                AgentWorkStep::CloseProcess | AgentWorkStep::PublishStopped
-            ) {
+            && mutation.agent.work.step == AgentWorkStep::PublishStopped
+        {
             crate::store::work_schema::for_collection(collection, filter)
         } else {
             filter

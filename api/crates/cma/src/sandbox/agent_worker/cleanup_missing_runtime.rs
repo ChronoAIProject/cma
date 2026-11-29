@@ -38,31 +38,27 @@ impl AgentWorker {
             )),
         };
         let completed_at = now + started.elapsed();
+        if let Err(error) = absence {
+            return self
+                .handle_failure(agent, cleanup_failure(error), completed_at)
+                .await;
+        }
+        tracing::debug!(sandbox_id = %sandbox.id, agent_id = %agent.id,
+            "Provider confirmed retirement allocation absence");
+        let mutation = self.progress_mutation(
+            agent,
+            AgentWorkStep::PublishStopped,
+            completed_at,
+            None,
+            Vec::new(),
+            None,
+            None,
+        )?;
         let parents = AgentWorkPublicationParents {
             sandbox_revision: sandbox.revision,
             workspace_revision: workspace.revision,
             worktree_revision: worktree.revision,
             lineage: AgentWorkPublicationLineage::Authorized,
-        };
-        let mutation = match absence {
-            Ok(()) => {
-                tracing::debug!(sandbox_id = %sandbox.id, agent_id = %agent.id,
-                    "Provider confirmed retirement allocation absence");
-                self.progress_mutation(
-                    agent,
-                    AgentWorkStep::PublishStopped,
-                    completed_at,
-                    None,
-                    Vec::new(),
-                    None,
-                    None,
-                )?
-            }
-            Err(error) => {
-                // A refusal observed before operator resume must not park the
-                // child again. The same parent fence guards either outcome.
-                self.fenced_retry_proposal(agent, cleanup_failure(error), completed_at)?
-            }
         };
         match store.try_publish_agent_work(mutation, parents).await? {
             AgentWorkPublication::Published => Ok(()),

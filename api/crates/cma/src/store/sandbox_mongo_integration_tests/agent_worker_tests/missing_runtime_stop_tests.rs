@@ -38,18 +38,13 @@ async fn missing_runtime_stop_resume_wakes_exact_child_and_fences_publication() 
         cases.push((parent, tree, agent));
     }
     let (parent, tree, before) = cases.remove(0);
-    let (overlap_parent, overlap_tree, overlap_agent) = cases.remove(0);
+    let (overlap_parent, _, overlap_agent) = cases.remove(0);
     let (_, _, other) = cases.remove(0);
     let now = std::time::SystemTime::now();
     let at = layer2_core::rfc3339_at(now);
     let expires = layer2_core::rfc3339_at(now + std::time::Duration::from_secs(120));
     let overlap_claim = store
         .claim_agent_work(&overlap_agent.id, "worker", at.clone(), expires.clone())
-        .await
-        .unwrap()
-        .unwrap();
-    let overlap_workspace = store
-        .get_workspace(&overlap_claim.workspace_id)
         .await
         .unwrap()
         .unwrap();
@@ -79,15 +74,22 @@ async fn missing_runtime_stop_resume_wakes_exact_child_and_fences_publication() 
             },
         }],
     };
-    let overlap_parents = AgentWorkPublicationParents {
-        sandbox_revision: overlap_parent.revision,
-        workspace_revision: overlap_workspace.revision,
-        worktree_revision: overlap_tree.revision,
-        lineage: AgentWorkPublicationLineage::Authorized,
-    };
+    let capacity = layer2_core::sandbox::store::plan_agent_cleanup_capacity_retry(
+        &overlap_claim,
+        None,
+        "worker",
+        lease.fence,
+        &at,
+        &backoff,
+    )
+    .unwrap();
     resume(&store, overlap_parent, &at).await;
     assert_eq!(
-        store.try_publish_agent_work(refusal, overlap_parents).await,
+        store.commit_agent_work(refusal).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store.commit_agent_work(capacity).await,
         Err(SandboxStoreError::Conflict)
     );
     let expected_revision = parent.revision;
@@ -95,22 +97,25 @@ async fn missing_runtime_stop_resume_wakes_exact_child_and_fences_publication() 
     drop(store);
     let mut store = MongoSandboxStore::open(&client, &name).await.unwrap();
     store.missing_runtime_stop_enabled = true;
+    let resumed_overlap = store.get_agent(&overlap_claim.id).await.unwrap().unwrap();
+    assert!(resumed_overlap.work.lease.is_none());
+    assert_eq!(resumed_overlap.work.ready_at, at);
+    assert_eq!(resumed_overlap.work.attempts, overlap_claim.work.attempts);
     assert_eq!(
-        store.get_agent(&overlap_claim.id).await.unwrap(),
-        Some(overlap_claim.clone())
+        resumed_overlap.conversation.last_seq,
+        overlap_claim.conversation.last_seq
     );
-    let retry_at = layer2_core::rfc3339_at(now + std::time::Duration::from_secs(121));
     let fresh = store
         .claim_agent_work(
             &overlap_claim.id,
             "replacement",
-            retry_at.clone(),
-            backoff.clone(),
+            at.clone(),
+            expires.clone(),
         )
         .await
         .unwrap()
         .unwrap();
-    assert!(retry_at < backoff && fresh.work.ready_at == overlap_agent.work.ready_at);
+    assert!(at < backoff && fresh.work.ready_at == at);
     assert!(fresh.work.lease.as_ref().unwrap().fence > lease.fence);
     let woken = store.get_agent(&before.id).await.unwrap().unwrap();
     assert_eq!(woken.revision, before.revision + 1);
