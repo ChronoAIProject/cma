@@ -137,3 +137,62 @@ for (const viewport of lifecycleViewports) {
     noEffects(boundary);
   });
 }
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL Workspace name validation at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      const boundary = new LocalStartup();
+      await boundary.route(page, baseURL!);
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      await page.goto(`/sandboxes/${boundary.sandbox.id}`);
+      await page.getByRole('tab', { name: 'Workspaces', exact: true }).click();
+      await page.getByRole('button', { name: 'New workspace', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'New workspace', exact: true });
+      const name = dialog.getByRole('textbox', { name: 'Workspace name' });
+      const source = dialog.getByRole('button', { name: 'Workspace source' });
+      const create = dialog.getByRole('button', { name: 'Create workspace' });
+      await expect(source).toHaveText('Empty workspace');
+      await expect(name).toHaveAccessibleDescription(/1–64 characters/);
+      for (const invalid of ['示例 space & #', 'a'.repeat(101)]) {
+        await name.fill(invalid);
+        await name.press('Tab');
+        await expect(name).toHaveValue(invalid);
+        await expect(name).toHaveAttribute('aria-invalid', 'true');
+        await expect(dialog.getByRole('alert')).toHaveText(/Start with an ASCII letter or digit/);
+        await expect(create).toBeDisabled();
+        expect(boundary.writes).toEqual([]);
+      }
+      await insideViewport(dialog);
+      await insideViewport(create);
+      await page.screenshot({ path: info.outputPath(`workspace-name-${width}-${theme}.png`) });
+
+      await name.fill('contract-project');
+      await expect(name).not.toHaveAttribute('aria-invalid', 'true');
+      await expect(dialog.getByRole('alert')).toHaveCount(0);
+      await expect(source).toHaveText('Empty workspace');
+      const admission = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'POST' &&
+          new URL(response.url()).pathname ===
+            `/api/v1/sandboxes/${boundary.sandbox.id}/workspaces/inline`,
+      );
+      await create.click();
+      expect((await admission).status()).toBe(201);
+      await expect(dialog).toHaveCount(0);
+      expect(boundary.writes).toEqual([
+        {
+          path: `/api/v1/sandboxes/${boundary.sandbox.id}/workspaces/inline`,
+          key: expect.any(String),
+          body: { source: { type: 'empty' }, name: 'contract-project' },
+        },
+      ]);
+      expect(boundary.errors).toEqual([]);
+      expect(boundary.unexpected).toEqual([]);
+    });
+  }
+}
