@@ -66,7 +66,7 @@ export function UsageInventoryRow({
             )}
           </details>
         </div>
-        <AllocationCoverageStatus value={row.allocated_period} />
+        <AllocationCoverageStatus value={row.allocated_period} scope="sandbox" />
         {actions && <div className="usage-metric-actions">{actions(row)}</div>}
       </TableCell>
       {(['cpu', 'memory', 'disk'] as const).map((metric) => (
