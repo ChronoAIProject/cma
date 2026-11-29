@@ -64,7 +64,10 @@ async fn cold_retirement_lease_takeover_resumes_exact_row_and_fences_predecessor
         .await
         .unwrap()
         .is_none());
-    assert_eq!(successor.due(&second, 2).await.unwrap(), [binding.clone()]);
+    assert_eq!(
+        successor.due(&second, 2).await.unwrap().as_slice(),
+        std::slice::from_ref(&binding)
+    );
     let resumed = successor
         .claim_retirement(&second, &binding)
         .await
