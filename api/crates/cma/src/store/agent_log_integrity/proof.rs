@@ -214,10 +214,14 @@ pub(in crate::store) async fn trusted_summary(
     snapshot: bool,
 ) -> Result<Option<LogSummary>, TransactionLogError> {
     let result = validate_summary(store, agent, row, caller, session, snapshot).await;
-    if matches!(
-        &result,
-        Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_)))
-    ) {
+    // Reconciliation retains a command-specific disposition in this same
+    // transaction. It reports proof failures without quarantining the Agent.
+    if caller != ScanCaller::CommandReconciliation
+        && matches!(
+            &result,
+            Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_)))
+        )
+    {
         let _ = session.abort_guarded().await;
         quarantine_row(store, row).await?;
     }
