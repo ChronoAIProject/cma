@@ -168,7 +168,7 @@ impl SandboxWorker {
             claim
                 .follow(timing::measure(
                     "adopt_runtime",
-                    crate::sandbox::runtime_attachment::adopt_bound_runtime(
+                    crate::sandbox::runtime_attachment::adopt_bound_runtime_for_owner_reopen(
                         self.dependencies.adapter.as_ref(),
                         &sandbox,
                         &self.config.deployment_id,
