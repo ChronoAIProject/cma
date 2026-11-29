@@ -4,10 +4,42 @@ use crate::sandbox::agent_output_index::{AgentOutputChange, AgentToolOutputState
 use crate::sandbox::store::indexed::{
     AgentOutputMetadata, AgentOutputReader, OUTPUT_PAGE_CHANGES, OUTPUT_PAGE_POINTS,
 };
+use crate::sandbox::store::{AgentResponseCapture, AgentResponseLogStore};
 use std::{future::Future, pin::Pin};
 
 #[path = "response_indexed_validation.rs"]
 mod validation;
+
+#[derive(Clone, Copy)]
+pub(in crate::sandbox::agent_reads) enum OutputCapture {
+    Exact(Option<[u8; 32]>),
+    Live([u8; 32]),
+}
+
+impl OutputCapture {
+    pub(in crate::sandbox::agent_reads) fn key(self) -> Option<[u8; 32]> {
+        match self {
+            Self::Exact(key) => key,
+            Self::Live(key) => Some(key),
+        }
+    }
+
+    pub(in crate::sandbox::agent_reads) async fn open<'a>(
+        self,
+        store: &'a dyn AgentResponseLogStore,
+        agent: &Agent,
+        turn: Option<u64>,
+    ) -> Result<Option<AgentResponseCapture<Box<dyn AgentOutputReader + 'a>>>, SandboxStoreError>
+    {
+        match self {
+            Self::Exact(_) => Ok(store
+                .agent_output_reader(agent, turn)
+                .await?
+                .map(AgentResponseCapture::exact)),
+            Self::Live(_) => store.agent_output_capture(agent, turn).await,
+        }
+    }
+}
 
 pub struct AgentOutputObservation<'a> {
     reader: Box<dyn AgentOutputReader + 'a>,
@@ -259,7 +291,7 @@ impl AgentReadService {
                     &agent,
                     turn,
                     authorization.resource().2,
-                    None,
+                    OutputCapture::Exact(None),
                     operation,
                 )
                 .await
@@ -276,7 +308,7 @@ impl AgentReadService {
         agent: &Agent,
         turn: Option<u64>,
         personal: bool,
-        operation_key: Option<[u8; 32]>,
+        mode: OutputCapture,
         operation: F,
     ) -> Result<Option<T>, AgentReadError>
     where
@@ -293,36 +325,43 @@ impl AgentReadService {
             None => None,
         };
         if let Some(flight) = &flight {
-            let Some(reader) = super::super::output_memo::MemoReader::open(
+            let Some(capture) = super::super::output_memo::MemoReader::open(
                 store.as_ref(),
                 agent,
                 turn,
                 flight,
-                operation_key,
+                mode,
             )
             .await?
             else {
                 return Ok(None);
             };
-            validation::metadata(reader.metadata(), agent, turn)?;
-            let commit = reader.commit();
+            let captured = capture.advanced.as_ref().unwrap_or(agent);
+            validation::metadata(capture.source.metadata(), captured, turn)?;
+            let commit = capture.advanced.is_none().then(|| capture.source.commit());
             let mut observation = AgentOutputObservation {
-                reader: Box::new(reader),
+                reader: Box::new(capture.source),
                 personal,
             };
             let result = operation(&mut observation).await?;
-            commit(flight);
+            if let Some(commit) = commit {
+                commit(flight);
+            }
             return Ok(Some(result));
         }
-        let Some(reader) = store
-            .agent_output_reader(agent, turn)
+        let Some(capture) = mode
+            .open(store.as_ref(), agent, turn)
             .await
             .map_err(capture_open_error)?
         else {
             return Ok(None);
         };
-        validation::metadata(reader.metadata(), agent, turn)?;
-        let mut observation = AgentOutputObservation { reader, personal };
+        let captured = capture.advanced.as_ref().unwrap_or(agent);
+        validation::metadata(capture.source.metadata(), captured, turn)?;
+        let mut observation = AgentOutputObservation {
+            reader: capture.source,
+            personal,
+        };
         operation(&mut observation).await.map(Some)
     }
 }

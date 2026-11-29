@@ -1,6 +1,6 @@
 use super::{
     error, projection,
-    read_cycle::{indexed_read_key, read_category, read_cycle, FirstFailure, ReadFailure},
+    read_cycle::{indexed_read_key, read_category, read_cycle, ObservationFailures, ReadFailure},
     ResponsesV2State, V2ResponseObject,
 };
 use crate::stream_telemetry::{self, CloseReason, Contract, ContractKind, Kind, Poll};
@@ -56,20 +56,28 @@ async fn snapshot_mode(
         let origin = state.agent_page_origin.clone();
         let indexed_reading = reading.clone();
         let key = indexed_read_key(&reading, None, authorization.is_personal_owner())?;
-        let observation = state
-            .reads
-            .read_response_observation(authorization, turn, Some(key), move |source| {
-                Box::pin(async move {
-                    if !indexed_allowed {
-                        return Err(layer2_core::sandbox::AgentReadError::Unavailable(
-                            "source format changed; reconnect at the same durable cursor".into(),
-                        ));
-                    }
-                    projection::indexed::complete(source, &origin, indexed_reading).await
+        let observation = if indexed_allowed {
+            state
+                .reads
+                .read_response_observation(authorization, turn, Some(key), move |source| {
+                    Box::pin(async move {
+                        projection::indexed::complete(source, &origin, indexed_reading).await
+                    })
                 })
-            })
-            .await
-            .map_err(ReadFailure::from)?;
+                .await
+        } else {
+            state
+                .reads
+                .read_response_stream_page(authorization, turn, key, |_| {
+                    Box::pin(async {
+                        Err(layer2_core::sandbox::AgentReadError::Unavailable(
+                            "source format changed; reconnect at the same durable cursor".into(),
+                        ))
+                    })
+                })
+                .await
+        }
+        .map_err(ReadFailure::from)?;
         match observation {
             AgentResponseObservation::Indexed(result) => {
                 return result
@@ -113,23 +121,25 @@ async fn legacy_refresh(
     authorization: &AgentEventStreamAuthorization,
     receipt: &CommandReceiptView,
     next: u64,
-    first_failure: &mut FirstFailure,
+    failures: &mut ObservationFailures,
 ) -> Result<PreparedLegacy, ReadFailure> {
     struct Context<'a> {
         state: &'a ResponsesV2State,
         authorization: &'a AgentEventStreamAuthorization,
         receipt: &'a CommandReceiptView,
-        first_failure: &'a mut FirstFailure,
+        failures: &'a mut ObservationFailures,
     }
+    let deadline = authorization.read_deadline();
+    let grant_deadline = authorization.revalidation_deadline();
     read_cycle(
         &mut Context {
             state,
             authorization,
             receipt,
-            first_failure,
+            failures,
         },
-        authorization.read_deadline(),
-        authorization.revalidation_deadline(),
+        deadline,
+        grant_deadline,
         |context| {
             Box::pin(async {
                 let (response, bound) =
@@ -144,12 +154,13 @@ async fn legacy_refresh(
         },
         |context, failure, available| {
             let retry = available && failure.advanced();
-            context.first_failure.record(
+            context.failures.record(
                 "legacy",
                 next,
                 failure.diagnostic(),
-                false,
-                if retry { "recapture" } else { "none" },
+                "none",
+                retry.then_some("recapture"),
+                Some((deadline, grant_deadline)),
             );
             retry
         },
@@ -169,7 +180,7 @@ pub(super) async fn open(
     receipt: CommandReceiptView,
     after: Option<u64>,
     known_bound: Option<bool>,
-    post: bool,
+    mut failures: ObservationFailures,
 ) -> Response {
     // Queued responses are not bound to a runtime turn and cannot contain
     // output. Avoid probing the output format and scanning the Agent log just
@@ -182,32 +193,33 @@ pub(super) async fn open(
         // The response may bind after admission. Start with the metadata-only
         // header path, then let stream_pages select indexed or legacy output
         // from the first bound observation instead of freezing legacy routing.
-        return super::stream_pages::open(state, authorization, receipt, after, post).await;
+        return super::stream_pages::open(state, authorization, receipt, after, failures).await;
     }
-    let mut first_failure = FirstFailure::new(&receipt, post);
     let next = after.map_or(0, |after| after.saturating_add(1));
+    let read_deadline = authorization.read_deadline();
     let indexed = match state.reads.output_is_indexed(&authorization).await {
         Ok(indexed) => indexed,
         Err(value) => {
-            first_failure.record(
+            failures.record(
                 "format",
                 next,
                 ("source_format", read_category(&value)),
-                false,
                 "none",
+                None,
+                Some((read_deadline, authorization.revalidation_deadline())),
             );
             return error::read(value);
         }
     };
     if state.paged_events || indexed {
-        return super::stream_pages::open(state, authorization, receipt, after, post).await;
+        return super::stream_pages::open(state, authorization, receipt, after, failures).await;
     }
-    let initial =
-        match legacy_refresh(&state, &authorization, &receipt, next, &mut first_failure).await {
-            Ok(value) => value,
-            Err(error) => return http_error(error),
-        };
-    open_legacy(state, authorization, receipt, after, initial, first_failure)
+    let initial = match legacy_refresh(&state, &authorization, &receipt, next, &mut failures).await
+    {
+        Ok(value) => value,
+        Err(error) => return http_error(error),
+    };
+    open_legacy(state, authorization, receipt, after, initial, failures)
 }
 
 fn open_legacy(
@@ -216,7 +228,7 @@ fn open_legacy(
     receipt: CommandReceiptView,
     after: Option<u64>,
     initial: PreparedLegacy,
-    first_failure: FirstFailure,
+    failures: ObservationFailures,
 ) -> Response {
     if after.is_some_and(|after| after >= initial.pending.len() as u64) {
         return error::field(
@@ -230,7 +242,7 @@ fn open_legacy(
     let evidence = Contract::new(ContractKind::ResponsesV2);
     let open = Open {
         evidence: evidence.clone(),
-        first_failure,
+        failures,
         state,
         authorization,
         receipt,
@@ -250,18 +262,20 @@ fn open_legacy(
                 }
                 // A buffered frame gets its own policy/deadline check after any
                 // consumer backpressure; polling never renews the authority.
+                let read_deadline = open.authorization.read_deadline();
                 if let Err(error) = open
                     .state
                     .reads
                     .validate_event_stream(&open.authorization)
                     .await
                 {
-                    open.first_failure.record(
+                    open.failures.record(
                         "legacy",
                         open.next,
                         ("frame_authorization", read_category(&error)),
-                        false,
                         "none",
+                        None,
+                        Some((read_deadline, open.authorization.revalidation_deadline())),
                     );
                     open.evidence.record(CloseReason::read(&error));
                     return open.fail();
@@ -289,7 +303,7 @@ fn open_legacy(
                 &open.authorization,
                 &open.receipt,
                 open.next,
-                &mut open.first_failure,
+                &mut open.failures,
             )
             .await
             {
@@ -344,7 +358,7 @@ pub(super) fn response(
 }
 struct Open {
     evidence: Contract,
-    first_failure: FirstFailure,
+    failures: ObservationFailures,
     state: ResponsesV2State,
     authorization: AgentEventStreamAuthorization,
     receipt: CommandReceiptView,
