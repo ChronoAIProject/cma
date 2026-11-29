@@ -270,6 +270,32 @@ impl AgentCommandService {
                     request = fresh;
                     continue;
                 }
+                // A reservation conflict can precede the store's key check.
+                // A terminal receipt can be recovered without joining live work.
+                let result = if binding_policy.is_none()
+                    && expected.binding.is_none()
+                    && matches!(source, CommandSubmissionSource::Api)
+                    && matches!(expected.envelope.command, AgentCommand::Message { .. })
+                    && matches!(
+                        result,
+                        Err(CommandLedgerError::Conflict | CommandLedgerError::KnownAborted)
+                    ) {
+                    match self
+                        .read_admitted(&authorized, &target, capability, &expected)
+                        .await
+                    {
+                        Ok(Some(record)) if record.status.is_terminal() => {
+                            Ok(CommandReservationResult::Existing(Box::new(record)))
+                        }
+                        Ok(_)
+                        | Err(CommandAdmissionError::Ledger(CommandLedgerError::Unavailable)) => {
+                            result
+                        }
+                        Err(error) => return Err(error),
+                    }
+                } else {
+                    result
+                };
                 let record = match result? {
                     CommandReservationResult::Created(record)
                     | CommandReservationResult::Existing(record) => *record,
@@ -304,21 +330,12 @@ impl AgentCommandService {
             agent_id: request.envelope.agent_id.clone(),
         };
         let capability = command_capability(&request.envelope.command);
-        let result = self
-            .with_authority_bound(
-                &authorized,
-                capability,
-                self.store
-                    .get_admitted_command(&request.scope(), &request.key_sha256),
-            )
-            .await;
-        self.fence(&authorized, &target, capability).await?;
-        let Some(record) = result?? else {
+        let Some(record) = self
+            .read_admitted(&authorized, &target, capability, &request)
+            .await?
+        else {
             return Ok(None);
         };
-        if record.receipt.envelope.source.kind != request.envelope.source.kind {
-            return Ok(None);
-        }
         let CommandReservationResult::Existing(record) = request.replay(record)? else {
             return Err(CommandLedgerError::Corrupt.into());
         };

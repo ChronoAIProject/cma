@@ -156,9 +156,9 @@ impl SandboxControlWorker {
                     .await
             }
             Resource(error) => Err(resource_failure(error)),
-            Custody(CommandAuthorizationError::Unavailable) => {
-                Err(SandboxControlError::Unavailable)
-            }
+            Custody(
+                CommandAuthorizationError::Unavailable | CommandAuthorizationError::RenewalRequired,
+            ) => Err(SandboxControlError::Unavailable),
         }
     }
 }
