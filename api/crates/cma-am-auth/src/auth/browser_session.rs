@@ -73,19 +73,30 @@ impl AuthState {
             .await
         {
             Ok(result) => result,
-            Err(CustodyError::Store(error)) => return Err(error),
-            Err(CustodyError::Changed) => {
+            Err(error @ (CustodyError::Store(_) | CustodyError::ConsumptionChanged)) => {
+                return Err(error.into_store());
+            }
+            Err(error @ (CustodyError::Changed | CustodyError::PublicationChanged(_))) => {
+                let allow_current = matches!(error, CustodyError::PublicationChanged(_));
+                let counter = if allow_current {
+                    "cma_browser_cookie_publication_recovery_total"
+                } else {
+                    "cma_browser_cookie_rotation_total"
+                };
                 // This is a restart of authentication. The handler has not been dispatched.
-                let retried =
-                    timeout_at(deadline, self.retry_browser_rotation(&id, &state, deadline)).await;
+                let retried = timeout_at(
+                    deadline,
+                    self.retry_browser_authority(&id, &state, deadline, allow_current, counter),
+                )
+                .await;
                 match retried {
                     Ok(Ok(Some(result))) if Instant::now() < deadline => {
-                        metrics::counter!("cma_browser_cookie_rotation_total", "outcome" => "recovered").increment(1);
+                        metrics::counter!(counter, "outcome" => "recovered").increment(1);
                         Some(result)
                     }
                     Ok(Err(CustodyError::Store(error))) => return Err(error),
                     _ => {
-                        metrics::counter!("cma_browser_cookie_rotation_total", "outcome" => "sign_in_required").increment(1);
+                        metrics::counter!(counter, "outcome" => "sign_in_required").increment(1);
                         None
                     }
                 }
@@ -115,25 +126,34 @@ impl AuthState {
         }
     }
 
-    async fn retry_browser_rotation(
+    async fn retry_browser_authority(
         &self,
         id: &SecretDigest,
         previous: &SubjectAuthState,
         deadline: Instant,
+        allow_current: bool,
+        counter: &'static str,
     ) -> Result<Option<(RequestAuth, Option<BrowserVerification>)>, CustodyError> {
-        let Some((login, joined)) = self.read_browser_session(id).await? else {
+        let Some((login, Some(state))) = self.store.browser_session(id).await? else {
             return Ok(None);
         };
         if !live_login_matches(&login, id, &previous.subject) {
             return Ok(None);
         }
-        let Some(state) = self.browser_subject(&login, joined).await? else {
-            return Ok(None);
-        };
-        if !usable_successor(previous, &state) {
+        let eligible = usable_successor(previous, &state)
+            || (allow_current
+                && previous
+                    .usable_tokens(SystemTime::now())
+                    .is_some_and(|tokens| {
+                        cookie_authorization::require_matching_custody(
+                            previous, tokens, &state, true,
+                        )
+                        .is_ok()
+                    }));
+        if !eligible {
             return Ok(None);
         }
-        metrics::counter!("cma_browser_cookie_rotation_total", "outcome" => "retry").increment(1);
+        metrics::counter!(counter, "outcome" => "retry").increment(1);
         // A token may expire between the generation check and verification.
         Ok(self
             .verify_browser_attempt(id, &login, &state, deadline)
