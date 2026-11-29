@@ -81,6 +81,17 @@ impl PromptRecovery {
 }
 
 impl Bridge {
+    pub(in super::super) fn cancel_correlation(
+        &self,
+    ) -> Option<crate::terminal_observation::Correlation> {
+        self.recovery
+            .try_lock()
+            .ok()?
+            .active
+            .as_ref()
+            .map(|prompt| crate::terminal_observation::Correlation::prompt(prompt.as_str()))
+    }
+
     pub(in super::super) async fn remember_prompt(&self, prompt_id: PromptIdentity) {
         self.recovery.lock().await.remember(prompt_id);
     }

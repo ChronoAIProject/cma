@@ -62,7 +62,7 @@
     "cargo_root": "layer4-runtime",
     "broad_copy": "cargo-production",
     "component": "runtime",
-    "dockerfile_sha256": "fbfd84a30127d8a3b68d82f176f0514ad2cfbdab466a5774ee685873c23a7266",
+    "dockerfile_sha256": "7bb8e9e9053b70f20d49102f77bb8acfcd5741ebc5760e4cd88f3f3fb597fe56",
     "broad_copy_exclusions": [
       "tests/**",
       "benches/**",
@@ -90,7 +90,7 @@
     "cargo_root": "layer4-runtime",
     "broad_copy": "cargo-production",
     "component": "runtime-omarchy",
-    "dockerfile_sha256": "fbfd84a30127d8a3b68d82f176f0514ad2cfbdab466a5774ee685873c23a7266",
+    "dockerfile_sha256": "7bb8e9e9053b70f20d49102f77bb8acfcd5741ebc5760e4cd88f3f3fb597fe56",
     "broad_copy_exclusions": [
       "tests/**",
       "benches/**",

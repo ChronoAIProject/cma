@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
 const { readFileSync, writeFileSync } = require("node:fs");
 const { bridgePath } = require("./persist_conversations.cjs");
+const { createCancelObservation, cancelObservationEdits } = require("./cancel_observation.cjs");
 
 const sourceSha256 = "ddb625f66a5a14d94df3512a525c4a674a359e564602c09085769c8b61e2bca1";
 const stopMarker = 'const cmaAdministrativeStop = Symbol("native administrative stop");';
@@ -136,6 +137,10 @@ function nativeBoundDispatchEdits() {
       `${stopMarker}
 const cmaNativeStop = (${createNativeStopCoordinator.toString()})(process.env.CHRONO_CODEX_EXACT_TURN_SEAL_V1 === "1");
 const cmaStartNativePrompt = (${createNativePromptStarter.toString()})(process.env.CHRONO_CODEX_EXACT_TURN_STOP_V1 === "1", cmaNativeStop.bind);
+import { createHash as cmaObservationHash, randomUUID as cmaObservationGeneration } from "node:crypto";
+const cmaObserveTerminal = ["1", "true"].includes(process.env.CHRONO_TERMINAL_OBSERVATION_ENABLED);
+const cmaCancelObservation = (${createCancelObservation.toString()})(cmaObserveTerminal, cmaObservationHash,
+  cmaObservationGeneration, line => process.stderr.write(line));
 function extractTurnRouting(notification) {`,
     ],
     ["    const response = await handler(context(params, cx, responder.signal, responder.id));\n    await responder.respond(",
@@ -181,6 +186,7 @@ function extractTurnRouting(notification) {`,
     ['.onNotification(methods.agent.session.cancel, (ctx) => getAgent().cancel(ctx.params))',
       '.onNotification("cma/codex/stop-exact-turn", emptyExtensionParamsParser, (ctx) => getAgent().cmaStopNativeTurn(ctx.params))' +
       '.onNotification(methods.agent.session.cancel, (ctx) => getAgent().cancel(ctx.params))'],
+    ...cancelObservationEdits(),
   ];
 }
 

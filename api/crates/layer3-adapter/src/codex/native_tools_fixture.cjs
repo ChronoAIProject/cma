@@ -1,9 +1,20 @@
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
+const { createHash } = require("node:crypto");
+const { readFileSync } = require("node:fs");
 const { createInterface } = require("node:readline");
 const { createServer } = require("node:http");
 
 const names = ["readEventContext", "replyToEvent", "sendTyping", "updateMessage"];
+
+function assertQualifiedBridge(program) {
+  const digest = createHash("sha256").update(readFileSync(program)).digest("hex");
+  assert([
+    "84f9670793e2848b6c49e0541a325223239eeabd0e406d9a586dbcd2935cb85c",
+    "11c84d6c37f3b2e15020405a2301df3ed8c16ed2d9b05c3a3a43620bba78a7d4",
+    "70fc34d673293e53fd58af8a4653b0017071f404d2ddea12c37c860c0377b673",
+  ].includes(digest), "Bridge must match a reviewed qualification build");
+}
 
 function processRpc(program, args, options, observe = () => {}, timeoutMs = 30000) {
   const child = spawn(program, args, { ...options, detached: true, stdio: ["pipe", "pipe", "pipe"] });
@@ -125,4 +136,4 @@ async function fixture() {
     async close() { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); } };
 }
 
-module.exports = { names, processRpc, stop, fixture };
+module.exports = { names, processRpc, stop, fixture, assertQualifiedBridge };
