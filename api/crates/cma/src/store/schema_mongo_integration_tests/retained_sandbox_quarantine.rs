@@ -336,7 +336,8 @@ async fn startup_document_containment_preserves_future_sandbox_envelopes() {
     row.insert("document_schema_version", 99_i64);
     let rows = db.collection::<Document>(SANDBOXES);
     rows.insert_one(row.clone()).await.unwrap();
-    let healthy = sandbox("sbx_b_healthy");
+    let mut healthy = sandbox("sbx_b_healthy");
+    healthy.name = "healthy neighbor".into();
     store.create_sandbox(healthy.clone()).await.unwrap();
 
     assert!(matches!(
@@ -347,7 +348,9 @@ async fn startup_document_containment_preserves_future_sandbox_envelopes() {
         .sandbox_runtime_authority(&PageRequest::default())
         .await
         .unwrap();
-    assert_eq!(page.items, [healthy]);
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].id, healthy.id);
+    assert!(page.next.is_none());
     assert!(
         crate::store::schema::refuse_unknown_versions_with_quarantine(&db, &[SANDBOXES], true)
             .await
