@@ -61,6 +61,7 @@ async fn installing_publication_recovers_under_both_worker_modes() {
         };
         for case in ["abort", "revision", "allocation", "ack", "unknown", "death"] {
             let mut sandbox = h.create().await;
+            sandbox.name = case.into();
             sandbox.work.execution = Some(Default::default());
             let id = sandbox.id.clone();
             let now = SystemTime::now();
