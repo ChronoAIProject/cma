@@ -80,7 +80,7 @@ export function App() {
       </Suspense>
     ) : null;
   const legalTerms = identity.status === 'authenticated' ? identity.user.legalTerms : undefined;
-  const legalConsent =
+  const accountDialog =
     identity.status === 'authenticated' &&
     legalTerms !== undefined &&
     client.legalConsent !== undefined ? (
@@ -89,8 +89,12 @@ export function App() {
         terms={legalTerms}
         client={client.legalConsent}
         onSignOut={() => void signOut()}
-      />
-    ) : null;
+      >
+        {usageDialog}
+      </LegalConsentDialog>
+    ) : (
+      usageDialog
+    );
   const redirectHome = identity.status === 'authenticated' && browserRouter.route.kind === 'home';
   useLayoutEffect(() => {
     if (redirectHome) navigate(AUTHENTICATED_HOME_ROUTE, { replace: true });
@@ -156,8 +160,7 @@ export function App() {
       <div className="service-shell">
         <IdentityNotice />
         <AgentApp router={router} authEpoch={authEpoch} />
-        {usageDialog}
-        {legalConsent}
+        {accountDialog}
       </div>
     );
   const navigateService = (next: AppRoute) =>
@@ -165,8 +168,7 @@ export function App() {
   return (
     <div className="service-shell">
       <IdentityNotice />
-      {usageDialog}
-      {legalConsent}
+      {accountDialog}
       {home ? (
         <ServiceBody>
           <PortalFrame route={router.route} onNavigate={navigateService} {...sidebar}>

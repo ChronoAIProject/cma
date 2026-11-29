@@ -25,6 +25,7 @@ import { acceptanceForTurn } from './taskAcceptance';
 import { currentExternalApproval } from './externalApproval';
 import { TurnRetryAction } from './TurnRetryAction';
 import { turnStatus, type TurnAvailability } from './turnPresentation';
+import type { StopPresentation } from './transport/stopPresentation';
 
 interface MessageStreamProps {
   readonly retained?: boolean;
@@ -50,6 +51,7 @@ interface MessageStreamProps {
   readonly deliverables?: AnswerDeliveryAccess;
   /** Local interrupt admission is pending; terminal state still comes from the event stream. */
   readonly stopping?: boolean;
+  readonly stopPresentation?: StopPresentation;
   readonly turnAvailability?: TurnAvailability;
 }
 
@@ -75,6 +77,7 @@ export function MessageStream({
   media,
   deliverables,
   stopping = false,
+  stopPresentation,
   turnAvailability,
 }: MessageStreamProps) {
   const activeRunId = historyOnly ? undefined : conversation.activeRunId;
@@ -246,7 +249,12 @@ export function MessageStream({
         {historyOnly ? null : (
           <ActiveThinking
             conversation={conversation}
-            status={turnStatus(conversation, turnAvailability, stopping)}
+            status={turnStatus(
+              conversation,
+              turnAvailability,
+              stopping || stopPresentation !== undefined,
+            )}
+            stopPresentation={stopPresentation}
           />
         )}
         {optimisticMessages?.map((message, index) => (

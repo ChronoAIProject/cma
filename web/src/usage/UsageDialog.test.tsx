@@ -275,3 +275,28 @@ it('keeps the popup usable when the selected client has no usage adapter', () =>
   expect(screen.getByRole('status')).toHaveTextContent('Usage reporting is unavailable');
   expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled();
 });
+
+it.each(['refresh', 'next page'])('hides protected usage after a 401 on %s', async (request) => {
+  window.history.replaceState(null, '', '/usage?range=24h');
+  const actor = userEvent.setup();
+  const client = clientFixture();
+  render(<UsageDialog client={client} open onClose={vi.fn()} principal={principal} />);
+  await screen.findByRole('button', { name: 'Research Sandbox' });
+
+  const expired = new ApiError(401, 'Untrusted error text', 'not_authenticated');
+  if (request === 'refresh') {
+    client.usageMetrics.create.mockRejectedValue(expired);
+    await actor.click(screen.getByRole('button', { name: 'Refresh usage' }));
+  } else {
+    client.usageMetrics.sandboxes.mockRejectedValue(expired);
+    await actor.click(screen.getByRole('button', { name: 'Next usage page' }));
+  }
+
+  const signIn = await screen.findByRole('link', { name: 'Sign in again' });
+  expect(signIn).toHaveAttribute('href', '/auth/login?return_to=%2Fusage');
+  expect(screen.getByRole('alert')).toHaveTextContent('Your sign-in has expired');
+  expect(screen.queryByText('Untrusted error text')).not.toBeInTheDocument();
+  expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Refresh usage' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Retry usage' })).not.toBeInTheDocument();
+});
