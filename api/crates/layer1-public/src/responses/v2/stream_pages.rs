@@ -1,21 +1,26 @@
 //! Response observation defers source work until after the HTTP headers.
 use super::{
     error, projection,
-    read_cycle::{indexed_read_key, read_category, read_cycle, FirstFailure, ReadFailure},
+    read_cycle::{
+        acquire_durable_permit, acquire_durable_recovery, indexed_read_key, read_category,
+        read_cycle, FirstFailure, ReadFailure,
+    },
     stream, ResponsesV2State,
 };
 use crate::stream_telemetry::{CloseReason, Contract, ContractKind, Kind, Poll};
 use axum::response::{sse::Event, Response};
 use futures_util::stream::unfold;
 use layer2_core::sandbox::{
-    agent_io::{AgentResponseReading, CommandReceiptView},
+    agent_io::{
+        AgentResponseReading, CommandAdmissionError, CommandLedgerError, CommandReceiptView,
+    },
     agent_observation::{durable_read_scope, AgentObservationSubscription, OBSERVATION_INTERVAL},
     AgentEventStreamAuthorization, AgentEventStreamHeader, AgentReadError,
     AgentResponseObservation,
 };
 use serde_json::{json, Value};
-use std::{collections::VecDeque, convert::Infallible, sync::Arc, time::Duration};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use std::{collections::VecDeque, convert::Infallible, time::Duration};
+use tokio::sync::OwnedSemaphorePermit;
 
 #[path = "indexed_stream.rs"]
 pub(super) mod indexed;
@@ -222,13 +227,10 @@ struct Open {
 }
 
 impl Open {
-    fn resume_from_durable_history(&mut self, error: &AgentReadError) -> bool {
-        let Some(permit) = acquire_durable_recovery(
-            &self.state.durable_recovery_slots,
-            &mut self.authorization,
-            self.observation.as_ref(),
-            error,
-        ) else {
+    fn resume_from_durable_permit(&mut self) -> bool {
+        let Some(permit) =
+            acquire_durable_permit(&self.state.durable_recovery_slots, &mut self.authorization)
+        else {
             return false;
         };
         self.observation = None;
@@ -241,6 +243,15 @@ impl Open {
         self.more = false;
         self.pagination_required = false;
         true
+    }
+
+    fn resume_from_durable_history(&mut self, error: &AgentReadError) -> bool {
+        matches!(error, AgentReadError::Unavailable(_))
+            && self
+                .observation
+                .as_ref()
+                .is_some_and(AgentObservationSubscription::custody_lost)
+            && self.resume_from_durable_permit()
     }
 
     fn recover_after(&mut self, stage: &'static str, error: &AgentReadError) -> bool {
@@ -279,6 +290,13 @@ impl Open {
                         ReadFailure::Header(error) | ReadFailure::Release(error) => {
                             open.resume_from_durable_history(error)
                         }
+                        ReadFailure::SourceAndRelease {
+                            source: AgentReadError::Unavailable(_) | AgentReadError::CaptureAdvanced,
+                            release,
+                        } => open.resume_from_durable_history(release),
+                        ReadFailure::Command(CommandAdmissionError::Ledger(
+                            CommandLedgerError::Unavailable,
+                        )) if open.observation.is_some() => open.resume_from_durable_permit(),
                         _ => failure.advanced(),
                     };
                 open.first_failure.record(
@@ -465,19 +483,4 @@ struct PreparedRefresh {
     last: Option<u64>,
     pagination_required: bool,
     seen: Option<Seen>,
-}
-
-fn acquire_durable_recovery(
-    slots: &Arc<Semaphore>,
-    authorization: &mut AgentEventStreamAuthorization,
-    observation: Option<&AgentObservationSubscription>,
-    error: &AgentReadError,
-) -> Option<OwnedSemaphorePermit> {
-    if !matches!(error, AgentReadError::Unavailable(_))
-        || !observation.is_some_and(AgentObservationSubscription::custody_lost)
-    {
-        return None;
-    }
-    let permit = slots.clone().try_acquire_owned().ok()?;
-    authorization.use_personal_durable_reads().then_some(permit)
 }

@@ -106,34 +106,54 @@ pub(in crate::store::sandbox_credentials) async fn record(
     }
     let filter = exact_intent(intent)?;
     let bson = mongodb::bson::serialize_to_bson(receipt).map_err(|_| corrupt())?;
-    let mut session = transactions::start_with_marker(
+    struct RecordReceiptBody<'a> {
+        store: &'a MongoSandboxCredentialStore,
+        intent: &'a CredentialIssuance,
+        receipt: &'a CredentialRetirementReceipt,
+        filter: &'a Document,
+        bson: &'a Bson,
+    }
+    impl IssuanceBody<()> for RecordReceiptBody<'_> {
+        async fn execute(&mut self, session: &mut ClientSession) -> Result<(), IssuanceTxError> {
+            let row = self
+                .store
+                .intents
+                .find_one(self.filter.clone())
+                .session(&mut *session)
+                .await
+                .map_err(IssuanceTxError::Driver)?
+                .ok_or_else(corrupt)?;
+            if let Some(existing) = decode_receipt(&row, self.intent)? {
+                return (existing == *self.receipt)
+                    .then_some(())
+                    .ok_or_else(|| IssuanceTxError::Custody(corrupt()));
+            }
+            let saved = self
+                .store
+                .intents
+                .update_one(
+                    doc! {"$and":[self.filter.clone(),{RECEIPT:{"$exists":false}}]},
+                    doc! {"$set":{RECEIPT:self.bson.clone()}},
+                )
+                .session(&mut *session)
+                .await
+                .map_err(IssuanceTxError::Driver)?;
+            (saved.matched_count == 1)
+                .then_some(())
+                .ok_or_else(|| IssuanceTxError::Custody(corrupt()))
+        }
+    }
+    transactions::run_with_marker(
         store,
         sandbox,
         doc! {"$and":[positive_marker(),{"credential_issuance_fence":{"$lt":i64::MAX}}]},
+        RecordReceiptBody {
+            store,
+            intent,
+            receipt,
+            filter: &filter,
+            bson: &bson,
+        },
     )
-    .await?;
-    let outcome = async {
-        let row = store
-            .intents
-            .find_one(filter.clone())
-            .session(&mut session)
-            .await
-            .map_err(unavailable)?
-            .ok_or_else(corrupt)?;
-        if let Some(existing) = decode_receipt(&row, intent)? {
-            return (existing == *receipt).then_some(()).ok_or_else(corrupt);
-        }
-        let saved = store
-            .intents
-            .update_one(
-                doc! {"$and":[filter,{RECEIPT:{"$exists":false}}]},
-                doc! {"$set":{RECEIPT:bson}},
-            )
-            .session(&mut session)
-            .await
-            .map_err(unavailable)?;
-        (saved.matched_count == 1).then_some(()).ok_or_else(corrupt)
-    }
-    .await;
-    transactions::finish(&mut session, outcome).await
+    .await
 }

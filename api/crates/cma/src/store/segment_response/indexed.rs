@@ -54,7 +54,7 @@ pub(super) async fn open<'a>(
         // format decision; indexed reads require an exact captured Agent.
         return Ok(None);
     }
-    let advanced = snapshot_agent != *agent;
+    let advanced = !advance::same_output_head(agent, &snapshot_agent);
     if advanced && !advance::may_have_advanced(agent, &snapshot_agent, turn) {
         return Err(SandboxStoreError::SequenceConflict);
     }

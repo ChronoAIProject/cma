@@ -3,11 +3,37 @@ use layer2_core::sandbox::{
     agent_io::{
         AgentResponseReading, CommandAdmissionError, CommandReceiptView, ObservedResponseReadError,
     },
-    AgentReadError, AgentResponseObservationError,
+    agent_observation::AgentObservationSubscription,
+    AgentEventStreamAuthorization, AgentReadError, AgentResponseObservationError,
 };
 use sha2::{Digest, Sha256};
-use std::{future::Future, pin::Pin};
-use tokio::time::Instant;
+use std::{future::Future, pin::Pin, sync::Arc};
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore},
+    time::Instant,
+};
+
+pub(super) fn acquire_durable_permit(
+    slots: &Arc<Semaphore>,
+    authorization: &mut AgentEventStreamAuthorization,
+) -> Option<OwnedSemaphorePermit> {
+    let permit = slots.clone().try_acquire_owned().ok()?;
+    authorization.use_personal_durable_reads().then_some(permit)
+}
+
+pub(super) fn acquire_durable_recovery(
+    slots: &Arc<Semaphore>,
+    authorization: &mut AgentEventStreamAuthorization,
+    observation: Option<&AgentObservationSubscription>,
+    error: &AgentReadError,
+) -> Option<OwnedSemaphorePermit> {
+    if !matches!(error, AgentReadError::Unavailable(_))
+        || !observation.is_some_and(AgentObservationSubscription::custody_lost)
+    {
+        return None;
+    }
+    acquire_durable_permit(slots, authorization)
+}
 
 type ReadAttempt<'a, T> = Pin<Box<dyn Future<Output = Result<T, ReadFailure>> + Send + 'a>>;
 

@@ -6,6 +6,7 @@ mod claims;
 mod cleanup;
 mod cleanup_inventory;
 mod control;
+mod discovery;
 mod drain;
 mod home;
 mod home_origin;
@@ -46,7 +47,9 @@ use super::{api_error, rejected, unavailable, AgentSandboxConfig, OWNER_LABEL};
 use crate::{HomeVolumePolicy, Result};
 
 pub use cleanup::{NativePoolCleanup, NativePoolMember};
-pub use control::{NativePoolControl, NativePoolDrain, NativePoolDrainStatus};
+pub use control::{
+    NativePoolControl, NativePoolDrain, NativePoolDrainStatus, NativePoolRetirement,
+};
 pub use home_origin::NativePoolHomeOrigin;
 pub use management::NativePoolConfiguration;
 pub use model::{
@@ -307,6 +310,12 @@ mod selection_read_tests;
 
 #[cfg(test)]
 mod drain_tests;
+
+#[cfg(test)]
+mod drain_stock_controller_tests;
+
+#[cfg(test)]
+mod inventory_resilience_tests;
 
 mod claim_inventory;
 mod home_inventory;

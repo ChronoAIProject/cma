@@ -38,15 +38,16 @@ impl AgentSandboxPools {
         Ok(())
     }
 
-    /// Leave replica changes to the provider that implements guarded member
-    /// deletion. A legacy controller ignores this request and stays pending.
+    /// Scale a retirement-marked pool to zero replicas once complete inventory
+    /// proves every retained claimed Sandbox is detached from the warm pool and
+    /// every remaining pool member is an unclaimed spare.
     pub(super) async fn request_spare_drain(
         &self,
         binding: &NativePoolBinding,
         homes: &[HomeVolumeAttachment],
         adopted_claims: &[NativePoolClaim],
     ) -> Result<NativePoolDrainStatus> {
-        let Some(pool) = self
+        let Some(mut pool) = self
             .checked_drain_pool(binding, homes, adopted_claims)
             .await?
         else {
@@ -58,26 +59,36 @@ impl AgentSandboxPools {
             if request != &binding.uid {
                 return Err(rejected("native spare drain request has another pool UID"));
             }
-        } else if management::target(&pool)? != 0 {
+        }
+        if management::target(&pool)? != 0 {
             let version = pool
                 .resource_version()
                 .filter(|value| !value.is_empty())
                 .ok_or_else(|| rejected("native spare drain pool has no resource version"))?;
-            let patch = json!({"metadata":{
-                "uid":binding.uid,"resourceVersion":version,"annotations":{SPARE_DRAIN:binding.uid}
-            }});
+            let patch = json!({
+                "metadata": {
+                    "uid": binding.uid,
+                    "resourceVersion": version,
+                    "annotations": { SPARE_DRAIN: binding.uid }
+                },
+                "spec": { "replicas": 0 }
+            });
             let result = self
                 .pools
                 .patch(&binding.name, &PatchParams::default(), &Patch::Merge(patch))
                 .await;
             let (_, current) = self.retirement_definitions(binding).await?;
-            if !current.as_ref().is_some_and(|pool| {
-                marked(pool).is_ok() && pool.annotations().get(SPARE_DRAIN) == Some(&binding.uid)
-            }) {
+            let Some(current) = current else {
+                return Ok(NativePoolDrainStatus::Pending);
+            };
+            if marked(&current).is_err()
+                || current.annotations().get(SPARE_DRAIN) != Some(&binding.uid)
+                || management::target(&current)? != 0
+            {
                 result.map_err(api_error)?;
                 return Err(rejected("native spare drain request was not retained"));
             }
-            return Ok(NativePoolDrainStatus::Pending);
+            pool = current;
         }
         let state = management::status(binding.clone(), &pool)?;
         if state.desired_replicas != 0 || !state.observed || state.ready_replicas != 0 {
@@ -156,7 +167,7 @@ impl AgentSandboxPools {
             let member = original(&members, name, &origin.sandbox_uid)?;
             let volume = original(&volumes, &storage, &origin.pvc_uid)?;
             let present = match (claim, member, volume) {
-                (Some(_), Some(member), Some(volume)) => {
+                (Some(claim), Some(member), Some(volume)) => {
                     let current = self.prove_native_home(home).await?;
                     if current.resource_version() != member.resource_version() {
                         return Err(rejected(
@@ -164,6 +175,7 @@ impl AgentSandboxPools {
                         ));
                     }
                     self.validate_native_volume(volume, origin)?;
+                    super::spare_inventory::prove_detached_from_pool(binding, claim, member)?;
                     retained.push(&origin.claim);
                     true
                 }
@@ -242,6 +254,11 @@ impl AgentSandboxPools {
                 return Err(rejected("native drain repeats a Claim member"));
             }
             retained.push(expected);
+        }
+        for member in &members {
+            if !owned_members.contains(&member.name_any()) {
+                super::spare_inventory::prove_unclaimed_spare(binding, member)?;
+            }
         }
         self.verify_retained_claim_inventory(binding, &retained, &claims)
     }

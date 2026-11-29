@@ -248,7 +248,7 @@ pub(super) fn owners<K: kube::Resource>(
         .unwrap_or_default()
 }
 
-fn associated<K: kube::Resource>(resource: &K, binding: &NativePoolBinding) -> bool {
+pub(super) fn associated<K: kube::Resource>(resource: &K, binding: &NativePoolBinding) -> bool {
     let pool_hash = super::super::pods::name_hash(&binding.name);
     let template_hash = super::super::pods::name_hash(&binding.template_name);
     let labels = resource.labels();

@@ -98,10 +98,11 @@ impl AgentSandboxBackend {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
     ) -> Result<()> {
+        self.check_startup_hold_before_wait(handle, request, None)
+            .await?;
         let mut timing = crate::agent_sandbox::resume_timing::ResumeTiming::new();
         let pod = self
-            .client
-            .wait_ready(handle, Duration::from_secs(180))
+            .wait_ready_with_breaker(handle, Duration::from_secs(180))
             .await?;
         timing.completed("wait_ready");
         if let Some(until) = request.funded_until {
