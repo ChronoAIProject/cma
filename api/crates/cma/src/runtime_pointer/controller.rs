@@ -33,6 +33,7 @@ impl RuntimePointerController {
         config: &crate::config::Config,
         stores: &crate::store::MongoStores,
         pools: Arc<NativeWarmPools>,
+        targets: Arc<MongoNativeWarmPools>,
     ) -> Result<Option<Arc<Self>>, String> {
         let Some(release) = &stores.runtime_pointer else {
             return Ok(None);
@@ -67,7 +68,7 @@ impl RuntimePointerController {
             .and_then(|config| config.cutover_epoch());
         Ok(Some(Arc::new(Self::new(
             release.clone(),
-            stores.native_warm_pools.clone(),
+            targets,
             pools,
             pointer,
             BootWriter {

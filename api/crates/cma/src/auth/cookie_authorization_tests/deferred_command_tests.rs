@@ -290,10 +290,7 @@ async fn replacement_during_provider_verification_never_returns_a_usable_caller(
     gate.reached.notified().await;
     fixture.seed().await;
     gate.release.notify_one();
-    assert_eq!(
-        work.await.unwrap(),
-        Err(CommandAuthorizationError::Unavailable)
-    );
+    assert_eq!(work.await.unwrap(), Err(CommandAuthorizationError::Revoked));
 }
 
 #[tokio::test]

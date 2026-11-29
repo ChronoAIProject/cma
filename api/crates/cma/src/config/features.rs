@@ -186,6 +186,10 @@ impl FeatureFlags {
                 lookup,
                 "CHRONO_NATIVE_PREPARED_GUIDANCE_ALIGNMENT_ENABLED",
             )?,
+            native_install_fallback_enabled: flag(
+                lookup,
+                "CHRONO_SANDBOX_NATIVE_INSTALL_FALLBACK_ENABLED",
+            )?,
             reopen_output_refusal_enabled: flag(
                 lookup,
                 "CHRONO_RUNTIME_UPDATE_REOPEN_OUTPUT_REFUSAL_ENABLED",

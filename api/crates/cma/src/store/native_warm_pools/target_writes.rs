@@ -1,21 +1,96 @@
 //! Target insertion and lease acquisition.
 
 use futures_util::TryStreamExt;
+use layer3_adapter::agent_sandbox::{NativePoolBinding, NativePoolConfiguration};
 use mongodb::{
     bson::{doc, DateTime, Document},
     options::{ReadConcern, ReturnDocument, WriteConcern},
-    Collection,
+    ClientSession, Collection,
 };
+use std::sync::Arc;
 
 use super::{
-    decode_target, majority_collection, validate, MongoNativeWarmPools, PoolTarget,
-    PoolTargetStore, WarmPoolError, COLLECTION, MAX_TARGETS,
+    decode_target, validate, MongoNativeWarmPools, PoolTarget, PoolTargetStore, WarmPoolError,
+    COLLECTION, MAX_TARGETS,
 };
 
+use crate::store::native_pool_admission::{self, MongoNativePoolAdmission};
 use crate::store::sandbox_mongo::is_transient;
 use crate::store::{commit_transaction, transaction_terminal::GuardedTerminal as _, CommitOutcome};
 
+pub(in crate::store) fn exact_cold_target(
+    deployment: &str,
+    binding: &NativePoolBinding,
+) -> Document {
+    doc! {"plan.deployment":deployment, "$or":[
+        {"plan.config_sha256":&binding.config_sha256},
+        {"binding.uid":&binding.uid},
+        {"binding.template_uid":&binding.template_uid},
+    ]}
+}
+
 impl MongoNativeWarmPools {
+    pub(crate) fn with_admission(
+        mut self: Arc<Self>,
+        admission: Option<Arc<MongoNativePoolAdmission>>,
+    ) -> Arc<Self> {
+        if admission.is_some() {
+            Arc::make_mut(&mut self).admission = admission;
+        }
+        self
+    }
+
+    pub(super) async fn fence_target_publication(
+        &self,
+        plan: &NativePoolConfiguration,
+        session: &mut ClientSession,
+    ) -> Result<(), WarmPoolError> {
+        if let Some(admission) = &self.admission {
+            admission
+                .fence_target_publication(&plan.config_sha256, session)
+                .await
+                .map_err(|_| WarmPoolError::Unavailable)?;
+        }
+        Ok(())
+    }
+
+    async fn insert_target_row(
+        &self,
+        target: &PoolTarget,
+        row: Document,
+    ) -> Result<(), WarmPoolError> {
+        let rows = self.targets.clone_with_type::<Document>();
+        let Some(admission) = &self.admission else {
+            return rows
+                .insert_one(row)
+                .await
+                .map(|_| ())
+                .map_err(|_| WarmPoolError::Unavailable);
+        };
+        let mut session = admission
+            .session()
+            .await
+            .map_err(|_| WarmPoolError::Unavailable)?;
+        let outcome = async {
+            admission
+                .fence_target_publication(&target.plan.config_sha256, &mut session)
+                .await?;
+            rows.insert_one(row)
+                .session(&mut session)
+                .await
+                .map_err(|_| {
+                    layer3_adapter::AdapterError::Unavailable(
+                        "native pool target could not be recorded".into(),
+                    )
+                })?;
+            Ok(())
+        }
+        .await;
+        native_pool_admission::finish(&mut session, outcome)
+            .await
+            .map_err(|_| WarmPoolError::Unavailable)
+    }
+
     pub(super) async fn insert_target(
         &self,
         target: PoolTarget,
@@ -26,9 +101,8 @@ impl MongoNativeWarmPools {
         if fenced && target.binding.is_none() {
             row.insert("provider_create_never_dispatched", true);
         }
-        let targets = majority_collection::<Document>(&self.database, COLLECTION);
-        match targets.insert_one(row).await {
-            Ok(_) => Ok(target),
+        match self.insert_target_row(&target, row).await {
+            Ok(()) => Ok(target),
             Err(_) => {
                 // Includes a lost acknowledgement: the key remains authoritative.
                 let mut filter = self.scope();

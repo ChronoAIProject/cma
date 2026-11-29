@@ -1,4 +1,5 @@
 //! Native extension resources; pool members carry no tenant configuration.
+mod admission;
 mod claim_guard;
 #[cfg(test)]
 mod claim_guard_tests;
@@ -47,6 +48,7 @@ use kube::{
 use super::{api_error, rejected, unavailable, AgentSandboxConfig, OWNER_LABEL};
 use crate::{HomeVolumePolicy, Result};
 
+pub use admission::{NativePoolAdmissionFence, NativePoolAllocation};
 pub use cleanup::{NativePoolCleanup, NativePoolMember};
 pub use cold_retirement::ColdPoolHold;
 pub use control::{
@@ -69,6 +71,7 @@ const DEFINITION_ANNOTATION: &str = "cma/native-pool-definition";
 
 #[derive(Clone)]
 pub struct AgentSandboxPools {
+    admission: Option<std::sync::Arc<dyn NativePoolAdmissionFence>>,
     templates: Api<DynamicObject>,
     pools: Api<DynamicObject>,
     claims: Api<DynamicObject>,
@@ -94,6 +97,7 @@ impl AgentSandboxPools {
             )
         };
         Self {
+            admission: None,
             templates: extensions("SandboxTemplate", "sandboxtemplates"),
             pools: extensions("SandboxWarmPool", "sandboxwarmpools"),
             claims: extensions("SandboxClaim", "sandboxclaims"),
@@ -151,7 +155,24 @@ impl AgentSandboxPools {
         if replicas != 0 {
             self.verify_seed(&spec.home).await?;
         }
-        let template = ensure(&self.templates, &desired_template).await?;
+        let permit = self
+            .reserve_target(&model::digest(&self.config, spec)?)
+            .await?;
+        let mut outcome = admission::DispatchOutcome::default();
+        let result = self
+            .configure_target(spec, replicas, &desired_template, &mut outcome)
+            .await;
+        self.settle_target(permit, &outcome, result).await
+    }
+
+    async fn configure_target(
+        &self,
+        spec: &NativePoolSpec,
+        replicas: u32,
+        desired_template: &DynamicObject,
+        outcome: &mut admission::DispatchOutcome,
+    ) -> Result<NativePoolStatus> {
+        let template = ensure_observed(&self.templates, desired_template, outcome).await?;
         let desired = model::pool(&self.config, spec, &template, replicas)?;
         let pool = match self
             .pools
@@ -159,8 +180,8 @@ impl AgentSandboxPools {
             .await
             .map_err(api_error)?
         {
-            None => create(&self.pools, &desired).await?,
-            Some(actual) => self.apply_target(actual, &desired).await?,
+            None => create_observed(&self.pools, &desired, outcome).await?,
+            Some(actual) => self.apply_target(actual, &desired, outcome).await?,
         };
         model::verify(&pool, &desired)?;
         management::status(
@@ -242,23 +263,37 @@ fn cluster_resource(
     )
 }
 
-async fn ensure(api: &Api<DynamicObject>, desired: &DynamicObject) -> Result<DynamicObject> {
+async fn ensure_observed(
+    api: &Api<DynamicObject>,
+    desired: &DynamicObject,
+    outcome: &mut admission::DispatchOutcome,
+) -> Result<DynamicObject> {
     match api.get_opt(&desired.name_any()).await.map_err(api_error)? {
         Some(actual) => {
             model::verify(&actual, desired)?;
             Ok(actual)
         }
-        None => create(api, desired).await,
+        None => create_observed(api, desired, outcome).await,
     }
 }
 
-async fn create(api: &Api<DynamicObject>, desired: &DynamicObject) -> Result<DynamicObject> {
+async fn create_observed(
+    api: &Api<DynamicObject>,
+    desired: &DynamicObject,
+    outcome: &mut admission::DispatchOutcome,
+) -> Result<DynamicObject> {
+    outcome.issued = true;
     let actual = match api.create(&PostParams::default(), desired).await {
         Ok(actual) => actual,
-        Err(error) => match api.get_opt(&desired.name_any()).await.map_err(api_error)? {
-            Some(actual) => actual,
-            None => return Err(api_error(error)),
-        },
+        Err(error) => {
+            // An exact readback reconciles the resource. A transport error can
+            // still leave the original write in flight at the API server.
+            outcome.observe_error(&error);
+            match api.get_opt(&desired.name_any()).await.map_err(api_error)? {
+                Some(actual) => actual,
+                None => return Err(api_error(error)),
+            }
+        }
     };
     model::verify(&actual, desired)?;
     Ok(actual)

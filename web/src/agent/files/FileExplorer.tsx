@@ -1,19 +1,19 @@
 import { useFileNavigation, type FileNavigationMemory } from './useFileNavigation';
 import { FileRoots } from './FilePaths';
 import { absoluteFilePath } from './filePath';
-import { homeFilePath } from '../fileChanges';
+import { homeFilePath, type FileChange } from '../fileChanges';
 import { ChangedFiles } from './ChangedFiles';
-import type { FileChange } from '../fileChanges';
 import { saveAgentDownload } from '../saveDelivery';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AgentFileError,
   PREVIEW_BYTES,
   fileBase64,
   type AgentFileContent,
   type AgentFileEntry,
+  type AgentFileError,
   type AgentFilesClient,
 } from '../../api/agentFiles';
+import { useFileAccessState } from './fileAccessState';
 import { FileCreateForm, fileNameIssue } from './FileCreateForm';
 import {
   FileExplorerAlerts,
@@ -83,15 +83,6 @@ export function FileExplorer({
   const [reading, setReading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
-  const [denied, setDenied] = useState(false);
-  const [error, setErrorState] = useState<string>();
-  // A later successful listing of the failed folder clears its alert (#2268).
-  const listingFailure = useRef<string | undefined>(undefined);
-  const setError = useCallback((message?: string) => {
-    listingFailure.current = undefined;
-    setErrorState(message);
-  }, []);
-  const beginInterruptionNotice = useDownloadInterruption(setError, beginDownload);
   const { recovery, dismissRecovery, upload } = useFileUpload(client, agentId, viewerId);
   const [notice, setNotice] = useState<string>();
   const [create, setCreate] = useState<'file' | 'directory'>();
@@ -104,46 +95,57 @@ export function FileExplorer({
   const listingRequest = useRef<AbortController | undefined>(undefined);
   const readRequest = useRef<AbortController | undefined>(undefined);
   const mutation = useRef(false);
+  const dismissInteractive = useCallback(() => {
+    setCreate(undefined);
+    setName('');
+    setConfirm(undefined);
+  }, []);
+  const clearSelection = useCallback(() => {
+    setSelected(undefined);
+    setContent(undefined);
+    setLargeImage(undefined);
+    setImageView('inline');
+    setDraft(undefined);
+  }, []);
+  const handleDenied = useCallback(
+    (cause: AgentFileError, download: boolean) => {
+      lifetime.current?.abort();
+      listingRequest.current?.abort();
+      readRequest.current?.abort();
+      dismissInteractive();
+      setLoading(new Set());
+      setReading(false);
+      setBusy(false);
+      setDirectories(new Map());
+      clearSelection();
+      if (download) onAccessChanged?.(cause.message);
+      else onAccessChanged?.();
+    },
+    [clearSelection, dismissInteractive, onAccessChanged],
+  );
+  const {
+    denied,
+    error,
+    blockReason,
+    blocked,
+    setError,
+    markRuntimeReady,
+    markListingSuccess,
+    markListingFailure,
+    failure,
+  } = useFileAccessState({
+    readOnly,
+    onDenied: handleDenied,
+    onRuntimeUnavailable: dismissInteractive,
+  });
+  const beginInterruptionNotice = useDownloadInterruption(setError, beginDownload);
   const dirty = draft !== undefined && content !== undefined && draft !== textContent(content);
-  const blocked = readOnly || denied;
   const imageMime = selected && imageType(selected.name);
   const imageSource =
     largeImage ??
     (imageMime && content ? `data:${imageMime};base64,${content.content_base64}` : undefined);
   const closeImage = () => setImageView('returned');
 
-  const failure = useCallback(
-    (cause: unknown, download = false) => {
-      setError(
-        cause instanceof AgentFileError && cause.code === 'file_runtime_unsupported'
-          ? 'File browsing requires the latest Sandbox runtime. The owner can update it from Sandbox details when the Agent is idle.'
-          : cause instanceof Error
-            ? cause.message
-            : 'Files could not be accessed. Try again.',
-      );
-      if (
-        cause instanceof AgentFileError &&
-        ([401, 403].includes(cause.status) || cause.code === 'resource_not_found')
-      ) {
-        lifetime.current?.abort();
-        listingRequest.current?.abort();
-        readRequest.current?.abort();
-        setDenied(true);
-        setLoading(new Set());
-        setReading(false);
-        setBusy(false);
-        setDirectories(new Map());
-        setContent(undefined);
-        setLargeImage(undefined);
-        setImageView('inline');
-        setDraft(undefined);
-        setSelected(undefined);
-        if (download) onAccessChanged?.(cause.message);
-        else onAccessChanged?.();
-      }
-    },
-    [onAccessChanged, setError],
-  );
   const load = useCallback(
     async (path: string, signal: AbortSignal) => {
       if (signal.aborted) return false;
@@ -152,14 +154,11 @@ export function FileExplorer({
         const entries = await client.list(agentId, path, { signal });
         if (!signal.aborted) {
           setDirectories((value) => new Map(value).set(path, entries));
-          if (listingFailure.current === path) setError(undefined);
+          markListingSuccess(path);
         }
         return !signal.aborted;
       } catch (cause) {
-        if (!signal.aborted) {
-          failure(cause);
-          listingFailure.current = path;
-        }
+        if (!signal.aborted) markListingFailure(path, cause);
         return false;
       } finally {
         if (!signal.aborted)
@@ -170,7 +169,7 @@ export function FileExplorer({
           });
       }
     },
-    [agentId, client, failure, setError],
+    [agentId, client, markListingFailure, markListingSuccess],
   );
   useInitialFileListing(
     active,
@@ -207,11 +206,8 @@ export function FileExplorer({
     readRequest.current?.abort();
     const request = new AbortController();
     readRequest.current = request;
+    clearSelection();
     setSelected(file);
-    setContent(undefined);
-    setLargeImage(undefined);
-    setImageView('inline');
-    setDraft(undefined);
     setError(undefined);
     if (!canPreviewFile(file)) {
       setReading(false);
@@ -222,11 +218,15 @@ export function FileExplorer({
       const mime = imageType(file.name);
       if (mime && file.size_bytes > PREVIEW_BYTES) {
         const blob = await client.download(agentId, file.path, { signal: request.signal });
-        if (!request.signal.aborted) setLargeImage(blob.slice(0, blob.size, mime));
+        if (!request.signal.aborted) {
+          markRuntimeReady();
+          setLargeImage(blob.slice(0, blob.size, mime));
+        }
         return;
       }
       const value = await client.read(agentId, file.path, { signal: request.signal });
       if (!request.signal.aborted) {
+        markRuntimeReady();
         setContent(value);
         if (!mime) setDraft(textContent(value));
       }
@@ -286,6 +286,7 @@ export function FileExplorer({
       try {
         const blob = await client.download(agentId, file.path, { signal });
         signal.throwIfAborted();
+        markRuntimeReady();
         saveAgentDownload(blob, file.name);
       } finally {
         finishInterruption();
@@ -306,18 +307,14 @@ export function FileExplorer({
           if (signal.aborted) return;
           if (clearsSelection) {
             readRequest.current?.abort();
-            setSelected(undefined);
-            setContent(undefined);
-            setDraft(undefined);
+            clearSelection();
           }
           const parent = path.split('/').slice(0, -1).join('/');
           if (folder) {
             setDirectory(parent);
             setDirectories(
               (current) =>
-                new Map(
-                  [...current].filter(([key]) => key !== path && !key.startsWith(`${path}/`)),
-                ),
+                new Map([...current].filter(([k]) => k !== path && !k.startsWith(`${path}/`))),
             );
           }
           setNotice('Deleted.');
@@ -396,7 +393,7 @@ export function FileExplorer({
         hidden={hidden}
         onHidden={setHidden}
         busy={busy}
-        blocked={blocked}
+        blockReason={blockReason}
         denied={denied}
         onRefresh={() => {
           const signal = lifetime.current?.signal;
@@ -432,7 +429,7 @@ export function FileExplorer({
           onDismiss={() => dismissRecovery(recovery.id)}
         />
       ) : null}
-      {create ? (
+      {create && !blocked ? (
         <FileCreateForm
           kind={create}
           name={name}

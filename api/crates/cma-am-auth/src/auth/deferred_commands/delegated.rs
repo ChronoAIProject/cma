@@ -49,7 +49,7 @@ impl AuthState {
 
     async fn checked_delegated_receipt_authority(
         &self,
-        custody: DelegatedCommandCustody,
+        mut custody: DelegatedCommandCustody,
         credential: &str,
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
         if !custody.state.tokens.as_ref().is_some_and(|tokens| {
@@ -58,7 +58,7 @@ impl AuthState {
             return Err(CommandAuthorizationError::Revoked);
         }
         let authority = self.delegated_authority_revision(&custody)?;
-        self.verify_delegated_custody(&custody).await?;
+        self.verify_delegated_custody(&mut custody).await?;
         Ok(authority)
     }
 
@@ -138,10 +138,10 @@ impl AuthState {
 
     pub(super) async fn verify_delegated_custody(
         &self,
-        custody: &DelegatedCommandCustody,
+        custody: &mut DelegatedCommandCustody,
     ) -> Result<RequestAuth, CommandAuthorizationError> {
         self.require_delegated_custody(custody).await?;
-        let mut request = self.verify_human_state(custody.state.clone()).await?;
+        let mut request = self.verify_human_state(&mut custody.state).await?;
         request.credential_source = CredentialSource::delegated(&custody.grant.grant_id);
         self.require_delegated_custody(custody).await?;
         Ok(request)
