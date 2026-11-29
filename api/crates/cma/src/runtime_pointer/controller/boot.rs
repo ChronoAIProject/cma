@@ -184,7 +184,10 @@ impl RuntimePointerController {
         has_record: bool,
     ) -> Result<(), WarmPoolError> {
         let machine = lane == ReleasedLane::Machine;
-        self.targets.verify_bootstrap(machine, image).await?;
+        if self.targets.startup_bootstrap_held(machine, image).await? {
+            self.pools.hold_default_lane(image, machine);
+            return Ok(());
+        }
         if can_publish && !self.pools.default_held(machine) {
             let epoch = self.cutover_epoch.ok_or(WarmPoolError::Unavailable)?;
             let target = self.pools.prepare_released_image(image, machine).await?;

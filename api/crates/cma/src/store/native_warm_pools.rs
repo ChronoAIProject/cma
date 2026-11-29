@@ -17,6 +17,7 @@ use crate::warm_pools::{
 
 pub(super) const COLLECTION: &str = "native_warm_pool_targets";
 mod activation;
+mod claims;
 mod create_cutover;
 mod failure;
 mod fixed_prewarm;
@@ -57,6 +58,11 @@ impl MongoNativeWarmPools {
             startup_document_containment: false,
             released_lanes: None,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_startup_document_containment(&mut self, enabled: bool) {
+        self.startup_document_containment = enabled;
     }
 
     fn scope(&self) -> Document {
@@ -523,27 +529,5 @@ impl MongoNativeWarmPools {
                 }
             }
         }
-    }
-
-    async fn claim_matching(
-        &self,
-        id: Option<&str>,
-        include_retiring: bool,
-    ) -> Result<Option<PoolTarget>, WarmPoolError> {
-        let now = DateTime::now();
-        let mut filter = self.scope();
-        filter.extend(
-            doc! {"retired":{"$ne":true},"lease_until":{"$lte":now},"reconcile_after":{"$lte":now}},
-        );
-        if let Some(id) = id {
-            filter.insert("_id", id);
-        }
-        if !include_retiring {
-            filter.insert("retiring", doc! {"$ne":true});
-        }
-        self.targets.find_one_and_update(filter, doc! {"$set":{
-            "lease":uuid::Uuid::new_v4().to_string(),"lease_until":DateTime::from_millis(now.timestamp_millis()+60_000)}})
-            .sort(doc! {"reconcile_after":1,"_id":1}).return_document(ReturnDocument::After)
-            .await.map_err(|_| WarmPoolError::Unavailable)?.map(validate).transpose()
     }
 }

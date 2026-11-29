@@ -448,7 +448,11 @@ async fn unique_names_and_revision_cas_return_typed_errors() {
 #[tokio::test]
 #[ignore = "requires disposable CHRONO_TEST_MONGODB_URI"]
 async fn startup_document_containment_holds_profile_metadata_without_repairing_it() {
-    use layer2_core::{DEFAULT_AGENT_PROFILE_ID, DEFAULT_PROFILE_REVISION};
+    use layer2_core::{
+        profiles::{MarketplaceError, MarketplaceLocator, MarketplaceQuery, MarketplaceStore},
+        AgentProfileId, DEFAULT_AGENT_PROFILE_ID, DEFAULT_PROFILE_REVISION,
+        DEFAULT_WORKSPACE_PROFILE_ID,
+    };
     let (client, name) = database("default_profile_metadata").await;
     let mut store = MongoProfileStore::open(&client, &name).await.unwrap();
     let bounds = layer2_core::profiles::ProfileCapacityBounds {
@@ -472,7 +476,7 @@ async fn startup_document_containment_holds_profile_metadata_without_repairing_i
         doc! {"_id":format!("{DEFAULT_AGENT_PROFILE_ID}:{DEFAULT_PROFILE_REVISION:010}")};
     store
         .agent_profiles
-        .update_one(key.clone(), doc! {"$set":{"last_revision":false}})
+        .update_one(key.clone(), doc! {"$set":{"last_revision":99_i64}})
         .await
         .unwrap();
     store
@@ -493,6 +497,42 @@ async fn startup_document_containment_holds_profile_metadata_without_repairing_i
     store.startup_document_containment = true;
     store
         .seed_default_profiles(&spec, bounds, &[])
+        .await
+        .unwrap();
+    let locator = MarketplaceLocator::Agent(AgentProfileId(DEFAULT_AGENT_PROFILE_ID.into()));
+    for invalid_revision in [99_i64, i64::MAX] {
+        store
+            .agent_profiles
+            .update_one(
+                key.clone(),
+                doc! {"$set":{"last_revision": invalid_revision}},
+            )
+            .await
+            .unwrap();
+        store
+            .seed_default_profiles(&spec, bounds, &[])
+            .await
+            .unwrap();
+        let page = store
+            .list_marketplace(&MarketplaceQuery::default())
+            .await
+            .unwrap();
+        assert!(!page
+            .items
+            .iter()
+            .any(|item| item.id == DEFAULT_AGENT_PROFILE_ID));
+        assert!(page
+            .items
+            .iter()
+            .any(|item| item.id == DEFAULT_WORKSPACE_PROFILE_ID));
+        assert!(matches!(
+            store.read_marketplace(&locator).await,
+            Err(MarketplaceError::NotFound)
+        ));
+    }
+    store
+        .agent_profiles
+        .update_one(key.clone(), doc! {"$set":{"last_revision": 99_i64}})
         .await
         .unwrap();
     assert_eq!(store.agent_profiles.find_one(key).await.unwrap(), draft);

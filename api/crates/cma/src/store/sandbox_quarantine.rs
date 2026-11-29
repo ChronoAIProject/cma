@@ -69,6 +69,14 @@ pub(super) async fn retained(
                 return Err("cannot recheck retained Sandbox before quarantine".into());
             }
         };
+        // A newer writer may have published since startup verified this
+        // collection. Only a supported envelope is eligible for quarantine.
+        if let Some(current) = &current {
+            if let Err(error) = super::work_schema::require(current) {
+                let _ = session.abort_guarded().await;
+                return Err(error);
+            }
+        }
         match current.as_ref().map(super::sandboxes::read_sandbox) {
             None => {
                 let _ = session.abort_guarded().await;
