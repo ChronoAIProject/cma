@@ -32,10 +32,10 @@ pub(super) struct ReceiptDeadline(Instant);
 
 /// Installed before resource authentication in the application router.
 pub async fn bound_control_receipt_request(mut request: Request, next: Next) -> Response {
-    if !request
+    if request
         .extensions()
         .get::<MatchedPath>()
-        .is_some_and(|path| path.as_str() == CONTROL_RECEIPT_PATH)
+        .is_none_or(|path| path.as_str() != CONTROL_RECEIPT_PATH)
     {
         return next.run(request).await;
     }

@@ -52,7 +52,7 @@ pub(crate) async fn fixture(bound: bool) -> Fixture {
     seed_source(f, bound).await
 }
 
-pub(in crate::responses::v2) async fn fixture_with_receipt() -> Fixture {
+pub(crate) async fn fixture_with_receipt() -> Fixture {
     seed_source(
         super::super::tests::fixture_with_control_receipt().await,
         true,
