@@ -173,7 +173,7 @@ it.each(['not_enabled', 'unsupported', 'forbidden', 'temporarily_unavailable'] a
       not_enabled: 'is not enabled for this environment.',
       unsupported: 'is not supported by this environment.',
       forbidden: 'access is not permitted.',
-      temporarily_unavailable: 'is temporarily unavailable. Try again.',
+      temporarily_unavailable: 'is temporarily unavailable.',
     }[state];
     const fileDescription = {
       not_enabled: 'File browsing is not available for this environment.',

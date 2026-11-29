@@ -24,6 +24,7 @@ import {
   EnvironmentAvailability,
   FileAvailability,
   FeatureAvailability,
+  showScreenReconnect,
   useAgentEnvironment,
 } from './environment/availability';
 import {
@@ -337,9 +338,7 @@ export function AgentSidePanel({
           <div className="agent-computer__actions">
             {panel === 'browser' &&
             !lifecycleHeld &&
-            ((!shared && detail?.desktop === true) ||
-              !features ||
-              ['available', 'temporarily_unavailable'].includes(features.browser.state)) ? (
+            ((!shared && detail?.desktop === true) || showScreenReconnect(features?.browser)) ? (
               <Button
                 size="sm"
                 icon={<IconRefreshOutline14 />}
