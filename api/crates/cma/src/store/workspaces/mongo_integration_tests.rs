@@ -100,6 +100,7 @@ async fn startup_indexes_complete_children_and_reopens_idempotently() {
         }))
         .await
         .unwrap();
+    crate::store::schema::floor_indexes::prepare_test_database(&database).await;
     let previous_indexes = indexes(&collection).await;
     let expected: Vec<_> = ["manual", "sandbox_profile", "trigger", "lifecycle"]
         .into_iter()
@@ -113,7 +114,6 @@ async fn startup_indexes_complete_children_and_reopens_idempotently() {
     let before = explain(&database, "sbx_target").await;
     assert!(plan_contains(winning_plan(&before), "COLLSCAN", None));
 
-    crate::store::schema::floor_indexes::prepare_test_database(&database).await;
     let store = MongoSandboxStore::open(&client, database.name())
         .await
         .unwrap();
