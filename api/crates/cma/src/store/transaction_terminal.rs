@@ -23,17 +23,44 @@
 //! ordinary store failure. Closing that window needs the driver to send the
 //! terminal command from its own drop path (#3288).
 
-use std::time::Duration;
+use std::{
+    future::Future,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use mongodb::{
     bson::{doc, Document},
     error::Result,
     Client, ClientSession,
 };
+use tokio::task::JoinHandle;
 use tracing::Instrument as _;
 
 /// Bounds the detached `killSessions` so a lost primary cannot pin the task.
 const KILL_DEADLINE: Duration = Duration::from_secs(10);
+
+tokio::task_local! {
+    static TERMINAL_CLEANUP: Arc<Mutex<Vec<JoinHandle<()>>>>;
+}
+
+/// Hold the worker until the cleanup spawned by a cancelled terminal command
+/// exits. Other callers keep the existing bounded background cleanup.
+pub(super) async fn join_cleanup<T>(operation: impl Future<Output = T>) -> T {
+    let cleanups = Arc::new(Mutex::new(Vec::new()));
+    let result = TERMINAL_CLEANUP.scope(cleanups.clone(), operation).await;
+    let tasks = std::mem::take(&mut *cleanups.lock().expect("terminal cleanup lock"));
+    for task in tasks {
+        task.await.expect("terminal cleanup task joined");
+    }
+    result
+}
+
+fn track_cleanup(cleanup: JoinHandle<()>) {
+    let _ = TERMINAL_CLEANUP.try_with(|tasks| {
+        tasks.lock().expect("terminal cleanup lock").push(cleanup);
+    });
+}
 
 /// Guarded terminal commands for every store transaction.
 pub(crate) trait GuardedTerminal {
@@ -97,7 +124,7 @@ impl Drop for KillOnDrop {
             );
             return;
         };
-        runtime.spawn(
+        let cleanup = runtime.spawn(
             async move {
                 match tokio::time::timeout(KILL_DEADLINE, kill_session(&client, &lsid)).await {
                     Ok(Ok(())) => {
@@ -114,6 +141,7 @@ impl Drop for KillOnDrop {
             }
             .in_current_span(),
         );
+        track_cleanup(cleanup);
     }
 }
 

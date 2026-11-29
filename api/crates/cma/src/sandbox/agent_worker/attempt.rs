@@ -296,7 +296,11 @@ impl AgentWorker {
         result
     }
 
-    async fn workspace_wait_retry_superseded(&self, id: &AgentId, revision: u64) -> bool {
+    pub(in crate::sandbox) async fn workspace_wait_retry_superseded(
+        &self,
+        id: &AgentId,
+        revision: u64,
+    ) -> bool {
         let observed = tokio::time::timeout(
             Duration::from_millis(layer2_core::agent_ownership::STORE_DEADLINE_MS),
             self.dependencies.store.get_agent(id),

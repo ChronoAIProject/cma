@@ -26,6 +26,7 @@ impl ScheduledWork {
             match &task.kind {
                 TaskKind::Due => self.polling = false,
                 TaskKind::Reconcile => self.reconciling = false,
+                TaskKind::ClaimRetryReap => self.claim_retries.reaping = false,
                 TaskKind::Agent(id) => {
                     self.in_flight.remove(id);
                     if admitted.is_some() {
@@ -62,6 +63,9 @@ impl ScheduledWork {
             }
         }
         match result {
+            Ok((_, Ok(TaskOutput::ReapedClaimRetries(superseded)))) => {
+                self.claim_retries.finish_reap(superseded);
+            }
             Ok((_, Ok(TaskOutput::Reconciled(complete)))) => {
                 self.reconciliation_pending = !complete;
             }
