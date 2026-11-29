@@ -273,7 +273,7 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
     let generation = before.conversation.runtime_generation.unwrap();
     append(&recorder, &agent, generation, &mut assembly, "part A").await;
     if writer_on {
-        assert_advanced(&before, &writer, turn).await;
+        let after_a = assert_advanced(&before, &writer, turn, "part A").await;
         if warmup_chunks > 0 {
             let capture = source
                 .gate
@@ -282,21 +282,26 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
                 .await
                 .unwrap();
             assert!(capture.source.is_none());
-            assert_eq!(
-                capture.advanced.unwrap().conversation.last_seq,
-                before.conversation.last_seq + 1
-            );
+            assert_eq!(capture.advanced, Some(after_a));
         }
         let (captured, release_second) = source.gate.arm().await;
         resume.send(()).unwrap();
         let second = captured.await.unwrap();
         append(&recorder, &agent, generation, &mut assembly, " part B").await;
-        assert_advanced(&second, &writer, turn).await;
+        assert_advanced(&second, &writer, turn, " part B").await;
         release_second.send(()).unwrap();
     } else {
+        let after_a = writer.get_agent(&agent.id).await.unwrap().unwrap();
         append(&recorder, &agent, generation, &mut assembly, " part B").await;
         let after = writer.get_agent(&agent.id).await.unwrap().unwrap();
-        assert_eq!(after.conversation.last_seq, before.conversation.last_seq);
+        assert_eq!(after.conversation.last_seq, after_a.conversation.last_seq);
+        let quiet = writer
+            .agent_log(&agent.id, before.conversation.last_seq, 32)
+            .await
+            .unwrap();
+        assert!(quiet
+            .iter()
+            .all(|entry| !matches!(entry.kind, AgentLogKind::AgentMessageDelta { .. })));
         resume.send(()).unwrap();
         complete(&recorder, &before, &mut assembly).await;
     }
@@ -373,12 +378,7 @@ async fn replay(indexed: bool, writer_on: bool, allow_advance: bool, warmup_chun
     assert_eq!(after.conversation.active_turn, None);
     assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 1);
     eprintln!(
-        "indexed={indexed} writer_on={writer_on} allow_advance={allow_advance} warmup_chunks={warmup_chunks} sequence_2={} replay_frames={}",
-        if allow_advance {
-            "durable"
-        } else {
-            "observation_error"
-        },
+        "indexed={indexed} writer_on={writer_on} live_capture={allow_advance} warmup_chunks={warmup_chunks} retained_frames={}",
         retained.len()
     );
     client.database(&name).drop().await.unwrap();
@@ -405,17 +405,28 @@ async fn append(
         .unwrap();
 }
 
-async fn assert_advanced(before: &Agent, writer: &MongoSandboxStore, turn: u64) {
+async fn assert_advanced(
+    before: &Agent,
+    writer: &MongoSandboxStore,
+    turn: u64,
+    text: &str,
+) -> Agent {
     let after = writer.get_agent(&before.id).await.unwrap().unwrap();
     let rows = writer
         .agent_log(&before.id, before.conversation.last_seq, 32)
         .await
         .unwrap();
-    assert_eq!(
-        after.conversation.last_seq - before.conversation.last_seq,
-        1
+    let mut deltas = rows.iter().filter_map(|row| match &row.kind {
+        AgentLogKind::AgentMessageDelta { content, .. } => Some(content.as_str()),
+        _ => None,
+    });
+    assert_eq!(deltas.next(), Some(text));
+    assert_eq!(deltas.next(), None);
+    assert!(
+        before.proves_output_advance(&after, turn, &rows),
+        "{rows:?}"
     );
-    assert!(before.proves_output_advance(&after, turn, &rows));
+    after
 }
 
 async fn complete(
