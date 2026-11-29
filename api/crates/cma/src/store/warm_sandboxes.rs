@@ -4,6 +4,7 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{WarmSandbox, WarmSandboxState};
 use layer2_core::SandboxId;
 use mongodb::bson::{doc, Bson, Document};
+use mongodb::options::IndexOptions;
 use mongodb::{Collection, IndexModel};
 
 use super::sandbox_mongo::{
@@ -25,6 +26,16 @@ pub(crate) use work::WarmSandboxClaim;
 pub(super) async fn ensure_indexes(
     collection: &Collection<Document>,
 ) -> Result<(), layer2_core::StoreError> {
+    let partial = |keys: Document, filter: Document| {
+        IndexModel::builder()
+            .keys(keys)
+            .options(
+                IndexOptions::builder()
+                    .partial_filter_expression(filter)
+                    .build(),
+            )
+            .build()
+    };
     collection
         .create_indexes([
             IndexModel::builder()
@@ -36,6 +47,22 @@ pub(super) async fn ensure_indexes(
             IndexModel::builder()
                 .keys(doc! { "state": 1, "record.state": 1 })
                 .build(),
+            partial(
+                doc! { "state": 1, "record.home.released": 1 },
+                doc! { "record.home": { "$exists": true } },
+            ),
+            partial(
+                doc! { "state.0": 1 },
+                doc! { "state.0": { "$exists": true } },
+            ),
+            partial(
+                doc! { "record.state.0": 1 },
+                doc! { "record.state.0": { "$exists": true } },
+            ),
+            partial(
+                doc! { "record.home.released.0": 1 },
+                doc! { "record.home.released.0": { "$exists": true } },
+            ),
         ])
         .await
         .map(|_| ())

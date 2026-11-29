@@ -235,6 +235,15 @@ pub trait AgentCommandStore: Send + Sync {
         })
     }
 
+    /// Read the command and its explicit-control binding in one storage read.
+    async fn read_control_receipt(
+        &self,
+        _scope: &str,
+        _key_sha256: &str,
+    ) -> Result<Option<super::AdmittedTargetedControl>, CommandLedgerError> {
+        Err(CommandLedgerError::Unavailable)
+    }
+
     /// Read the permanent scope/key index without reserving, changing queue
     /// order or creating a receipt. Unsupported older compositions fail closed.
     async fn get_admitted_command(

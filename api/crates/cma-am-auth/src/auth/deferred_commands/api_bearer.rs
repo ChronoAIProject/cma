@@ -15,6 +15,42 @@ impl AuthState {
         context: &CallerContext,
         credential: &str,
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        let record = self.checked_api_custody(context, credential).await?;
+        self.store
+            .insert_api_bearer(record.clone())
+            .await
+            .map_err(|_| CommandAuthorizationError::Unavailable)?;
+        self.require_api_custody(&record).await?;
+        api_authority(&record)
+    }
+
+    pub(super) async fn independent_receipt_authority(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+    ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        let record = self.checked_api_custody(context, credential).await?;
+        let retained = self
+            .store
+            .api_bearer(&record.id)
+            .await
+            .map_err(|_| CommandAuthorizationError::Unavailable)?;
+        // An authenticated caller without a retained custody row can still
+        // observe an indeterminate result for an intent that never arrived.
+        if retained
+            .as_ref()
+            .is_some_and(|retained| retained != &record)
+        {
+            return Err(CommandAuthorizationError::Revoked);
+        }
+        api_authority(&record)
+    }
+
+    async fn checked_api_custody(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+    ) -> Result<ApiBearerCustody, CommandAuthorizationError> {
         if !matches!(
             context.actor,
             AgentActor::Api {
@@ -33,20 +69,14 @@ impl AuthState {
         let CredentialSource::Independent { expires_at } = request.credential_source else {
             return Err(CommandAuthorizationError::Revoked);
         };
-        let record = ApiBearerCustody::new(
+        ApiBearerCustody::new(
             context.credential.issuer.clone(),
             context.caller.subject.clone(),
             context.credential.credential_id.clone(),
             SecretValue::new(credential.to_owned()),
             expires_at,
         )
-        .map_err(|_| CommandAuthorizationError::Revoked)?;
-        self.store
-            .insert_api_bearer(record.clone())
-            .await
-            .map_err(|_| CommandAuthorizationError::Unavailable)?;
-        self.require_api_custody(&record).await?;
-        api_authority(&record)
+        .map_err(|_| CommandAuthorizationError::Revoked)
     }
 
     pub async fn retained_api_custody(

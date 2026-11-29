@@ -74,6 +74,7 @@ async fn assert_deferred(
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn orphan_workspace_page_does_not_block_healthy_workspace_or_duplicate_a_repair() {
     let (client, name) = database("orphan_sweep").await;
+    crate::store::schema::floor_indexes::prepare_test_database(&client.database(&name)).await;
     let first_store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     let (peer_client, _) = database("orphan_sweep_peer").await;
     let peer_store = Arc::new(MongoSandboxStore::open(&peer_client, &name).await.unwrap());

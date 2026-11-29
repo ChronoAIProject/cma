@@ -248,6 +248,13 @@ impl ResourceAccessStore for MongoSandboxStore {
         personal_inventory::confirm_agent_projection_orphan(self, agent).await
     }
 
+    async fn resource_access_observation_snapshot(
+        &self,
+        target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+        snapshot_session::read_with_snapshot_session(self, target, true, false).await
+    }
+
     async fn resource_access_snapshots(
         &self,
         targets: &[ResourceTarget],

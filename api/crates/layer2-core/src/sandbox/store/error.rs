@@ -65,6 +65,8 @@ pub enum SandboxStoreError {
     InvalidTransaction(&'static str),
     #[error("sandbox store unavailable: {0}")]
     Unavailable(String),
+    #[error("agent message update was not published: {0}")]
+    AgentMessageUpdateUnpublished(String),
     #[error("stored sandbox data is not usable: {0}")]
     Corrupt(String),
 }

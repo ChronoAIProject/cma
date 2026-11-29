@@ -92,8 +92,8 @@ enum AttachmentInput {
 impl AttachmentInput {
     fn sender(&self) -> Option<&ConversationInputSender> {
         match self {
-            Self::Opening => None,
-            Self::Connected { input, .. } => Some(input),
+            Self::Connected { input, .. } if !input.is_closed() => Some(input),
+            Self::Opening | Self::Connected { .. } => None,
         }
     }
 }
@@ -200,6 +200,7 @@ impl LiveAgentRegistry {
     pub(crate) fn resolve(&self, target: &LiveAgentTarget) -> Option<LiveAgentConnection> {
         self.lock().entries.get(&target.agent_id).and_then(|entry| {
             (entry.published
+                && entry.input.sender().is_some()
                 && entry.conversation_id == target.conversation_id
                 && entry.runtime_generation == target.runtime_generation)
                 .then(|| LiveAgentConnection {
@@ -281,6 +282,7 @@ impl LiveAgentRegistry {
         let Some(entry) = state.entries.get(&target.agent_id).filter(|entry| {
             entry.conversation_id == target.conversation_id
                 && entry.runtime_generation == target.runtime_generation
+                && entry.input.sender().is_some()
         }) else {
             return Ok(None);
         };

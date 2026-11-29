@@ -38,6 +38,7 @@ pub struct ResourceAccessService {
     pub(super) organizations: Arc<dyn OrganizationAuthority>,
     pub(super) standing: Arc<dyn crate::account_deletion::AccountStanding>,
     pub(super) directory: Option<Arc<crate::UserDirectory>>,
+    observation_snapshot: bool,
 }
 
 impl ResourceAccessService {
@@ -49,9 +50,30 @@ impl ResourceAccessService {
             store,
             organizations,
             directory: None,
+            observation_snapshot: false,
             standing: Arc::new(crate::account_deletion::AvailableAccounts),
             bindings: None,
             execution: None,
+        }
+    }
+
+    pub(crate) fn for_control_receipt(&self) -> Self {
+        Self {
+            observation_snapshot: true,
+            ..self.clone()
+        }
+    }
+
+    pub(super) async fn read_snapshot(
+        &self,
+        target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+        if self.observation_snapshot {
+            self.store
+                .resource_access_observation_snapshot(target)
+                .await
+        } else {
+            self.store.resource_access_snapshot(target).await
         }
     }
 
@@ -208,7 +230,7 @@ impl ResourceAccessService {
             unavailable = true;
         }
         // Membership IO must not hold a stale grant or retain an old root identity.
-        let mut refreshed = self.store.resource_access_snapshot(target).await?;
+        let mut refreshed = self.read_snapshot(target).await?;
         if let Some(policy) = &self.execution {
             policy
                 .filter_shares(&mut refreshed)

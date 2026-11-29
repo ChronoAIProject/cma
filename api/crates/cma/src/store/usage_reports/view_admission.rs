@@ -4,7 +4,7 @@ use crate::store::transaction_scope as tx;
 use layer2_core::sandbox_metrics::{
     Report, ReportStatus, Scope, ViewSelection, FINALIZATION_DELAY_SECONDS,
 };
-use views::VIEW_KIND;
+use views::{check_view_pointer, VIEW_KIND};
 
 impl ReportingStore {
     pub(super) async fn enqueue_view(
@@ -38,12 +38,7 @@ impl ReportingStore {
                     .await
                     .map_err(tx::mongo)?;
         if let Some(pointer) = &pointer {
-            if pointer.get_str("kind").ok() != Some(VIEW_KIND)
-                || pointer.get_str("principal").ok() != Some(&scope.principal)
-                || pointer.get_bool("admin").ok() != Some(scope.admin)
-            {
-                return Err(tx::domain(MetricsError::Unavailable));
-            }
+            check_view_pointer(pointer, scope).map_err(tx::domain)?;
             if pointer.contains_key("active_id") && pointer.get_str("active_id").is_err() {
                 return Err(tx::domain(MetricsError::Unavailable));
             }
