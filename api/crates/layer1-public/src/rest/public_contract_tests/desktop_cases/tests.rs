@@ -286,7 +286,7 @@ async fn failed_desktop_upgrade_joins_renewal_and_retains_uncertain_claim() {
         .expect("failed-upgrade cleanup must finish before its generation can retire")
         .unwrap();
     let state = ownership.state.lock().unwrap();
-    assert_eq!(state.claim, state.receiver);
+    assert!(state.claim == state.receiver);
     assert!(state.claim.is_some());
     assert_eq!((state.writes, state.opens, state.releases), (1, 1, 0));
 }
