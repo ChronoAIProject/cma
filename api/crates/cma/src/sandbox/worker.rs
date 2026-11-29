@@ -449,35 +449,6 @@ impl SandboxWorker {
         Err(SandboxStoreError::Conflict)
     }
 
-    async fn run_scheduled(
-        &self,
-        id: &SandboxId,
-        now: SystemTime,
-    ) -> Result<bool, SandboxStoreError> {
-        let started = tokio::time::Instant::now();
-        let progressed = self.run_one(id, now).await?;
-        if !progressed {
-            return Ok(false);
-        }
-        // Follow committed local progress without waiting for another sweep.
-        // Every effect still requires a fresh store-issued lease and fence.
-        for _ in 0..16 {
-            let Some(sandbox) = self.dependencies.store.get_sandbox(id).await? else {
-                break;
-            };
-            if !scheduling::can_follow(&sandbox)
-                || sandbox.work.attempts != 0
-                || !sandbox.work.is_due(&rfc3339_at(now + started.elapsed()))
-            {
-                break;
-            }
-            if !self.run_one(id, now + started.elapsed()).await? {
-                break;
-            }
-        }
-        Ok(true)
-    }
-
     #[cfg(test)]
     pub(super) async fn run_claimed_for_test(
         &self,
