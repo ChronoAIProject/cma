@@ -59,7 +59,8 @@ export class LocalAgentV2 {
   async route(page: Page, baseURL: string) {
     this.baseURL = baseURL;
     this.boundary.sandbox = { ...this.boundary.sandbox, owner: this.owner };
-    await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve));
+    if (!this.server.listening)
+      await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve));
     const address = this.server.address();
     if (!address || typeof address === 'string') throw new Error('Missing local fixture port');
     const origin = `http://127.0.0.1:${address.port}`;

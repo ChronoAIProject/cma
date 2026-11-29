@@ -6,6 +6,7 @@ use mongodb::{
 };
 
 use crate::store::sandbox_mongo::MongoSandboxStore;
+use crate::store::schema::floor_indexes::{self, Index, TIMEOUT_FIELD};
 
 pub(in crate::store) const VERSION: i64 = 5;
 const COLLECTION: &str = "sandbox_credentials";
@@ -59,11 +60,13 @@ pub(in crate::store) async fn verify(database: &Database) -> Result<(), StoreErr
     let malformed =
         || StoreError::Malformed("turn policy reader floor is missing or unrecognized".into());
     let rows = database.collection::<Document>(COLLECTION);
-    if rows
-        .find_one(doc! {"document_schema_version":VERSION,"_id":{"$ne":ID}})
-        .await
-        .map_err(unavailable)?
-        .is_some()
+    if floor_indexes::any(
+        database,
+        COLLECTION,
+        doc! {"document_schema_version": VERSION, "_id": {"$ne": ID}},
+        Index::Versions,
+    )
+    .await?
     {
         return Err(malformed());
     }
@@ -71,14 +74,13 @@ pub(in crate::store) async fn verify(database: &Database) -> Result<(), StoreErr
         Some(row) if row == document() => Ok(()),
         Some(_) => Err(malformed()),
         None => {
-            if database
-                .collection::<Document>("agents")
-                .find_one(doc! {
-                    "record.conversation.turn_timeout":{"$exists":true}
-                })
-                .await
-                .map_err(unavailable)?
-                .is_some()
+            if floor_indexes::any(
+                database,
+                "agents",
+                doc! {TIMEOUT_FIELD: {"$exists": true}},
+                Index::TurnTimeout,
+            )
+            .await?
             {
                 return Err(malformed());
             }

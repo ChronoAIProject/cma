@@ -89,6 +89,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
   const [state, setState] = useState<AuthState>({ status: 'checking' });
   const [explicitlySignedOut, setExplicitlySignedOut] = useState(false);
   const signedOut = useRef(false);
+  const signOutPending = useRef(false);
   const signOutNotice = useRef<string | null>(null);
   const currentRead = useRef(0);
   const sessionReads = useRef<AbortController | undefined>(undefined);
@@ -150,6 +151,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
         currentRead.current++;
         suspendRecoveryRef.current();
         signedOut.current = true;
+        signOutPending.current = false;
         setExplicitlySignedOut(true);
         setOutage(undefined);
         setState({ status: 'anonymous' });
@@ -230,7 +232,10 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
             }
             if (next.status === 'authenticated') retainTaskViewer(next.user.id);
             allowSessionReads(next.status === 'authenticated');
-            if (next.status === 'error' && next.reason !== undefined) {
+            if (
+              next.status === 'error' &&
+              (next.reason === 'identity_unavailable' || next.reason === 'service_unavailable')
+            ) {
               setOutage(next);
               // Retain mounted views and drafts. This is presentation only;
               // every protected operation still requires server authorization.
@@ -292,7 +297,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
       }
     };
     const hideCachedPage = (event: PageTransitionEvent) => {
-      if (!event.persisted || signedOut.current) return;
+      if (!event.persisted || signedOut.current || signOutPending.current) return;
       flushSync(() => {
         if (!suspended) currentRead.current++;
         inFlight = undefined;
@@ -394,8 +399,9 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
   const signOut = useCallback(async () => {
     const resume = suspendRecoveryRef.current();
     const version = ++currentRead.current;
+    signOutPending.current = true;
     allowSessionReads(false);
-    let next: AuthState | undefined;
+    setOutage(undefined);
     try {
       clearSignedOutTab();
       setState({ status: 'checking' });
@@ -403,18 +409,20 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
       if (version !== currentRead.current) return;
       signOutNotice.current = readSignOutNotice();
       signedOut.current = true;
+      signOutPending.current = false;
       setExplicitlySignedOut(true);
-      setOutage(undefined);
-      next = { status: 'anonymous' };
+      const next = { status: 'anonymous' } as const;
       setState(next);
-    } catch (error: unknown) {
+      resume(next);
+    } catch {
       if (version !== currentRead.current) return;
+      // Keep background identity checks suspended so reconnect cannot replace
+      // the retry while sign-out is still unconfirmed.
       setState({
         status: 'error',
-        message: error instanceof Error ? error.message : 'Sign-out did not complete.',
+        reason: 'sign_out_failed',
+        message: 'Your session may still be active. Try signing out again.',
       });
-    } finally {
-      if (version === currentRead.current) resume(next);
     }
   }, [provider, allowSessionReads]);
 

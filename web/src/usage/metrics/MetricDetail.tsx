@@ -9,7 +9,7 @@ import { AllocatedCapacity, AllocatedPeriod, MetricReading } from './MetricSumma
 import { MetricsNotice } from './MetricsNotice';
 import { useUsageRead } from './useReport';
 import { metricLabels, type MetricsClient } from './model';
-import type { MetricsFailure } from './failure';
+import { invalidatesUsageReport, type MetricsFailure } from './failure';
 
 export function MetricDetail({
   api,
@@ -51,7 +51,7 @@ export function MetricDetail({
   );
   const detail = useUsageRead(load, active, api);
   useEffect(() => {
-    if (detail.error?.denied || detail.error?.expired) onFailure(detail.error);
+    if (detail.error && invalidatesUsageReport(detail.error)) onFailure(detail.error);
   }, [detail.error, onFailure]);
   return (
     <section className="usage-metric-detail" aria-label="Sandbox usage details">

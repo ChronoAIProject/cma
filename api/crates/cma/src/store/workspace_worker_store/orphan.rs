@@ -1,8 +1,5 @@
 //! Defer refused standalone Workspace work without acquiring runtime authority.
 
-use std::time::{Duration, SystemTime};
-
-use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
 use layer2_core::sandbox::Workspace;
 use mongodb::bson::{doc, Bson};
@@ -11,7 +8,7 @@ use mongodb::options::WriteConcern;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::{work_claim_authority, work_schema};
 
-const ORPHAN_RECHECK_DELAY: Duration = Duration::from_secs(30);
+const ORPHAN_RECHECK_SECONDS: i64 = 30;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::store) enum OrphanDeferral {
@@ -31,7 +28,15 @@ impl MongoSandboxStore {
             Some(parent) if parent.owner != workspace.owner => "owner_mismatch",
             Some(_) => return Ok(OrphanDeferral::ParentPresent),
         };
-        let retry_at = rfc3339_at(SystemTime::now() + ORPHAN_RECHECK_DELAY);
+        let retry_at = doc! {"$dateToString": {
+            "date": {"$dateAdd": {
+                "startDate": "$$NOW",
+                "unit": "second",
+                "amount": ORPHAN_RECHECK_SECONDS,
+            }},
+            "format": "%Y-%m-%dT%H:%M:%SZ",
+            "timezone": "UTC",
+        }};
         let revision = signed(workspace.revision, "orphaned workspace revision")
             .map_err(SandboxStoreError::Corrupt)?;
         let next_revision = revision.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
@@ -63,14 +68,14 @@ impl MongoSandboxStore {
                         "channel_reuse_cleanup_execution": {"$exists": false},
                         "owned_workspace_cleanup_admission_v1": {"$exists": false},
                     },
-                    work_claim_authority::eligible(&retry_at)?,
+                    work_claim_authority::due_unleased(),
                 ]},
-                doc! {"$set": {
-                    "work_ready_at": &retry_at,
-                    "record.work.ready_at": &retry_at,
+                vec![doc! {"$set": {
+                    "work_ready_at": retry_at.clone(),
+                    "record.work.ready_at": retry_at,
                     "revision": next_revision,
                     "record.revision": next_revision,
-                }},
+                }}],
             )
             .write_concern(WriteConcern::majority())
             .await
@@ -83,7 +88,7 @@ impl MongoSandboxStore {
                 sandbox_id = %workspace.sandbox_id,
                 reason,
                 due_at = workspace.work.ready_at,
-                retry_at,
+                recheck_seconds = ORPHAN_RECHECK_SECONDS,
                 "Deferred Workspace lifecycle work after parent refusal"
             );
         }
