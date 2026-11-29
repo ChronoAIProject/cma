@@ -41,15 +41,27 @@ pub(crate) fn retry_warning(
     );
 }
 
+pub(crate) enum SettlementConfirmation {
+    CommitAcknowledged,
+    MajorityReadback,
+}
+
 pub(crate) fn settled(
     id: &AgentCommandId,
     transaction_attempt: usize,
     status: AgentResponseStatus,
+    confirmation: SettlementConfirmation,
 ) {
+    let (confirmation, attempt_outcome) = match confirmation {
+        SettlementConfirmation::CommitAcknowledged => ("commit_acknowledged", "committed"),
+        SettlementConfirmation::MajorityReadback => ("majority_readback", "commit_unknown"),
+    };
     tracing::info!(
         event = "agent_command_reconciliation_settled",
         command_id = %id,
         transaction_attempt,
+        confirmation,
+        attempt_outcome,
         status = ?status,
         "Dispatched command reconciliation settled"
     );
@@ -152,7 +164,12 @@ mod tests {
             ));
             observe_dispatched(&id, async {
                 transaction_started(2);
-                settled(&id, 2, AgentResponseStatus::Completed);
+                settled(
+                    &id,
+                    2,
+                    AgentResponseStatus::Completed,
+                    SettlementConfirmation::CommitAcknowledged,
+                );
                 Ok(Duration::ZERO)
             })
             .await
@@ -175,6 +192,8 @@ mod tests {
         assert_eq!(fields[2]["command_id"], id.as_str());
         assert_eq!(fields[2]["event"], "agent_command_reconciliation_settled");
         assert_eq!(fields[2]["transaction_attempt"], 2);
+        assert_eq!(fields[2]["confirmation"], "commit_acknowledged");
+        assert_eq!(fields[2]["attempt_outcome"], "committed");
         assert_eq!(fields[2]["status"], "Completed");
     }
 
