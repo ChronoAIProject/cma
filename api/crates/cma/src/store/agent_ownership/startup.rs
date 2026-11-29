@@ -60,6 +60,7 @@ impl MongoAgentOwnership {
             client: client.clone(),
             receiver_diagnostics_enabled,
             startup_document_containment: false,
+            admission: None,
             members: majority_collection(&database, MEMBERS),
             owners: majority_collection(&database, OWNERS),
             database,

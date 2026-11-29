@@ -169,9 +169,8 @@ pub(super) async fn logout(State(auth): State<Arc<AuthState>>, headers: HeaderMa
             }
         }
     }
-    auth.identity_store.clear();
-    // Every pending callback carries its binding cookie even after consuming
-    // its one-use state. Revoking the same custody row fences session issuance.
+    // Evidence is shared by token. Revoke only the browser login and its
+    // binding, which also fences callback issuance on every replica.
     let suppress = super::silent_preference::same_origin(&auth, &headers);
     let mut failed = std::collections::HashSet::new();
     for (name, value) in request_cookies(&headers) {

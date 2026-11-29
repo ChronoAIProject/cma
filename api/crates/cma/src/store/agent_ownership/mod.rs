@@ -15,6 +15,7 @@ use super::sandbox_mongo::{
 };
 
 mod acquisition;
+pub(super) mod admission;
 mod binding_diagnostics;
 mod effects;
 mod failure;
@@ -38,6 +39,7 @@ pub(crate) struct MongoAgentOwnership {
     owners: Collection<Document>,
     receiver_diagnostics_enabled: bool,
     startup_document_containment: bool,
+    admission: Option<std::sync::Arc<admission::MemberAdmission>>,
 }
 
 /// Preserve driver labels until the owning transaction decides whether it can retry.

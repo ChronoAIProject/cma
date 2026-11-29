@@ -149,14 +149,29 @@ impl AgentWorker {
                 };
             let mutation =
                 self.progress_mutation(agent.clone(), next, at, None, Vec::new(), None, None)?;
-            let result = if let Some(parents) = parents {
-                self.dependencies
-                    .store
-                    .commit_agent_connection_work(mutation, parents)
-                    .await
-            } else {
-                self.dependencies.store.commit_agent_work(mutation).await
-            };
+            let deadline = agent
+                .work
+                .lease
+                .as_ref()
+                .and_then(|lease| layer2_core::seconds_from_rfc3339(&lease.expires_at))
+                .and_then(|expires| {
+                    SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(expires))
+                })
+                .and_then(|expires| expires.duration_since(now).ok())
+                .and_then(|remaining| started.checked_add(remaining))
+                .unwrap_or(started);
+            let result = crate::store::PUBLISH_CONNECTION_DEADLINE
+                .scope(deadline, async {
+                    if let Some(parents) = parents {
+                        self.dependencies
+                            .store
+                            .commit_agent_connection_work(mutation, parents)
+                            .await
+                    } else {
+                        self.dependencies.store.commit_agent_work(mutation).await
+                    }
+                })
+                .await;
             match result {
                 Ok(()) => {
                     self.dependencies

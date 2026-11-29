@@ -1,9 +1,12 @@
 use super::renewal_diagnostics::RenewalDiagnostic;
 use super::*;
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::store::transaction_terminal::{
+    with_member_permit, AdmittedTransaction, GuardedTerminal as _,
+};
 use layer2_core::agent_ownership::{candidates, STORE_DEADLINE_MS};
 use mongodb::options::ReturnDocument;
 use std::time::Duration;
+use tokio::time::Instant;
 
 enum Change<'a> {
     Acquire(&'a AgentId, &'a str, &'a Membership),
@@ -35,6 +38,11 @@ impl<'a> Change<'a> {
 enum AttemptError {
     Domain(OwnershipError),
     Driver(mongodb::error::Error),
+}
+
+enum AttemptOutcome {
+    Finished(Option<OwnershipLease>),
+    Retry(mongodb::error::Error),
 }
 
 impl From<OwnershipError> for AttemptError {
@@ -122,9 +130,16 @@ impl MongoAgentOwnership {
         mut change: Change<'_>,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
         let mut last_conflict = None;
-        let result = tokio::time::timeout(
-            Duration::from_millis(STORE_DEADLINE_MS),
-            self.change_with_retry(&mut change, &mut last_conflict),
+        let started = Instant::now();
+        let deadline = started + Duration::from_millis(STORE_DEADLINE_MS);
+        if let Some(diagnostic) = change.renewal() {
+            if self.uses_member_admission(&diagnostic.token().instance_id) {
+                diagnostic.observe_admission(started, deadline);
+            }
+        }
+        let result = tokio::time::timeout_at(
+            deadline,
+            self.change_with_retry(&mut change, &mut last_conflict, deadline),
         )
         .await;
         if let Some(diagnostic) = change.renewal() {
@@ -153,9 +168,18 @@ impl MongoAgentOwnership {
         &self,
         change: &mut Change<'_>,
         last_conflict: &mut Option<String>,
+        deadline: Instant,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
         let mut delay = Duration::from_millis(5);
         loop {
+            let permit = if let Some(diagnostic) = change.renewal() {
+                diagnostic.phase("member_admission");
+                self.admit_member_write(&diagnostic.token().instance_id, deadline, "renew")
+                    .await
+                    .map_err(unavailable)?
+            } else {
+                None
+            };
             change.phase("start_session");
             let mut session = self
                 .client
@@ -163,52 +187,71 @@ impl MongoAgentOwnership {
                 .await
                 .inspect_err(|error| change.driver_error(error))
                 .map_err(unavailable)?;
-            change.phase("start_transaction");
-            if let Err(error) = start_transaction(&mut session).await {
-                change.driver_error(&error);
-                let _ = session.abort_guarded().await;
-                if known_aborted(&error) {
+            match with_member_permit(
+                permit.map(|permit| AdmittedTransaction::new(permit, &session)),
+                self.change_attempt(change, &mut session),
+            )
+            .await?
+            {
+                AttemptOutcome::Finished(result) => return Ok(result),
+                AttemptOutcome::Retry(error) => {
+                    let backoff = Instant::now();
                     wait_after_abort(error, &mut delay, last_conflict).await;
-                    continue;
+                    if let Some(diagnostic) = change.renewal() {
+                        diagnostic.backoff_completed(backoff.elapsed());
+                    }
                 }
-                return Err(unavailable(error));
             }
-            let result = match change {
+        }
+    }
+
+    async fn change_attempt(
+        &self,
+        change: &mut Change<'_>,
+        session: &mut ClientSession,
+    ) -> Result<AttemptOutcome, OwnershipError> {
+        if let Some(diagnostic) = change.renewal() {
+            diagnostic.start_attempt();
+        }
+        change.phase("start_transaction");
+        let result = match start_transaction(session).await {
+            Ok(()) => match change {
                 Change::Acquire(id, instance, membership) => {
-                    self.acquire_attempt(id, instance, membership, &mut session)
+                    self.acquire_attempt(id, instance, membership, session)
                         .await
                 }
-                Change::Renew(diagnostic) => self.renew_attempt(diagnostic, &mut session).await,
-                Change::Release(token) => self.release_attempt(token, &mut session).await,
-            };
-            let result = match result {
-                Ok(result) => result,
-                Err(AttemptError::Domain(error)) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(error);
-                }
-                Err(AttemptError::Driver(error)) => {
-                    change.driver_error(&error);
-                    let _ = session.abort_guarded().await;
-                    if known_aborted(&error) {
-                        wait_after_abort(error, &mut delay, last_conflict).await;
-                        continue;
-                    }
-                    return Err(unavailable(error));
-                }
-            };
-            change.phase("commit");
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(result),
-                CommitOutcome::Retry(error) => {
-                    change.driver_error(&error);
-                    wait_after_abort(error, &mut delay, last_conflict).await;
-                }
-                // Never expose a token whose majority commit is uncertain.
-                CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
-                    change.driver_error(&error);
-                    return Err(unavailable(error));
-                }
+                Change::Renew(diagnostic) => self.renew_attempt(diagnostic, session).await,
+                Change::Release(token) => self.release_attempt(token, session).await,
+            },
+            Err(error) => Err(AttemptError::Driver(error)),
+        };
+        let result = match result {
+            Ok(result) => result,
+            Err(AttemptError::Domain(error)) => {
+                let _ = session.abort_guarded().await;
+                return Err(error);
+            }
+            Err(AttemptError::Driver(error)) => {
+                change.driver_error(&error);
+                let _ = session.abort_guarded().await;
+                return if known_aborted(&error) {
+                    Ok(AttemptOutcome::Retry(error))
+                } else {
+                    Err(unavailable(error))
+                };
+            }
+        };
+        change.phase("commit");
+        match commit_transaction(session).await {
+            CommitOutcome::Committed => Ok(AttemptOutcome::Finished(result)),
+            CommitOutcome::Retry(error) => {
+                change.driver_error(&error);
+                Ok(AttemptOutcome::Retry(error))
+            }
+            // Never expose a token whose majority commit is uncertain.
+            CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
+                change.driver_error(&error);
+                Err(unavailable(error))
             }
         }
     }
