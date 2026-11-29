@@ -25,6 +25,15 @@ pub(in crate::store) async fn backoff(attempt: usize) {
     }
 }
 
+/// A background worker can retry at its next sweep after server selection
+/// fails. Repeating selection inside one sweep can prevent cooperative drain.
+pub(super) fn can_retry_in_sweep(error: &mongodb::error::Error) -> bool {
+    !matches!(
+        error.kind.as_ref(),
+        mongodb::error::ErrorKind::ServerSelection { .. }
+    )
+}
+
 pub(in crate::store) fn exhausted(last_transient: Option<String>) -> SandboxStoreError {
     // Reaching this branch means every attempt failed before any possible commit
     // or Mongo explicitly labelled the transaction aborted. Unknown commit

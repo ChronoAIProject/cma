@@ -67,11 +67,12 @@ impl AgentAccessWorker {
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tokio::select! {
+                    biased;
                     changed = shutdown.changed() => {
                         if changed.is_err() || *shutdown.borrow() { break; }
                     }
                     _ = self.store.access_admitted.notified() => {
-                        if self.tick().await.is_err() {
+                        if self.tick(&shutdown).await.is_err() {
                             tracing::warn!("Agent access admitted work will retry");
                         }
                     }
@@ -79,7 +80,7 @@ impl AgentAccessWorker {
                         if *shutdown.borrow() { break; }
                         // Drain bounded immediately ready durable phases; pending
                         // owner connections release their lease for other work.
-                        if self.tick().await.is_err() {
+                        if self.tick(&shutdown).await.is_err() {
                             tracing::warn!("Agent access workflow will retry a durable request");
                         }
                     }
@@ -88,12 +89,19 @@ impl AgentAccessWorker {
         })
     }
 
-    async fn tick(&self) -> Result<(), AgentAccessError> {
+    async fn tick(&self, shutdown: &watch::Receiver<bool>) -> Result<(), AgentAccessError> {
+        if *shutdown.borrow() {
+            return Ok(());
+        }
         let Some(mut record) = self.store.claim_access_request(&self.holder).await? else {
             return Ok(());
         };
         let lease = record.lease.clone().ok_or(AgentAccessError::Conflict)?;
         for _ in 0..12 {
+            // Leave the durable phase and expiring token for the next worker.
+            if *shutdown.borrow() {
+                return Ok(());
+            }
             // Every effect has its own finite timeout; renew while waiting on IO.
             // Lost leases stop this attempt without borrowing another claim.
             let result = {

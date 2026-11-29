@@ -75,7 +75,8 @@ impl MongoSandboxStore {
             match plan(self, desired, target, at, machine, release, &mut session).await {
                 Ok(()) => (),
                 Err(PlanError::Driver(error))
-                    if is_transient(&error) || is_duplicate_key(&error) =>
+                    if (is_transient(&error) || is_duplicate_key(&error))
+                        && super::super::contention::can_retry_in_sweep(&error) =>
                 {
                     let _ = session.abort_guarded().await;
                     tokio::task::yield_now().await;
@@ -91,8 +92,12 @@ impl MongoSandboxStore {
             }
             match commit_transaction(&mut session).await {
                 CommitOutcome::Committed => return Ok(()),
-                CommitOutcome::Retry(_) => continue,
-                CommitOutcome::Unknown(e) | CommitOutcome::Failed(e) => return Err(unavailable(e)),
+                CommitOutcome::Retry(ref e) if super::super::contention::can_retry_in_sweep(e) => {
+                    continue;
+                }
+                CommitOutcome::Retry(e) | CommitOutcome::Unknown(e) | CommitOutcome::Failed(e) => {
+                    return Err(unavailable(e));
+                }
             }
         }
         Err(SandboxStoreError::Conflict)

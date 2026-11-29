@@ -57,7 +57,11 @@ fn provenance_error(error: super::resource_access::ReadError) -> Error {
 
 macro_rules! transaction {
     ($store:expr, $session:ident, $body:block) => {{
+        transaction!($store, $session, |_: &mongodb::error::Error| true, $body)
+    }};
+    ($store:expr, $session:ident, $retry:expr, $body:block) => {{
         let store = $store;
+        let retry = $retry;
         let mut outcome = Err(AgentAccessError::Unavailable);
         for attempt in 0..TRANSACTION_ATTEMPTS {
             crate::store::contention::backoff(attempt).await;
@@ -65,11 +69,15 @@ macro_rules! transaction {
             // retries within the budget; any other failure stays unavailable.
             let mut owned_session = match store.client.start_session().await {
                 Ok(session) => session,
-                Err(error) if crate::store::sandbox_mongo::is_transient(&error) => continue,
+                Err(error)
+                    if crate::store::sandbox_mongo::is_transient(&error) && retry(&error) =>
+                {
+                    continue;
+                }
                 Err(_) => break,
             };
             if let Err(error) = start_transaction(&mut owned_session).await {
-                if crate::store::sandbox_mongo::is_transient(&error) {
+                if crate::store::sandbox_mongo::is_transient(&error) && retry(&error) {
                     continue;
                 }
                 break;
@@ -81,7 +89,11 @@ macro_rules! transaction {
                 Err(error) => {
                     let _ = owned_session.abort_guarded().await;
                     match error {
-                        Error::Driver(error) if is_confirmed_body_retry(&error) => continue,
+                        Error::Driver(error)
+                            if is_confirmed_body_retry(&error) && retry(&error) =>
+                        {
+                            continue;
+                        }
                         Error::Driver(_) => {
                             outcome = Err(AgentAccessError::Unavailable);
                             break;
@@ -98,7 +110,7 @@ macro_rules! transaction {
                     outcome = Ok(value);
                     break;
                 }
-                CommitOutcome::Retry(_) => continue,
+                CommitOutcome::Retry(error) if retry(&error) => continue,
                 _ => {
                     outcome = Err(AgentAccessError::Unavailable);
                     break;

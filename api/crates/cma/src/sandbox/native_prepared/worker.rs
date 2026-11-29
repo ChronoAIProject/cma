@@ -126,7 +126,10 @@ impl NativePreparedWorker {
         })
     }
 
-    async fn reconcile_targets(&self) -> Result<(), SandboxStoreError> {
+    async fn reconcile_targets(
+        &self,
+        shutdown: &watch::Receiver<bool>,
+    ) -> Result<(), SandboxStoreError> {
         let release = self.store.released_runtime();
         let agent = self
             .desired
@@ -142,6 +145,9 @@ impl NativePreparedWorker {
         self.store
             .reconcile_native_prepared_release(agent.as_ref(), self.target, &now, false, &release)
             .await?;
+        if *shutdown.borrow() {
+            return Ok(());
+        }
         self.store
             .reconcile_native_prepared_release(
                 machine.as_ref(),
@@ -177,7 +183,7 @@ impl NativePreparedWorker {
                         }
                     }
                     _ = super::refill::changed(&mut ticker, &worker.store.native_prepared_changed) => {
-                        if let Err(error) = worker.reconcile_targets().await {
+                        if let Err(error) = worker.reconcile_targets(&shutdown).await {
                             tracing::warn!(%error, "native preparation target reconciliation deferred");
                             continue;
                         }
@@ -186,7 +192,7 @@ impl NativePreparedWorker {
                 if *shutdown.borrow() {
                     break;
                 }
-                while jobs.len() < 4 {
+                while jobs.len() < 4 && !*shutdown.borrow() {
                     // Keep the other ready reservation available for admission.
                     // Durable leases continue to fence workers across processes.
                     let ready_classes = [
@@ -199,6 +205,10 @@ impl NativePreparedWorker {
                         .await
                     {
                         Ok(Some(claim)) => {
+                            if *shutdown.borrow() {
+                                // No effect started. The reservation token expires normally.
+                                break;
+                            }
                             let probe = (claim.record.state == WarmSandboxState::Ready)
                                 .then_some(claim.plan.machine());
                             let worker = worker.clone();

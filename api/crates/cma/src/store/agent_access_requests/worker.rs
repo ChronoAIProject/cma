@@ -53,8 +53,12 @@ impl MongoSandboxStore {
         let now = now_millis();
         let expiry =
             layer2_core::rfc3339_at(std::time::SystemTime::now() - Duration::from_secs(24 * 3600));
-        transaction!(self, session, {
-            let Some(value) = self.agent_access_requests.find_one(doc! {
+        transaction!(
+            self,
+            session,
+            crate::store::contention::can_retry_in_sweep,
+            {
+                let Some(value) = self.agent_access_requests.find_one(doc! {
                 "record.phase":{"$in":ACTIVE}, "record.retry_at":{"$lte":now},
                 "$and":[
                     {"$or":[{"record.phase":{"$ne":"pending"}},{"record.created_at":{"$lte":&expiry}}]},
@@ -64,21 +68,22 @@ impl MongoSandboxStore {
                 self.empty_discovery.observed(super::super::empty_discovery::Kind::Access, true);
                 return Ok(None);
             };
-            self.empty_discovery
-                .observed(super::super::empty_discovery::Kind::Access, false);
-            let mut record = read(&value)?;
-            let revision = record.revision;
-            record.revision += 1;
-            record.updated_at = layer2_core::now_rfc3339();
-            record.lease = Some(AgentAccessLease {
-                id: record.id.clone(),
-                token: uuid::Uuid::new_v4().to_string(),
-                holder: holder.into(),
-                expires_at: now + LEASE_MILLIS,
-            });
-            replace(self, revision, &record, session).await?;
-            Ok(Some(record))
-        })
+                self.empty_discovery
+                    .observed(super::super::empty_discovery::Kind::Access, false);
+                let mut record = read(&value)?;
+                let revision = record.revision;
+                record.revision += 1;
+                record.updated_at = layer2_core::now_rfc3339();
+                record.lease = Some(AgentAccessLease {
+                    id: record.id.clone(),
+                    token: uuid::Uuid::new_v4().to_string(),
+                    holder: holder.into(),
+                    expires_at: now + LEASE_MILLIS,
+                });
+                replace(self, revision, &record, session).await?;
+                Ok(Some(record))
+            }
+        )
     }
 
     pub(crate) async fn renew_access_lease(
