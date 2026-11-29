@@ -170,17 +170,17 @@ impl MongoNativeWarmPools {
             "activated_at": latest.activated_at,
             "plan.spec.image.uri": {"$ne": image},
         });
-        let query = self.targets.find_one(scope);
-        if (match session {
+        let query = raw.find_one(scope).projection(doc! {"_id": 1});
+        let competing = match session {
             Some(session) => query.session(session).await,
             None => query.await,
-        })
+        }
         .map_err(|_| WarmPoolError::Unavailable)?
-        .is_some()
-        {
+        .is_some();
+        if competing && !self.startup_document_containment {
             return Err(WarmPoolError::Conflict);
         }
-        Ok(false)
+        Ok(competing)
     }
 
     pub(crate) async fn prepare_candidate(

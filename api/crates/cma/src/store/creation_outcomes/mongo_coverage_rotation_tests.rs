@@ -38,9 +38,15 @@ async fn startup_document_containment_holds_coverage_across_epoch_rotation() {
     let unknown = Outcome::Unknown {
         reason: UnknownReason::CoverageUnavailable,
     };
-    let rotated = CreationOutcomes::open_with_containment(store.database.clone(), next, true)
-        .await
-        .unwrap();
+    store.close_elapsed_days().await.unwrap();
+    assert!(matches!(
+        store.lookup(&missing, &lookup).await.unwrap(),
+        Outcome::NeverReceived { .. }
+    ));
+    let rotated =
+        CreationOutcomes::open_with_containment(store.database.clone(), next.clone(), true)
+            .await
+            .unwrap();
 
     // A successor never saw this old certificate at startup.
     store
@@ -74,7 +80,17 @@ async fn startup_document_containment_holds_coverage_across_epoch_rotation() {
         .update_one(old_key, doc! {"$set":{"closed_day": today-2}})
         .await
         .unwrap();
-    assert_eq!(rotated.lookup(&missing, &lookup).await.unwrap(), unknown);
-    assert_eq!(rotated.lookup(&original, &request).await.unwrap(), terminal);
+    let same_epoch_off = CreationOutcomes::open(store.database.clone(), store.config.clone())
+        .await
+        .unwrap();
+    let successor_off = CreationOutcomes::open(store.database.clone(), next)
+        .await
+        .unwrap();
+    assert!(same_epoch_off.coverage_held);
+    assert!(!successor_off.coverage_held);
+    for reader in [&store, &rotated, &same_epoch_off, &successor_off] {
+        assert_eq!(reader.lookup(&missing, &lookup).await.unwrap(), unknown);
+        assert_eq!(reader.lookup(&original, &request).await.unwrap(), terminal);
+    }
     store.database.drop().await.unwrap();
 }
