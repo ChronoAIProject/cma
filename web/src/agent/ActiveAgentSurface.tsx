@@ -15,7 +15,8 @@ import './Agent.css';
 import { OwnerAgentHeader } from './OwnerAgentHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { agentBreadcrumb, agentHeaderMenu, agentHeaderActionHandler } from './headerActions';
-import { AgentStatusPanel } from './AgentStatusPanel';
+import { AgentStatusPanel, agentPreparation } from './AgentStatusPanel';
+import { ownerTurnAvailability } from './turnPresentation';
 import type { SteeringMode } from './SteeringMode';
 import {
   AgentOpening,
@@ -205,6 +206,8 @@ export function ActiveAgentSurface({
     controller.controlsUnavailable === true;
   const historyIssue = agentHistoryIssue(state);
   const streamIssue = status === 'failed' ? undefined : controller.streamError;
+  const recoveryNotice =
+    historyIncomplete || state.workspaceUnavailable || streamIssue !== undefined;
   const issue = state.workspaceUnavailable
     ? WORKSPACE_READ_RECONNECTING
     : (streamIssue ??
@@ -223,6 +226,7 @@ export function ActiveAgentSurface({
   const reviewEnvironment = setupRoute ? () => onNavigate(setupRoute) : undefined;
   const currentSandbox = observed?.sandbox.id === detail.sandbox.id ? observed.sandbox : undefined;
   const parentSandbox = (observed?.stale === false ? currentSandbox : undefined) ?? detail.sandbox;
+  const preparation = agentPreparation(detail, state.sandboxEvents);
   const headerMenu = agentHeaderMenu(status, readOnly ? undefined : permissions, {
     sandbox: currentSandbox,
     viewerId,
@@ -305,9 +309,7 @@ export function ActiveAgentSurface({
           <AgentSurfaceIssue
             issue={issue}
             unconfirmed={controller.pendingMessage !== undefined || controller.pendingControl}
-            historyIncomplete={
-              historyIncomplete || state.workspaceUnavailable === true || streamIssue !== undefined
-            }
+            historyIncomplete={recoveryNotice}
             onRetry={connectionError && !readOnly ? connection.retry : undefined}
             onDismiss={() => {
               connection.clearError();
@@ -330,12 +332,13 @@ export function ActiveAgentSurface({
             user={user}
             viewPosition={viewPosition}
             conversation={conversation}
-            stopping={stopping}
-            turnPresentation={
-              historyIncomplete || starting || firstSendContext === undefined
-                ? undefined
-                : { status, authEpoch: firstSendContext.authEpoch, sandbox: parentSandbox }
-            }
+            stopping={stopping || controller.stopRequest === 'stopping'}
+            turnAvailability={ownerTurnAvailability(
+              parentSandbox,
+              status,
+              preparation !== undefined || (recoveryNotice && issue !== undefined),
+              historyIncomplete || accessUncertain || observed?.stale === true,
+            )}
             agentStatus={status}
             optimisticMessages={messageQueue.messages}
             arrivalsEnabled={!accessUncertain}
@@ -359,14 +362,9 @@ export function ActiveAgentSurface({
               unavailable={readOnly || !controlReady}
               starting={status === 'starting'}
             />
-            <AgentStatusPanel
-              detail={detail}
-              parentSandbox={parentSandbox}
-              events={state.sandboxEvents}
-              observation={observed}
-              running={running && state.activityStatus !== 'waiting_approval'}
-              historyIncomplete={historyIncomplete}
-            />
+            {preparation && (
+              <AgentStatusPanel detail={detail} preparation={preparation} observation={observed} />
+            )}
             {suggestions && !readOnly && verified && !historyIncomplete ? (
               <SuggestedReplies
                 onEdit={editing.admissionAllowed ? editing.edit : undefined}

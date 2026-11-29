@@ -11,6 +11,7 @@ import type { MessageFeedbackControls } from './useMessageFeedback';
 import { FeedbackReasons } from './FeedbackReasons';
 import { Modal } from '../ui/Modal';
 import { relativeMessageTime, relativeMessageDelay } from './relativeTime';
+import './MessageFooter.css';
 
 export function MessageTimestamp({ at }: { readonly at?: string }) {
   const [now, setNow] = useState(Date.now);

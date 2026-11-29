@@ -31,7 +31,18 @@ export function thinkingProgressKey(state: ConversationState): string {
   ]);
 }
 
-export function recordedTurnActivity(state: ConversationState) {
+export type TurnPhase =
+  | 'Running a tool'
+  | 'Responding'
+  | 'Reasoning'
+  | 'Waiting for more activity'
+  | 'Waiting for a response';
+
+export function recordedTurnActivity(state: ConversationState): {
+  phase: TurnPhase;
+  since?: string;
+  lastAt?: string;
+} {
   const runId = state.activeRunId;
   const messages = state.messages.filter(
     (item) => item.runId === runId && item.role === 'assistant' && item.content.trim() !== '',
@@ -65,24 +76,26 @@ export function recordedTurnActivity(state: ConversationState) {
     : { phase: 'Waiting for a response', since: state.activeRunStartedAt, lastAt };
 }
 
-/** This view's observation age is not a backend deadline or a failed-turn outcome. */
-export function ThinkingProgress() {
-  const [elapsed, setElapsed] = useState(0);
+/** The observation is local and resets only when this turn shows new work. */
+export function useTurnClock(progress: string | undefined) {
+  const [sample, setSample] = useState(() => ({ progress, age: 0, now: Date.now() }));
+
   useEffect(() => {
+    if (progress === undefined) return;
     const observedAt = Date.now();
-    const update = () => setElapsed(Math.max(0, Date.now() - observedAt));
-    const timer = window.setInterval(update, 60_000);
+    const update = () => {
+      const now = Date.now();
+      setSample({ progress, now, age: Math.max(0, now - observedAt) });
+    };
+    const timer = window.setInterval(update, 1000);
+    const threshold = window.setTimeout(update, THINKING_NO_PROGRESS_THRESHOLD_MS);
     document.addEventListener('visibilitychange', update);
     return () => {
       window.clearInterval(timer);
+      window.clearTimeout(threshold);
       document.removeEventListener('visibilitychange', update);
     };
-  }, []);
-  if (elapsed < THINKING_NO_PROGRESS_THRESHOLD_MS) return null;
-  return (
-    <p className="message__delivery" role="status">
-      Activity needs attention. No new activity observed here for {Math.floor(elapsed / 60_000)}{' '}
-      minutes.
-    </p>
-  );
+  }, [progress]);
+
+  return { now: sample.now, observationAge: sample.progress === progress ? sample.age : 0 };
 }

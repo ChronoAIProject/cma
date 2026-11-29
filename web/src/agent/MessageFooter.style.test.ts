@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 
 // jsdom applies no hover or media rules, so the reveal contract is read from the sheet.
-const css = readFileSync(resolve(process.cwd(), 'src/agent/Agent.css'), 'utf8');
+const css = readFileSync(resolve(process.cwd(), 'src/agent/MessageFooter.css'), 'utf8');
 const quiet = ['.message__timestamp'];
 const block = (selector: RegExp) => css.match(selector)?.[0] ?? '';
 

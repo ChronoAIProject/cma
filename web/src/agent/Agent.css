@@ -227,17 +227,6 @@
   line-height: 24px;
 }
 
-.message[data-streaming] .message__body > p::after {
-  display: inline-block;
-  width: 5px;
-  height: 14px;
-  margin-left: 3px;
-  vertical-align: -2px;
-  background: var(--dsw-alias-state-business-primary);
-  content: '';
-  animation: agent-caret 1s steps(1) infinite;
-}
-
 @keyframes agent-caret {
   50% {
     opacity: 0;
@@ -390,12 +379,6 @@
   color: var(--dsw-alias-workspace-secondary);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .message[data-streaming] .message__body > p::after {
-    animation: none;
-  }
-}
-
 @media (max-width: 30rem) {
   .message-stream {
     padding: 20px 14px 32px;
@@ -441,87 +424,6 @@
   .agent-surface__conversation > section,
   .message-stream {
     padding-inline: 14px;
-  }
-}
-
-.message-footer {
-  max-width: 100%;
-  color: var(--dsw-alias-workspace-secondary);
-  font-size: 12px;
-  line-height: 18px;
-}
-.message-footer__row,
-.message-footer__actions,
-.message-footer__error {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.message-footer__row {
-  column-gap: 8px;
-}
-.message__timestamp {
-  font-variant-numeric: tabular-nums;
-}
-.message-footer__actions {
-  flex-wrap: nowrap;
-}
-/* Icons are always visible. Supplemental time reveals without moving controls. */
-.message__timestamp {
-  opacity: 0;
-  transition: opacity var(--ds-transition-duration-fast) var(--ds-ease-in-out);
-}
-.message:hover .message__timestamp,
-.message--assistant:hover .message__timestamp,
-.message--assistant:focus-within .message__timestamp,
-.message:focus-within .message__timestamp,
-.message-footer:hover .message__timestamp,
-.message-footer:focus-within .message__timestamp {
-  opacity: 1;
-}
-/* Compact keys: the footer is reserved under every message, so its height is the rhythm. */
-.message-footer__actions .button {
-  position: relative;
-  width: 28px;
-  height: 28px;
-}
-/* Each 28px key answers a 32px square; with the 4px gap the squares meet but never overlap. */
-.message-footer__actions .button::after {
-  position: absolute;
-  inset: -2px;
-  content: '';
-}
-.message-footer__actions .button[aria-pressed='true'] {
-  color: var(--dsw-alias-state-business-primary);
-}
-.message--user .message-footer__row {
-  justify-content: flex-end;
-}
-.message-footer__error {
-  margin-top: 4px;
-}
-@media (pointer: coarse), (hover: none) {
-  .message__timestamp,
-  .message-footer__actions {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-@media (pointer: coarse), (max-width: 30rem) {
-  .message-footer .button {
-    min-width: 44px;
-    min-height: 44px;
-  }
-  .message-footer__actions .button {
-    width: 44px;
-    height: 44px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .message__timestamp,
-  .message-footer__actions {
-    transition: none;
   }
 }
 
