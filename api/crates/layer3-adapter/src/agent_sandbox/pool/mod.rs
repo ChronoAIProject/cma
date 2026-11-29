@@ -155,7 +155,24 @@ impl AgentSandboxPools {
         if replicas != 0 {
             self.verify_seed(&spec.home).await?;
         }
-        let template = ensure(&self.templates, &desired_template).await?;
+        let permit = self
+            .reserve_target(&model::digest(&self.config, spec)?)
+            .await?;
+        let mut outcome = admission::DispatchOutcome::default();
+        let result = self
+            .configure_target(spec, replicas, &desired_template, &mut outcome)
+            .await;
+        self.settle_target(permit, &outcome, result).await
+    }
+
+    async fn configure_target(
+        &self,
+        spec: &NativePoolSpec,
+        replicas: u32,
+        desired_template: &DynamicObject,
+        outcome: &mut admission::DispatchOutcome,
+    ) -> Result<NativePoolStatus> {
+        let template = ensure_observed(&self.templates, desired_template, outcome).await?;
         let desired = model::pool(&self.config, spec, &template, replicas)?;
         let pool = match self
             .pools
@@ -163,8 +180,8 @@ impl AgentSandboxPools {
             .await
             .map_err(api_error)?
         {
-            None => create(&self.pools, &desired).await?,
-            Some(actual) => self.apply_target(actual, &desired).await?,
+            None => create_observed(&self.pools, &desired, outcome).await?,
+            Some(actual) => self.apply_target(actual, &desired, outcome).await?,
         };
         model::verify(&pool, &desired)?;
         management::status(
@@ -246,10 +263,6 @@ fn cluster_resource(
     )
 }
 
-async fn ensure(api: &Api<DynamicObject>, desired: &DynamicObject) -> Result<DynamicObject> {
-    ensure_observed(api, desired, &mut Default::default()).await
-}
-
 async fn ensure_observed(
     api: &Api<DynamicObject>,
     desired: &DynamicObject,
@@ -264,10 +277,6 @@ async fn ensure_observed(
     }
 }
 
-async fn create(api: &Api<DynamicObject>, desired: &DynamicObject) -> Result<DynamicObject> {
-    create_observed(api, desired, &mut Default::default()).await
-}
-
 async fn create_observed(
     api: &Api<DynamicObject>,
     desired: &DynamicObject,
@@ -279,8 +288,7 @@ async fn create_observed(
         Err(error) => {
             // An exact readback reconciles the resource. A transport error can
             // still leave the original write in flight at the API server.
-            outcome.uncertain |=
-                !matches!(&error, kube::Error::Api(response) if response.code == 409);
+            outcome.observe_error(&error);
             match api.get_opt(&desired.name_any()).await.map_err(api_error)? {
                 Some(actual) => actual,
                 None => return Err(api_error(error)),

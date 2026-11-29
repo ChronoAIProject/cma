@@ -81,7 +81,8 @@ export function useFileUpload(client: AgentFilesClient, agentId: string, viewerI
         if (attempt === undefined) {
           const entry = { id: crypto.randomUUID(), directory };
           attempt = entry;
-          update((entries) => [...entries.filter((item) => item.directory !== directory), entry]);
+          // Another upload to this directory cannot settle an earlier attempt.
+          update((entries) => [...entries, entry]);
         }
         awaitingResult = true;
         await client.write(

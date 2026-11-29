@@ -206,3 +206,16 @@ async fn recovery_refusal_diagnostics_log_only_allowlisted_codes_in_scope() {
         assert!(!output.contains(private), "{output}");
     }
 }
+
+#[test]
+fn relay_refusal_codes_remain_allowlisted_and_ineligible() {
+    for code in [
+        "relay_agent_scope",
+        "relay_child_process",
+        "relay_executable_mismatch",
+        "relay_identity",
+    ] {
+        assert_eq!(refusal_code::redact(Some(code)), code);
+        assert_eq!(provider_refusal(code), Reason::Ineligible);
+    }
+}

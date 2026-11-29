@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expect, test, type Locator } from '@playwright/test';
+import { attachmentMarker } from '../src/agent/attachments';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
 
 const agent = 'agt_contract';
@@ -129,4 +130,68 @@ for (const width of [390, 1600]) {
       }
     });
   }
+}
+
+for (const unavailable of [false, true]) {
+  test(`LOCAL keeps keyboard focus through ${unavailable ? 'failed' : 'loaded'} attachment previews`, async ({
+    page,
+    baseURL,
+  }) => {
+    const fixture = new LocalAgentV2();
+    let release!: () => void;
+    const result = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const files = [
+      { name: filename, path: `/home/${path}`, size_bytes: png.length, media_type: 'image/png' },
+    ];
+    fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+    fixture.append({
+      type: 'message',
+      role: 'user',
+      content: `Review this screenshot${attachmentMarker}${JSON.stringify(files)}`,
+    });
+    fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+    try {
+      await fixture.route(page, baseURL!);
+      await page.route(`**/api/v1/agents/${agent}/files/download?*`, async (route) => {
+        await result;
+        return unavailable
+          ? route.fulfill({ status: 404, json: { code: 'resource_not_found' } })
+          : route.fulfill({ body: png, contentType: 'application/octet-stream' });
+      });
+      await page.goto(`/agents/${agent}`);
+      const opener = page.getByRole('button', { name: `Preview ${filename}`, exact: true });
+      const dialog = page.getByRole('dialog', { name: filename });
+      await opener.focus();
+      await page.keyboard.press('Enter');
+      const loadingClose = dialog.getByRole('button', { name: 'Close', exact: true });
+      await expect(dialog.getByText('Loading image preview…')).toBeVisible();
+      await expect(loadingClose).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(loadingClose).toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      await expect(loadingClose).toBeFocused();
+
+      release();
+      if (unavailable) await expect(dialog.getByText('Image preview unavailable.')).toBeVisible();
+      else await loaded(dialog.getByRole('img', { name: filename }));
+      await expect(dialog.locator(':focus')).toHaveCount(1);
+      for (const key of ['Tab', 'Shift+Tab']) {
+        for (let step = 0; step < 8; step++) {
+          await page.keyboard.press(key);
+          await expect(dialog.locator(':focus')).toHaveCount(1);
+        }
+      }
+
+      await page.keyboard.press('Escape');
+      await expect(dialog).not.toBeVisible();
+      await expect(opener).toBeFocused();
+      expect(fixture.errors).toEqual([]);
+      expect(fixture.boundary.unexpected).toEqual([]);
+    } finally {
+      release();
+      await fixture.close(page);
+    }
+  });
 }

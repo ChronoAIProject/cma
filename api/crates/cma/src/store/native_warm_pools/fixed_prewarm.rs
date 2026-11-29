@@ -128,6 +128,8 @@ impl MongoNativeWarmPools {
         }
         let mut row = mongodb::bson::serialize_to_document(candidate).map_err(unavailable)?;
         row.insert("preparation", marker);
+        self.fence_target_publication(&candidate.plan, session)
+            .await?;
         rows.insert_one(row)
             .session(session)
             .await

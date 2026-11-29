@@ -20,6 +20,7 @@ pub(crate) struct MongoNativePoolAdmission {
     rows: Collection<Document>,
     database: Database,
     scope: HomeVolumeScope,
+    deployment: String,
 }
 
 struct Intent {
@@ -54,6 +55,7 @@ impl MongoNativePoolAdmission {
             rows: majority_collection(database, SETTINGS),
             database: database.clone(),
             scope,
+            deployment: deployment.into(),
         })
     }
 
@@ -89,7 +91,7 @@ impl MongoNativePoolAdmission {
         })
     }
 
-    async fn session(&self) -> layer3_adapter::Result<ClientSession> {
+    pub(super) async fn session(&self) -> layer3_adapter::Result<ClientSession> {
         let mut session = self
             .database
             .client()
@@ -100,6 +102,36 @@ impl MongoNativePoolAdmission {
             .await
             .map_err(|_| unavailable())?;
         Ok(session)
+    }
+
+    /// The target row itself holds retirement once this transaction commits.
+    /// Writing the same gate orders publication against the collector's close.
+    pub(super) async fn fence_target_publication(
+        &self,
+        sha256: &str,
+        session: &mut ClientSession,
+    ) -> layer3_adapter::Result<()> {
+        self.rows
+            .update_one(
+                open_gate(&self.gate(sha256)?),
+                doc! {
+                    "$setOnInsert":{"document_schema_version":DOCUMENT_SCHEMA_VERSION,"state":"open","active":0_i64},
+                    "$inc":{"target_publications":1_i64},
+                },
+            )
+            .upsert(true)
+            .session(session)
+            .await
+            .map_err(gate_error)?;
+        Ok(())
+    }
+
+    async fn reserve_intent(&self, intent: Intent) -> layer3_adapter::Result<String> {
+        let permit = format!("{}:{}", intent.prefix, uuid::Uuid::new_v4().simple());
+        let mut session = self.session().await?;
+        let outcome = self.register(&intent, &permit, &mut session).await;
+        finish(&mut session, outcome).await?;
+        Ok(permit)
     }
 
     async fn register(
@@ -118,13 +150,7 @@ impl MongoNativePoolAdmission {
         self.rows.update_one(gate, doc! {
             "$setOnInsert": {"document_schema_version":DOCUMENT_SCHEMA_VERSION,"state":"open"},
             "$inc":{"active":1_i64},
-        }).upsert(true).session(&mut *session).await.map_err(|error| {
-            if super::sandbox_mongo::is_duplicate_key(&error) {
-                AdapterError::Unavailable("native pool admission is held or changed concurrently".into())
-            } else {
-                unavailable()
-            }
-        })?;
+        }).upsert(true).session(&mut *session).await.map_err(gate_error)?;
         self.rows
             .insert_one(doc! {
                 "_id":permit, "document_schema_version":DOCUMENT_SCHEMA_VERSION,
@@ -213,12 +239,16 @@ impl NativePoolAdmissionFence for MongoNativePoolAdmission {
         &self,
         allocation: &NativePoolAllocation<'_>,
     ) -> layer3_adapter::Result<String> {
-        let intent = self.intent(allocation)?;
-        let permit = format!("{}:{}", intent.prefix, uuid::Uuid::new_v4().simple());
-        let mut session = self.session().await?;
-        let outcome = self.register(&intent, &permit, &mut session).await;
-        finish(&mut session, outcome).await?;
-        Ok(permit)
+        self.reserve_intent(self.intent(allocation)?).await
+    }
+
+    async fn reserve_target(&self, config_sha256: &str) -> layer3_adapter::Result<String> {
+        let gate = self.gate(config_sha256)?;
+        self.reserve_intent(Intent {
+            prefix: format!("{gate}:target-dispatch"),
+            gate,
+        })
+        .await
     }
 
     async fn selected(
@@ -266,6 +296,21 @@ impl NativePoolAdmissionFence for MongoNativePoolAdmission {
     ) -> layer3_adapter::Result<bool> {
         let gate = self.gate(&binding.config_sha256)?;
         let pool = doc! {"pool_uid":&binding.uid,"template_uid":&binding.template_uid};
+        let mut session = self.session().await?;
+        let target =
+            super::native_warm_pools::target_writes::exact_cold_target(&self.deployment, binding);
+        let targets =
+            majority_collection::<Document>(&self.database, super::native_warm_pools::COLLECTION);
+        match targets
+            .find_one(target)
+            .projection(doc! {"_id":1})
+            .session(&mut session)
+            .await
+        {
+            Ok(Some(_)) => return finish(&mut session, Ok(false)).await,
+            Ok(None) => (),
+            Err(_) => return finish(&mut session, Err(unavailable())).await,
+        }
         let result = self
             .rows
             .update_one(
@@ -284,11 +329,21 @@ impl NativePoolAdmissionFence for MongoNativePoolAdmission {
                 },
             )
             .upsert(true)
+            .session(&mut session)
             .await;
         match result {
-            Ok(result) => Ok(result.matched_count == 1 || result.upserted_id.is_some()),
-            Err(error) if super::sandbox_mongo::is_duplicate_key(&error) => Ok(false),
-            Err(_) => Err(unavailable()),
+            Ok(result) => {
+                finish(
+                    &mut session,
+                    Ok(result.matched_count == 1 || result.upserted_id.is_some()),
+                )
+                .await
+            }
+            Err(error) if super::sandbox_mongo::is_duplicate_key(&error) => {
+                session.abort_guarded().await.map_err(|_| unavailable())?;
+                Ok(false)
+            }
+            Err(_) => finish(&mut session, Err(unavailable())).await,
         }
     }
 
@@ -315,17 +370,28 @@ fn exact(value: impl Into<mongodb::bson::Bson>) -> Document {
     doc! {"$eq":value.into(),"$not":{"$type":"array"}}
 }
 
-async fn finish(
+pub(super) async fn finish<T>(
     session: &mut ClientSession,
-    outcome: layer3_adapter::Result<()>,
-) -> layer3_adapter::Result<()> {
-    if let Err(error) = outcome {
-        session.abort_guarded().await.map_err(|_| unavailable())?;
-        return Err(error);
-    }
+    outcome: layer3_adapter::Result<T>,
+) -> layer3_adapter::Result<T> {
+    let value = match outcome {
+        Ok(value) => value,
+        Err(error) => {
+            session.abort_guarded().await.map_err(|_| unavailable())?;
+            return Err(error);
+        }
+    };
     match commit_transaction(session).await {
-        CommitOutcome::Committed => Ok(()),
+        CommitOutcome::Committed => Ok(value),
         _ => Err(unavailable()),
+    }
+}
+
+fn gate_error(error: mongodb::error::Error) -> AdapterError {
+    if super::sandbox_mongo::is_duplicate_key(&error) {
+        AdapterError::Unavailable("native pool admission is held or changed concurrently".into())
+    } else {
+        unavailable()
     }
 }
 

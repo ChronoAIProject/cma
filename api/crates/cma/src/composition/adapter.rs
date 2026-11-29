@@ -1,4 +1,5 @@
 use crate::config::Config;
+use crate::store::native_pool_admission::MongoNativePoolAdmission;
 use std::sync::Arc;
 
 pub(super) struct ProductionAdapters {
@@ -7,6 +8,7 @@ pub(super) struct ProductionAdapters {
     pub owned: Arc<dyn layer3_adapter::SandboxAdapter>,
     pub owner_controls: layer3_adapter::owner_control::ControlRoutes,
     pub preparation: crate::sandbox::native_prepared::NativePreparedWorker,
+    pub pool_admission: Option<Arc<MongoNativePoolAdmission>>,
 }
 
 pub(super) fn desktop_creation(
@@ -103,6 +105,7 @@ pub(super) async fn production_adapter(
     let runtime_capacity =
         layer3_adapter::agent_sandbox::RuntimeCapacityAuthority::new(config.runtime.capacity)?;
     let mut native_homes = None;
+    let mut pool_admission = None;
     let separate_native = config.runtime.agent_sandbox_connection.is_some()
         || config
             .runtime
@@ -120,14 +123,15 @@ pub(super) async fn production_adapter(
         )
         .await
         .map_err(|e| e.to_string())?;
-        let pool_admission =
-            crate::store::native_pool_admission::MongoNativePoolAdmission::for_sandbox_store(
+        let admission = Arc::new(
+            MongoNativePoolAdmission::for_sandbox_store(
                 &store,
                 &connection.authority,
                 &settings.namespace,
                 &settings.deployment,
             )
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?,
+        );
         if separate_native {
             if let Some(policy) = &config.runtime.agent_sandbox_home_policy {
                 let homes: Arc<dyn layer3_adapter::HomeVolumeStore> = if policy.is_native_vct() {
@@ -167,7 +171,8 @@ pub(super) async fn production_adapter(
         )
         .map_err(|e| e.to_string())?
         .with_staging_startup_failure(config.staging_startup_failure.clone())
-        .with_native_pool_admission(Arc::new(pool_admission));
+        .with_native_pool_admission(admission.clone());
+        pool_admission = Some(admission);
         client
             .inventory()
             .await
@@ -274,6 +279,7 @@ pub(super) async fn production_adapter(
         model_funding: None,
         runtime_capacity,
         owner_controls,
+        pool_admission,
         owned: Arc::new(adapter),
         preparation: crate::sandbox::native_prepared::NativePreparedWorker::new(
             store,
