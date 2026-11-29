@@ -46,7 +46,6 @@ import { agentHistoryIssue, WORKSPACE_READ_RECONNECTING } from './controllerErro
 
 const SIGN_IN_AGAIN = 'subscription-sign-in';
 const SIGN_IN_AGAIN_LABEL = 'Sign in to your ChatGPT subscription again';
-
 export function ActiveAgentSurface({
   lifecycleFeedback,
   computerObservation,
@@ -86,7 +85,6 @@ export function ActiveAgentSurface({
     accessUncertain ||
     (viewerId !== undefined && sandboxOwner !== undefined && viewerId !== sandboxOwner);
   const feedback = useMessageFeedback(agentId, viewerId, !readOnly && state.status === 'ready');
-
   const connection = useAgentConnectionReadiness(
     agentId,
     viewerId,
@@ -157,7 +155,6 @@ export function ActiveAgentSurface({
     discardPrepared();
   }, [detailsOpen, discardPrepared]);
   usePreparedConfiguration(state, connection.scope, discardPrepared);
-
   useEffect(() => {
     if (state.status !== 'ready') headingRef.current?.focus({ preventScroll: true });
   }, [agentId, state.status]);
@@ -166,7 +163,6 @@ export function ActiveAgentSurface({
     return <AgentOpening headingRef={headingRef} />;
   if (state.status === 'error')
     return <AgentUnavailable state={state} headingRef={headingRef} onRetry={controller.reload} />;
-
   const { detail, conversation } = state;
   const inputAvailability = composerInputAvailability(
     controller.inputAvailability,
@@ -332,7 +328,8 @@ export function ActiveAgentSurface({
             user={user}
             viewPosition={viewPosition}
             conversation={conversation}
-            stopping={stopping || controller.stopRequest === 'stopping'}
+            stopping={!readOnly && stopping}
+            stopPresentation={readOnly ? undefined : controller.stopPresentation}
             turnAvailability={ownerTurnAvailability(
               parentSandbox,
               status,
@@ -454,7 +451,11 @@ export function ActiveAgentSurface({
                     ? 'checking'
                     : controller.responseControls
             }
-            responseStopState={{ turn: conversation.activeRunId, request: controller.stopRequest }}
+            responseStopState={{
+              turn: conversation.activeRunId,
+              request: controller.stopRequest,
+              statusInConversation: stopping || controller.stopPresentation !== undefined,
+            }}
             inputCoolingDown={controller.inputCoolingDown}
             requestPending={
               controller.pendingMessage !== undefined || controller.pendingControl === true

@@ -91,6 +91,7 @@ pub(crate) struct SandboxLifecycleComposition {
     warmup: super::warmup::LegacyWarmSandboxCleanup,
     reconciliation: SandboxReconciler,
     sandbox: SandboxScheduler,
+    retirement_wakes: Option<SandboxScheduler>,
     workspace: SandboxScheduler,
     agent: AgentScheduler,
     capacity_worker: Arc<AgentWorker>,
@@ -117,6 +118,10 @@ impl SandboxLifecycleComposition {
             "lifecycle drain registered once"
         );
         self.inline_lifecycle = Some(drain);
+    }
+
+    pub(crate) fn enable_retirement_wakes(&mut self, store: Arc<MongoSandboxStore>) {
+        self.retirement_wakes = Some(SandboxScheduler::for_retirement_wakes(store));
     }
 
     pub(crate) fn new(
@@ -359,6 +364,7 @@ impl SandboxLifecycleComposition {
             updates,
             reconciliation,
             sandbox: SandboxScheduler::new(sandbox_worker).with_admission_wake(sandbox_admitted),
+            retirement_wakes: None,
             workspace: SandboxScheduler::for_workspaces(workspace_worker),
             capacity_worker: agent_worker.clone(),
             capacity_recovery: None,
@@ -427,6 +433,12 @@ impl SandboxLifecycleComposition {
                 scheduler
                     .spawn_supervised(shutdown.subscribe(), workers.get("agent_capacity_recovery")),
             );
+        }
+        if let Some(scheduler) = self.retirement_wakes {
+            shutdown.push(scheduler.spawn_supervised(
+                shutdown.subscribe(),
+                workers.get("sandbox_retirement_wakes"),
+            ));
         }
         if let Some(worker) = self.stale_turns {
             shutdown.push(worker.spawn(

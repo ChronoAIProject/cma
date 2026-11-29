@@ -133,15 +133,19 @@ impl AgentCommandWorker {
         let result = bounded(self.store.command_work_page(page)).await?;
         // Defend the driver against oversized or nonadvancing adapter pages.
         let checked = finish_command_work_page(result.items.clone(), page)?;
-        if result.items.len() > usize::from(page.limit)
-            || result.next.as_ref().is_some_and(|next| {
-                result
+        // Discovery may skip unreadable rows. Its cursor is the last scanned
+        // identity and must advance even when no decoded command is returned.
+        if result.next.as_ref().is_some_and(|next| {
+            next.is_empty()
+                || page
+                    .cursor
+                    .as_ref()
+                    .is_some_and(|previous| next <= previous)
+                || result
                     .items
                     .last()
-                    .is_none_or(|last| next != last.receipt.envelope.command_id.as_str())
-            })
-            || (result.next.is_some() && result.items.len() != usize::from(page.limit))
-            || checked.next.is_some()
+                    .is_some_and(|last| next.as_str() < last.receipt.envelope.command_id.as_str())
+        }) || checked.next.is_some()
         {
             return Err(CommandLedgerError::Corrupt);
         }

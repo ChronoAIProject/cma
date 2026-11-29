@@ -5,6 +5,7 @@ pub(crate) enum Outcome {
     Unchanged,
     Advanced,
     Settled,
+    Blocked(crate::store::CommandReconciliationBlock),
     Error,
 }
 
@@ -15,6 +16,8 @@ impl Outcome {
             Self::Unchanged => "unchanged",
             Self::Advanced => "advanced",
             Self::Settled => "settled",
+            Self::Blocked(block) if block.reason.parked() => "parked",
+            Self::Blocked(_) => "deferred",
             Self::Error => "error",
         }
     }
@@ -33,6 +36,9 @@ pub(super) fn initialize() {
         Outcome::Error,
     ] {
         metrics::counter!("cma_command_reconcile_total", "outcome" => outcome.name()).absolute(0);
+    }
+    for outcome in ["parked", "deferred"] {
+        metrics::counter!("cma_command_reconcile_total", "outcome" => outcome).absolute(0);
     }
 }
 
@@ -66,7 +72,7 @@ mod tests {
             .lines()
             .filter(|line| line.starts_with("cma_command_reconcile_total{"))
             .collect();
-        assert_eq!(lines.len(), 5);
+        assert_eq!(lines.len(), 7);
         for outcome in [
             "skipped_current",
             "unchanged",
