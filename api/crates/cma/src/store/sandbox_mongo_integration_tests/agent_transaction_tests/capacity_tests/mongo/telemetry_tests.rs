@@ -83,6 +83,7 @@ async fn complete_scan_callers_distinguish_worker_settlement_proof_and_public_pr
         );
         let receipt = crate::store::agent_worker_transaction::PublicationReceipt {
             segmented: None,
+            retirement_woken: false,
             agent: retry.agent.clone(),
             worktree: None,
             logs: vec![],

@@ -1,5 +1,6 @@
 //! Commit one fenced Sandbox state transition with its ledger event.
 use super::*;
+use crate::store::retirement_stop_wake;
 use layer2_core::sandbox::{agent_io::CommandRevivalAuthorization, Sandbox};
 
 pub(super) async fn apply(
@@ -99,6 +100,13 @@ pub(super) async fn apply(
     )
     .await?;
     let sandbox = activation.as_ref().unwrap_or(sandbox);
+    let retirement_due =
+        retirement_stop_wake::retry_due(store, &aggregate, &current, sandbox, event, event_at);
+    let mut adjusted = std::borrow::Cow::Borrowed(sandbox);
+    if let Some(ready_at) = &retirement_due {
+        adjusted.to_mut().work.ready_at.clone_from(ready_at);
+    }
+    let sandbox = adjusted.as_ref();
     let mut fields = sandbox_replacement_fields(sandbox).map_err(ApplyError::Domain)?;
     let (origin_type, origin_launch_id, origin_operation_id) =
         sandbox_origin_fields(sandbox).map_err(ApplyError::Domain)?;
@@ -108,6 +116,13 @@ pub(super) async fn apply(
             .map_err(SandboxStoreError::Corrupt)
             .map_err(ApplyError::Domain)?,
     );
+    let mut update = crate::store::work_lease_update::replacement(fields);
+    if aggregate.contains_key(retirement_stop_wake::LEASE_WAKE)
+        && current.work.lease.as_ref().map(|lease| lease.fence)
+            != sandbox.work.lease.as_ref().map(|lease| lease.fence)
+    {
+        update.push(doc! { "$unset": retirement_stop_wake::LEASE_WAKE });
+    }
     let advanced = store
         .sandboxes
         .update_one(
@@ -129,7 +144,7 @@ pub(super) async fn apply(
                 )
                 .map_err(ApplyError::Domain)?,
             ),
-            crate::store::work_lease_update::replacement(fields),
+            update,
         )
         .session(&mut *session)
         .await
@@ -155,5 +170,6 @@ pub(super) async fn apply(
         event,
         revival_receipt,
         activation.is_some(),
+        retirement_due,
     ))
 }

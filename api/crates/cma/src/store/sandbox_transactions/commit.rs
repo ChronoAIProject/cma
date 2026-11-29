@@ -34,10 +34,10 @@ impl SandboxTransactionStore for MongoSandboxStore {
             }
             _ => false,
         };
-        self.commit_aggregate_transaction(transaction).await?;
+        let stop_wake = self.commit_aggregate_transaction(transaction).await?;
         // The successful return includes positively reconciled ambiguous commits.
         // A hint grants no authority; discovery and claims still use durable state.
-        if wake {
+        if wake || stop_wake {
             self.sandbox_admitted.notify_one();
         }
         if parent_ready {
@@ -53,7 +53,7 @@ impl MongoSandboxStore {
     async fn commit_aggregate_transaction(
         &self,
         transaction: SandboxTransaction,
-    ) -> Result<(), SandboxStoreError> {
+    ) -> Result<bool, SandboxStoreError> {
         validate_transaction(&transaction)?;
         let mut last_transient = None;
         for attempt in 0..TRANSACTION_ATTEMPTS {
@@ -95,8 +95,9 @@ impl MongoSandboxStore {
                 let _ = session.abort_guarded().await;
                 return Err(error);
             }
+            let stop_wake = matches!(&receipt, Receipt::SaveSandbox(_, _, _, Some(_)));
             match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(()),
+                CommitOutcome::Committed => return Ok(stop_wake),
                 CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
                 CommitOutcome::Unknown(error) => {
                     let snapshot_time = session.operation_time().ok_or_else(|| {
@@ -109,7 +110,7 @@ impl MongoSandboxStore {
                     let store = self.clone();
                     return wait_for_reconciliation("sandbox transaction", async move {
                         if reconcile(&store, &transaction, &receipt, snapshot_time).await? {
-                            Ok(())
+                            Ok(stop_wake)
                         } else {
                             Err(SandboxStoreError::Unavailable(format!(
                                 "sandbox transaction commit remained unknown: {unresolved}"

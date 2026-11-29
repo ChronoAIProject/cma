@@ -53,7 +53,7 @@ pub(super) async fn save_reviewed_retirement(
     )
     .await?
     {
-        Receipt::SaveSandbox(event, None, false) => Ok(event),
+        Receipt::SaveSandbox(event, None, false, None) => Ok(event),
         _ => Err(ApplyError::Domain(SandboxStoreError::InvalidTransaction(
             "reviewed retirement did not produce a Sandbox event",
         ))),
@@ -61,7 +61,12 @@ pub(super) async fn save_reviewed_retirement(
 }
 enum Receipt {
     Create(SandboxEvent),
-    SaveSandbox(SandboxEvent, Option<command_revival::Receipt>, bool),
+    SaveSandbox(
+        SandboxEvent,
+        Option<command_revival::Receipt>,
+        bool,
+        Option<String>,
+    ),
     SaveWorkspace(SandboxEvent),
 }
 
@@ -316,7 +321,7 @@ async fn reconcile(
         }
         (
             SandboxTransaction::SaveSandboxAndAppend { sandbox, .. },
-            Receipt::SaveSandbox(event, revival, origin_recorded),
+            Receipt::SaveSandbox(event, revival, origin_recorded, retirement_due),
         ) => {
             let stored = store
                 .sandboxes
@@ -332,6 +337,9 @@ async fn reconcile(
             if *origin_recorded {
                 expected.to_mut().lifecycle.runtime_image_origin =
                     Some(layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedMachine);
+            }
+            if let Some(ready_at) = retirement_due {
+                expected.to_mut().work.ready_at.clone_from(ready_at);
             }
             Ok(
                 command_revival::matches(store, &mut session, revival.as_ref()).await?
