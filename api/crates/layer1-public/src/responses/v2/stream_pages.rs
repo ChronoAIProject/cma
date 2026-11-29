@@ -2,8 +2,8 @@
 use super::{
     error, projection,
     read_cycle::{
-        acquire_durable_permit, acquire_durable_recovery, custody, indexed_read_key, read_category,
-        read_cycle, ObservationFailures, ReadFailure,
+        acquire_durable_recovery, custody, indexed_read_key, read_category, read_cycle,
+        ObservationFailures, ReadFailure,
     },
     stream, ResponsesV2State,
 };
@@ -25,6 +25,8 @@ use tracing::Instrument;
 
 #[path = "indexed_stream.rs"]
 pub(super) mod indexed;
+#[path = "stream_recovery.rs"]
+mod recovery;
 
 pub(super) async fn open(
     state: ResponsesV2State,
@@ -236,52 +238,6 @@ struct Open {
 }
 
 impl Open {
-    fn resume_from_durable_permit(&mut self) -> bool {
-        let Some(permit) =
-            acquire_durable_permit(&self.state.durable_recovery_slots, &mut self.authorization)
-        else {
-            return false;
-        };
-        self.observation = None;
-        self.durable_recovery = Some(permit);
-        // Rebuild unreleased frames from current durable history. The next
-        // sequence is the first frame this connection has not yet released.
-        self.pending.clear();
-        self.seen = None;
-        self.terminal = false;
-        self.more = false;
-        self.pagination_required = false;
-        true
-    }
-
-    fn resume_from_durable_history(&mut self, error: &AgentReadError) -> bool {
-        matches!(error, AgentReadError::Unavailable(_))
-            && self
-                .observation
-                .as_ref()
-                .is_some_and(AgentObservationSubscription::custody_lost)
-            && self.resume_from_durable_permit()
-    }
-
-    fn recover_after(
-        &mut self,
-        stage: &'static str,
-        error: &AgentReadError,
-        read_deadline: tokio::time::Instant,
-    ) -> bool {
-        let custody = custody(self.observation.as_ref());
-        let recovery = self.resume_from_durable_history(error);
-        self.failures.record(
-            "paged",
-            self.next,
-            (stage, read_category(error)),
-            custody,
-            recovery.then_some("durable"),
-            Some((read_deadline, self.authorization.revalidation_deadline())),
-        );
-        recovery
-    }
-
     async fn refresh(&mut self) -> Result<bool, &'static str> {
         let deadline = self.authorization.read_deadline();
         let grant_deadline = self.authorization.revalidation_deadline();
