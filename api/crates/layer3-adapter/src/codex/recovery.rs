@@ -15,6 +15,9 @@ use crate::{
 use super::CodexAdapter;
 use crate::recovery_diagnostics::{Observation, Reason, Stage};
 
+#[path = "recovery_refusal_code.rs"]
+mod refusal_code;
+
 const LIMIT: usize = 64 * 1024;
 
 #[async_trait::async_trait]
@@ -184,6 +187,7 @@ impl CodexAdapter {
         request: &RuntimeRecoveryInspectionRequest,
         input: &Value,
     ) -> Result<Value> {
+        let inspect = input["action"] == "inspect";
         let input = serde_json::to_vec(input).map_err(|_| invalid())?;
         if input.len() > LIMIT {
             return Err(invalid());
@@ -220,9 +224,15 @@ impl CodexAdapter {
             return Err(invalid());
         }
         if response["status"] == "refused" {
-            observation.finish(provider_refusal(
-                response["code"].as_str().unwrap_or_default(),
-            ));
+            let code = response["code"].as_str();
+            let reason = provider_refusal(code.unwrap_or_default());
+            observation.finish(reason);
+            observation.provider_refusal(|| refusal_code::redact(code));
+            if inspect && matches!(reason, Reason::Unavailable | Reason::Deadline) {
+                return Err(AdapterError::Unavailable(
+                    "original runtime recovery evidence is temporarily unavailable".into(),
+                ));
+            }
             return Err(invalid());
         }
         Ok(response)
