@@ -61,8 +61,10 @@ export function LegalConsentDialog({
   const termsLink = useRef<HTMLAnchorElement>(null);
 
   useLayoutEffect(() => {
-    if (phase.kind === 'outdated' && phase.stage !== 'loading') recoveryMessage.current?.focus();
-    if (phase.kind === 'required' && phase.refreshed) termsLink.current?.focus();
+    if (phase.kind === 'outdated' || (phase.kind === 'required' && phase.error))
+      recoveryMessage.current?.focus();
+    else if (phase.kind === 'required' && (phase.accepting || phase.refreshed))
+      termsLink.current?.focus();
   }, [phase]);
   useEffect(() => {
     const controller = new AbortController();
@@ -167,7 +169,12 @@ export function LegalConsentDialog({
       }
     >
       {outdated ? (
-        <p ref={recoveryMessage} tabIndex={-1} role={loading ? 'status' : 'alert'}>
+        <p
+          className="legal-consent__message"
+          ref={recoveryMessage}
+          tabIndex={-1}
+          role={loading ? 'status' : 'alert'}
+        >
           {phase.stage === 'failed'
             ? 'We could not load the current terms. Try again.'
             : loading
@@ -191,7 +198,9 @@ export function LegalConsentDialog({
           {phase.kind === 'unavailable' ? (
             <p role="alert">We could not check whether you have accepted these terms.</p>
           ) : phase.error === undefined ? null : (
-            <p role="alert">{phase.error}</p>
+            <p className="legal-consent__message" ref={recoveryMessage} tabIndex={-1} role="alert">
+              {phase.error}
+            </p>
           )}
         </>
       )}

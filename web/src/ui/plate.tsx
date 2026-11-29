@@ -14,7 +14,7 @@ import type { ReactNode, RefObject } from 'react';
 export function focusable(root: HTMLElement): HTMLElement[] {
   return Array.from(
     root.querySelectorAll<HTMLElement>(
-      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])',
     ),
   ).filter(
     (element) =>
@@ -23,6 +23,20 @@ export function focusable(root: HTMLElement): HTMLElement[] {
       element.closest('[hidden], [inert]') === null &&
       element.checkVisibility?.({ visibilityProperty: true }) !== false,
   );
+}
+
+const activePlates: { panel: HTMLElement; layer: 'drawer' | 'modal' }[] = [];
+
+function topPlate() {
+  // Portalled modals sit above the frame's drawers even when a drawer mounts later.
+  return activePlates.filter((plate) => plate.layer === 'modal').at(-1) ?? activePlates.at(-1);
+}
+
+function focusInitial(panel: HTMLElement) {
+  const reachable = focusable(panel);
+  const first =
+    reachable.find((element) => element.dataset.initialFocus === 'true') ?? reachable[0];
+  (first ?? panel).focus();
 }
 
 /**
@@ -61,6 +75,7 @@ export function usePlateFocus(
   onClose: () => void,
   enabled = true,
   getReturnFocus?: () => HTMLElement | null,
+  layer: 'drawer' | 'modal' = 'drawer',
   recoverFocusOnContentChange = false,
 ): void {
   const closeRef = useRef(onClose);
@@ -70,54 +85,54 @@ export function usePlateFocus(
   }, [onClose]);
 
   useEffect(() => {
-    if (!enabled) return;
+    const panel = panelRef.current;
+    if (!enabled || panel === null) return;
     // Remembered before focus moves, so closing returns the user to the
     // control they opened this from rather than the top of the document.
     const opener = document.activeElement as HTMLElement | null;
-    const panel = panelRef.current;
-    const focusFirst = () => {
-      if (panel === null) return;
-      const reachable = focusable(panel);
-      const first =
-        reachable.find((element) => element.dataset.initialFocus === 'true') ?? reachable[0];
-      (first ?? (recoverFocusOnContentChange ? panel : undefined))?.focus();
-    };
-    focusFirst();
+    const plate = { panel, layer };
+    activePlates.push(plate);
+    if (topPlate() === plate) focusInitial(panel);
 
     // A state change can remove or disable the focused control without a Tab
-    // event. Recover focus after the DOM update while this modal is still open.
-    const observer =
-      recoverFocusOnContentChange && panel !== null
-        ? new MutationObserver(() => {
-            if (
-              document.activeElement === document.body &&
-              panel.isConnected &&
-              panel.closest('[hidden], [inert]') === null
-            ) {
-              focusFirst();
-            }
-          })
-        : undefined;
-    if (panel !== null)
-      observer?.observe(panel, {
-        subtree: true,
-        childList: true,
-        attributes: true,
-        attributeFilter: ['disabled', 'hidden', 'inert'],
-      });
+    // event. Only the active plate may recover focus after the DOM update.
+    const observer = recoverFocusOnContentChange
+      ? new MutationObserver(() => {
+          if (
+            topPlate() === plate &&
+            document.activeElement === document.body &&
+            panel.isConnected &&
+            panel.closest('[hidden], [inert]') === null
+          ) {
+            focusInitial(panel);
+          }
+        })
+      : undefined;
+    observer?.observe(panel, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['disabled', 'hidden', 'inert'],
+    });
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || topPlate() !== plate) return;
       const dialog =
         event.target instanceof Element ? event.target.closest('[role="dialog"]') : null;
-      if (dialog !== null && dialog !== panel && !dialog.contains(panel)) return;
+      if (
+        dialog !== null &&
+        dialog !== panel &&
+        !dialog.contains(panel) &&
+        !activePlates.some((other) => other.panel === dialog)
+      )
+        return;
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
         closeRef.current();
         return;
       }
-      if (event.key !== 'Tab' || panel === null) {
+      if (event.key !== 'Tab') {
         return;
       }
       // Trapped rather than merely started here: Tab out of a plate lands on
@@ -126,15 +141,9 @@ export function usePlateFocus(
       const edge = event.shiftKey ? reachable[0] : reachable[reachable.length - 1];
       const wrap = event.shiftKey ? reachable[reachable.length - 1] : reachable[0];
       const active = document.activeElement;
-      const outside = !panel.contains(active);
-      const target = wrap ?? (recoverFocusOnContentChange ? panel : undefined);
-      const recover = recoverFocusOnContentChange && (active === panel || outside);
-      if (
-        target !== undefined &&
-        (active === edge || recover || (getReturnFocus !== undefined && outside))
-      ) {
+      if (active === edge || !reachable.some((element) => element === active)) {
         event.preventDefault();
-        target.focus();
+        (wrap ?? panel).focus();
       }
     };
 
@@ -142,7 +151,13 @@ export function usePlateFocus(
     return () => {
       observer?.disconnect();
       document.removeEventListener('keydown', onKeyDown);
-      (getReturnFocus?.() ?? opener)?.focus();
+      const wasTop = topPlate() === plate;
+      activePlates.splice(activePlates.indexOf(plate), 1);
+      if (!wasTop) return;
+      const remaining = topPlate();
+      const target = getReturnFocus?.() ?? opener;
+      if (remaining && !remaining.panel.contains(target)) focusInitial(remaining.panel);
+      else target?.focus();
     };
-  }, [panelRef, enabled, getReturnFocus, recoverFocusOnContentChange]);
+  }, [panelRef, enabled, getReturnFocus, layer, recoverFocusOnContentChange]);
 }

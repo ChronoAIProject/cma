@@ -4,13 +4,23 @@ use super::super::{
     tests::{request, spec},
 };
 use super::*;
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Mutex,
+};
 
 #[derive(Default)]
-struct Admission {
+pub(in crate::agent_sandbox::pool) struct Admission {
     blocked: Mutex<bool>,
     completions: Mutex<Vec<bool>>,
     released: Mutex<Vec<String>>,
+    target_attempts: AtomicUsize,
+}
+
+impl Admission {
+    pub(in crate::agent_sandbox::pool) fn released(&self) -> Vec<String> {
+        self.released.lock().unwrap().clone()
+    }
 }
 
 #[async_trait::async_trait]
@@ -25,7 +35,8 @@ impl NativePoolAdmissionFence for Admission {
         if *self.blocked.lock().unwrap() {
             return Err(crate::AdapterError::Unavailable("held".into()));
         }
-        Ok(config_sha256.into())
+        let attempt = self.target_attempts.fetch_add(1, Ordering::Relaxed);
+        Ok(format!("{config_sha256}:{attempt}"))
     }
     async fn selected(&self, _: &str, _: &NativePoolBinding) -> Result<()> {
         unreachable!()
@@ -157,5 +168,41 @@ async fn native_pool_admission_fences_target_configuration_and_both_resize_paths
             .desired_replicas,
         0
     );
-    assert_eq!(*admission.released.lock().unwrap(), [binding.config_sha256]);
+    assert_eq!(
+        admission.released(),
+        [format!("{}:1", binding.config_sha256)]
+    );
+}
+
+#[tokio::test]
+async fn native_pool_admission_keeps_partial_configure_after_a_later_read_fails() {
+    let fixture = Fixture::new().await;
+    let mut client = fixture.client.clone();
+    let spec = spec();
+    let digest = client.plan(&spec).unwrap().config_sha256;
+    let admission = Arc::new(Admission::default());
+    client.set_admission(admission.clone());
+    let (status, response) = super::super::read_fixture::failure(403);
+    fixture.state.lock().unwrap().read_replies.push_back((
+        format!(
+            "{}/sandboxwarmpools/{}",
+            super::super::fixture::prefix(),
+            super::super::model::pool_name(&digest)
+        ),
+        status,
+        response,
+    ));
+
+    assert!(client.configure(&spec, 0).await.is_err());
+    assert!(admission.released().is_empty());
+    assert!(fixture
+        .state
+        .lock()
+        .unwrap()
+        .rows
+        .keys()
+        .any(|path| path.contains("/sandboxtemplates/")));
+    let status = client.configure(&spec, 0).await.unwrap();
+    assert_eq!(status.binding.config_sha256, digest);
+    assert_eq!(admission.released(), [format!("{digest}:1")]);
 }
