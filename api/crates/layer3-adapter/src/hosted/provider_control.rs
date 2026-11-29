@@ -204,6 +204,18 @@ impl ProviderHostedControlTransport {
         endpoint: &RuntimeEndpoint,
         request: &RequestFrame,
     ) -> crate::Result<ResponseFrame> {
+        if matches!(request, RequestFrame::RuntimeStatus(_)) {
+            let _ownership = crate::reopen_diagnostics::measure(
+                "status_receiver",
+                self.receiver_lease_for_control(endpoint, request),
+            )
+            .await?;
+            return crate::reopen_diagnostics::measure(
+                "status_wire",
+                self.control_exchange(endpoint, request),
+            )
+            .await;
+        }
         let _ownership = self.receiver_lease_for_control(endpoint, request).await?;
         self.control_exchange(endpoint, request).await
     }
@@ -265,7 +277,8 @@ impl ProviderHostedControlTransport {
             stage = "open_receiver_lease_reuse",
             "Open reuses its live receiver lease"
         );
-        self.control_exchange(endpoint, &request).await
+        crate::reopen_diagnostics::measure("open_wire", self.control_exchange(endpoint, &request))
+            .await
     }
 
     fn control_exchange<'a>(

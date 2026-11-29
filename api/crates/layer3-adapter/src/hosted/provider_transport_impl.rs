@@ -318,9 +318,12 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         let mut timing = super::super::startup_timing::StartupTiming::new();
         let key = (handle.clone(), launch.request.agent_id.clone());
         let epochs = self.open_epochs(&key).await;
-        let endpoint = self.endpoint(handle).await?;
+        let endpoint =
+            crate::reopen_diagnostics::measure("open_endpoint", self.endpoint(handle)).await?;
         timing.completed("transport_endpoint");
-        let ownership = self.receiver_lease(&endpoint).await?;
+        let ownership =
+            crate::reopen_diagnostics::measure("open_receiver", self.receiver_lease(&endpoint))
+                .await?;
         let (mut receipt, socket) = self
             .open_and_connect(
                 handle,
@@ -356,18 +359,21 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
         } else {
             None
         };
-        let opened = Bridge::open_with_relay_policy(
-            socket,
-            launch.request.agent_id.as_str(),
-            launch.request.cwd.clone(),
-            (
-                settings,
-                subscription,
-                (self.bounded_update_relay, open_reply_loss),
+        let opened = crate::reopen_diagnostics::measure(
+            "conversation_handshake",
+            Bridge::open_with_relay_policy(
+                socket,
+                launch.request.agent_id.as_str(),
+                launch.request.cwd.clone(),
+                (
+                    settings,
+                    subscription,
+                    (self.bounded_update_relay, open_reply_loss),
+                ),
+                resume_conversation,
+                recovered_prompt,
+                updates,
             ),
-            resume_conversation,
-            recovered_prompt,
-            updates,
         )
         .await?;
         timing.completed("conversation_handshake");
