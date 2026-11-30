@@ -331,7 +331,10 @@ impl AgentObservationStore for ControllableFacts {
     async fn commands(
         &self,
         ids: &[layer2_core::ids::AgentResponseId],
-    ) -> Result<Vec<Result<AdmittedAgentCommand, AgentReadError>>, AgentReadError> {
+    ) -> Result<
+        Vec<Result<layer2_core::sandbox::agent_observation::ObservedCommand, AgentReadError>>,
+        AgentReadError,
+    > {
         if self.fail_commands.load(Ordering::SeqCst) {
             return Err(AgentReadError::Unavailable(
                 "read observation: command batcher failed".into(),
@@ -344,7 +347,13 @@ impl AgentObservationStore for ControllableFacts {
                     .get_response_command(id)
                     .await
                     .map_err(|_| AgentReadError::Unavailable("command store failed".into()))
-                    .and_then(|r| r.ok_or(AgentReadError::NotFound)),
+                    .and_then(|r| r.ok_or(AgentReadError::NotFound))
+                    .map(
+                        |record| layer2_core::sandbox::agent_observation::ObservedCommand {
+                            record,
+                            review_required: false,
+                        },
+                    ),
             );
         }
         Ok(rows)
