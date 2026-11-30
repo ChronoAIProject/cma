@@ -132,10 +132,11 @@ async fn observation_is_negotiated_read_only_and_does_not_wait_for_the_effect_ga
         .build()
         .unwrap();
     let mut baseline = None;
+    let not_accepted = format!("{RUNTIME_LEDGER_STATUS_MEDIA_TYPE};q=0");
     for accept in [
         "application/json",
         RUNTIME_LEDGER_STATUS_MEDIA_TYPE,
-        "application/vnd.cma.runtime-ledger-status.v1+json;q=0",
+        not_accepted.as_str(),
         "application/json",
     ] {
         let response = client
@@ -176,11 +177,35 @@ async fn observation_is_negotiated_read_only_and_does_not_wait_for_the_effect_ga
             );
             let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(value["runtime_contract"], "4");
-            for removed in ["emergency_remaining_bytes", "normal_outstanding_limit"] {
-                assert!(value["ledger"]["counters"].get(removed).is_none());
-            }
+            let fields = value["ledger"]["counters"].as_object().unwrap();
+            assert_eq!(
+                fields
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<std::collections::BTreeSet<_>>(),
+                std::collections::BTreeSet::from([
+                    "admitted",
+                    "allocated_bytes",
+                    "authority",
+                    "indeterminate",
+                    "logical_processes",
+                    "max_terminal_per_scope",
+                    "maximum_bytes",
+                    "operations",
+                    "receipt_scopes",
+                    "revision",
+                    "started",
+                    "store_id",
+                    "terminal",
+                ])
+            );
         } else {
             assert!(RuntimeLedgerObservation::decode(&bytes, &fixture.request()).is_err());
+            let ResponseFrame::RuntimeStatus(status) = serde_json::from_slice(&bytes).unwrap()
+            else {
+                panic!("expected ordinary runtime status");
+            };
+            status.validate_for(&fixture.request()).unwrap();
             if let Some(original) = &baseline {
                 assert_eq!(original, &bytes);
             } else {
