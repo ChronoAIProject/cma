@@ -15,6 +15,9 @@ mod live_replay;
 #[path = "capture_binding.rs"]
 mod binding;
 
+#[path = "capture_review_park.rs"]
+mod review_park;
+
 struct CaptureBarrier {
     store: Arc<MongoSandboxStore>,
     indexed: bool,
