@@ -78,7 +78,7 @@ fn authority_at_4096_is_held_without_rewrite_but_safe_history_can_fold() {
         let result = admit(&config, count + 1, &add());
         if count == 4096 {
             let error = result.unwrap_err();
-            assert_eq!(error.code, "mutation_ledger_capacity");
+            assert_eq!(error.code, "mutation_journal_legacy_limit");
             assert!(!error.retryable);
             assert_eq!(records(&config).unwrap().len(), 4096);
             assert_eq!(recovery_fence(&config, &add()).unwrap(), Some(4096));
@@ -200,7 +200,7 @@ fn recovery_over_limit_authority_folds_without_losing_unsigned_fences_or_first_a
     }
     assert_eq!(
         admit(&config, 4098, &add()).unwrap_err().code,
-        "mutation_ledger_capacity"
+        "mutation_journal_legacy_limit"
     );
     config.legacy_journal_recovery_enabled = true;
     assert_eq!(recovery_fence(&config, &add()).unwrap(), Some(4097));
