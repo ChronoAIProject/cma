@@ -263,7 +263,6 @@ const PRODUCTION: &[(&str, &str)] = &[
         "CMAEG_STT_URL",
         "https://nyx-api.chrono-ai.fun/api/v1/proxy/s/llm-openai/audio/transcriptions",
     ),
-    ("CMAEG_TELEGRAM_EFFECTS_ENABLED", "false"),
     ("CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED", "true"),
     ("CMAEG_TOOLS_NYXID_SLUG", "cmaeg"),
     ("CMAEG_TURN_TIMEOUT_MS", "600000"),

@@ -9,6 +9,16 @@ const INPUT: &str = "Explain the result until interrupted.";
 const PARTIAL: &str = "Partial output before cancellation";
 
 async fn cancel(router: &Router, path: &str, intent: &Value) -> Value {
+    let (status, value) = submit_cancel(router, path, intent).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{value}");
+    value
+}
+
+pub(super) async fn submit_cancel(
+    router: &Router,
+    path: &str,
+    intent: &Value,
+) -> (StatusCode, Value) {
     let response = router
         .clone()
         .oneshot(
@@ -25,9 +35,8 @@ async fn cancel(router: &Router, path: &str, intent: &Value) -> Value {
         .unwrap();
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
-    let value: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(status, StatusCode::ACCEPTED, "{value}");
-    value
+    let value = serde_json::from_slice(&bytes).unwrap();
+    (status, value)
 }
 
 async fn exercise(route: Route) -> Vec<Value> {
