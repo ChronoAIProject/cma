@@ -417,13 +417,13 @@ impl HostedBackend for NativeBackend {
         });
         Ok((channel, receipt))
     }
-    async fn probe_unreachable_receiver(
+    async fn probe_retirement_receiver(
         &self,
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         _: &layer3_adapter::HomeVolumeAttachment,
         owner: &layer3_adapter::owner_protocol::TransportOwner,
-    ) -> layer3_adapter::Result<Option<layer3_adapter::RetirementPod>> {
+    ) -> layer3_adapter::Result<layer3_adapter::RetirementReceiverProbe> {
         self.probe_retirement_fixture(handle, request, owner).await
     }
     async fn challenge_retirement_receiver(

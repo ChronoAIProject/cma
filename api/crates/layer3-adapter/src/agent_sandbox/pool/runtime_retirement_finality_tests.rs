@@ -600,11 +600,15 @@ async fn unreachable_retirement_tracks_three_probes_and_rejects_replacement_uid(
             state.calls.clear();
         }
         let pod = transport
-            .probe_unreachable_receiver(&handle, &request, &home, &owner, None)
+            .probe_retirement_receiver(&handle, &request, &home, &owner, None)
             .await
-            .unwrap()
             .unwrap();
-        assert_eq!(pod, crate::RetirementPod::by_uid("original-pod".into()));
+        assert_eq!(
+            pod,
+            crate::RetirementReceiverProbe::Unreachable(crate::RetirementPod::by_uid(
+                "original-pod".into()
+            ))
+        );
         let state = fixture.state.lock().unwrap();
         assert_eq!(
             state
@@ -632,7 +636,7 @@ async fn unreachable_retirement_tracks_three_probes_and_rejects_replacement_uid(
         ]);
     }
     assert!(transport
-        .probe_unreachable_receiver(&handle, &request, &home, &owner, None)
+        .probe_retirement_receiver(&handle, &request, &home, &owner, None)
         .await
         .is_err());
     fixture
@@ -665,11 +669,13 @@ async fn unreachable_retirement_tracks_three_probes_and_rejects_replacement_uid(
         .rows
         .get_mut(&pod_path)
         .unwrap()["metadata"]["uid"] = json!("original-pod");
-    let proved = transport
-        .probe_unreachable_receiver(&handle, &request, &home, &owner, None)
+    let crate::RetirementReceiverProbe::Unreachable(proved) = transport
+        .probe_retirement_receiver(&handle, &request, &home, &owner, None)
         .await
         .unwrap()
-        .unwrap();
+    else {
+        panic!("expected an unreachable retirement receiver");
+    };
     assert!(runtime.validate_request(&handle, &request).await.is_err());
     let deleted = fixture.gate(format!("GET {pods_path}"), Some(format!("DELETE {MEMBER}")));
     let retirement = runtime.retire_verified(&handle, &request, &home, Some(&proved));

@@ -92,6 +92,101 @@ fn new_child(parent: &Sandbox) -> Agent {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retirement_reachable_close_retry_checks_claim_and_child_preimage() {
+    for segmented in [false, true] {
+        let (client, name, store) = database().await;
+        let (parent, children, action) = candidate(&store, segmented).await;
+        let now = SystemTime::now();
+        let at = layer2_core::rfc3339_at(now);
+        let due = layer2_core::rfc3339_at(now + Duration::from_secs(90));
+        let mut backed_off = children[0].clone();
+        backed_off.revision += 1;
+        backed_off.work.lease = None;
+        backed_off.work.attempts = 1;
+        backed_off.work.ready_at = due;
+        store
+            .save_agent(children[0].revision, backed_off)
+            .await
+            .unwrap();
+        store
+            .append_agent_log(
+                &children[0].id,
+                at.clone(),
+                AgentLogKind::WorkStepFailed {
+                    step: AgentWorkStep::CloseProcess,
+                    failure: TypedFailure {
+                        class: "agent_runtime_unavailable".into(),
+                        detail: "synthetic status exchange unavailable".into(),
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        let backed_off = store.get_agent(&children[0].id).await.unwrap().unwrap();
+
+        store.admit(&parent, &action).await.unwrap();
+        let mut stale_parent = parent.clone();
+        stale_parent.revision += 1;
+        assert_eq!(
+            store
+                .resume_close_retry(&stale_parent, Some(&action), Some(&backed_off), &at)
+                .await,
+            Err(SandboxStoreError::Conflict)
+        );
+        assert_eq!(
+            store.action(&parent.id).await.unwrap(),
+            Some(action.clone())
+        );
+        assert_eq!(
+            store.get_agent(&backed_off.id).await.unwrap(),
+            Some(backed_off.clone())
+        );
+
+        store
+            .resume_close_retry(&parent, Some(&action), Some(&backed_off), &at)
+            .await
+            .unwrap();
+        assert!(store.action(&parent.id).await.unwrap().is_none());
+        let mut expected = backed_off.clone();
+        expected.revision += 1;
+        expected.work.ready_at = at.clone();
+        assert_eq!(
+            store.get_agent(&backed_off.id).await.unwrap(),
+            Some(expected.clone())
+        );
+        let row = store
+            .agents
+            .find_one(doc! { "_id": backed_off.id.as_str() })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.get_str("work_ready_at").unwrap(), at);
+        let mut requeued = expected.clone();
+        requeued.revision += 1;
+        requeued.work.attempts += 1;
+        requeued.work.ready_at = layer2_core::rfc3339_at(now + Duration::from_secs(120));
+        store
+            .save_agent(expected.revision, requeued.clone())
+            .await
+            .unwrap();
+        store
+            .resume_close_retry(&parent, None, Some(&backed_off), &at)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.get_agent(&backed_off.id).await.unwrap(),
+            Some(requeued)
+        );
+        assert_eq!(
+            store.get_agent(&children[1].id).await.unwrap(),
+            Some(children[1].clone())
+        );
+        client.database(&name).drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn maintenance_preserves_the_native_retirement_receiver_observation() {
     let (client, name, store) = database().await;
     let (parent, _, _) = candidate(&store, false).await;

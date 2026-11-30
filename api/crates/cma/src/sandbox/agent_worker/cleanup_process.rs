@@ -57,8 +57,20 @@ impl AgentWorker {
             .dependencies
             .adapter
             .close_agent(&context.runtime, fence, &request);
+        let retiring =
+            crate::sandbox::native_retirement_finalizer::NativeRetirementFinalizer::applies(
+                &context.sandbox,
+            );
+        let failure_for_close = |error| match error {
+            layer3_adapter::AdapterError::Unavailable(detail)
+                if retiring && !crate::sandbox::work_retry::replaced_runtime(&detail) =>
+            {
+                WorkerFailure::retryable("agent_runtime_unavailable", detail)
+            }
+            error => cleanup_failure(error),
+        };
         if !report_legacy {
-            return close.await.map(|()| request).map_err(cleanup_failure);
+            return close.await.map(|()| request).map_err(failure_for_close);
         }
         let (closed, failure) = layer3_adapter::receiver_failure::observe(close).await;
         if let (Some(store), Some(receiver), Some(binding)) = (
@@ -82,7 +94,7 @@ impl AgentWorker {
                 }
             }
         }
-        closed.map(|()| request).map_err(cleanup_failure)
+        closed.map(|()| request).map_err(failure_for_close)
     }
 }
 

@@ -70,7 +70,7 @@ pub(crate) const fn sandbox_step(step: SandboxWorkStep) -> &'static str {
     }
 }
 
-pub(super) fn replaced_runtime(detail: &str) -> bool {
+pub(crate) fn replaced_runtime(detail: &str) -> bool {
     matches!(
         detail,
         "bound runtime process was replaced; durable recovery is pending"
