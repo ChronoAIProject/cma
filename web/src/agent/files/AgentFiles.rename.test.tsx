@@ -19,7 +19,7 @@ async function fixture(renameEnabled = true, readOnly = false) {
     path = input.new_path;
   });
   const list = vi.fn<AgentFilesClient['list']>(async () => [
-    { path, name: path, kind: 'file', hidden: false, size_bytes: 5 },
+    { path, name: path, kind: 'file', hidden: path.startsWith('.'), size_bytes: 5 },
   ]);
   const client: AgentFilesClient = {
     list,
@@ -79,6 +79,7 @@ it('keeps the source after refusals and reloads the renamed file and its directo
     await fill(target);
     await user.click(submit);
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(name).toHaveFocus();
     expect(screen.getByRole('textbox', { name: 'Contents of notes.txt' })).toHaveValue('hello');
   }
 
@@ -96,4 +97,18 @@ it('keeps the source after refusals and reloads the renamed file and its directo
   );
   expect(client.write).not.toHaveBeenCalled();
   expect(client.remove).not.toHaveBeenCalled();
+});
+
+it('focuses the renamed file in the preview if hidden files are filtered from the tree', async () => {
+  const { user } = await fixture();
+  await user.click(screen.getByRole('button', { name: 'Rename file' }));
+  const name = screen.getByRole('textbox', { name: 'New file name' });
+  await user.clear(name);
+  await user.type(name, '.notes.txt{Enter}');
+
+  expect(await screen.findByRole('textbox', { name: 'Contents of .notes.txt' })).toHaveValue(
+    'hello',
+  );
+  expect(screen.queryByRole('button', { name: '.notes.txt', exact: true })).toBeNull();
+  expect(screen.getByText('.notes.txt', { selector: 'code' })).toHaveFocus();
 });

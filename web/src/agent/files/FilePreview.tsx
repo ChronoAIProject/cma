@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState, type Ref } from 'react';
 import {
   PREVIEW_BYTES,
   MAX_FILE_BYTES,
@@ -54,6 +54,7 @@ export function FilePreview({
   onDownload,
   onDelete,
   onRename,
+  selectedNameRef,
   hideHeader = false,
 }: {
   readonly file?: AgentFileEntry;
@@ -71,9 +72,11 @@ export function FilePreview({
   readonly onDownload: () => void;
   readonly onDelete: () => void;
   readonly onRename?: (file: AgentFileEntry, name: string) => void;
+  readonly selectedNameRef?: Ref<HTMLElement>;
   readonly hideHeader?: boolean;
 }) {
   const [rename, setRename] = useState<{ path: string; name: string }>();
+  const restoreRenameFocus = useRef(false);
   if (rename && (readOnly || !onRename || rename.path !== file?.path)) setRename(undefined);
   const original = content && draft !== undefined ? textContent(content) : undefined;
   const dirty = draft !== undefined && draft !== original;
@@ -90,7 +93,13 @@ export function FilePreview({
         <>
           {!hideHeader ? (
             <header className="agent-files__file-header">
-              <code title={`/home/${file.path}`}>{file.name}</code>
+              <code
+                ref={selectedNameRef}
+                tabIndex={selectedNameRef ? -1 : undefined}
+                title={`/home/${file.path}`}
+              >
+                {file.name}
+              </code>
               {dirty ? <span aria-label="Unsaved changes">Unsaved</span> : null}
               <div className="agent-files__actions">
                 <Button
@@ -103,6 +112,12 @@ export function FilePreview({
                 />
                 {!readOnly && onRename && file.kind === 'file' && !rename ? (
                   <Button
+                    ref={(button) => {
+                      if (button && restoreRenameFocus.current) {
+                        restoreRenameFocus.current = false;
+                        button.focus();
+                      }
+                    }}
                     size="sm"
                     icon={<IconEditOutline16 />}
                     aria-label="Rename file"
@@ -132,7 +147,10 @@ export function FilePreview({
               name={rename.name}
               busy={busy}
               onName={(name) => setRename({ path: file.path, name })}
-              onCancel={() => setRename(undefined)}
+              onCancel={() => {
+                restoreRenameFocus.current = true;
+                setRename(undefined);
+              }}
               onCreate={() => onRename(file, rename.name)}
             />
           ) : null}

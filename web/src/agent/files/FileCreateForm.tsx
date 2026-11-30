@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import { Input } from '../../ui/Input';
 import { Button } from '../../ui/Button';
 
@@ -35,6 +35,7 @@ export function FileCreateForm({
   const renaming = renameFrom !== undefined;
   const label = renaming ? 'New file name' : kind === 'directory' ? 'Folder name' : 'File name';
   const errorId = useId();
+  const input = useRef<HTMLInputElement>(null);
   const issue =
     fileNameIssue(name) ??
     (renaming && /[\u007f-\u009f]/u.test(name)
@@ -47,21 +48,20 @@ export function FileCreateForm({
       onSubmit={(event) => {
         event.preventDefault();
         if (busy || unchanged) return;
-        if (issue) {
-          event.currentTarget.querySelector('input')?.focus();
-          return;
-        }
-        onCreate();
+        if (issue || renaming) input.current?.focus();
+        if (!issue) onCreate();
       }}
     >
       <label>
         {label}
         <Input
+          ref={input}
+          autoFocus={renaming}
           aria-label={label}
           aria-invalid={issue ? true : undefined}
           aria-describedby={issue ? errorId : undefined}
           value={name}
-          disabled={renaming && busy}
+          readOnly={renaming && busy}
           onChange={(event) => onName(event.target.value)}
         />
       </label>

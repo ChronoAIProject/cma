@@ -26,6 +26,7 @@ import { canPreviewFile, FilePreview, imageType, textContent } from './FilePrevi
 import { ImagePreview } from './ImagePreview';
 import { useFileDownload } from './useFileDownload';
 import { useInitialFileListing } from './useInitialFileListing';
+import { useFileRename } from './useFileRename';
 import { useFileUpload } from './useFileUpload';
 import './AgentFiles.css';
 export function FileExplorer({
@@ -333,19 +334,16 @@ export function FileExplorer({
       setNotice(folder ? 'Folder created.' : 'File created.');
     });
   };
-  const rename = (file: AgentFileEntry, name: string) => {
-    const renameFile = client.rename;
-    if (!renameEnabled || blocked || !renameFile) return;
-    const newPath = file.path.slice(0, file.path.lastIndexOf('/') + 1) + name;
-    void run(async (signal) => {
-      await renameFile(agentId, { path: file.path, new_path: newPath }, { signal });
-      signal.throwIfAborted();
-      setNotice('File renamed.');
-      await load(file.path.split('/').slice(0, -1).join('/'), signal);
-      if (!signal.aborted)
-        await openFile({ ...file, path: newPath, name, hidden: name.startsWith('.') });
-    });
-  };
+  const { rename, selectedRowRef, selectedNameRef } = useFileRename({
+    renameFile: renameEnabled && !blocked ? client.rename : undefined,
+    agentId,
+    run,
+    load,
+    openFile,
+    setNotice,
+    busy,
+    selectedPath: selected?.path,
+  });
   const uploadFiles = (files: readonly File[]) => {
     if (blocked || !files.length) return;
     touch();
@@ -461,6 +459,7 @@ export function FileExplorer({
           changes={changes}
           hidden={hidden}
           selected={selected?.path}
+          selectedRowRef={selectedRowRef}
           disabled={busy || denied}
           onRoot={() => void navigateDirectory('', true)}
           onFile={(file) => guardDraft(() => void openFile(file))}
@@ -485,7 +484,8 @@ export function FileExplorer({
           onDelete={() => {
             if (selected) remove(selected.path, false);
           }}
-          onRename={renameEnabled && client.rename ? rename : undefined}
+          onRename={rename}
+          selectedNameRef={rename ? selectedNameRef : undefined}
         />
       </div>
       <FileLocation

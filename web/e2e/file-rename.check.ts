@@ -4,7 +4,10 @@ import { LocalAgentV2 } from './agent-v2.fixture';
 
 for (const width of [390, 1600]) {
   for (const colorScheme of ['light', 'dark'] as const) {
-    test(`LOCAL renames a file in ${colorScheme} at ${width}px`, async ({ page, baseURL }) => {
+    test(`LOCAL renames a file with the keyboard in ${colorScheme} at ${width}px`, async ({
+      page,
+      baseURL,
+    }) => {
       const fixture = new LocalAgentV2();
       fixture.boundary.fileRename = true;
       let name = 'notes.txt';
@@ -71,16 +74,29 @@ for (const width of [390, 1600]) {
         await expect(preview.getByRole('textbox', { name: 'Contents of notes.txt' })).toHaveValue(
           content,
         );
-        await preview.getByRole('button', { name: 'Rename file' }).click();
-        await preview.getByRole('textbox', { name: 'New file name' }).fill('notes-old.txt');
-        await preview.getByRole('button', { name: 'Rename', exact: true }).click();
+        const renameButton = preview.getByRole('button', { name: 'Rename file' });
+        const nameInput = preview.getByRole('textbox', { name: 'New file name' });
+        const renamedFile = computer.getByRole('button', { name: 'notes-old.txt', exact: true });
+        await renameButton.focus();
+        await page.keyboard.press('Enter');
+        await expect(nameInput).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(preview.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(nameInput).toHaveCount(0);
+        await expect(renameButton).toBeFocused();
+
+        await page.keyboard.press('Enter');
+        await expect(nameInput).toBeFocused();
+        await nameInput.fill('notes-old.txt');
+        await page.keyboard.press('Enter');
+        await expect(renamedFile).toBeFocused();
+        await expect(renamedFile).toHaveAttribute('aria-current', 'true');
         await expect(
           preview.getByRole('textbox', { name: 'Contents of notes-old.txt' }),
         ).toHaveValue(content);
         await computer.getByRole('button', { name: 'Refresh files' }).click();
-        await expect(
-          computer.getByRole('button', { name: 'notes-old.txt', exact: true }),
-        ).toBeVisible();
+        await expect(renamedFile).toBeVisible();
         await expect(computer.getByRole('button', { name: 'notes.txt', exact: true })).toHaveCount(
           0,
         );
