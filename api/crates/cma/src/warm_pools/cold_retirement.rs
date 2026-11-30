@@ -15,7 +15,8 @@ use super::{NativeWarmPools, RELEASE_SETTLE};
 use crate::{
     config::runtime_canary::Catalog,
     store::native_cold_pool_retirements::{
-        same_image, Hold, MongoColdPoolRetirements, MutationMode, Phase, SweepLease,
+        same_image, Hold, MongoColdPoolRetirements, MutationMode, Phase, ReleaseUnsettled,
+        SweepLease,
     },
 };
 
@@ -130,6 +131,16 @@ enum SweepError {
 enum Disposition {
     Eligible,
     Held(String),
+    ReleaseUnsettled(ReleaseUnsettled),
+}
+
+impl From<Hold> for Disposition {
+    fn from(hold: Hold) -> Self {
+        match hold {
+            Hold::ReleaseUnsettled(lanes) => Self::ReleaseUnsettled(lanes),
+            other => Self::Held(format!("{other:?}")),
+        }
+    }
 }
 
 impl NativeWarmPools {
@@ -225,6 +236,7 @@ impl Worker {
         let mut counts = BTreeMap::new();
         let mut provider_counts = BTreeMap::new();
         let mut reference_counts = BTreeMap::new();
+        let mut release_unsettled_counts = BTreeMap::<_, BTreeMap<_, u32>>::new();
         for (binding, provider_hold) in candidates.iter().zip(provider_holds) {
             let provider_reason = provider_hold.map(|hold| format!("provider_{hold:?}"));
             *provider_counts
@@ -256,6 +268,18 @@ impl Worker {
                     "eligible".into()
                 }
                 Disposition::Held(reason) => reason,
+                Disposition::ReleaseUnsettled(lanes) => {
+                    for (lane, cause) in [("agent", lanes.agent), ("machine", lanes.machine)] {
+                        if let Some(cause) = cause {
+                            *release_unsettled_counts
+                                .entry(lane)
+                                .or_default()
+                                .entry(cause.as_str())
+                                .or_default() += 1;
+                        }
+                    }
+                    "ReleaseUnsettled".into()
+                }
             };
             *counts.entry(reason).or_insert(0_u32) += 1;
         }
@@ -269,6 +293,7 @@ impl Worker {
             ?counts,
             ?provider_counts,
             ?reference_counts,
+            ?release_unsettled_counts,
             discovery_only = mode == (MutationMode::Discovery {}),
             "classified native cold pool definitions"
         );
@@ -304,7 +329,7 @@ impl Worker {
             return Ok(Disposition::Held("configured_canary".into()));
         }
         if let Some(hold) = self.store.durable_hold(lease, binding).await? {
-            return Ok(Disposition::Held(format!("{hold:?}")));
+            return Ok(hold.into());
         }
         Ok(Disposition::Eligible)
     }
@@ -329,7 +354,7 @@ impl Worker {
         *reference_counts.entry(reason).or_default() += 1;
 
         if let Some(hold) = self.store.release_evidence_hold(lease, binding).await? {
-            return Ok(Disposition::Held(format!("{hold:?}")));
+            return Ok(hold.into());
         }
         let image = &binding.spec.image.uri;
         if same_image(&fixed.agent, image)
@@ -338,14 +363,12 @@ impl Worker {
                 .as_ref()
                 .is_some_and(|pin| same_image(pin, image))
         {
-            return Ok(Disposition::Held(format!("{:?}", Hold::ReleaseSelected)));
+            return Ok(Hold::ReleaseSelected.into());
         }
         if self.canaries.protects_cold_pool(&binding.spec) {
             return Ok(Disposition::Held("configured_canary".into()));
         }
-        Ok(reference?.map_or(Disposition::Eligible, |hold| {
-            Disposition::Held(format!("{hold:?}"))
-        }))
+        Ok(reference?.map_or(Disposition::Eligible, Disposition::from))
     }
 
     async fn retire(
