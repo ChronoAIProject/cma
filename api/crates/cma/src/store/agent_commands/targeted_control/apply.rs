@@ -21,6 +21,9 @@ pub(super) async fn apply(
     mode: Mode,
     session: &mut ClientSession,
 ) -> Result<TargetedControlInspection, ApplyError> {
+    let (agent, parent, output_floor) = fences::current(store, request, session)
+        .await
+        .map_err(|error| trace_rejection(request, "current", error))?;
     let existing = store
         .agent_commands
         .find_one(doc! {
@@ -32,9 +35,6 @@ pub(super) async fn apply(
         .as_ref()
         .map(|document| request.replay(records::read(document)?, binding(document)?))
         .transpose()?;
-    let (agent, parent, output_floor) = fences::current(store, request, session)
-        .await
-        .map_err(|error| trace_rejection(request, "current", error))?;
     if let Some(existing) = existing {
         let response = store
             .agent_commands
@@ -85,6 +85,20 @@ pub(super) async fn apply(
     request
         .validate_target_with_output_advance(&agent, &response, output_advanced)
         .map_err(|error| trace_rejection(request, "target", error.into()))?;
+    if matches!(request.command.envelope.command, AgentCommand::Interrupt)
+        && response
+            .work
+            .dispatch
+            .as_ref()
+            .map(|dispatch| dispatch.runtime_generation)
+            != agent.conversation.runtime_generation
+    {
+        return Err(trace_rejection(
+            request,
+            "target_generation",
+            CommandLedgerError::StaleClaim.into(),
+        ));
+    }
     if let AgentCommand::AnswerApproval { approval_id, .. } = &request.command.envelope.command {
         let projected = crate::store::agent_log_segments::ordinary::approval(
             store,
