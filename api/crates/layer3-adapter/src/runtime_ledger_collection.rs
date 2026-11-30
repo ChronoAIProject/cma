@@ -8,6 +8,7 @@ use crate::runtime_ledger_retirement::{ledger_retired_agent_key, ledger_retired_
 pub const COLLECTION_FORMAT: &str = "runtime-ledger-authority-request-v1";
 pub const MAX_COLLECTION_GROUPS: usize = 64;
 pub const MAX_COLLECTION_DEPENDENCIES: usize = 256;
+pub const MAX_COLLECTION_CANDIDATE_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_COLLECTION_REQUEST_BYTES: usize = 64 * 1024;
 pub const MAX_COLLECTION_OBSERVATION_BYTES: usize = 4 * 1024 * 1024;
 
@@ -49,6 +50,14 @@ pub struct LedgerCandidatePageV1 {
 }
 
 impl LedgerCandidatePageV1 {
+    pub fn decode_for(bytes: &[u8], accepted: &LedgerBindingV1) -> Option<Self> {
+        if bytes.len() > MAX_COLLECTION_CANDIDATE_BYTES {
+            return None;
+        }
+        let page: Self = serde_json::from_slice(bytes).ok()?;
+        (page.validate() && page.binding.validate_for(accepted).is_ok()).then_some(page)
+    }
+
     pub fn validate(&self) -> bool {
         self.format == "runtime-ledger-candidates-v1"
             && self.binding.validate().is_ok()
@@ -58,7 +67,7 @@ impl LedgerCandidatePageV1 {
             && self.complete != self.next_cursor.is_some()
             && (self.complete || self.cursor != self.next_cursor)
             && groups_valid(&self.groups)
-            && serde_json::to_vec(self).is_ok_and(|b| b.len() <= 2 * 1024 * 1024)
+            && serde_json::to_vec(self).is_ok_and(|b| b.len() <= MAX_COLLECTION_CANDIDATE_BYTES)
     }
 }
 
@@ -92,6 +101,19 @@ impl CollectionRequest {
             && !self.groups.is_empty()
             && groups_valid(&self.groups)
             && serde_json::to_vec(self).is_ok_and(|b| b.len() <= MAX_COLLECTION_REQUEST_BYTES)
+    }
+
+    /// Verify the original candidate bytes and the independently accepted binding.
+    pub fn matches_page(&self, bytes: &[u8], accepted: &LedgerBindingV1) -> bool {
+        if !self.validate() || self.binding.validate_for(accepted).is_err() {
+            return false;
+        }
+        let Some(page) = LedgerCandidatePageV1::decode_for(bytes, accepted) else {
+            return false;
+        };
+        self.page_sha256 == format!("{:x}", Sha256::digest(bytes))
+            && self.active_revision == page.active_revision
+            && self.groups.iter().all(|group| page.groups.contains(group))
     }
 
     /// Structured request identity is domain separated and length prefixed.
@@ -177,6 +199,14 @@ pub struct CollectionObservation {
 }
 
 impl CollectionObservation {
+    pub fn decode_for(bytes: &[u8], request: &CollectionRequest) -> Option<Self> {
+        if bytes.len() > MAX_COLLECTION_OBSERVATION_BYTES {
+            return None;
+        }
+        let observation: Self = serde_json::from_slice(bytes).ok()?;
+        observation.validate_for(request).then_some(observation)
+    }
+
     pub fn validate_for(&self, request: &CollectionRequest) -> bool {
         let Some(request_hash) = request.fingerprint() else {
             return false;
