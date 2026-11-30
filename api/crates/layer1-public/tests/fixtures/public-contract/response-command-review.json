@@ -13,13 +13,14 @@
       "response": {
         "status": 200,
         "headers": {
+          "cache-control": "private, no-store",
           "content-type": "application/json"
         },
         "body": {
+          "object": "cma.agent.command_reviews",
           "agent_id": "agt_fixture",
           "data": [],
-          "next_after": null,
-          "object": "cma.agent.command_reviews"
+          "next_after": null
         },
         "bodyKind": "json"
       },
