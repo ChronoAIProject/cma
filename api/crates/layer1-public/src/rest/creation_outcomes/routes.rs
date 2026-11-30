@@ -148,6 +148,10 @@ pub fn problem(status: StatusCode) -> Response {
             "creation_identity_conflict",
             "This creation identity cannot be used.",
         ),
+        StatusCode::UNPROCESSABLE_ENTITY => (
+            "idempotency_key_reused",
+            "The idempotency key was already used for a different creation request.",
+        ),
         _ => (
             "creation_outcome_unavailable",
             "Creation evidence is temporarily unavailable.",
@@ -188,17 +192,19 @@ pub(in crate::rest) async fn begin_submission(
             .map_err(|error| problem(identity_status(error)))?;
         match backend.begin(&identity).await.map_err(problem)? {
             Begin::Acquired(fence) => (Some(fence), None),
-            Begin::Existing {
-                cached_response: Some(bytes),
-                ..
-            } => {
-                return Err(crate::rest::idempotency::decode_response(&bytes)
-                    .unwrap_or_else(|_| problem(StatusCode::SERVICE_UNAVAILABLE)));
-            }
+            // The lifecycle service reauthorizes the linked resource and
+            // checks the caller's canonical payload before returning its receipt.
             Begin::Existing {
                 operation_id: Some(id),
                 ..
             } if operation == Operation::AgentBootstrap => (None, Some(id)),
+            Begin::Existing {
+                cached_response: Some(bytes),
+                ..
+            } if operation == Operation::Sandbox => {
+                return Err(crate::rest::idempotency::decode_response(&bytes)
+                    .unwrap_or_else(|_| problem(StatusCode::SERVICE_UNAVAILABLE)));
+            }
             Begin::Existing { .. } | Begin::Closed => {
                 return Err(problem(StatusCode::CONFLICT));
             }
@@ -212,4 +218,104 @@ pub(in crate::rest) async fn begin_submission(
         fence,
         replay_operation_id,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct LinkedBootstrap {
+        deployment: String,
+    }
+
+    #[async_trait::async_trait]
+    impl Backend for LinkedBootstrap {
+        fn deployment(&self) -> &str {
+            &self.deployment
+        }
+
+        fn terminal_settlement_enabled(&self) -> bool {
+            true
+        }
+
+        fn validation_settlement_enabled(&self) -> bool {
+            true
+        }
+
+        async fn refuse_validation(
+            &self,
+            _: &Identity<'_>,
+            _: ValidationRefusal,
+        ) -> Result<(), StatusCode> {
+            unreachable!("test only begins a linked submission")
+        }
+
+        async fn lookup(&self, _: &Identity<'_>, _: &LookupRequest) -> Result<Outcome, StatusCode> {
+            unreachable!("test only begins a linked submission")
+        }
+
+        async fn begin(&self, identity: &Identity<'_>) -> Result<Begin, StatusCode> {
+            assert_eq!(identity.owner.as_str(), "owner");
+            assert_eq!(identity.operation, Operation::AgentBootstrap);
+            Ok(Begin::Existing {
+                operation_id: Some("linked-operation".into()),
+                cached_response: Some(b"outer cache cannot authorize this replay".to_vec()),
+            })
+        }
+
+        async fn refuse_direct(
+            &self,
+            _: &SubjectId,
+            _: &CreationFence,
+            _: RefusalCode,
+        ) -> Result<bool, StatusCode> {
+            unreachable!("test only begins a linked submission")
+        }
+    }
+
+    #[tokio::test]
+    async fn covered_agent_replay_carries_the_verified_link_to_the_service() {
+        let backend = LinkedBootstrap {
+            deployment: "a".repeat(64),
+        };
+        let owner = Caller::new(SubjectId::new("owner"), layer2_core::Authorization::new([]));
+        let digest = wire_digest(br#"{"name":"Original"}"#);
+        let epoch = "1".repeat(32);
+        let day = "20000";
+        let nonce = "2".repeat(32);
+        let operation = Operation::AgentBootstrap;
+        let binding = hash_fields(&[
+            "cma-creation-key-v1",
+            &epoch,
+            day,
+            &nonce,
+            owner.subject.as_str(),
+            backend.deployment(),
+            "POST",
+            operation.path(),
+            &digest,
+        ]);
+        let key = format!("cma1.{epoch}.{day}.{nonce}.{binding}");
+
+        let submission =
+            begin_submission(Some(&backend), &owner, operation, Some(&key), Some(&digest))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(submission.wire_digest, digest);
+        assert_eq!(submission.deployment, backend.deployment());
+        assert!(submission.fence.is_none());
+        assert_eq!(
+            submission.replay_operation_id.as_deref(),
+            Some("linked-operation")
+        );
+
+        let other = Caller::new(
+            SubjectId::new("other-owner"),
+            layer2_core::Authorization::new([]),
+        );
+        let replay =
+            begin_submission(Some(&backend), &other, operation, Some(&key), Some(&digest)).await;
+        assert!(matches!(replay, Err(response) if response.status() == StatusCode::CONFLICT));
+    }
 }

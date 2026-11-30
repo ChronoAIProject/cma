@@ -13,6 +13,7 @@ use axum::{
 };
 use layer2_core::sandbox::{
     Sandbox, SandboxRuntimeImageOrigin, SandboxRuntimeUpdateError, SandboxRuntimeUpdateService,
+    SandboxStatus,
 };
 use layer2_core::{Capability, SandboxId};
 use serde::{Deserialize, Serialize};
@@ -36,11 +37,6 @@ pub struct SandboxRuntimeUpdateView {
     pub state: SandboxRuntimeUpdateStatus,
     pub can_update: bool,
     pub preserves_home: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub automatic_update_eligible: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub automatic_update_blocked_reason: Option<String>,
-    pub schedule: RuntimeUpdateScheduleView,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked_reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -66,12 +62,6 @@ pub enum SandboxRuntimeUpdateStatus {
     Queued,
     Updating,
     Failed,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub struct RuntimeUpdateScheduleView {
-    pub timezone: String,
-    pub local_time: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -104,9 +94,6 @@ impl SandboxRuntimeUpdateView {
             .map(str::to_owned);
         let qualified = service.target_is_qualified(sandbox, &latest_version);
         let current_confirmed = sandbox.managed_desktop_runtime_confirmed();
-        let automatic_eligibility = service
-            .automatic_eligibility(sandbox, &latest_version)
-            .await;
         let image_origin = match sandbox.lifecycle.runtime_image_origin {
             Some(SandboxRuntimeImageOrigin::ManagedDesktop) => {
                 RuntimeUpdateImageOrigin::ManagedDesktop
@@ -128,13 +115,16 @@ impl SandboxRuntimeUpdateView {
         let pending = request.filter(|request| request.completed_at.is_none());
         let state = match pending {
             Some(request) if request.failure.is_some() => SandboxRuntimeUpdateStatus::Failed,
+            Some(_) if sandbox.status == SandboxStatus::Reviving => {
+                SandboxRuntimeUpdateStatus::Queued
+            }
             Some(request) if request.started_at.is_some() => SandboxRuntimeUpdateStatus::Updating,
             Some(_) => SandboxRuntimeUpdateStatus::Queued,
             None if update_available => SandboxRuntimeUpdateStatus::Available,
             None => SandboxRuntimeUpdateStatus::UpToDate,
         };
         let blocked_reason = if image_origin == RuntimeUpdateImageOrigin::UserSelected {
-            Some("This Sandbox uses a custom image. Automatic CMA runtime updates do not replace custom images.".into())
+            Some("Managed runtime updates require a managed Sandbox image.".into())
         } else if image_origin == RuntimeUpdateImageOrigin::Unknown {
             Some("The original source of this Sandbox image is unknown. Managed runtime updates require a confirmed origin. If you used the platform's default image, contact the deployment operator to check this Sandbox's image origin and update eligibility.".into())
         } else if !same_home && !can_update {
@@ -143,7 +133,9 @@ impl SandboxRuntimeUpdateView {
             Some("Runtime updates for this retained startup policy require a deployment operator grant.".into())
         } else if pending.is_some_and(|request| request.failure.is_none()) {
             Some(
-                if state == SandboxRuntimeUpdateStatus::Queued {
+                if sandbox.status == SandboxStatus::Reviving {
+                    "Resuming the retained runtime on its original image before updating."
+                } else if state == SandboxRuntimeUpdateStatus::Queued {
                     "Waiting for all active turns and queued messages to finish."
                 } else {
                     "Updating runtime software while keeping the same home and conversations."
@@ -198,14 +190,6 @@ impl SandboxRuntimeUpdateView {
             update_available,
             state,
             preserves_home: same_home,
-            automatic_update_eligible: automatic_eligibility.map(|result| result.is_ok()),
-            automatic_update_blocked_reason: automatic_eligibility
-                .and_then(Result::err)
-                .map(str::to_owned),
-            schedule: RuntimeUpdateScheduleView {
-                timezone: "Asia/Singapore".into(),
-                local_time: "02:00".into(),
-            },
             blocked_reason,
             target_version: request.map(|request| request.target_version.clone()),
             retry_target_version,
