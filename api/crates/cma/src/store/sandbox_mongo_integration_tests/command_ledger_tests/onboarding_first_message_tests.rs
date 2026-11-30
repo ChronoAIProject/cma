@@ -14,6 +14,8 @@ mod fixture;
 mod legacy;
 #[path = "onboarding_first_message_tests/lifecycle.rs"]
 mod lifecycle;
+#[path = "onboarding_first_message_tests/owner_lifecycle_stop.rs"]
+mod owner_lifecycle_stop;
 use fixture::{owner_context, Fixture};
 
 #[tokio::test]
