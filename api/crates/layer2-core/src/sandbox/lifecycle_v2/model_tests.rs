@@ -184,7 +184,7 @@ fn successor_advances_the_last_fence_and_starts_a_new_budget() {
 }
 
 #[test]
-fn custody_transfer_keeps_the_original_deadline_fence_and_phase() {
+fn incumbent_renewal_keeps_the_original_fence_and_budget() {
     let mut operation = ActiveOpLease::successor(
         None,
         "pause".into(),
@@ -194,23 +194,64 @@ fn custody_transfer_keeps_the_original_deadline_fence_and_phase() {
     )
     .unwrap();
     operation.phase = OpExecPhase::FencingRollback;
-    let renewed = operation.with_custody("member-a".into(), 45_000).unwrap();
-    let taken_over = renewed.with_custody("member-b".into(), 51_000).unwrap();
-    assert_eq!(taken_over.lease_until_ms, 56_000);
-    assert_eq!(taken_over.owner_member, "member-b");
-    assert_eq!(taken_over.deadline_at_ms, 50_000);
-    assert_eq!(
-        taken_over,
-        ActiveOpLease {
-            owner_member: "member-b".into(),
-            lease_until_ms: 56_000,
-            ..operation
-        }
-    );
+    let renewed = operation.renew(23_000).unwrap();
+    let mut expected = operation.clone();
+    expected.lease_until_ms = 28_000;
+    assert_eq!(renewed, expected);
+    assert!(operation.renew(19_000).is_none());
+    assert!(operation.renew(25_000).is_none());
 }
 
 #[test]
-fn invalid_successor_or_renewal_never_wraps_fence_or_clocks() {
+fn takeover_advances_each_write_fence_and_keeps_issued_effect_keys() {
+    let mut original = ActiveOpLease::successor(
+        None,
+        "pause".into(),
+        MajorOpKind::PauseSandbox,
+        "member-a".into(),
+        20_000,
+    )
+    .unwrap();
+    original.phase = OpExecPhase::FencingRollback;
+    let original_keys = original.effect_keys("sandbox-a");
+    let first = original.take_over("member-b".into(), 51_000).unwrap();
+    assert_eq!(first.op_fence, 2);
+    assert_eq!(first.owner_member, "member-b");
+    assert_eq!(first.lease_until_ms, 56_000);
+    assert_eq!(first.deadline_at_ms, 50_000);
+    assert_eq!(first.effect_keys("sandbox-a"), original_keys);
+
+    let persisted = to_value(&first).unwrap();
+    assert_eq!(persisted["admitted_fence"], 1);
+    let restored = from_value::<ActiveOpLease>(persisted).unwrap();
+    assert_eq!(restored, first);
+    let second = restored.take_over("member-c".into(), 57_000).unwrap();
+    assert_eq!(second.op_fence, 3);
+    assert_eq!(second.op_id, original.op_id);
+    assert_eq!(second.op_kind, original.op_kind);
+    assert_eq!(second.phase, original.phase);
+    assert_eq!(second.deadline_at_ms, original.deadline_at_ms);
+    assert_eq!(second.effect_keys("sandbox-a"), original_keys);
+    assert_eq!(second.renew(58_000).unwrap().op_fence, 3);
+
+    let next = ActiveOpLease::successor(
+        Some(&second),
+        "revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "member-c".into(),
+        70_000,
+    )
+    .unwrap();
+    assert_eq!(next.op_fence, 4);
+    assert_eq!(
+        next.effect_keys("sandbox-a"),
+        crate::operation_keys::DeterministicKeyTree::new("sandbox-a", "revive", 4)
+    );
+    assert!(to_value(next).unwrap().get("admitted_fence").is_none());
+}
+
+#[test]
+fn lease_changes_reject_fence_and_clock_overflow() {
     use MajorOpKind::PauseSandbox;
     let mut previous =
         ActiveOpLease::successor(None, "pause".into(), PauseSandbox, "a".into(), 0).unwrap();
@@ -224,6 +265,7 @@ fn invalid_successor_or_renewal_never_wraps_fence_or_clocks() {
             1
         )
         .is_none());
+        assert!(previous.take_over("b".into(), 1).is_none());
     }
     assert!(ActiveOpLease::successor(
         None,
@@ -233,6 +275,10 @@ fn invalid_successor_or_renewal_never_wraps_fence_or_clocks() {
         i64::MAX - 5000
     )
     .is_none());
-    assert!(previous.with_custody("b".into(), i64::MAX).is_none());
-    assert!(previous.with_custody(String::new(), 0).is_none());
+    previous.op_fence = 1;
+    previous.lease_until_ms = i64::MAX;
+    assert!(previous.renew(i64::MAX - 1).is_none());
+    assert!(previous.take_over("b".into(), i64::MAX).is_none());
+    assert!(previous.take_over(String::new(), 0).is_none());
+    assert!(previous.take_over("a".into(), 0).is_none());
 }
