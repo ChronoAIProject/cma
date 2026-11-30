@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Cma, UsageMetricRow } from '@cma/client';
 import { Button } from '../../ui/Button';
+import { useEscapeDismiss } from '../../ui/plate';
 import { UsageIdentity } from './UsageIdentity';
 import { StatusBadge } from '../../ui/Badge';
 import { UsageHistory } from '../UsageHistory';
@@ -37,6 +38,16 @@ export function MetricDetail({
   readonly actions?: (row: UsageMetricRow) => ReactNode;
 }) {
   const [showHistory, setShowHistory] = useState(false);
+  const sectionRef = useRef<HTMLElement>(null);
+  const focusedOnMount = useRef(false);
+  useEscapeDismiss(sectionRef, onClose, active);
+  useEffect(() => {
+    if (!active || focusedOnMount.current) return;
+    focusedOnMount.current = true;
+    sectionRef.current
+      ?.querySelector<HTMLButtonElement>('[data-usage-detail-close]')
+      ?.focus({ preventScroll: true });
+  }, [active]);
   const load = useCallback(
     async (signal: AbortSignal) => {
       const [row, ...series] = await Promise.all([
@@ -54,9 +65,9 @@ export function MetricDetail({
     if (detail.error && invalidatesUsageReport(detail.error)) onFailure(detail.error);
   }, [detail.error, onFailure]);
   return (
-    <section className="usage-metric-detail" aria-label="Sandbox usage details">
+    <section ref={sectionRef} className="usage-metric-detail" aria-label="Sandbox usage details">
       <h2>{detail.data?.row.name ?? sandboxId}</h2>
-      <Button variant="outline" size="sm" onClick={onClose}>
+      <Button variant="outline" size="sm" data-usage-detail-close="true" onClick={onClose}>
         Close usage details
       </Button>
       <MetricsNotice failure={detail.error} onRetry={detail.retry} />

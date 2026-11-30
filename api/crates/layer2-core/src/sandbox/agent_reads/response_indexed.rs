@@ -1,5 +1,6 @@
 //! An indexed observation cannot escape its original authority or IO deadline.
 use super::*;
+use crate::sandbox::agent_io::CommandOutputBinding;
 use crate::sandbox::agent_output_index::{AgentOutputChange, AgentToolOutputState};
 use crate::sandbox::store::indexed::{
     AgentOutputMetadata, AgentOutputReader, OUTPUT_PAGE_CHANGES, OUTPUT_PAGE_POINTS,
@@ -29,8 +30,14 @@ impl OutputCapture {
         store: &'a dyn AgentResponseLogStore,
         agent: &Agent,
         turn: Option<u64>,
+        binding: Option<&CommandOutputBinding>,
     ) -> Result<Option<AgentResponseCapture<Box<dyn AgentOutputReader + 'a>>>, SandboxStoreError>
     {
+        if let Some(binding) = binding {
+            return store
+                .agent_bound_output_capture(agent, binding, matches!(self, Self::Live(_)))
+                .await;
+        }
         match self {
             Self::Exact(_) => Ok(store
                 .agent_output_reader(agent, turn)
@@ -280,6 +287,20 @@ impl AgentReadService {
     where
         F: Send + for<'a, 'b> FnOnce(&'a mut AgentOutputObservation<'b>) -> OutputReadFuture<'a, T>,
     {
+        self.with_bound_output_observation(authorization, turn, None, operation)
+            .await
+    }
+
+    pub async fn with_bound_output_observation<T: Send, F>(
+        &self,
+        authorization: &AgentEventStreamAuthorization,
+        turn: Option<u64>,
+        binding: Option<&CommandOutputBinding>,
+        operation: F,
+    ) -> Result<Option<T>, AgentReadError>
+    where
+        F: Send + for<'a, 'b> FnOnce(&'a mut AgentOutputObservation<'b>) -> OutputReadFuture<'a, T>,
+    {
         let result = authorization
             .bounded(async {
                 let current = self.current_event_stream_snapshot(authorization).await?;
@@ -292,6 +313,7 @@ impl AgentReadService {
                     turn,
                     authorization.resource().2,
                     OutputCapture::Exact(None),
+                    binding,
                     operation,
                 )
                 .await
@@ -309,6 +331,7 @@ impl AgentReadService {
         turn: Option<u64>,
         personal: bool,
         mode: OutputCapture,
+        binding: Option<&CommandOutputBinding>,
         operation: F,
     ) -> Result<Option<T>, AgentReadError>
     where
@@ -317,12 +340,14 @@ impl AgentReadService {
         let Some(store) = &self.response_logs else {
             return Ok(None);
         };
-        let flight = match &self.observation {
-            Some(service) => service
+        let flight = match (&self.observation, binding, mode.key()) {
+            // Without an exact operation key the memo may need to open a
+            // second snapshot during projection.
+            (Some(service), None, _) | (Some(service), Some(_), Some(_)) => service
                 .output_flight(agent, turn)
                 .await
                 .map_err(log_store_error)?,
-            None => None,
+            _ => None,
         };
         if let Some(flight) = &flight {
             let Some(capture) = super::super::output_memo::MemoReader::open(
@@ -331,6 +356,7 @@ impl AgentReadService {
                 turn,
                 flight,
                 mode,
+                binding,
             )
             .await?
             else {
@@ -350,7 +376,7 @@ impl AgentReadService {
             return Ok(Some(result));
         }
         let Some(capture) = mode
-            .open(store.as_ref(), agent, turn)
+            .open(store.as_ref(), agent, turn, binding)
             .await
             .map_err(capture_open_error)?
         else {

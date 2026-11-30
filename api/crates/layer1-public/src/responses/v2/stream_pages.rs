@@ -142,7 +142,7 @@ pub(super) async fn open(
                         return open.fail("response_observation_unavailable");
                     }
                     if let Err(failure) =
-                        review::check(&open.state, &open.authorization, &open.receipt, false).await
+                        review::check(&open.state, &open.authorization, &open.receipt).await
                     {
                         open.evidence.record(failure.close_reason());
                         return open.fail(failure.stream_code());
@@ -325,7 +325,7 @@ impl Open {
     }
 
     async fn refresh_once(&self) -> Result<Option<PreparedRefresh>, ReadFailure> {
-        review::check(&self.state, &self.authorization, &self.receipt, true).await?;
+        review::check(&self.state, &self.authorization, &self.receipt).await?;
         let id = self
             .receipt
             .response_id
@@ -361,7 +361,8 @@ impl Open {
         if self.seen.as_ref() == Some(&current) {
             return Ok(None);
         }
-        let history = if let Some(turn) = current.command.command.turn_sequence {
+        let history = if let Some(binding) = current.command.output_binding.as_ref() {
+            let turn = binding.turn_sequence;
             let origin = self.state.agent_page_origin.clone();
             let reading = current.command.clone();
             let next = self.next;
@@ -370,9 +371,15 @@ impl Open {
             let observation = self
                 .state
                 .reads
-                .read_response_stream_page(&self.authorization, turn, key, move |source| {
-                    Box::pin(async move { indexed::read(source, &origin, reading, next).await })
-                })
+                .read_response_stream_page(
+                    &self.authorization,
+                    turn,
+                    key,
+                    Some(binding),
+                    move |source| {
+                        Box::pin(async move { indexed::read(source, &origin, reading, next).await })
+                    },
+                )
                 .instrument(self.failures.capture_span(next))
                 .await
                 .map_err(ReadFailure::from)?;

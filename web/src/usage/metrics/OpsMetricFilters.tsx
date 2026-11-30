@@ -27,12 +27,14 @@ export function OpsMetricFilters({
     error,
     errorId,
     fromInput,
+    toInput,
     changed,
     update: updateDraft,
+    resolveDraft,
     validate,
     clearError,
   } = useMetricFilterDraft(selection, true);
-  const update = (next: Partial<Selection>) => updateDraft({ ...draft, ...next });
+  const update = (next: Partial<Selection>) => updateDraft((current) => ({ ...current, ...next }));
   return (
     <form
       className="usage-metric-filters"
@@ -42,7 +44,7 @@ export function OpsMetricFilters({
       aria-label="Usage filters"
       onSubmit={(event) => {
         event.preventDefault();
-        const next = { ...draft, search: '', agent: '' };
+        const next = resolveDraft({ search: '', agent: '' });
         if (validate(next)) onApply(next);
       }}
     >
@@ -101,6 +103,7 @@ export function OpsMetricFilters({
         draft={draft}
         update={updateDraft}
         fromInput={fromInput}
+        toInput={toInput}
         errorId={errorId}
       />
       {selection.search && (
@@ -120,8 +123,10 @@ export function OpsMetricFilters({
       </div>
       <Button
         onClick={() => {
+          const next = { ...defaultSelection, sort: selection.sort, order: selection.order };
           clearError();
-          onApply({ ...defaultSelection, sort: selection.sort, order: selection.order });
+          updateDraft(next);
+          onApply(next);
         }}
       >
         Clear filters
