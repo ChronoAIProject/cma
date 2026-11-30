@@ -113,6 +113,11 @@ impl Browser {
             .uri(path)
             .method(method)
             .header(header::COOKIE, format!("cma_session={session}"));
+        if path == "/auth/logout" {
+            request = request
+                .header(header::ORIGIN, "https://cma.example.test")
+                .header("x-cma-logout", "1");
+        }
         if let Some(authorization) = authorization {
             request = request.header(header::AUTHORIZATION, authorization);
         }
@@ -188,17 +193,20 @@ async fn browser_publication_change_reverifies_only_the_original_live_login() {
                     let app = if matches!(case, LocalLogout) {
                         browser.app.clone()
                     } else {
-                        crate::auth::router(AuthState::with_store(
-                            AuthMode::Trusted {
-                                subject: "fixture-peer".into(),
-                            },
-                            None,
-                            browser.fixture.store.clone(),
-                        ))
+                        crate::auth::router(
+                            AuthState::with_store(
+                                AuthMode::Trusted {
+                                    subject: "fixture-peer".into(),
+                                },
+                                None,
+                                browser.fixture.store.clone(),
+                            )
+                            .with_browser_origins(&["https://cma.example.test".parse().unwrap()]),
+                        )
                     };
                     assert_eq!(
                         browser
-                            .request_on(&app, "/auth/logout", "GET")
+                            .request_on(&app, "/auth/logout", "POST")
                             .await
                             .unwrap()
                             .status(),
@@ -286,7 +294,7 @@ async fn logout_releases_only_the_exact_login_from_durable_custody() {
         reached(&held).await;
         assert_eq!(
             browser
-                .request("/auth/logout", "GET")
+                .request("/auth/logout", "POST")
                 .await
                 .unwrap()
                 .status(),
@@ -315,15 +323,18 @@ async fn logout_releases_only_the_exact_login_from_durable_custody() {
         tokio::time::timeout(Duration::from_secs(2), final_read.reached.notified())
             .await
             .unwrap();
-        let replica = crate::auth::router(AuthState::with_store(
-            AuthMode::Trusted {
-                subject: "fixture-peer".into(),
-            },
-            None,
-            browser.fixture.store.clone(),
-        ));
+        let replica = crate::auth::router(
+            AuthState::with_store(
+                AuthMode::Trusted {
+                    subject: "fixture-peer".into(),
+                },
+                None,
+                browser.fixture.store.clone(),
+            )
+            .with_browser_origins(&["https://cma.example.test".parse().unwrap()]),
+        );
         assert_eq!(
-            Browser::request_as(&replica, &sibling, "/auth/logout", "GET", None)
+            Browser::request_as(&replica, &sibling, "/auth/logout", "POST", None)
                 .await
                 .unwrap()
                 .status(),
