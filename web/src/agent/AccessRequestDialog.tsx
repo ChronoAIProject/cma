@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert } from '../ui/Alert';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
-import { GitHubConnectionDetails } from '../connections/RepositoryConnectionRepair';
+import { GitHubConnectionCard } from '../connections/GithubConnectionCard';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { ScopePicker } from './ScopePicker';
@@ -110,6 +110,10 @@ function AccessRequestDialog({
   const [showGitHubConnections, setShowGitHubConnections] = useState(false);
   const [selection, setSelection] = useState<GithubConnectionApproval>();
   const approval = request.github_approval;
+  const [approvedGithubId, setApprovedGithubId] = useState<string>();
+  const decisionGithubId = intent?.githubConnection?.user_service_id;
+  const applying = request.status === 'connecting' || request.status === 'applying';
+  const pendingGithubId = applying ? approvedGithubId : undefined;
   const [refusedBinding, setRefusedBinding] = useState<GithubConnectionApproval>();
   const awaitingCurrentBinding =
     refusedBinding !== undefined &&
@@ -186,6 +190,7 @@ function AccessRequestDialog({
       if (!abort.signal.aborted) {
         saveAccessDecision(owner, request.agent_id, request.id);
         setSaved({});
+        setApprovedGithubId(selected.githubConnection?.user_service_id);
         if (selected.action === 'approve' && preflight.ready) setConnected(true);
         onUpdate(value);
         onRefresh();
@@ -297,8 +302,8 @@ function AccessRequestDialog({
           {approval ? (
             <>
               <p>
-                This choice changes GitHub access for Sandbox {approval.sandbox_name} (
-                {approval.sandbox_id}).
+                Use this GitHub connection for all Agents sharing access in Sandbox{' '}
+                {approval.sandbox_name}.
               </p>
               {approval.other_agents.length > 0 ? (
                 <>
@@ -310,28 +315,41 @@ function AccessRequestDialog({
                   </ul>
                 </>
               ) : null}
-              {approval.current_user_service_id ? (
-                <p>Currently selected connection: {approval.current_user_service_id}</p>
-              ) : null}
             </>
-          ) : (
-            <p>GitHub connection selection is separate from service approval.</p>
-          )}
-          {owner && approval ? (
-            <GitHubConnectionDetails
+          ) : request.status === 'pending' ? (
+            <p>
+              Approving GitHub service access does not change the selected connection or add GitHub
+              permissions.
+            </p>
+          ) : null}
+          {owner && (approval || pendingGithubId || decisionGithubId) ? (
+            <GitHubConnectionCard
               owner={owner}
               target={githubInventoryTarget}
-              selection={{
-                id: (intent?.githubConnection ?? selectedGithub)?.user_service_id,
-                disabled: pending || !!intent || !!saved.error || awaitingCurrentBinding,
-                onSelect: (id) =>
-                  setSelection({
-                    sandbox_id: approval.sandbox_id,
-                    user_service_id: id,
-                    scope_revision: approval.scope_revision,
-                    credential_generation: approval.credential_generation,
-                  }),
-              }}
+              currentId={approval?.current_user_service_id ?? null}
+              decision={
+                pendingGithubId
+                  ? { kind: 'applying', id: pendingGithubId }
+                  : decisionGithubId
+                    ? { kind: 'confirming', id: decisionGithubId }
+                    : undefined
+              }
+              selection={
+                approval && request.status === 'pending'
+                  ? {
+                      id: intent ? undefined : selectedGithub?.user_service_id,
+                      disabled: pending || !!intent || !!saved.error || awaitingCurrentBinding,
+                      onRefresh: () => setSelection(undefined),
+                      onSelect: (id) =>
+                        setSelection({
+                          sandbox_id: approval.sandbox_id,
+                          user_service_id: id,
+                          scope_revision: approval.scope_revision,
+                          credential_generation: approval.credential_generation,
+                        }),
+                    }
+                  : undefined
+              }
             />
           ) : owner && services.includes('api-github') ? (
             <>
@@ -343,7 +361,7 @@ function AccessRequestDialog({
                 {showGitHubConnections ? 'Hide GitHub connections' : 'Manage GitHub connections'}
               </Button>
               {showGitHubConnections ? (
-                <GitHubConnectionDetails owner={owner} target={preflight.target} />
+                <GitHubConnectionCard owner={owner} target={preflight.target} currentId={null} />
               ) : null}
             </>
           ) : null}
@@ -352,7 +370,10 @@ function AccessRequestDialog({
       {request.status === 'pending' ? (
         <ScopePicker
           value={services}
-          onChange={setServices}
+          onChange={(value) => {
+            setSelection(undefined);
+            setServices(value);
+          }}
           fixed={granted}
           requested={request.services}
           disabled={pending || !!intent || !!saved.error}

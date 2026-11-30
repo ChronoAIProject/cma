@@ -28,6 +28,7 @@ export default defineConfig({
     'usage-initial.check.ts',
     'usage-search.check.ts',
     'usage-legal-consent.check.ts',
+    'legal-consent-entry.check.ts',
     'usage-runtime-status.check.ts',
     'operations-activity-sandbox-a11y.check.ts',
     'spend-controls.check.ts',
