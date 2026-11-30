@@ -223,9 +223,9 @@ mod receipt_tests {
                 },
             ),
         };
-        let bson = mongodb::bson::to_document(&receipt).unwrap();
+        let bson = mongodb::bson::serialize_to_document(&receipt).unwrap();
         assert_eq!(
-            mongodb::bson::from_document::<DurableAgentControlReceipt>(bson).unwrap(),
+            mongodb::bson::deserialize_from_document::<DurableAgentControlReceipt>(bson).unwrap(),
             receipt
         );
     }
