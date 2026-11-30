@@ -67,14 +67,20 @@ pub(super) fn validate_agent_delta(
             if kind == PublicationKind::Stop =>
         {
             let mut expected = current.clone();
-            expected.settle_owner_stop_turn().as_ref() == mutation.agent_logs.first()
+            let expected_logs = expected
+                .settle_owner_stop(&mutation.appended_at)
+                .map_err(|_| SandboxStoreError::Conflict)?;
+            expected_logs == mutation.agent_logs[..mutation.agent_logs.len() - 1]
                 && expected.conversation.active_turn == next.conversation.active_turn
                 && expected.conversation.observations == next.conversation.observations
+                && expected.conversation.first_message == next.conversation.first_message
         }
-        _ => current.conversation.active_turn == next.conversation.active_turn,
+        _ => {
+            current.conversation.active_turn == next.conversation.active_turn
+                && first_message_matches(current, next, mutation, kind)?
+        }
     };
     if !interaction_matches
-        || !first_message_matches(current, next, mutation, kind)?
         || current.conversation.operation != next.conversation.operation
         || current.conversation.queued_messages != next.conversation.queued_messages
         || (identity_changed && !opened)

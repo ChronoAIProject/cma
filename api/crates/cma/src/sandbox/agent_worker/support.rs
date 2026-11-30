@@ -122,7 +122,6 @@ impl WorkerFailure {
         self.class
     }
 
-    #[cfg(test)]
     pub(in crate::sandbox::agent_worker) fn is_retryable(&self) -> bool {
         self.retryable
     }
