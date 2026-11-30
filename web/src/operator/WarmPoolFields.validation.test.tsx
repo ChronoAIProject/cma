@@ -36,7 +36,7 @@ it('explains invalid existing-pool targets without sending a resize', async () =
   const client = operatorClient();
   render(<WarmPools client={client} />);
   const row = await screen.findByRole('row', { name: /Warm pool/ });
-  const input = within(row).getByLabelText('Ready Sandbox target') as HTMLInputElement;
+  const input = within(row).getByLabelText(/^Ready Sandbox target/) as HTMLInputElement;
   fireEvent.change(input, { target: { value: '-1' } });
   expect(input).toHaveAttribute('aria-invalid', 'true');
   expect(input).toHaveAccessibleDescription(input.validationMessage);
@@ -44,6 +44,6 @@ it('explains invalid existing-pool targets without sending a resize', async () =
   expect(client.admin.resizeWarmPool).not.toHaveBeenCalled();
   fireEvent.change(input, { target: { value: '4' } });
   expect(input).toHaveAttribute('aria-invalid', 'false');
-  await userEvent.click(within(row).getByRole('button', { name: 'Update target' }));
+  await userEvent.click(within(row).getByRole('button', { name: /^Update target/ }));
   await screen.findByText('Target saved.');
 });
