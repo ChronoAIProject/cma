@@ -92,11 +92,12 @@ export function registerChannelUpdateRecoveryCases() {
           url: 'https://example.test/result',
           hmac_key_id: ' legacy',
         };
-        initial.definition.reply = {
+        const initialReply = {
           auto_final: true,
           ack_after_ms: 0,
           sinks: [{ type: 'sync' }, webhook],
         };
+        initial.definition.reply = initialReply;
         const { state } = await setup(page, baseURL!, initial);
         await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
         const attempts: { body: string | null; key?: string }[] = [];
@@ -114,7 +115,7 @@ export function registerChannelUpdateRecoveryCases() {
               definition: {
                 ...state.row.definition,
                 name: 'Confirmed edit',
-                reply: { ...initial.definition.reply, sinks: [webhook] },
+                reply: { ...initialReply, sinks: [webhook] },
               },
             };
             return route.abort();
