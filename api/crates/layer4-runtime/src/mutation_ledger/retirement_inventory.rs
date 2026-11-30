@@ -34,6 +34,7 @@ pub(crate) use deactivation::DeactivationReceipt;
 pub(crate) use selection::{
     Selection, MAX_BYTES as MAX_SELECTION_BYTES, MAX_ROWS as MAX_SELECTION_ROWS,
 };
+pub(crate) use source_check::BoundedRetirementEvidence;
 
 const ROWS: usize = 64;
 const BYTES: usize = 2 * 1024 * 1024;

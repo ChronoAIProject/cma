@@ -264,3 +264,95 @@ async fn retirement_source_query_failure_preserves_database_and_emergency_reserv
         fixture.open_historical(false).await.close().await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn bounded_retirement_evidence_binds_archive_bytes_after_receipt_eviction() {
+    use crate::mutation_ledger::{
+        ring_tests::mutation, MutationLifetime, MutationOutcome, MutationScope,
+    };
+    use layer3_adapter::{wire::v4::PurgeAgentSlotReceipt, AgentSlot};
+
+    let fixture = Fixture::new();
+    let ledger = fixture.open(true).await;
+    // The ring and filesystem remain real. Separate fault tests exercise the
+    // connection's production synchronization policy.
+    ledger
+        .storage
+        .call(|db| {
+            db.pragma_update(None, "synchronous", "OFF").unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let scope = MutationScope::AgentSlot {
+        workspace: "workspace".into(),
+        slot: "sample".into(),
+    };
+    let request = |fence| crate::mutation_ledger::Mutation {
+        lifetime: MutationLifetime::Home,
+        ..mutation(scope.clone(), fence, "purge_agent_slot")
+    };
+    let complete = |n| PurgeAgentSlotReceipt {
+        rt_op_id: request(n).rt_op_id,
+        slot: AgentSlot::new("sample"),
+    };
+    let store = ledger.store_id().await.unwrap();
+    let original = request(1);
+    assert!(ledger
+        .read_bounded_retirement_evidence(store.clone(), original.clone())
+        .await
+        .is_err());
+    let mut archived = None;
+    for n in 1..=257 {
+        let permit = ledger.admit_mutation(n, request(n)).await.unwrap().unwrap();
+        ledger.begin_mutation(&permit).await.unwrap().unwrap();
+        ledger
+            .finish_mutation(
+                &permit,
+                MutationOutcome::Completed {
+                    receipt: serde_json::to_value(complete(n)).unwrap(),
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        if n == 1 {
+            let before = ledger.snapshot().await.unwrap();
+            let proof = ledger
+                .read_bounded_retirement_evidence(store.clone(), original.clone())
+                .await
+                .unwrap();
+            assert_eq!(proof.receipt(), &complete(1));
+            assert_eq!(ledger.snapshot().await.unwrap(), before);
+            archived = Some(proof.encode().unwrap());
+        }
+    }
+    assert!(ledger
+        .read_bounded_retirement_evidence(store.clone(), original.clone())
+        .await
+        .is_err());
+    ledger.close().await.unwrap();
+
+    let bytes = archived.unwrap();
+    let fingerprint = format!("{:x}", Sha256::digest(&bytes));
+    let proof = BoundedRetirementEvidence::decode_verified(&bytes, &fingerprint, &store, &original)
+        .unwrap();
+    assert_eq!(proof.receipt(), &complete(1));
+    assert!(BoundedRetirementEvidence::decode_verified(
+        &bytes,
+        &fingerprint,
+        "wrong-store",
+        &original
+    )
+    .is_err());
+    assert!(
+        BoundedRetirementEvidence::decode_verified(&bytes, &fingerprint, &store, &request(2))
+            .is_err()
+    );
+    let mut changed = bytes;
+    changed.push(b' ');
+    assert!(
+        BoundedRetirementEvidence::decode_verified(&changed, &fingerprint, &store, &original)
+            .is_err()
+    );
+}
