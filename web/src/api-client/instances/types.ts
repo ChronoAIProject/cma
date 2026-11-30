@@ -24,19 +24,17 @@ import {
 
 export const sandboxStatus = enumeration(
   'provisioning',
-  'installing',
   'active',
   'pausing',
   'paused',
   'reviving',
-  'credential_rotating',
   'rotating',
-  'failed',
   'retiring',
+  'failed',
   'retired',
 );
 export type SandboxStatus = Output<typeof sandboxStatus>;
-export const workspaceStatus = enumeration('preparing', 'ready', 'failed', 'removing', 'removed');
+export const workspaceStatus = enumeration('preparing', 'ready', 'removing', 'failed', 'removed');
 export type WorkspaceStatus = Output<typeof workspaceStatus>;
 export const worktreeStatus = enumeration('creating', 'ready', 'failed', 'removing', 'removed');
 export type WorktreeStatus = Output<typeof worktreeStatus>;
@@ -46,9 +44,12 @@ export const agentStatus = enumeration(
   'working',
   'waiting_approval',
   'paused',
+  'stopping',
   'stopped',
-  'deleted',
+  'restarting',
+  'deleting',
   'failed',
+  'deleted',
 );
 export type AgentStatus = Output<typeof agentStatus>;
 export const failure = object({ class: text, detail: text, remediation: optional(text) });

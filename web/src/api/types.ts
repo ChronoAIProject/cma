@@ -1,27 +1,7 @@
-export type SandboxStatus =
-  | 'provisioning'
-  | 'installing'
-  | 'active'
-  | 'pausing'
-  | 'paused'
-  | 'reviving'
-  | 'credential_rotating'
-  | 'rotating'
-  | 'failed'
-  | 'retiring'
-  | 'retired';
+import type { AgentStatus, SandboxStatus, WorkspaceStatus } from '@cma/client';
 
-export type WorkspaceStatus = 'preparing' | 'ready' | 'failed' | 'removing' | 'removed';
+export type { AgentStatus, SandboxStatus, WorkspaceStatus };
 export type WorktreeStatus = 'creating' | 'ready' | 'failed' | 'removing' | 'removed';
-export type AgentStatus =
-  | 'starting'
-  | 'ready'
-  | 'working'
-  | 'waiting_approval'
-  | 'paused'
-  | 'stopped'
-  | 'deleted'
-  | 'failed';
 
 export interface ProfileReference {
   readonly id: string;

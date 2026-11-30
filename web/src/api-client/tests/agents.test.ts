@@ -13,6 +13,31 @@ import {
 } from './resource-fixtures.js';
 
 describe('Agent resource commands', () => {
+  it.each([
+    'starting',
+    'ready',
+    'working',
+    'waiting_approval',
+    'paused',
+    'stopping',
+    'stopped',
+    'restarting',
+    'deleting',
+    'failed',
+    'deleted',
+  ])('decodes the canonical Agent status %s', async (status) => {
+    const test = transport();
+    const detail = { ...agent, status };
+    test.answer(detail);
+    expect(await test.client.agents.read(agent.id)).toEqual(detail);
+  });
+
+  it('refuses an unknown Agent status', async () => {
+    const test = transport();
+    test.answer({ ...agent, status: 'unknown' });
+    await expect(test.client.agents.read(agent.id)).rejects.toBeInstanceOf(ProtocolError);
+  });
+
   it('preserves optional pinned Sandbox Profile readability in Agent details', async () => {
     const test = transport();
     for (const readable of [true, false, undefined]) {

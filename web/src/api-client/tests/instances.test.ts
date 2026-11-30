@@ -16,6 +16,49 @@ import {
 } from './resource-fixtures.js';
 
 describe('Sandbox hierarchy resources', () => {
+  it.each([
+    'provisioning',
+    'active',
+    'pausing',
+    'paused',
+    'reviving',
+    'rotating',
+    'retiring',
+    'failed',
+    'retired',
+  ])('decodes the canonical Sandbox status %s', async (status) => {
+    const test = transport();
+    const detail = {
+      ...sandbox,
+      status,
+      workspace_count: 0,
+      worktree_count: 0,
+      agent_count: 0,
+      workspaces: [],
+    };
+    test.answer(detail);
+    expect(await test.client.sandboxes.read(sandbox.id)).toEqual(detail);
+  });
+
+  it.each(['preparing', 'ready', 'removing', 'failed', 'removed'])(
+    'decodes the canonical Workspace status %s',
+    async (status) => {
+      const test = transport();
+      const detail = {
+        ...workspace,
+        status,
+        worktrees: [],
+        agents: [],
+        worktree_count: 0,
+        agent_count: 0,
+      };
+      test.answer(detail);
+      expect(await test.client.workspaces.read(workspace.id)).toEqual(detail);
+      test.answer({ ...detail, status: 'unknown' });
+      await expect(test.client.workspaces.read(workspace.id)).rejects.toBeInstanceOf(ProtocolError);
+    },
+  );
+
   it('recovers original Workspace preparation with a keyed empty command and exact identity', async () => {
     const test = transport();
     const pending = { ...workspace, status: 'preparing' };
@@ -266,10 +309,12 @@ describe('Sandbox hierarchy resources', () => {
 
   it('requires closed states, mandatory fields, safe cursors and exact statuses', async () => {
     const test = transport();
-    test.answer({ ...sandbox, status: 'running' }, 201);
-    await expect(
-      test.client.sandboxes.create({ sandbox_profile: reference }, command),
-    ).rejects.toBeInstanceOf(ProtocolError);
+    for (const status of ['running', 'installing', 'credential_rotating']) {
+      test.answer({ ...sandbox, status }, 201);
+      await expect(
+        test.client.sandboxes.create({ sandbox_profile: reference }, command),
+      ).rejects.toBeInstanceOf(ProtocolError);
+    }
     test.answer(workspace);
     await expect(test.client.workspaces.read(workspace.id)).rejects.toBeInstanceOf(ProtocolError);
     test.answer(sandbox);
