@@ -172,6 +172,25 @@ pub trait OwnershipStore: Send + Sync {
         agent_id: &AgentId,
         instance_id: &str,
     ) -> Result<Option<OwnershipLease>, OwnershipError>;
+    /// Resolve persisted lineage for callers that have only an Agent ID.
+    /// Stores without persisted parents can keep using the ID entry point.
+    async fn placement_target(
+        &self,
+        _agent_id: &AgentId,
+    ) -> Result<Option<AgentPlacementTarget>, OwnershipError> {
+        Ok(None)
+    }
+    /// Acquire authority for the exact persisted Agent and its parent.
+    async fn acquire_target(
+        &self,
+        target: &AgentPlacementTarget,
+        instance_id: &str,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        self.acquire(&target.agent_id, instance_id).await
+    }
+    fn parent_placement(&self) -> Option<&dyn ParentPlacement> {
+        None
+    }
     /// Order a read of exact acquisition custody after any in-flight write
     /// from a completed or cancelled acquisition task. Return this member's
     /// token even when its lease has expired.

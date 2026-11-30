@@ -10,8 +10,8 @@ use tokio::sync::{watch, Mutex, RwLock};
 use tokio::time::Instant;
 
 use super::{
-    candidates, Authority, MaintenancePolicy, Member, OwnershipError, OwnershipLease,
-    OwnershipStore, OwnershipToken, STORE_DEADLINE_MS,
+    candidates, AgentPlacementTarget, Authority, MaintenancePolicy, Member, Membership,
+    OwnershipError, OwnershipLease, OwnershipStore, OwnershipToken, STORE_DEADLINE_MS,
 };
 use crate::AgentId;
 
@@ -174,10 +174,26 @@ impl OwnershipCoordinator {
     /// Returns existing current authority. A new acquisition is declined with
     /// None, without a store call, while the latest heartbeat tick was skipped.
     pub async fn acquire(&self, id: &AgentId) -> Result<Option<Arc<Authority>>, OwnershipError> {
+        self.acquire_at(id, None).await
+    }
+
+    /// Acquire an Agent named by a validated persisted parent placement.
+    pub async fn acquire_target(
+        &self,
+        target: &AgentPlacementTarget,
+    ) -> Result<Option<Arc<Authority>>, OwnershipError> {
+        self.acquire_at(&target.agent_id, Some(target)).await
+    }
+
+    async fn acquire_at(
+        &self,
+        id: &AgentId,
+        target: Option<&AgentPlacementTarget>,
+    ) -> Result<Option<Arc<Authority>>, OwnershipError> {
         if self.contains_failures() {
-            self.acquire_contained(id).await
+            self.acquire_contained(id, target).await
         } else {
-            self.acquire_legacy(id).await
+            self.acquire_legacy(id, target).await
         }
     }
 
@@ -191,6 +207,23 @@ impl OwnershipCoordinator {
     ) -> Result<Option<Arc<Authority>>, OwnershipError> {
         let acquire = self.acquire(id);
         if token.agent_id == *id && self.store.receiver_diagnostics_enabled() {
+            super::receiver_diagnostics::trace_acquisition(token, request_sha256, acquire).await
+        } else {
+            acquire.await
+        }
+    }
+
+    pub async fn acquire_observed_target(
+        &self,
+        target: &AgentPlacementTarget,
+        token: &OwnershipToken,
+        request_sha256: &str,
+    ) -> Result<Option<Arc<Authority>>, OwnershipError> {
+        if token.agent_id != target.agent_id {
+            return Err(OwnershipError::Stale);
+        }
+        let acquire = self.acquire_target(target);
+        if self.store.receiver_diagnostics_enabled() {
             super::receiver_diagnostics::trace_acquisition(token, request_sha256, acquire).await
         } else {
             acquire.await
@@ -290,14 +323,7 @@ impl OwnershipCoordinator {
             if authority.retiring.load(Ordering::Acquire) {
                 continue;
             }
-            if candidates(
-                &authority.token.agent_id,
-                membership,
-                Some(&self.instance_id),
-            )?
-            .first()
-            .is_some_and(|preferred| preferred.instance_id != self.instance_id)
-            {
+            if self.handoff_preferred_elsewhere(&authority, membership)? {
                 handoffs.push(authority);
             }
             if handoffs.len() == 4 {
@@ -312,6 +338,26 @@ impl OwnershipCoordinator {
             ));
         }
         Ok(handoffs)
+    }
+
+    pub(super) fn handoff_preferred_elsewhere(
+        &self,
+        authority: &Authority,
+        membership: &Membership,
+    ) -> Result<bool, OwnershipError> {
+        let preferred = if let Some(placement) = self.store.parent_placement() {
+            let target = authority.placement_target().ok_or(OwnershipError::Stale)?;
+            placement.preferred_member(&target.sandbox_id, membership)?
+        } else {
+            candidates(
+                &authority.token.agent_id,
+                membership,
+                Some(&self.instance_id),
+            )?
+            .into_iter()
+            .next()
+        };
+        Ok(preferred.is_some_and(|preferred| preferred.instance_id != self.instance_id))
     }
 
     /// Select cleanup at consumption time: the renewal watch may discard

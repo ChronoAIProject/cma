@@ -191,14 +191,7 @@ impl OwnershipCoordinator {
             if !authority.is_current() {
                 continue;
             }
-            if candidates(
-                &authority.token.agent_id,
-                membership,
-                Some(&self.instance_id),
-            )?
-            .first()
-            .is_some_and(|member| member.instance_id != self.instance_id)
-            {
+            if self.handoff_preferred_elsewhere(&authority, membership)? {
                 hints.push(authority);
                 if hints.len() == 4 {
                     break;

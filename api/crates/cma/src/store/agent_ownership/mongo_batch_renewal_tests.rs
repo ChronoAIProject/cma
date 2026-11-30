@@ -4,18 +4,53 @@ use mongodb::options::ClientOptions;
 
 const INSTANCE: &str = "batch-member";
 
+async fn seed_agent(store: &MongoAgentOwnership, id: &AgentId, parent: &SandboxId) {
+    store
+        .database
+        .collection::<Document>(super::super::super::sandbox_mongo::AGENTS)
+        .insert_one(doc! {
+            "_id": id.as_str(),
+            "sandbox_id": parent.as_str(),
+            "shard_id": i32::from(sandbox_shard_id(parent.as_str())),
+            "record": {"sandbox_id": parent.as_str()},
+        })
+        .await
+        .unwrap();
+}
+
+fn parent_assigned_to(member: &str, membership: &Membership) -> SandboxId {
+    (0..layer2_core::SHARD_BUCKET_COUNT)
+        .map(|index| SandboxId(format!("batch-parent-{index}")))
+        .find(|parent| {
+            crate::agent_manager::shard_router::preferred_member(parent, membership)
+                .unwrap()
+                .is_some_and(|preferred| preferred.instance_id == member)
+        })
+        .expect("fixture member must receive a bucket")
+}
+
 async fn owners(store: &MongoAgentOwnership) -> [OwnershipToken; 2] {
     store.register(member(INSTANCE)).await.unwrap();
+    // Choose lineage that will move to the peer when the ring grows. A fresh
+    // singleton will own that same lineage during the initial acquisitions.
+    let two_members = Membership {
+        now_ms: 0,
+        members: [INSTANCE, "batch-peer-0"]
+            .into_iter()
+            .map(|id| Member {
+                expires_at_ms: 1,
+                ..member(id)
+            })
+            .collect(),
+    };
+    let parent = parent_assigned_to("batch-peer-0", &two_members);
     let mut tokens = Vec::new();
-    for id in ["batch-agent-a", "batch-agent-b"] {
-        tokens.push(
-            store
-                .acquire(&AgentId(id.into()), INSTANCE)
-                .await
-                .unwrap()
-                .unwrap()
-                .token,
-        );
+    for id in [
+        AgentId("batch-agent-a".into()),
+        AgentId("batch-agent-b".into()),
+    ] {
+        seed_agent(store, &id, &parent).await;
+        tokens.push(store.acquire(&id, INSTANCE).await.unwrap().unwrap().token);
     }
     tokens.try_into().unwrap()
 }
@@ -117,7 +152,19 @@ async fn partial_bulk_match_never_renews_successor_epoch() {
     let tokens = owners(&store).await;
     let peer = "batch-peer-0";
     store.register(member(peer)).await.unwrap();
-    assert_eq!(preferred(&store, &tokens[0].agent_id).await, peer);
+    let target = store
+        .placement_target(&tokens[0].agent_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        store
+            .preferred_member(&target.sandbox_id, &store.membership().await.unwrap())
+            .unwrap()
+            .unwrap()
+            .instance_id,
+        peer
+    );
     expire(&store, &tokens[0]).await;
 
     let app = format!("batch-takeover-{}", uuid::Uuid::new_v4().simple());
@@ -187,10 +234,13 @@ async fn batch_renewal_refuses_member_drain_while_a_peer_keeps_its_fence() {
     let tokens = owners(&store).await;
     store.register(member("batch-peer")).await.unwrap();
     let membership = store.membership().await.unwrap();
-    let peer_id = (0..100)
-        .map(|index| AgentId(format!("peer-{index}")))
-        .find(|id| candidates(id, &membership, None).unwrap()[0].instance_id == "batch-peer")
-        .unwrap();
+    let peer_id = AgentId("peer-agent".into());
+    seed_agent(
+        &store,
+        &peer_id,
+        &parent_assigned_to("batch-peer", &membership),
+    )
+    .await;
     let peer = store
         .acquire(&peer_id, "batch-peer")
         .await
@@ -290,6 +340,7 @@ async fn ambiguous_commit_never_extends_unconfirmed_deadline() {
 
     let store = Arc::new(fixture().await);
     let agent = AgentId("withheld-batch-agent".into());
+    seed_agent(&store, &agent, &SandboxId("withheld-batch-parent".into())).await;
     let routed = RoutedStore::new(store.clone(), agent.clone()).await;
     let coordinator =
         OwnershipCoordinator::prepare_with_options(routed.clone(), member(INSTANCE), false, true);
@@ -429,6 +480,7 @@ async fn one_owner_update_many_for_1_8_9_and_full_capacity() {
     for size in [1, 8, 9, full] {
         for index in tokens.len()..size {
             let id = AgentId(format!("batch-count-{index}"));
+            seed_agent(&store, &id, &SandboxId("batch-count-parent".into())).await;
             tokens.push(store.acquire(&id, INSTANCE).await.unwrap().unwrap().token);
         }
         commands.lock().unwrap().clear();
@@ -457,16 +509,21 @@ async fn lifecycle_bulk_renewal_refreshes_only_exact_live_claims() {
     let collection_name = super::super::renewal_batch::lifecycle_coll(LifecycleResource::Agent);
     let collection = store.database.collection::<Document>(collection_name);
     let now = store.server_now().await.unwrap();
-    let ids = ["incumbent", "successor", "malformed", "terminal"];
+    let ids = ["incumbent", "successor", "malformed", "terminal", "expired"];
     let mut claims = Vec::new();
     let mut original = Vec::new();
     for id in ids {
+        let admitted_at = if id == "expired" {
+            now - 6_000
+        } else {
+            now - 1_000
+        };
         let lease = ActiveOpLease::successor(
             None,
             format!("stop-{id}"),
             MajorOpKind::StopAgent,
             INSTANCE.into(),
-            now - 1_000,
+            admitted_at,
         )
         .unwrap();
         let mut encoded = serialize_to_document(&lease).unwrap();
@@ -489,7 +546,7 @@ async fn lifecycle_bulk_renewal_refreshes_only_exact_live_claims() {
         claims.push(LifecycleLeaseClaim {
             resource: LifecycleResource::Agent,
             resource_id: id.into(),
-            status: "stopping".into(),
+            status: status.into(),
             lease,
         });
     }
@@ -533,6 +590,18 @@ async fn containment_and_default_both_use_bulk_renewal() {
     use std::sync::Arc;
     for contained in [false, true] {
         let (store, commands) = monitored_fixture().await;
+        let peer = "batch-policy-peer";
+        let future_membership = Membership {
+            now_ms: 0,
+            members: [INSTANCE, peer]
+                .into_iter()
+                .map(|id| Member {
+                    expires_at_ms: 1,
+                    ..member(id)
+                })
+                .collect(),
+        };
+        let parent = parent_assigned_to(peer, &future_membership);
         let settings = AgentManagerReplicas {
             relay_address: "http://fixture.invalid:8080".into(),
             max_owned_agents: 16,
@@ -568,12 +637,30 @@ async fn containment_and_default_both_use_bulk_renewal() {
             }
             for index in acquired..size {
                 let id = AgentId(format!("batch-policy-{index}"));
+                seed_agent(&store, &id, &parent).await;
                 assert!(coordinator.acquire(&id).await.unwrap().is_some());
             }
             acquired = size;
             commands.lock().unwrap().clear();
             coordinator.maintain().await.unwrap();
             assert_owner_commands(&commands, size, label);
+        }
+        store.register(member(peer)).await.unwrap();
+        if contained {
+            tokio::time::sleep(std::time::Duration::from_millis(
+                layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS,
+            ))
+            .await;
+        }
+        let hints = coordinator.maintain().await.unwrap();
+        assert_eq!(hints.len(), 4);
+        for authority in hints {
+            assert!(authority.is_current());
+            let target = authority
+                .placement_target()
+                .expect("handoff uses persisted lineage");
+            assert_eq!(target.sandbox_id, parent);
+            assert_eq!(target.agent_id, authority.token.agent_id);
         }
         store.database.drop().await.unwrap();
     }

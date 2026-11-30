@@ -2,12 +2,12 @@
 
 use futures_util::TryStreamExt;
 use layer2_core::agent_ownership::{
-    LifecycleLeaseClaim, LifecycleResource, Member, Membership, OwnershipError, OwnershipFailure,
-    OwnershipLease, OwnershipStore, OwnershipToken, ReconciliationOwner, DEFAULT_LEASE_MS,
-    PROTOCOL_VERSION,
+    AgentPlacementTarget, LifecycleLeaseClaim, LifecycleResource, Member, Membership,
+    OwnershipError, OwnershipFailure, OwnershipLease, OwnershipStore, OwnershipToken,
+    ParentPlacement, ReconciliationOwner, DEFAULT_LEASE_MS, PROTOCOL_VERSION,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::AgentId;
+use layer2_core::{sandbox_shard_id, AgentId, SandboxId};
 use mongodb::bson::{doc, Document};
 use mongodb::{Client, ClientSession, Collection, Database};
 
@@ -196,6 +196,16 @@ impl MongoAgentOwnership {
     }
 }
 
+impl ParentPlacement for MongoAgentOwnership {
+    fn preferred_member<'a>(
+        &self,
+        parent: &SandboxId,
+        membership: &'a Membership,
+    ) -> Result<Option<&'a Member>, OwnershipError> {
+        crate::agent_manager::shard_router::preferred_member(parent, membership)
+    }
+}
+
 #[async_trait::async_trait]
 impl OwnershipStore for MongoAgentOwnership {
     fn receiver_diagnostics_enabled(&self) -> bool {
@@ -306,7 +316,53 @@ impl OwnershipStore for MongoAgentOwnership {
         agent_id: &AgentId,
         instance_id: &str,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
-        self.acquire_owner(agent_id, instance_id).await
+        let target = self
+            .placement_target(agent_id)
+            .await?
+            .ok_or(OwnershipError::Stale)?;
+        self.acquire_target(&target, instance_id).await
+    }
+
+    async fn placement_target(
+        &self,
+        agent_id: &AgentId,
+    ) -> Result<Option<AgentPlacementTarget>, OwnershipError> {
+        let row = self
+            .database
+            .collection::<Document>(super::sandbox_mongo::AGENTS)
+            .find_one(doc! {"_id": agent_id.as_str()})
+            .projection(doc! {"sandbox_id": 1, "record.sandbox_id": 1, "shard_id": 1})
+            .await
+            .map_err(unavailable)?
+            .ok_or(OwnershipError::Stale)?;
+        let parent = row.get_str("sandbox_id").map_err(invalid)?;
+        let record = row.get_document("record").map_err(invalid)?;
+        let shard = row
+            .get_i64("shard_id")
+            .or_else(|_| row.get_i32("shard_id").map(i64::from))
+            .map_err(invalid)?;
+        if parent.is_empty()
+            || record.get_str("sandbox_id").map_err(invalid)? != parent
+            || i64::from(sandbox_shard_id(parent)) != shard
+        {
+            return Err(OwnershipError::Stale);
+        }
+        Ok(Some(AgentPlacementTarget {
+            agent_id: agent_id.clone(),
+            sandbox_id: SandboxId(parent.into()),
+        }))
+    }
+
+    async fn acquire_target(
+        &self,
+        target: &AgentPlacementTarget,
+        instance_id: &str,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        self.acquire_owner(target, instance_id, self).await
+    }
+
+    fn parent_placement(&self) -> Option<&dyn ParentPlacement> {
+        Some(self)
     }
 
     async fn reconcile_acquisition(
