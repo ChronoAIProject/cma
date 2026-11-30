@@ -4,10 +4,12 @@ const format = new Intl.NumberFormat('en');
 const unreported = 'not reported';
 
 export const usageDefinitions = {
-  context: 'Latest provider observation for one context window.',
-  total: 'Provider-reported input and output accumulated for this Agent.',
-  turn: 'Provider-reported usage attributed to this CMA turn.',
-  billing: 'Input includes any cache reads. Cache breakdown and billed usage are unavailable here.',
+  context: 'Latest context usage reported by the model provider.',
+  total:
+    'Input and output reported across all model calls for this Agent. Each call may include earlier context again.',
+  turn: 'Usage from the model calls in this turn.',
+  billing:
+    'Provider-reported input may include cache reads. Cache breakdown and billed usage are unavailable here.',
 };
 
 export function contextFraction(usage: AgentUsage | undefined): number | undefined {
