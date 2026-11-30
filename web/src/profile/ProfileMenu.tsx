@@ -37,6 +37,7 @@ const MENU_ROUTES: Readonly<Record<string, AppRoute>> = {
   docs: { kind: 'docs' },
   operations: { kind: 'operations' },
   usage: { kind: 'usage' },
+  'account-deletion': { kind: 'account_deletion' },
 };
 
 export function initialsFor(user: Pick<User, 'displayName' | 'email' | 'handle'>): string {
@@ -120,6 +121,9 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
       : []),
     ...(user.privacyExport === true
       ? [{ id: 'privacy-export', icon: <IconBrowseOutline16 />, label: 'Export account data' }]
+      : []),
+    ...(!user.visitor && onNavigate
+      ? [{ id: 'account-deletion', icon: <IconBrowseOutline16 />, label: 'Account deletion' }]
       : []),
     ...(canOperate
       ? [{ id: 'operations', icon: <IconSettingsOutline16 />, label: 'Operations' }]
