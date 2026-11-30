@@ -36,6 +36,7 @@ pub type ChannelGate = (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
 
 pub struct Memory {
     pub rows: Mutex<BTreeMap<String, Row>>,
+    pub record_reads: Mutex<BTreeMap<String, usize>>,
     pub channel: Mutex<Vec<u8>>,
     pub now: Arc<AtomicI64>,
     pub user: Mutex<Value>,
@@ -80,6 +81,7 @@ impl Fixture {
         ));
         let memory = Arc::new(Memory {
             rows: Mutex::new(BTreeMap::new()),
+            record_reads: Mutex::new(BTreeMap::new()),
             channel: Mutex::new(
                 seal_blob(
                     &keys,
@@ -257,6 +259,12 @@ async fn list(State(state): State<Arc<Memory>>, Query(query): Query<PageQuery>) 
     Json(json!({"items":items})).into_response()
 }
 async fn load(State(state): State<Arc<Memory>>, Path(id): Path<String>) -> Response {
+    *state
+        .record_reads
+        .lock()
+        .unwrap()
+        .entry(id.clone())
+        .or_default() += 1;
     let rows = state.rows.lock().unwrap();
     match rows.get(&id).filter(|r| {
         r.expiry
