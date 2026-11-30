@@ -54,6 +54,7 @@ async fn process_loss_retains_object_home_and_conversations_across_every_worker_
     let (fixture, active, mut now) = active_fixture().await;
     let agent = lifecycle_recovery_tests::prepare_agent(&fixture.harness, &active, now, 1).await;
     let original = fixture.backend.snapshot().await;
+    let original_request = fixture.backend.request().await;
     fixture.backend.restart_process().await;
     now = after_durable_boundary(&active).await;
     reconcile(&fixture, now).await;
@@ -95,6 +96,13 @@ async fn process_loss_retains_object_home_and_conversations_across_every_worker_
     let after = resumed.runtime.as_ref().unwrap();
     assert_eq!(after.runtime_id, before.runtime_id);
     assert_eq!(after.runtime_version, before.runtime_version);
+    let replacement_request = fixture.backend.request().await;
+    assert_eq!(replacement_request.image.uri, after.runtime_version);
+    assert_eq!(replacement_request.image, original_request.image);
+    assert_eq!(
+        replacement_request.metadata["cma/image-sha256"],
+        original_request.metadata["cma/image-sha256"]
+    );
     assert!(after.provision_generation > before.provision_generation);
     assert_ne!(after.boot_id, before.boot_id);
     assert_eq!(resumed.lifecycle.home, active.lifecycle.home);

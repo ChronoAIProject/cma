@@ -96,11 +96,7 @@ async fn codex_selects_registered_desktop_image_without_changing_headless_or_adm
         (2000, 8192)
     );
     assert_eq!(selected.spec.home, home.policy);
-    let template = fixture.row("sandboxtemplates", &selected.template_name);
-    assert_eq!(
-        template["spec"]["podTemplate"]["spec"]["containers"][0]["image"],
-        desktop.uri
-    );
+    assert_template_image(&fixture, &selected, &desktop.uri);
     assert_eq!(
         fixture.row("sandboxwarmpools", &selected.name)["spec"]["replicas"],
         0
@@ -112,12 +108,22 @@ async fn codex_selects_registered_desktop_image_without_changing_headless_or_adm
         .unwrap()
         .unwrap();
     assert_eq!(original.spec.image, headless.image);
+    assert_template_image(&fixture, &original, &headless.image.uri);
     assert_ne!(original.name, selected.name);
     let before = fixture.state.lock().unwrap().calls.len();
     request.spec.runtime_image = Some(format!("registry.example/other@sha256:{}", "c".repeat(64)));
     assert!(adapter.select_native_pool(&request, &home).await.is_err());
     assert_eq!(fixture.state.lock().unwrap().calls.len(), before);
     no_storage_effects(&fixture);
+}
+
+fn assert_template_image(fixture: &Fixture, pool: &NativePoolBinding, image: &str) {
+    let template = fixture.row("sandboxtemplates", &pool.template_name);
+    let pod = &template["spec"]["podTemplate"]["spec"];
+    assert_eq!(pod["containers"][0]["name"], "runtime");
+    assert_eq!(pod["containers"][0]["image"], image);
+    assert_eq!(pod["initContainers"][0]["name"], "initialize-home");
+    assert_eq!(pod["initContainers"][0]["image"], image);
 }
 
 #[tokio::test]
