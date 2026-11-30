@@ -81,20 +81,20 @@ it('keeps a managed repository wait on the same request until an explicit rechec
   fireEvent.click(screen.getByRole('button', { name: 'Add repo' }));
   fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
   const weakLink = await screen.findByRole('link', {
-    name: 'GitHub profile access (profile-only)',
+    name: /Manage permissions in NyxID.*GitHub profile access/,
   });
   expect(
-    screen.getByRole('link', { name: 'GitHub repository access (repo-access)' }),
+    screen.getByRole('link', { name: /Manage permissions in NyxID.*GitHub repository access/ }),
   ).toBeVisible();
   expect(writes).toHaveLength(1);
   expect(readInventory).toHaveBeenCalledOnce();
   expect(screen.queryByRole('button', { name: 'Continue original task' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Recheck repository access' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Recheck and continue original task' }));
   await waitFor(() => expect(writes).toHaveLength(2));
   expect(writes[1]).toEqual(writes[0]);
   await waitFor(() => expect(weakLink).not.toBeInTheDocument());
   expect(
-    screen.getByRole('link', { name: 'GitHub repository access (repo-access)' }),
+    screen.getByRole('link', { name: /Manage permissions in NyxID.*GitHub repository access/ }),
   ).toBeVisible();
   expect(readInventory).toHaveBeenCalledTimes(2);
 });
