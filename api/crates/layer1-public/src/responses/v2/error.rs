@@ -170,6 +170,15 @@ pub(super) fn binding_admission(value: CommandAdmissionError) -> Response {
         admission(value)
     }
 }
+
+pub(super) fn message_key_reused() -> Response {
+    field(
+        "Idempotency-Key",
+        "agent_command_key_conflict",
+        "This idempotency key already identifies different input.",
+    )
+}
+
 pub(super) fn read(error: AgentReadError) -> Response {
     tracing::debug!(error = %error, "Responses v2 history read refused");
     match error {

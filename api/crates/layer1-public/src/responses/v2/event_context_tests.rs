@@ -258,6 +258,19 @@ fn binding_retry_mapping_preserves_permanent_refusals_and_ordinary_client_confli
 }
 
 #[tokio::test]
+async fn changed_message_replay_returns_a_permanent_422() {
+    let response = super::error::message_key_reused();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(response.headers().get("retry-after").is_none());
+    let bytes = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let problem: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(problem["error"]["code"], "agent_command_key_conflict");
+    assert_eq!(problem["error"]["param"], "Idempotency-Key");
+}
+
+#[tokio::test]
 async fn binding_missing_agent_is_an_explicit_permanent_refusal() {
     use layer2_core::sandbox::agent_io::{CommandAdmissionError, CommandLedgerError};
     let response = super::error::binding_admission(CommandAdmissionError::Ledger(

@@ -293,16 +293,17 @@ async fn submit(
                     .await
                 {
                     Ok(value) => value,
+                    Err(layer2_core::sandbox::agent_io::CommandAdmissionError::Ledger(
+                        layer2_core::sandbox::agent_io::CommandLedgerError::IdempotencyConflict,
+                    )) => return error::message_key_reused(),
                     Err(value) => return error::binding_admission(value),
                 },
-                _ => {
-                    return error::binding_admission(
-                        layer2_core::sandbox::agent_io::CommandLedgerError::IdempotencyConflict
-                            .into(),
-                    )
-                }
+                _ => return error::message_key_reused(),
             }
         }
+        Err(layer2_core::sandbox::agent_io::CommandAdmissionError::Ledger(
+            layer2_core::sandbox::agent_io::CommandLedgerError::IdempotencyConflict,
+        )) => return error::message_key_reused(),
         Err(value) if binding => return error::binding_admission(value),
         Err(layer2_core::sandbox::agent_io::CommandAdmissionError::Ledger(
             layer2_core::sandbox::agent_io::CommandLedgerError::KnownAborted,
