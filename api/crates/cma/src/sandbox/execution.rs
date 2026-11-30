@@ -94,22 +94,13 @@ impl<'a, E: SandboxOperationEffects> SandboxOperationDispatcher<'a, E> {
     pub(crate) async fn run(&self, ctx: &OperationContext) -> Result<Outcome, ExecError> {
         use MajorOpKind::*;
         let operation = ctx.lease.op_kind;
-        if !matches!(ctx.resource, OperationResource::Sandbox)
-            || !matches!(
-                operation,
-                ClaimPreparedSandbox
-                    | ProvisionSandbox
-                    | PauseSandbox
-                    | ReviveSandbox
-                    | UpdateSandboxImage
-                    | RetireSandbox
-            )
-        {
+        if !matches!(ctx.resource, OperationResource::Sandbox) {
             return Err(SandboxStoreError::InvalidTransaction(
                 "Sandbox dispatcher received a child operation",
             )
             .into());
         }
+        persisted_sandbox_status(operation)?;
 
         if operation == RetireSandbox {
             return Ok(match self.effects.resume_retirement(ctx).await? {
@@ -152,6 +143,7 @@ pub(in crate::sandbox) mod tests {
         QuiescenceAuthority, QuiescenceEvidence, QuiescenceTarget,
     };
     use crate::sandbox::worker_tests::harness::fenced_mongo::{allocation_proof, Fixture};
+    use futures_util::FutureExt as _;
     use layer2_core::sandbox::lifecycle::ActiveOpLease;
     use layer2_core::SandboxId;
     use mongodb::bson::doc;
@@ -455,6 +447,7 @@ pub(in crate::sandbox) mod tests {
 
     pub(in crate::sandbox) async fn assert_elapsed_waits_for_pods(fixture: &Fixture) {
         let worker = fixture.worker().await;
+        let wake = &fixture.store.sandbox_admitted;
         let mut effects = TimedOutRevive {
             fixture,
             surviving_pods: 1,
@@ -464,6 +457,7 @@ pub(in crate::sandbox) mod tests {
             .await
             .unwrap();
         assert_eq!(outcome, Outcome::AwaitingQuiescence);
+        assert!(wake.notified().now_or_never().is_none());
         let mut rollback = fixture.ctx.clone();
         rollback.lease = fixture.read_lease().await;
         assert_eq!(rollback.lease.op_fence, fixture.ctx.lease.op_fence);
@@ -479,6 +473,7 @@ pub(in crate::sandbox) mod tests {
             .await
             .unwrap();
         assert_eq!(outcome, Outcome::RolledBack);
+        assert!(wake.notified().now_or_never().is_some());
         let row = fixture
             .rows
             .find_one(doc! { "_id": rollback.resource_id() })

@@ -260,18 +260,20 @@ mod operation_completion {
                 session.abort_guarded().await.map_err(unavailable)?;
                 return result;
             };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(Confirmed::Applied(())),
+            let terminal = match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => Confirmed::Applied(()),
                 CommitOutcome::Unknown(error) => {
                     self.store
                         .read_sandbox_operation_commit(&session, completion_filter, error)
                         .await?;
-                    Ok(Confirmed::Replayed(()))
+                    Confirmed::Replayed(())
                 }
                 CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                    Err(unavailable(error))
+                    return Err(unavailable(error));
                 }
-            }
+            };
+            self.store.sandbox_admitted.notify_one();
+            Ok(terminal)
         }
 
         async fn apply_operation_phase(
