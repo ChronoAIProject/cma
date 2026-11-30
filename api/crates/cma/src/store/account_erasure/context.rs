@@ -12,10 +12,10 @@ mod history;
 pub(super) use history::discover_usage_projections;
 #[path = "context_inventory.rs"]
 mod inventory;
+use inventory::rows;
 const PAGE: i64 = 500;
 const MAX_IDS: usize = 20_000;
 const MAX_ID_BYTES: usize = 512 * 1024;
-const MAX_SNAPSHOT_BYTES: usize = 1024 * 1024;
 pub(super) const MAX_LIVE_SNAPSHOT_BYTES: usize = 128 * 1024;
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -29,6 +29,9 @@ pub(super) struct Context {
     // The cursor stores resource IDs, never stale lease/key authority snapshots.
     #[serde(skip)]
     pub sandboxes: Vec<Document>,
+    /// Confirmed again before each effects page and never persisted in the cursor.
+    #[serde(skip)]
+    pub sandbox_claim: Option<Document>,
     /// Share IDs on personal Sandboxes, re-read on every refresh and never
     /// persisted. Resource-execution evidence names shares only by ID (#3296).
     #[serde(skip)]
@@ -127,6 +130,32 @@ impl Context {
         }
         self.bounds()?;
         Ok(changed)
+    }
+
+    pub async fn discover_live_sandboxes(&mut self, db: &Database) -> Result<bool, Error> {
+        let live = rows(
+            db,
+            "sandboxes",
+            doc! {"owner": &self.subject},
+            &self.subject,
+        )
+        .await?;
+        let sandboxes = live
+            .iter()
+            .map(|row| {
+                row.get_str("_id")
+                    .map(str::to_owned)
+                    .map_err(|_| Error::InvalidRecord("sandboxes").attribute(&self.subject))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.merge_inventory(
+            db,
+            &ErasureInventory {
+                sandboxes,
+                ..Default::default()
+            },
+        )
+        .await
     }
     /// Revalidate known authority without repeating owner/history discovery.
     pub async fn refresh(&mut self, db: &Database) -> Result<(), Error> {
@@ -415,38 +444,6 @@ async fn descendants(
 
 pub(super) fn history_indexes() -> Vec<(&'static str, &'static str)> {
     history::indexes()
-}
-
-async fn rows(
-    db: &Database,
-    name: &str,
-    filter: Document,
-    subject: &str,
-) -> Result<Vec<Document>, Error> {
-    let collection = crate::store::durability::majority_collection::<Document>(db, name);
-    // One streaming cursor follows the selector index. There is no repeated
-    // _id sort or hint that could scan other tenants on every refresh.
-    let query = collection.find(filter).batch_size(PAGE as u32)
-        .projection(doc! {"_id":1,"sandbox_id":1,"workspace_id":1,"worktree_id":1,
-            "owner":1,"owner_kind":1,"owner_subject":1,"audit_owner_subject":1,"record.owner":1,"record.sandbox_id":1,
-            "binding_id":1,"record.binding_id":1,"record.agent_id":1,"record.workspace_id":1,"record.worktree_id":1});
-    let mut cursor = query.await?;
-    let mut result = Vec::new();
-    let mut bytes = 0_usize;
-    while let Some(row) = cursor.try_next().await? {
-        bytes += mongodb::bson::serialize_to_vec(&row)
-            .map_err(|_| Error::InvalidRecord("ownership snapshot"))?
-            .len();
-        if result.len() >= MAX_IDS || bytes > MAX_SNAPSHOT_BYTES {
-            return Err(Error::capacity(
-                subject,
-                "ownership snapshot bytes",
-                MAX_SNAPSHOT_BYTES,
-            ));
-        }
-        result.push(row);
-    }
-    Ok(result)
 }
 
 async fn live_snapshots(

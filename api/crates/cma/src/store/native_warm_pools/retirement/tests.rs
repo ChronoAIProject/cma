@@ -1,6 +1,7 @@
 use super::*;
 mod canary_and_candidate_tests;
 mod machine;
+mod standard_size;
 use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
 
 impl MongoNativeWarmPools {
