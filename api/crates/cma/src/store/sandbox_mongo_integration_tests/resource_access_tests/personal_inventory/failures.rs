@@ -82,6 +82,7 @@ async fn personal_agent_list_counts_driver_retries_and_refuses_partial_reads() {
     let admin = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap())
         .await
         .unwrap();
+    let agents_namespace = format!("{}.{}", f.name, f.store.agents.name());
     for (path, provenance) in [
         ("/api/v1/agents", false),
         ("/api/v1/agents/provenance?limit=200", true),
@@ -93,7 +94,8 @@ async fn personal_agent_list_counts_driver_retries_and_refuses_partial_reads() {
                 .database("admin")
                 .run_command(doc! {
                     "configureFailPoint":"failCommand", "mode":{"times":times},
-                    "data":{"failCommands":["aggregate"],"appName":&f.app_name,"errorCode":91_i32},
+                    "data":{"failCommands":["aggregate"],"appName":&f.app_name,
+                        "namespace":&agents_namespace,"errorCode":91_i32},
                 })
                 .await
                 .unwrap();
