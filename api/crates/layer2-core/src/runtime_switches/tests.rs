@@ -100,3 +100,82 @@ async fn rejects_unauthorized_and_invalid_changes_before_touching_storage() {
     assert_eq!(store.read().await, Err(SwitchFailure::Uninitialized));
     assert_eq!(store.receipt(command().id()).await.unwrap(), None);
 }
+
+struct ReadStore(std::sync::Mutex<Result<StoredSwitches, SwitchFailure>>);
+
+#[async_trait::async_trait]
+impl RuntimeSwitchStore for ReadStore {
+    async fn read(&self) -> Result<StoredSwitches, SwitchFailure> {
+        self.0.lock().unwrap().clone()
+    }
+    async fn change(&self, _: AuthorizedChange) -> Result<ChangeResult, SwitchFailure> {
+        Err(SwitchFailure::Unavailable)
+    }
+    async fn receipt(&self, _: ChangeId) -> Result<Option<ChangeReceipt>, SwitchFailure> {
+        Err(SwitchFailure::Unavailable)
+    }
+    async fn history(
+        &self,
+        _: Uuid,
+        _: Revision,
+        _: u32,
+    ) -> Result<Vec<ChangeReceipt>, SwitchFailure> {
+        Err(SwitchFailure::Unavailable)
+    }
+}
+
+#[tokio::test]
+async fn authority_read_failure_preserves_values_and_marks_the_installed_generation_stale() {
+    use cma_runtime_policy::Freshness;
+    use std::time::Duration;
+
+    let stored = StoredSwitches {
+        version: SnapshotVersion::v1(Uuid::from_u128(1), Revision::new(1).unwrap()),
+        overrides: SwitchValues::default(),
+    };
+    let operator = caller([Capability::ConfigurePlatform]);
+    let mut malformed = stored.clone();
+    malformed.version.registry_version += 1;
+    for (failed, expected) in [
+        (Err(SwitchFailure::Unavailable), SwitchFailure::Unavailable),
+        (
+            Err(SwitchFailure::Uninitialized),
+            SwitchFailure::Uninitialized,
+        ),
+        (Ok(malformed), SwitchFailure::Malformed),
+    ] {
+        let store = Arc::new(ReadStore(std::sync::Mutex::new(failed)));
+        let cell = Arc::new(SnapshotCell::platform(Scope::AgentManager));
+        cell.install(
+            stored.snapshot().unwrap(),
+            Instant::now(),
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        let service = RuntimeSwitchService::new(store.clone(), cell.clone());
+        assert!(matches!(
+            service.read(&caller([])).await,
+            Err(SwitchFailure::Forbidden)
+        ));
+        assert_eq!(
+            cell.for_operation(Instant::now()).freshness(),
+            Freshness::Fresh
+        );
+
+        assert!(matches!(service.read(&operator).await, Err(ref error) if *error == expected));
+        let captured = cell.for_operation(Instant::now());
+        assert_eq!(captured.version(), Some(&stored.version));
+        assert_eq!(
+            captured.enabled(RuntimeSwitchKey::SandboxDetailTimings),
+            Some(true)
+        );
+        assert!(captured.source_age().unwrap() >= Duration::from_secs(1));
+        assert_eq!(captured.freshness(), Freshness::Stale);
+
+        *store.0.lock().unwrap() = Ok(stored.clone());
+        assert_eq!(
+            service.read(&operator).await.unwrap().policy.freshness(),
+            Freshness::Fresh
+        );
+    }
+}

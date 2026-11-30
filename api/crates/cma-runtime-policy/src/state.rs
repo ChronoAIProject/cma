@@ -21,9 +21,11 @@ pub enum SourceMode {
 pub enum InstallResult {
     Installed,
     Refreshed,
+    MarkedStale,
     Unchanged,
 }
 
+#[derive(Clone)]
 struct Loaded {
     snapshot: Arc<ValidatedSnapshot>,
     observed_at: Instant,
@@ -180,7 +182,16 @@ impl SnapshotCell {
                 if *current.snapshot != snapshot {
                     return Err(ContractError::RevisionMismatch);
                 }
-                if source_age >= current.age(now) || now < current.observed_at {
+                if now < current.observed_at {
+                    return Ok(InstallResult::Unchanged);
+                }
+                if source_age >= current.age(now) {
+                    // A source failure can arrive with the same authority
+                    // timestamp. Keep the previous age and publish the failure.
+                    if stale && !current.stale {
+                        Arc::make_mut(current).stale = true;
+                        return Ok(InstallResult::MarkedStale);
+                    }
                     return Ok(InstallResult::Unchanged);
                 }
                 installed = InstallResult::Refreshed;
@@ -196,18 +207,28 @@ impl SnapshotCell {
     }
 
     pub fn mark_stale(&self) {
+        self.mark_stale_if(|_| true);
+    }
+
+    /// A failed read that started before a newer authority observation
+    /// must leave that observation's freshness intact.
+    pub fn mark_stale_since(&self, read_started: Instant) {
+        self.mark_stale_if(|loaded| {
+            loaded
+                .observed_at
+                .checked_sub(loaded.source_age)
+                .is_none_or(|observed_since| observed_since <= read_started)
+        });
+    }
+
+    fn mark_stale_if(&self, should_mark: impl FnOnce(&Loaded) -> bool) {
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         if let State::Platform(Some(loaded)) = &mut *state {
-            if !loaded.stale {
-                *loaded = Arc::new(Loaded {
-                    snapshot: loaded.snapshot.clone(),
-                    observed_at: loaded.observed_at,
-                    source_age: loaded.source_age,
-                    stale: true,
-                });
+            if !loaded.stale && should_mark(loaded) {
+                Arc::make_mut(loaded).stale = true;
             }
         }
     }

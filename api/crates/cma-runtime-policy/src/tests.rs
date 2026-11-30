@@ -199,3 +199,84 @@ fn rejects_nonmonotonic_snapshots_without_refreshing_authority() {
         Some(Duration::from_secs(1))
     );
 }
+
+#[test]
+fn stale_projection_keeps_age_and_never_changes_a_captured_policy() {
+    let start = Instant::now();
+    let manager = SnapshotCell::platform(Scope::AgentManager);
+    let gateway = SnapshotCell::platform(Scope::EventGateway);
+    let empty = SwitchValues::default();
+    let round_trip = Duration::from_millis(100);
+    manager
+        .install(snapshot(1, &empty), start, Duration::ZERO)
+        .unwrap();
+    gateway
+        .install_projection(
+            manager.event_gateway_projection(start).unwrap(),
+            start + round_trip,
+            round_trip,
+        )
+        .unwrap();
+    let captured = gateway.for_operation(start + round_trip);
+    let sent = start + Duration::from_secs(2);
+    let received = sent + round_trip;
+    let old_success = manager.event_gateway_projection(sent).unwrap();
+
+    manager.mark_stale();
+    let failed = manager.event_gateway_projection(sent).unwrap();
+    assert_eq!(
+        gateway.install_projection(failed.clone(), received, round_trip),
+        Ok(InstallResult::MarkedStale)
+    );
+    assert_eq!(
+        gateway.install_projection(failed, received, round_trip + Duration::from_secs(1)),
+        Ok(InstallResult::Unchanged)
+    );
+    assert_eq!(
+        gateway.install_projection(old_success, received, round_trip),
+        Ok(InstallResult::Unchanged)
+    );
+    assert_eq!(
+        gateway.for_operation(received).source_age(),
+        Some(Duration::from_millis(2100))
+    );
+    assert_eq!(
+        gateway.for_operation(received).freshness(),
+        Freshness::Stale
+    );
+    assert_eq!(captured.freshness(), Freshness::Fresh);
+    assert_eq!(captured.values(), gateway.for_operation(received).values());
+
+    manager
+        .install(snapshot(1, &empty), received, Duration::ZERO)
+        .unwrap();
+    assert_eq!(
+        gateway.install_projection(
+            manager.event_gateway_projection(received).unwrap(),
+            received + round_trip,
+            round_trip
+        ),
+        Ok(InstallResult::Refreshed)
+    );
+    assert_eq!(
+        gateway.for_operation(received + round_trip).freshness(),
+        Freshness::Fresh
+    );
+}
+
+#[test]
+fn a_late_read_failure_cannot_mark_a_newer_authority_observation_stale() {
+    let now = Instant::now();
+    let cell = SnapshotCell::platform(Scope::AgentManager);
+    let observed = now + Duration::from_secs(1);
+    cell.install(
+        snapshot(1, &SwitchValues::default()),
+        observed,
+        Duration::ZERO,
+    )
+    .unwrap();
+    cell.mark_stale_since(now);
+    assert_eq!(cell.for_operation(observed).freshness(), Freshness::Fresh);
+    cell.mark_stale_since(observed);
+    assert_eq!(cell.for_operation(observed).freshness(), Freshness::Stale);
+}

@@ -51,9 +51,15 @@ impl RuntimeSwitchService {
             });
         }
         let started = Instant::now();
-        let stored = self.store.read().await?;
+        let stored = self.store.read().await.inspect_err(|_| {
+            self.cell.mark_stale_since(started);
+        })?;
         let now = Instant::now();
-        let snapshot = stored.snapshot().map_err(|_| SwitchFailure::Malformed)?;
+        let snapshot = stored.snapshot().map_err(|error| {
+            tracing::warn!(%error, "authority returned incompatible runtime switch settings");
+            self.cell.mark_stale_since(started);
+            SwitchFailure::Malformed
+        })?;
         match self
             .cell
             .install(snapshot, now, now.saturating_duration_since(started))
@@ -61,6 +67,7 @@ impl RuntimeSwitchService {
             Ok(_) | Err(ContractError::OlderRevision) => {}
             Err(error) => {
                 tracing::warn!(%error, "runtime switch authority differs from installed policy");
+                self.cell.mark_stale_since(started);
                 return Err(SwitchFailure::Malformed);
             }
         }
