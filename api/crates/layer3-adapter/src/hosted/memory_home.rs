@@ -32,6 +32,7 @@ pub(super) fn retain(
     }
     runtime.agents.clear();
     runtime.credential_delivered = false;
+    runtime.credential = None;
     homes.insert(home, runtime);
     Ok(())
 }

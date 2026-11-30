@@ -29,7 +29,7 @@ pub(super) fn adopt_prepared(
     runtime: &mut MemoryRuntime,
     request: &PrepareAgentResourcesPayload,
 ) -> crate::Result<PrepareAgentResourcesReceipt> {
-    super::bootstrap::validate_credential(&request.credential)?;
+    super::bootstrap::validate_replacement(runtime, &request.credential)?;
     validate_launch(&request.launch)?;
     validate_conversation(&request.conversation_id)?;
     let resources = super::mutations::expected_resources(runtime, &request.resources)?;
@@ -54,7 +54,7 @@ pub(super) fn adopt_prepared(
     {
         publish_process(runtime, &resources, &request.conversation_id);
     }
-    runtime.credential_delivered = true;
+    super::bootstrap::publish_credential(runtime, &request.credential);
     Ok(PrepareAgentResourcesReceipt {
         rt_op_id: request.rt_op_id.clone(),
         resources,
