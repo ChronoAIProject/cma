@@ -26,7 +26,7 @@ import { canPreviewFile, FilePreview, imageType, textContent } from './FilePrevi
 import { ImagePreview } from './ImagePreview';
 import { useFileDownload } from './useFileDownload';
 import { useInitialFileListing } from './useInitialFileListing';
-import { useFileRename } from './useFileRename';
+import { FILE_RENAMED_NOTICE, useFileRename } from './useFileRename';
 import { useFileUpload } from './useFileUpload';
 import './AgentFiles.css';
 export function FileExplorer({
@@ -126,6 +126,7 @@ export function FileExplorer({
   const {
     denied,
     error,
+    renameRefreshPath,
     blockReason,
     blocked,
     setError,
@@ -144,9 +145,8 @@ export function FileExplorer({
     largeImage ??
     (imageMime && content ? `data:${imageMime};base64,${content.content_base64}` : undefined);
   const closeImage = () => setImageView('returned');
-
   const load = useCallback(
-    async (path: string, signal: AbortSignal) => {
+    async (path: string, signal: AbortSignal, reason?: 'rename') => {
       if (signal.aborted) return false;
       setLoading((value) => new Set([...value, path]));
       try {
@@ -157,7 +157,7 @@ export function FileExplorer({
         }
         return !signal.aborted;
       } catch (cause) {
-        if (!signal.aborted) markListingFailure(path, cause);
+        if (!signal.aborted) markListingFailure(path, cause, reason === 'rename');
         return false;
       } finally {
         if (!signal.aborted)
@@ -188,10 +188,10 @@ export function FileExplorer({
     };
   }, [load, active, initialRoot, navigationMemory]);
   useEffect(() => {
-    if (!notice) return;
+    if (!notice || (notice === FILE_RENAMED_NOTICE && renameRefreshPath !== undefined)) return;
     const timer = setTimeout(() => setNotice(undefined), 4000);
     return () => clearTimeout(timer);
-  }, [notice]);
+  }, [notice, renameRefreshPath]);
   const navigateDirectory = (path: string, root = false) =>
     navigate(path, root, lifetime.current?.signal, directories.has(path), load);
   const guardDraft = (action: () => void) => {
@@ -397,7 +397,8 @@ export function FileExplorer({
         denied={denied}
         onRefresh={() => {
           const signal = lifetime.current?.signal;
-          if (signal) void load(directory, signal);
+          const path = renameRefreshPath ?? directory;
+          if (signal) void load(path, signal, path === renameRefreshPath ? 'rename' : undefined);
         }}
         onCreate={(kind) =>
           guardDraft(() => {
@@ -409,6 +410,7 @@ export function FileExplorer({
       />
       <FileExplorerAlerts
         error={error}
+        renameRefreshFailed={renameRefreshPath !== undefined}
         notice={notice}
         downloading={downloading}
         confirm={confirm?.text}
@@ -477,13 +479,9 @@ export function FileExplorer({
           onExpandImage={() => setImageView('expanded')}
           onDraft={setDraft}
           onSave={save}
-          onReload={() => {
-            if (selected) guardDraft(() => void openFile(selected));
-          }}
+          onReload={() => selected && guardDraft(() => void openFile(selected))}
           onDownload={() => selected && download(selected)}
-          onDelete={() => {
-            if (selected) remove(selected.path, false);
-          }}
+          onDelete={() => selected && remove(selected.path, false)}
           onRename={rename}
           selectedNameRef={rename ? selectedNameRef : undefined}
         />

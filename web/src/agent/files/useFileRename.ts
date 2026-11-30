@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { AgentFileEntry, AgentFilesClient } from '../../api/agentFiles';
 
+export const FILE_RENAMED_NOTICE = 'File renamed.';
+
 export function useFileRename({
   renameFile,
   agentId,
@@ -14,7 +16,7 @@ export function useFileRename({
   readonly renameFile: AgentFilesClient['rename'];
   readonly agentId: string;
   readonly run: (action: (signal: AbortSignal) => Promise<void>) => Promise<void>;
-  readonly load: (path: string, signal: AbortSignal) => Promise<boolean>;
+  readonly load: (path: string, signal: AbortSignal, reason: 'rename') => Promise<boolean>;
   readonly openFile: (file: AgentFileEntry) => Promise<void>;
   readonly setNotice: (notice: string) => void;
   readonly busy: boolean;
@@ -41,9 +43,9 @@ export function useFileRename({
     void run(async (signal) => {
       await renameFile(agentId, { path: file.path, new_path: newPath }, { signal });
       signal.throwIfAborted();
-      setNotice('File renamed.');
-      await load(parent, signal);
+      await load(parent, signal, 'rename');
       if (signal.aborted) return;
+      setNotice(FILE_RENAMED_NOTICE);
       await openFile({ ...file, path: newPath, name, hidden: name.startsWith('.') });
       if (!signal.aborted) pendingFocus.current = newPath;
     });

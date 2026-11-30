@@ -46,7 +46,7 @@ async function fixture(renameEnabled = true, readOnly = false) {
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'notes.txt' }));
   await screen.findByRole('textbox', { name: 'Contents of notes.txt' });
-  return { user, rename, client };
+  return { user, rename, client, list };
 }
 
 it.each([
@@ -111,4 +111,33 @@ it('focuses the renamed file in the preview if hidden files are filtered from th
   );
   expect(screen.queryByRole('button', { name: '.notes.txt' })).toBeNull();
   expect(screen.getByText('.notes.txt', { selector: 'code' })).toHaveFocus();
+});
+
+it('keeps the directory refresh alert after a successful rename and retries only the listing', async () => {
+  const { user, rename, list } = await fixture();
+  const unavailable = new AgentFileError('Directory temporarily unavailable.', 503);
+  list.mockRejectedValueOnce(unavailable).mockRejectedValueOnce(unavailable);
+  await user.click(screen.getByRole('button', { name: 'Rename file' }));
+  const name = screen.getByRole('textbox', { name: 'New file name' });
+  await user.clear(name);
+  await user.type(name, 'notes-old.txt{Enter}');
+
+  expect(await screen.findByRole('textbox', { name: 'Contents of notes-old.txt' })).toHaveValue(
+    'hello',
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('File renamed.');
+  expect(screen.getByRole('alert')).toHaveTextContent('Directory refresh failed');
+  expect(screen.getByRole('button', { name: 'notes.txt' })).toBeVisible();
+  expect(rename).toHaveBeenCalledTimes(1);
+
+  const refresh = screen.getByRole('button', { name: 'Refresh files' });
+  await user.click(refresh);
+  expect(screen.getByRole('alert')).toHaveTextContent('Directory refresh failed');
+  expect(screen.getByRole('status')).toHaveTextContent('File renamed.');
+  await user.click(refresh);
+  expect(await screen.findByRole('button', { name: 'notes-old.txt' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'notes.txt' })).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(list).toHaveBeenCalledTimes(4);
+  expect(rename).toHaveBeenCalledTimes(1);
 });
