@@ -41,6 +41,7 @@ async fn atomic_markers_match_journal_and_lost_write_remains_held() {
         );
         assert!(!marker.checkpoint.is_empty() && marker.checkpoint != "0");
         assert!(marker.patch_identity.is_none());
+        assert!(marker.patch_spec.is_none());
     }
     assert!(admission.released().is_empty());
 }
@@ -87,6 +88,14 @@ async fn marked_patch_uses_the_exact_cas_checkpoint() {
             .unwrap()
             .get(crate::agent_sandbox::OWNER_LABEL),
         Some(&fixture.client.config.deployment)
+    );
+    assert_eq!(
+        marker.patch_spec.as_ref().unwrap(),
+        &serde_json::json!({
+            "replicas":0,
+            "sandboxTemplateRef":{"name":binding.template_name},
+            "updateStrategy":{"type":"OnReplenish"},
+        })
     );
     assert!(body["metadata"].get("labels").is_none());
     assert!(admission.released().is_empty());
