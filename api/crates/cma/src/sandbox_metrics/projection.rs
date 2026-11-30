@@ -69,6 +69,10 @@ impl Accumulator {
             Measurement::project(&a, metric, report.as_of, allocation.running, unknown)
         });
         let [cpu, memory, disk] = measurements;
+        let status = item
+            .authoritative_sandbox()
+            .map(|sandbox| sandbox.status.name().to_string())
+            .unwrap_or_else(|| state.status.clone());
         Row {
             sandbox_id: state.sandbox_id.to_string(),
             name: state.name.clone(),
@@ -76,10 +80,10 @@ impl Accumulator {
                 subject: state.owner.to_string(),
                 display_name: None,
             },
-            status: state.status.clone(),
+            status,
+            lifecycle: None,
             runtime_version: item
-                .sandbox
-                .as_ref()
+                .authoritative_sandbox()
                 .and_then(|s| {
                     s.runtime
                         .as_ref()
@@ -88,8 +92,7 @@ impl Accumulator {
                 .map(|r| r.runtime_version.clone()),
             agent_count: item.agent_count,
             last_activity_at: item
-                .sandbox
-                .as_ref()
+                .authoritative_sandbox()
                 .and_then(|s| layer2_core::seconds_from_rfc3339(&s.last_activity_at)),
             allocation: Capacity {
                 cpu_cores: allocation.cpu_millis as f64 / 1000.,
