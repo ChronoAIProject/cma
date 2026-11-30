@@ -423,3 +423,6 @@ async fn pending_foreground_gc_defers_pending_without_calling_request_spare_drai
 
 #[path = "retirement_binding_tests.rs"]
 mod retirement_binding_tests;
+
+#[path = "standard_size_tests.rs"]
+mod standard_size_tests;

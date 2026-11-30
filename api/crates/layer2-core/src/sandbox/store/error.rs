@@ -41,6 +41,8 @@ pub enum SandboxStoreError {
     GlobalCapacityReached,
     #[error("sandbox is not ready for workspace admission")]
     SandboxNotReady,
+    #[error("Resume the Sandbox, then retry Delete workspace.")]
+    WorkspaceRemovalSandboxPaused,
     #[error("workspace name is already live in the sandbox")]
     WorkspaceNameConflict,
     #[error("workspace limit reached: {live} of {limit}")]
