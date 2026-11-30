@@ -11,6 +11,7 @@ enum Mode {
     Ready,
     Pending(watch::Receiver<bool>),
     OwnerReopen,
+    PublisherReopen,
     InitialInstall,
 }
 
@@ -31,19 +32,27 @@ impl InspectionAdmission {
         Self(Mode::OwnerReopen)
     }
 
+    /// Marks the publisher's admitted Runtime inspection before a fenced reopen.
+    pub fn publisher_reopen() -> Self {
+        Self(Mode::PublisherReopen)
+    }
+
     /// Marks admitted inspection immediately before the first fenced Install.
     pub fn initial_install() -> Self {
         Self(Mode::InitialInstall)
     }
 
     pub(crate) fn uses_consolidated_native_fallback(&self) -> bool {
-        matches!(self.0, Mode::OwnerReopen | Mode::InitialInstall)
+        matches!(
+            self.0,
+            Mode::OwnerReopen | Mode::PublisherReopen | Mode::InitialInstall
+        )
     }
 
     pub(crate) fn is_ready(&self) -> bool {
         match &self.0 {
             Mode::Pending(receiver) => *receiver.borrow(),
-            Mode::Ready | Mode::OwnerReopen | Mode::InitialInstall => true,
+            Mode::Ready | Mode::OwnerReopen | Mode::PublisherReopen | Mode::InitialInstall => true,
         }
     }
 
