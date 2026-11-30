@@ -50,11 +50,15 @@ impl InlineAgentLifecycle {
 
     pub(crate) fn resume_pending(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
+        let wake = Arc::clone(&self.creation_wake);
         if !self.tasks.spawn(async move {
-            let mut tick = tokio::time::interval(Duration::from_secs(10));
+            let mut tick = tokio::time::interval(Duration::from_secs(3));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
-                tick.tick().await;
+                tokio::select! {
+                    _ = tick.tick() => {},
+                    _ = wake.notified() => {},
+                }
                 let Some(this) = weak.upgrade() else {
                     return;
                 };
@@ -67,6 +71,14 @@ impl InlineAgentLifecycle {
                     Err(error) => {
                         tracing::error!(error = %error, "cannot discover Agent lifecycle operations")
                     }
+                }
+                match this.operations.pending_connection_waits().await {
+                    Ok(ids) => {
+                        for id in ids {
+                            this.spawn_claimed_worker(id, true);
+                        }
+                    }
+                    Err(error) => tracing::error!(%error, "cannot discover connection waits"),
                 }
             }
         }) {
@@ -103,6 +115,10 @@ impl InlineAgentLifecycle {
     }
 
     pub(super) fn spawn_worker(&self, operation_id: String) {
+        self.spawn_claimed_worker(operation_id, false);
+    }
+
+    fn spawn_claimed_worker(&self, operation_id: String, connection_wait: bool) {
         let Some(this) = self.self_ref.get().and_then(Weak::upgrade) else {
             return;
         };
@@ -111,7 +127,12 @@ impl InlineAgentLifecycle {
         };
         if !self.tasks.spawn(async move {
             let _slot = slot;
-            if let Err(error) = this.run_worker(&operation_id).await {
+            let result = if connection_wait {
+                this.recheck_connection(&operation_id).await
+            } else {
+                this.run_worker(&operation_id).await
+            };
+            if let Err(error) = result {
                 tracing::error!(operation = %operation_id, error = %error, "Agent lifecycle worker lost storage or claim; discovery will retry");
             }
         }) {
@@ -123,7 +144,26 @@ impl InlineAgentLifecycle {
         &self,
         operation_id: &str,
     ) -> Result<(), layer2_core::StoreError> {
-        let Some(record) = self.operations.claim(operation_id).await? else {
+        self.run_claimed(operation_id, false).await
+    }
+
+    async fn recheck_connection(&self, operation_id: &str) -> Result<(), layer2_core::StoreError> {
+        // The worker rechecks repository and Sandbox connection authority
+        // through the normal preparation path before allocating anything.
+        self.run_claimed(operation_id, true).await
+    }
+
+    async fn run_claimed(
+        &self,
+        operation_id: &str,
+        connection_wait: bool,
+    ) -> Result<(), layer2_core::StoreError> {
+        let record = if connection_wait {
+            self.operations.claim_connection_wait(operation_id).await?
+        } else {
+            self.operations.claim(operation_id).await?
+        };
+        let Some(record) = record else {
             return Ok(());
         };
         let lease = record.lease()?;

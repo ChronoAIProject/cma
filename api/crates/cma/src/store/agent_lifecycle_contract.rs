@@ -399,3 +399,97 @@ pub(in crate::store) async fn verify(db: &Database) {
     }
     assert_eq!(store.pending().await.unwrap().len(), DISCOVERY_BATCH);
 }
+
+pub(in crate::store) enum ReplayCase {
+    Storm,
+    Mismatch,
+    Terminal,
+}
+
+pub(in crate::store) async fn replay_case(
+    db: &Database,
+    operations: &MongoAgentLifecycleStore,
+    facades: [axum::Router; 3],
+    covered_key: &str,
+    body: &str,
+    case: ReplayCase,
+) {
+    use crate::store::creation_outcomes::test_post as post;
+    use axum::http::StatusCode;
+    use serde_json::Value;
+
+    let rows = db.collection::<Document>(COLLECTION);
+    let owner = SubjectId::new("owner");
+    match case {
+        ReplayCase::Storm => {
+            let responses = futures_util::future::join_all(
+                (0..20).map(|n| post(facades[n % 3].clone(), "replay-storm", body)),
+            )
+            .await;
+            let (_, first) = &responses[0];
+            let original: Value = serde_json::from_slice(first).unwrap();
+            let id = original["id"].as_str().unwrap();
+            for (status, bytes) in responses {
+                assert_eq!(status, StatusCode::ACCEPTED);
+                assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap()["id"], id);
+            }
+            assert_eq!(rows.count_documents(doc! {}).await.unwrap(), 1);
+            assert!(operations.claim(id).await.unwrap().is_some());
+            assert!(operations.claim(id).await.unwrap().is_none());
+        }
+        ReplayCase::Mismatch => {
+            let key = "replay-mismatch";
+            assert_eq!(
+                post(facades[0].clone(), key, body).await.0,
+                StatusCode::ACCEPTED
+            );
+            let before = rows
+                .find_one(doc! { "owner": owner.as_str() })
+                .await
+                .unwrap()
+                .unwrap();
+            let changed = r#"{"name":"Changed input"}"#;
+            assert_eq!(
+                post(facades[1].clone(), key, changed).await.0,
+                StatusCode::UNPROCESSABLE_ENTITY,
+            );
+            assert_eq!(
+                rows.find_one(doc! { "owner": owner.as_str() })
+                    .await
+                    .unwrap(),
+                Some(before)
+            );
+            assert_eq!(rows.count_documents(doc! {}).await.unwrap(), 1);
+        }
+        ReplayCase::Terminal => {
+            for (key, success) in [("replay-terminal", true), (covered_key, false)] {
+                let (status, bytes) = post(facades[0].clone(), key, body).await;
+                assert_eq!(status, StatusCode::ACCEPTED);
+                let created: Value = serde_json::from_slice(&bytes).unwrap();
+                let id = created["id"].as_str().unwrap();
+                let lease = operations
+                    .claim(id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .lease()
+                    .unwrap();
+                if success {
+                    operations.succeed(&lease, "fixture-agent").await.unwrap();
+                } else {
+                    operations.fail(&lease, "fixture failure").await.unwrap();
+                }
+                let record = operations
+                    .read_for_owner(&owner, id)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let (status, bytes) = record.terminal_receipt().unwrap().unwrap();
+                let expected = (StatusCode::from_u16(status).unwrap(), bytes);
+                assert_eq!(post(facades[1].clone(), key, body).await, expected);
+                assert_eq!(post(facades[2].clone(), key, body).await, expected);
+                assert!(operations.claim(id).await.unwrap().is_none());
+            }
+        }
+    }
+}

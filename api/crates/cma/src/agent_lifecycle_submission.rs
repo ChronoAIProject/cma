@@ -1,4 +1,52 @@
 use super::*;
+use layer1_public::rest::{AgentLifecycleCreateOutcome, AgentLifecycleCreateSubmission};
+use layer2_core::operation_keys::sandbox_shard_id;
+
+pub(super) enum SubmissionOutcome {
+    InFlight(AgentLifecycleCreateReceipt),
+    Terminal {
+        id: String,
+        status: u16,
+        body: Vec<u8>,
+    },
+}
+
+pub(super) enum SubmissionError {
+    PayloadMismatch,
+    Provisioning(AgentLifecycleProvisioningError),
+}
+
+impl From<AgentLifecycleProvisioningError> for SubmissionError {
+    fn from(error: AgentLifecycleProvisioningError) -> Self {
+        Self::Provisioning(error)
+    }
+}
+
+impl From<SubmissionError> for AgentLifecycleProvisioningError {
+    fn from(error: SubmissionError) -> Self {
+        match error {
+            SubmissionError::PayloadMismatch => Self::Conflict(
+                "idempotency key was already used for a different lifecycle request".into(),
+            ),
+            SubmissionError::Provisioning(error) => error,
+        }
+    }
+}
+
+impl SubmissionOutcome {
+    pub(super) fn legacy_receipt(self) -> AgentLifecycleCreateReceipt {
+        match self {
+            Self::InFlight(receipt) => receipt,
+            Self::Terminal { id, status, body } => {
+                debug_assert!(!body.is_empty());
+                AgentLifecycleCreateReceipt {
+                    id,
+                    status: if status < 400 { "ready" } else { "failed" }.into(),
+                }
+            }
+        }
+    }
+}
 
 impl InlineAgentLifecycle {
     pub(super) async fn submit(
@@ -9,7 +57,7 @@ impl InlineAgentLifecycle {
         request: AgentLifecycleCreateRequest,
         idempotency_key: &str,
         submission: Option<layer1_public::rest::creation_outcomes::Submission>,
-    ) -> Result<AgentLifecycleCreateReceipt, AgentLifecycleProvisioningError> {
+    ) -> Result<SubmissionOutcome, SubmissionError> {
         let replay_operation = submission
             .as_ref()
             .and_then(|submission| submission.replay_operation_id.as_deref());
@@ -19,15 +67,13 @@ impl InlineAgentLifecycle {
                 .as_ref()
                 .is_none_or(|submission| submission.fence.is_none())
         {
-            return Err(AgentLifecycleProvisioningError::Unavailable);
-        }
-        if self.tasks.is_closed() {
-            return Err(AgentLifecycleProvisioningError::Unavailable);
+            return Err(AgentLifecycleProvisioningError::Unavailable.into());
         }
         if crate::store::canary_key::is_reserved(idempotency_key) {
             return Err(AgentLifecycleProvisioningError::Invalid(
                 "The idempotency key is reserved.".into(),
-            ));
+            )
+            .into());
         }
         validate_request(&request)?;
         caller
@@ -39,22 +85,24 @@ impl InlineAgentLifecycle {
             && request.sandbox_id.is_none()
             && !caller.authorization.allows(Capability::CreateSandbox)
         {
-            return Err(AgentLifecycleProvisioningError::Forbidden);
+            return Err(AgentLifecycleProvisioningError::Forbidden.into());
         }
         let _authority = self.authority(caller, context)?;
         // Machine allocation remains cohort-gated when an old operation is replayed.
-        // Recheck before resume_connection/spawn_worker can resume provisioning.
         if request.machine_included {
             self.require_task_experience(caller, &request)?;
         }
         if let Some(receipt) = self
-            .replay_receipt(caller, &request, idempotency_key, replay_operation)
+            .replay_receipt(caller, &request, idempotency_key, submission.as_ref())
             .await?
         {
             return Ok(receipt);
         }
         if replay_operation.is_some() {
-            return Err(AgentLifecycleProvisioningError::Unavailable);
+            return Err(AgentLifecycleProvisioningError::Unavailable.into());
+        }
+        if self.tasks.is_closed() {
+            return Err(AgentLifecycleProvisioningError::Unavailable.into());
         }
         self.require_task_experience(caller, &request)?;
         if request.repository.as_ref().is_some_and(|repository| {
@@ -65,16 +113,21 @@ impl InlineAgentLifecycle {
         {
             return Err(AgentLifecycleProvisioningError::Invalid(
                 "A selected GitHub connection or operation requires managed repository setup in a new Sandbox.".into(),
-            ));
+            ).into());
         }
-        if request.sandbox_id.is_some() {
-            self.contextual_sandbox(caller, context.map(|context| &context.actor), &request)
-                .await?;
-        }
-        if request.workspace_id.is_some() {
-            self.contextual_workspace(caller, context.map(|context| &context.actor), &request)
-                .await?;
-        }
+        let actor = context.map(|context| &context.actor);
+        let parent = if request.sandbox_id.is_some() {
+            Some(self.contextual_sandbox(caller, actor, &request).await?.id)
+        } else if request.workspace_id.is_some() {
+            Some(
+                self.contextual_workspace(caller, actor, &request)
+                    .await?
+                    .1
+                    .id,
+            )
+        } else {
+            None
+        };
         let profile = request.profile.clone().unwrap_or_default();
         let instructions = self
             .session_guidance
@@ -89,10 +142,10 @@ impl InlineAgentLifecycle {
         if request.machine_included && request.image.is_some() {
             return Err(AgentLifecycleProvisioningError::Invalid(
                 "Machine Included selects the deployment desktop image and cannot be combined with an explicit image".into(),
-            ));
+            ).into());
         }
         if let Some(receipt) = self
-            .check_capacity(caller, &request, idempotency_key)
+            .check_capacity(caller, &request, idempotency_key, submission.as_ref())
             .await?
         {
             return Ok(receipt);
@@ -104,17 +157,140 @@ impl InlineAgentLifecycle {
                 delegated_credential,
                 request,
                 (idempotency_key, submission),
-                instructions,
+                (instructions, parent.clone()),
             )
             .await?;
-        let operation_id = match operation {
-            CreateResult::Created(id) => id,
-            CreateResult::Existing(record) => record.id.clone(),
-        };
-        self.spawn_worker(operation_id.clone());
-        Ok(AgentLifecycleCreateReceipt {
-            id: operation_id,
-            status: "provisioning".into(),
-        })
+        match operation {
+            CreateResult::Created(id) => {
+                let shard_id =
+                    sandbox_shard_id(parent.as_ref().map_or(id.as_str(), SandboxId::as_str));
+                Ok(self.in_flight(id, "queued".into(), shard_id))
+            }
+            CreateResult::Existing(record) => {
+                let terminal = record
+                    .terminal_receipt()
+                    .map_err(admission::ingress_replay_error)?;
+                let shard_id = record.shard_id.unwrap_or_else(|| {
+                    sandbox_shard_id(record.sandbox_id.as_deref().unwrap_or(&record.id))
+                });
+                Ok(self.project_replay(record.id, record.status, terminal, shard_id))
+            }
+        }
     }
+}
+
+#[async_trait]
+impl AgentLifecycleProvisioner for InlineAgentLifecycle {
+    async fn submit_creation(
+        &self,
+        caller: &Caller,
+        context: Option<&CallerContext>,
+        delegated_credential: Option<&str>,
+        input: AgentLifecycleCreateSubmission<'_>,
+    ) -> Result<AgentLifecycleCreateOutcome, AgentLifecycleProvisioningError> {
+        let outcome = self
+            .submit(
+                caller,
+                context,
+                delegated_credential,
+                input.request,
+                input.idempotency_key,
+                input.proof,
+            )
+            .await;
+        match outcome {
+            Ok(SubmissionOutcome::InFlight(receipt)) => {
+                Ok(AgentLifecycleCreateOutcome::InFlight(receipt))
+            }
+            Ok(SubmissionOutcome::Terminal { status, body, .. }) => {
+                Ok(AgentLifecycleCreateOutcome::Terminal {
+                    status,
+                    content_type: "application/json".into(),
+                    body,
+                })
+            }
+            Err(SubmissionError::PayloadMismatch) => {
+                Ok(AgentLifecycleCreateOutcome::IdempotencyPayloadMismatch)
+            }
+            Err(SubmissionError::Provisioning(error)) => Err(error),
+        }
+    }
+
+    async fn desktop_capability(
+        &self,
+        caller: &Caller,
+        context: Option<&CallerContext>,
+        scope: layer1_public::rest::DesktopCreationScope,
+    ) -> Result<
+        layer2_core::sandbox::desktop_creation::DesktopCapability,
+        AgentLifecycleProvisioningError,
+    > {
+        self.read_desktop_capability(caller, context, scope).await
+    }
+
+    async fn create(
+        &self,
+        caller: &Caller,
+        context: Option<&CallerContext>,
+        delegated_credential: Option<&str>,
+        request: AgentLifecycleCreateRequest,
+        idempotency_key: &str,
+    ) -> Result<AgentLifecycleCreateReceipt, AgentLifecycleProvisioningError> {
+        self.submit(
+            caller,
+            context,
+            delegated_credential,
+            request,
+            idempotency_key,
+            None,
+        )
+        .await
+        .map(SubmissionOutcome::legacy_receipt)
+        .map_err(Into::into)
+    }
+
+    async fn create_with_submission(
+        &self,
+        caller: &Caller,
+        context: Option<&CallerContext>,
+        delegated_credential: Option<&str>,
+        request: AgentLifecycleCreateRequest,
+        idempotency_key: &str,
+        submission: layer1_public::rest::creation_outcomes::Submission,
+    ) -> Result<AgentLifecycleCreateReceipt, AgentLifecycleProvisioningError> {
+        self.submit(
+            caller,
+            context,
+            delegated_credential,
+            request,
+            idempotency_key,
+            Some(submission),
+        )
+        .await
+        .map(SubmissionOutcome::legacy_receipt)
+        .map_err(Into::into)
+    }
+}
+
+pub(crate) fn payload_digest(
+    request: &AgentLifecycleCreateRequest,
+) -> Result<String, layer2_core::StoreError> {
+    // Hash only the decoded caller DTO. Serde normalizes wire defaults and the
+    // request's nested field map is ordered independently of JSON syntax.
+    serde_json::to_vec(request)
+        .map(|bytes| layer2_core::operation_keys::ingress_payload_digest(&bytes))
+        .map_err(|error| {
+            layer2_core::StoreError::Malformed(format!("encode lifecycle input: {error}"))
+        })
+}
+
+#[test]
+fn canonical_ingress_payload_is_stable() {
+    let digest = |json: &str| payload_digest(&serde_json::from_str(json).unwrap()).unwrap();
+    let first = r#"{"name":"Fixture","template":{"id":"synthetic","version":1,"fields":{"x":"one","y":"two"}}}"#;
+    let reordered = r#"{"machine_included":false,"template":{"fields":{"y":"two","x":"one"},"version":1,"id":"synthetic"},"desktop":false,"name":"Fixture"}"#;
+    let golden = "306187f4670921a3fb59b605fb98f4c21805626ec3630a3117ca1261dfec5df0";
+    assert_eq!(digest(first), golden);
+    assert_eq!(digest(reordered), golden);
+    assert_ne!(digest(&first.replace("one", "different")), golden);
 }

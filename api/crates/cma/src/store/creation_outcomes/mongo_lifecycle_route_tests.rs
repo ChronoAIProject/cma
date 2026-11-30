@@ -1,9 +1,9 @@
-use std::sync::Arc;
-
+use super::*;
+use crate::store::isolation::agent_lifecycle_contract::{replay_case, ReplayCase};
 use axum::{
     body::{to_bytes, Body},
     http::Request,
-    Extension, Router,
+    Router,
 };
 use layer1_public::rest::AgentLifecycleFailure;
 use layer2_core::sandbox::{
@@ -14,29 +14,9 @@ use layer2_core::SandboxId;
 use serde_json::Value;
 use tower::ServiceExt;
 
-use super::*;
-use crate::store::{MongoAgentLifecycleStore, MongoSandboxStore};
-
 const BODY: &str = r#"{"name":"Fixture lifecycle"}"#;
 
-pub(super) async fn routes(
-    store: &CreationOutcomes,
-) -> (
-    Router,
-    Arc<MongoAgentLifecycleStore>,
-    tokio::sync::OwnedSemaphorePermit,
-) {
-    let mut operations = MongoAgentLifecycleStore::open(&store.database)
-        .await
-        .unwrap();
-    operations.creation_writer_epoch = Some(store.config.epoch.clone());
-    operations.creation_terminal_settlement_enabled = store.config.terminal_settlement;
-    let operations = Arc::new(operations);
-    let (routes, slots) =
-        crate::agent_lifecycle::creation_test_router(&store.database, operations.clone()).await;
-    let backend: Arc<dyn Backend> = Arc::new(store.clone());
-    (routes.layer(Extension(backend)), operations, slots)
-}
+pub(super) use super::super::publication::routes;
 
 pub(super) fn lifecycle_query(
     store: &CreationOutcomes,
@@ -91,22 +71,6 @@ async fn read_operation(app: &Router, id: &str) -> Value {
         StatusCode::OK,
     )
     .await
-}
-
-async fn sandbox_store(store: &CreationOutcomes) -> MongoSandboxStore {
-    let mut sandboxes = MongoSandboxStore::open(store.database.client(), store.database.name())
-        .await
-        .unwrap();
-    sandboxes.creation_writer_epoch = Some(store.config.epoch.clone());
-    sandboxes
-}
-
-fn admission(id: &str, origin: SandboxOrigin, limit: u16) -> SandboxAdmission {
-    let mut candidate =
-        super::super::super::sandbox_admission_mongo_integration_tests::sandbox(id, "unused");
-    candidate.origin = origin;
-    let name = SandboxAdmissionName::Allocate(candidate.name.clone());
-    SandboxAdmission::new(candidate, name, limit, layer2_core::now_rfc3339()).unwrap()
 }
 
 #[tokio::test]
@@ -497,4 +461,40 @@ async fn covered_terminal_failure_from_previous_writer_is_reconciled() {
         "Previous writer failure"
     );
     store.database.drop().await.unwrap();
+}
+
+async fn check_replays(case: ReplayCase) {
+    let (store, second, today) = fixture().await;
+    let (a, operations, _a_slots) = routes(&store).await;
+    let (b, _, _b_slots) = routes(&second).await;
+    let (c, _, _c_slots) = routes(&store).await;
+    let covered = lifecycle_query(&store, &SubjectId::new("owner"), today, &"d".repeat(32));
+    replay_case(
+        &store.database,
+        &operations,
+        [a, b, c],
+        &covered.idempotency_key,
+        BODY,
+        case,
+    )
+    .await;
+    store.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable CHRONO_TEST_MONGODB_URI"]
+async fn c1_replay_storm_uses_one_operation() {
+    check_replays(ReplayCase::Storm).await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable CHRONO_TEST_MONGODB_URI"]
+async fn c1_replay_mismatch_has_no_effect() {
+    check_replays(ReplayCase::Mismatch).await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable CHRONO_TEST_MONGODB_URI"]
+async fn c1_replay_terminal_receipt_is_identical() {
+    check_replays(ReplayCase::Terminal).await;
 }

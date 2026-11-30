@@ -7,9 +7,10 @@ use layer1_public::rest::creation_outcomes::{
     self as contract, Backend, Begin, Identity, LookupRequest, Operation, Outcome, RefusalCode,
     ValidationRefusal,
 };
+use layer1_public::rest::AgentLifecycleFailure;
 use layer2_core::{sandbox::store::CreationFence, StoreError, SubjectId};
 use mongodb::{
-    bson::{doc, DateTime, Document},
+    bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime, Document},
     options::{IndexOptions, ReturnDocument},
     ClientSession, Collection, Database, IndexModel,
 };
@@ -21,13 +22,80 @@ use crate::{config::CreationOutcomesConfig, store::transaction_terminal::Guarded
 mod coverage;
 mod expiry;
 mod legacy;
-mod publication;
+pub(super) mod publication;
 mod reads;
 mod validation;
 pub(super) use publication::{
-    cancel_with_operation, cancellation_committed, link_operation, publish_sandbox,
-    refuse_with_operation,
+    cancel_with_operation, cancellation_committed, failure_update, link_operation, publish_sandbox,
+    refuse_with_operation, write_claimed_outcome,
 };
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub(in crate::store) struct TerminalReceipt {
+    status: i32,
+    body: Binary,
+}
+
+impl TerminalReceipt {
+    pub(in crate::store) fn from_outcome(
+        id: &str,
+        agent_id: Option<&str>,
+        error: Option<&str>,
+        failure: Option<&AgentLifecycleFailure>,
+    ) -> Result<Self, StoreError> {
+        #[derive(Serialize)]
+        struct Body<'a> {
+            id: &'a str,
+            status: &'static str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            agent_id: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            error: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            failure: Option<&'a AgentLifecycleFailure>,
+        }
+        let (state, status) = match (error, failure, agent_id) {
+            (_, Some(AgentLifecycleFailure::SandboxLimitReached { .. }), _) => {
+                ("failed", StatusCode::TOO_MANY_REQUESTS)
+            }
+            (Some(_), _, _) => ("failed", StatusCode::CONFLICT),
+            (None, None, Some(_)) => ("ready", StatusCode::OK),
+            (None, None, None) => {
+                return Err(StoreError::Malformed(
+                    "creation outcome is incomplete".into(),
+                ));
+            }
+        };
+        let bytes = serde_json::to_vec(&Body {
+            id,
+            status: state,
+            agent_id,
+            error,
+            failure,
+        })
+        .map_err(|error| StoreError::Malformed(error.to_string()))?;
+        Ok(Self {
+            status: i32::from(status.as_u16()),
+            body: Binary {
+                subtype: BinarySubtype::Generic,
+                bytes,
+            },
+        })
+    }
+
+    pub(in crate::store) fn into_parts(self) -> Result<(u16, Vec<u8>), StoreError> {
+        let status = u16::try_from(self.status)
+            .ok()
+            .and_then(|code| StatusCode::from_u16(code).ok())
+            .ok_or_else(|| StoreError::Malformed("invalid terminal creation HTTP status".into()))?;
+        Ok((status.as_u16(), self.body.bytes))
+    }
+
+    pub(in crate::store) fn into_bson(self) -> Result<Bson, StoreError> {
+        mongodb::bson::serialize_to_bson(&self)
+            .map_err(|error| StoreError::Malformed(error.to_string()))
+    }
+}
 
 pub(super) const COLLECTION: &str = "sandbox_creation_proofs";
 const VERSION: i64 = schema::DOCUMENT_SCHEMA_VERSION;
@@ -199,8 +267,15 @@ impl CreationOutcomes {
         let Some(clock) = self.admit_day(period.day, session).await? else {
             return Ok(Begin::Closed);
         };
-        let generation = uuid::Uuid::new_v4().simple().to_string();
         let record_id = record_id(identity);
+        // The elected proof stores its generation once. Use the admission
+        // clock from the same transaction to separate successive incarnations.
+        let generation = contract::hash_fields(&[
+            "cma-creation-generation-v1",
+            &record_id,
+            &clock.timestamp_millis().to_string(),
+        ])[..32]
+            .to_owned();
         let result = CreationFence {
             record_id: record_id.clone(),
             generation: generation.clone(),
@@ -371,6 +446,51 @@ fn unavailable<E>(_: E) -> StatusCode {
 
 fn driver(_: mongodb::error::Error) -> StoreError {
     StoreError::Unavailable("Sandbox creation evidence store is unavailable".into())
+}
+
+#[cfg(test)]
+async fn sandbox_store(store: &CreationOutcomes) -> super::MongoSandboxStore {
+    let mut sandboxes =
+        super::MongoSandboxStore::open(store.database.client(), store.database.name())
+            .await
+            .unwrap();
+    sandboxes.creation_writer_epoch = Some(store.config.epoch.clone());
+    sandboxes
+}
+
+#[cfg(test)]
+fn admission(
+    id: &str,
+    origin: layer2_core::sandbox::SandboxOrigin,
+    limit: u16,
+) -> layer2_core::sandbox::store::SandboxAdmission {
+    use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName};
+    let mut candidate = super::sandbox_admission_mongo_integration_tests::sandbox(id, "unused");
+    candidate.origin = origin;
+    let name = SandboxAdmissionName::Allocate(candidate.name.clone());
+    SandboxAdmission::new(candidate, name, limit, layer2_core::now_rfc3339()).unwrap()
+}
+
+#[cfg(test)]
+pub(super) async fn test_post(app: axum::Router, key: &str, body: &str) -> (StatusCode, Vec<u8>) {
+    use axum::{
+        body::{to_bytes, Body},
+        http::Request,
+    };
+    use tower::ServiceExt;
+    let response = app
+        .oneshot(
+            Request::post("/api/v1/agents")
+                .header("content-type", "application/json")
+                .header("idempotency-key", key)
+                .body(Body::from(body.to_owned()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 65_536).await.unwrap();
+    (status, bytes.to_vec())
 }
 
 #[cfg(test)]
