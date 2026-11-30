@@ -10,7 +10,7 @@ use layer3_adapter::wire::FencedReceipt;
 use sha2::{Digest, Sha256};
 
 use super::indexed_tests::fixture::{
-    commands, fenced_v4, receipt, submit, test_credential, workspace_plan,
+    commands, fenced_v4, receipt, retained_config, submit, test_credential, workspace_plan,
 };
 use super::*;
 use crate::mutation_ledger::{
@@ -32,9 +32,7 @@ impl Fixture {
             .canonicalize()
             .unwrap()
             .join(format!("cma-supervisor-authority-{}", uuid::Uuid::new_v4()));
-        let mut config = RuntimeConfig::for_test(root.join("home"));
-        config.home_identity = Some("a".repeat(43));
-        std::fs::create_dir_all(&config.home).unwrap();
+        let config = retained_config(&root);
         Self { root, config }
     }
 

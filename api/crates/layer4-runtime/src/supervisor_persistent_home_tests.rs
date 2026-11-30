@@ -15,7 +15,7 @@ use layer3_adapter::{
 };
 
 use super::indexed_tests::fixture::{
-    commands, fenced_v4, receipt, submit, test_credential, workspace_plan,
+    commands, fenced_v4, receipt, retained_config, submit, test_credential, workspace_plan,
 };
 use super::{RuntimeConfig, Supervisor, SupervisorBoundary};
 
@@ -33,15 +33,11 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!(
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
             "cma-persistent-home-{}",
             uuid::Uuid::new_v4().simple()
         ));
-        let config = RuntimeConfig {
-            home_identity: Some("a".repeat(43)),
-            ..RuntimeConfig::for_test(root.join("home"))
-        };
-        std::fs::create_dir_all(&config.home).unwrap();
+        let config = retained_config(&root);
         Self { root, config }
     }
 

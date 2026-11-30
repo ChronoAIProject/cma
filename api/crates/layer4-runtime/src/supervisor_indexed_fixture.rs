@@ -99,6 +99,20 @@ pub(super) const WORKSPACE: &str = "workspace-indexed";
 pub(super) const PROJECT: &str = "project";
 pub(super) const PURGE: &str = "/runtime/agents/agent-1/purge";
 
+pub(in crate::supervisor) fn retained_config(root: &std::path::Path) -> RuntimeConfig {
+    let mut config = RuntimeConfig::for_test(root.join("home"));
+    let transfer = root.join("transfer");
+    config.home_identity = Some("a".repeat(43));
+    config.checkpoint_root = transfer.join("cma-checkpoints");
+    config
+        .process_env
+        .insert("TMPDIR".into(), transfer.to_str().unwrap().into());
+    for path in [&config.home, &config.state_root, &transfer] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    config
+}
+
 pub(super) struct RuntimeFixture {
     pub(super) config: RuntimeConfig,
     root: std::path::PathBuf,
@@ -110,9 +124,7 @@ impl RuntimeFixture {
             .canonicalize()
             .unwrap()
             .join(format!("cma-indexed-runtime-{}", uuid::Uuid::new_v4()));
-        let mut config = RuntimeConfig::for_test(root.join("home"));
-        config.home_identity = Some("a".repeat(43));
-        std::fs::create_dir_all(&config.home).unwrap();
+        let config = retained_config(&root);
         Self { config, root }
     }
 
