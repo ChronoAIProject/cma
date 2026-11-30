@@ -146,7 +146,8 @@ impl AdapterError {
         }
     }
 
-    /// Only silence or loss of reachability proves that a runtime disappeared.
+    /// The runtime is unreachable or held at startup. Physical finality requires
+    /// independent evidence of exact provider absence.
     #[must_use]
     pub fn is_runtime_loss(&self) -> bool {
         matches!(self, Self::Unavailable(_) | Self::RuntimeStartupHold(_))
