@@ -4,6 +4,7 @@ impl ControlPlaneComposition {
     pub(super) async fn assemble(
         config: &Config,
         stores: Arc<MongoStores>,
+        worker_holder: String,
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
         let creation_outcomes = creation_outcomes::open(config, &stores).await?;
@@ -192,7 +193,6 @@ impl ControlPlaneComposition {
         )?;
         let agent_skills = credentials::agent_skills(config, sandbox_credentials.clone())?;
         let limits = crate::control_admission::limiters(config, stores.request_limits.clone());
-        let worker_holder = format!("{}:{}", config.deployment_id, uuid::Uuid::new_v4());
         let mut sandbox_lifecycle = SandboxLifecycleComposition::new(
             SandboxLifecycleDependencies {
                 store: stores.sandbox_model.clone(),

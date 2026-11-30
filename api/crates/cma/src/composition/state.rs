@@ -14,7 +14,9 @@ impl StartupComposition {
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
         openapi::warm(layer1_public::rest::openapi_cache::warm).await?;
-        let stores = stores::connect(config).await?;
+        // Mint the boot incarnation once so registration and worker leases identify the same process.
+        let instance_id = uuid::Uuid::new_v4().to_string();
+        let stores = stores::connect(config, &instance_id).await?;
         if stores
             .runtime_pointer
             .as_ref()
@@ -28,6 +30,7 @@ impl StartupComposition {
             ControlPlaneComposition::assemble(
                 config,
                 stores,
+                instance_id,
                 #[cfg(feature = "qualification-hooks")]
                 qualification,
             )
