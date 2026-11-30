@@ -14,6 +14,7 @@ pub(crate) mod replicas;
 pub(crate) const COLLECTIONS: &[&str] = &[
     "account_deletions",
     "account_deletion_events",
+    LIFECYCLE_MIGRATION_LEDGER,
     cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS,
     retained_consents::COLLECTION,
     super::migrations::measured_custody::COLLECTION,
@@ -233,6 +234,7 @@ pub(super) const MEASURED_MANIFEST_ACTIONS: &[&str] = &["find", "insert", "updat
 pub(super) const MEASURED_CUSTODY_ACTIONS: &[&str] = &["find", "insert", "listIndexes"];
 const MIGRATION_COLLECTION: &str = "agent_manager_migrations";
 const MIGRATION_ACTIONS: &[&str] = &["find", "insert", "update", "createCollection"];
+const LIFECYCLE_MIGRATION_LEDGER: &str = cma_service_migrations::lifecycle_v2::LEDGER;
 // Existing AM stores initialize their own indexes and schemas at startup.
 // These privileges confer no access to EG/IM (or legacy gateway) collections.
 const ACTIONS: &[&str] = &[
@@ -456,7 +458,11 @@ pub(crate) fn verify_index_operation_authority(
     collections: &[&str],
     build: bool,
 ) -> Result<(), StoreError> {
-    if collections.is_empty() || collections.iter().any(|name| !COLLECTIONS.contains(name)) {
+    if collections.is_empty()
+        || collections
+            .iter()
+            .any(|name| *name == LIFECYCLE_MIGRATION_LEDGER || !COLLECTIONS.contains(name))
+    {
         return Err(StoreError::Unavailable(
             "index operation collection is outside the AM schema".into(),
         ));
