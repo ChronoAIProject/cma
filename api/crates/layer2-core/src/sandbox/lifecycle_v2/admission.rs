@@ -64,6 +64,12 @@ pub fn admit(state: AdmissionState<'_>, request: AdmissionRequest<'_>) -> Admiss
         DeleteAgent(agent) => match agent {
             AgentStatus::Deleting | AgentStatus::Deleted => Idempotent,
             AgentStatus::Starting | AgentStatus::Stopping | AgentStatus::Restarting => Preempt,
+            // Stop settles unfinished commands before a running agent can be purged.
+            AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
+                if sandbox == Active =>
+            {
+                Conflict409
+            }
             _ => destructive_admission(sandbox),
         },
         RemoveWorkspace(workspace) => match workspace {

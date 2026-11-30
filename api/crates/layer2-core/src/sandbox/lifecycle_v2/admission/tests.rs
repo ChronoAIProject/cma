@@ -47,7 +47,7 @@ row!(active, Active, Ready, Ready, None;
     update: UPDATE => Admit,
     stop_agent: StopAgent(TargetAgent) => Admit,
     restart_agent: RestartAgent(TargetAgent) => Conflict409,
-    delete_agent: DeleteAgent(TargetAgent) => Admit,
+    delete_agent: DeleteAgent(TargetAgent) => Conflict409,
     remove_workspace: RemoveWorkspace(TargetWorkspace) => Admit,
     retire: Retire => Admit,
 );
@@ -207,6 +207,31 @@ fn busy_agent_admits_turn_and_stop() {
         assert_eq!(admit(state, Turn(agent)), Admit);
         assert_eq!(admit(state, StopAgent(agent)), Admit);
     }
+}
+
+#[test]
+fn active_agent_with_a_working_turn_must_stop_before_deletion() {
+    let state = AdmissionState {
+        has_working_agent: true,
+        ..AdmissionState::new(SandboxStatus::Active)
+    };
+    assert_eq!(admit(state, DeleteAgent(AgentStatus::Working)), Conflict409);
+    assert_eq!(admit(state, Retire), Admit);
+}
+
+#[test]
+fn active_agent_waiting_for_approval_must_stop_before_deletion() {
+    let state = AdmissionState::new(SandboxStatus::Active);
+    assert_eq!(
+        admit(state, DeleteAgent(AgentStatus::WaitingApproval)),
+        Conflict409
+    );
+}
+
+#[test]
+fn stopped_agent_can_be_deleted_while_parent_is_active() {
+    let state = AdmissionState::new(SandboxStatus::Active);
+    assert_eq!(admit(state, DeleteAgent(AgentStatus::Stopped)), Admit);
 }
 
 #[test]
