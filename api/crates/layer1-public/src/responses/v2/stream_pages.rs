@@ -149,14 +149,20 @@ pub(super) async fn open(
                         continue;
                     }
                     let read_deadline = open.authorization.read_deadline();
-                    if let Err(failure) = open.release_frame().await {
-                        if let ReadFailure::Release(error) | ReadFailure::Header(error) = &failure {
-                            if open.recover_after("frame_authorization", error, read_deadline) {
-                                continue;
+                    match open.release_frame().await {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(failure) => {
+                            if let ReadFailure::Release(error) | ReadFailure::Header(error) =
+                                &failure
+                            {
+                                if open.recover_after("frame_authorization", error, read_deadline) {
+                                    continue;
+                                }
                             }
+                            open.evidence.record(failure.close_reason());
+                            return open.fail(failure.stream_code());
                         }
-                        open.evidence.record(failure.close_reason());
-                        return open.fail(failure.stream_code());
                     }
                     open.next = sequence + 1;
                     return Some((Ok(stream::sse(event)), open));
@@ -338,20 +344,32 @@ impl Open {
         Ok(true)
     }
 
-    async fn release_frame(&self) -> Result<(), ReadFailure> {
+    async fn release_frame(&mut self) -> Result<bool, ReadFailure> {
         if self.observation.is_some() {
             let (reading, _) = self.observed_command().await?;
-            if reading.output_binding != self.buffered_binding {
+            if reading.output_binding == self.buffered_binding {
+                return Ok(true);
+            }
+            if self.buffered_binding.is_some() {
                 return Err(ReadFailure::ReviewRequired);
             }
-            return Ok(());
+            // Dispatch can bind a queued response before its created frame is
+            // released. Prepare the bound page at the same undelivered cursor.
+            self.buffered_binding = reading.output_binding;
+            self.pending.clear();
+            self.seen = None;
+            self.terminal = false;
+            self.pagination_required = false;
+            self.more = true;
+            return Ok(false);
         }
         self.state
             .reads
             .validate_event_stream(&self.authorization)
             .await
             .map_err(ReadFailure::Release)?;
-        review::check(&self.state, &self.authorization, &self.receipt).await
+        review::check(&self.state, &self.authorization, &self.receipt).await?;
+        Ok(true)
     }
 
     fn fail(mut self, code: &'static str) -> Option<(Result<Event, Infallible>, Self)> {

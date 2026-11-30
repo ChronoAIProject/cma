@@ -66,7 +66,9 @@ impl Open {
         if command.command.receipt != self.receipt {
             return Err(ReadFailure::Receipt);
         }
-        if self.prepare_bound_page && self.first && command.output_binding.is_none() {
+        if (self.prepare_bound_page && self.first && command.output_binding.is_none())
+            || (self.buffered_binding.is_some() && command.output_binding != self.buffered_binding)
+        {
             return Err(ReadFailure::ReviewRequired);
         }
         let current = Seen { command, header };
