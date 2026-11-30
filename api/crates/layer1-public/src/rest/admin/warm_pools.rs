@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
-    routing::{get, put},
+    routing::{get, post, put},
     Json, Router,
 };
 use layer2_core::{Caller, Capability};
@@ -31,9 +31,18 @@ pub struct ResizeWarmPoolBody {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReconcileWarmPoolBody {
+    pub expected_revision: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct WarmPoolFailure {
     pub phase: String,
     pub reason: String,
+    /// Optional bounded diagnostic subreason for deferrals such as `sandbox_unsettled`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subreason: Option<String>,
     pub observed_at_ms: i64,
     pub retry_after_ms: i64,
 }
@@ -145,12 +154,22 @@ pub trait WarmPoolAdministration: Send + Sync {
         id: &str,
         body: ResizeWarmPoolBody,
     ) -> Result<WarmPoolView, WarmPoolError>;
+    async fn reconcile(
+        &self,
+        caller: &Caller,
+        id: &str,
+        body: ReconcileWarmPoolBody,
+    ) -> Result<WarmPoolView, WarmPoolError> {
+        let _ = (caller, id, body);
+        Err(WarmPoolError::Unavailable)
+    }
 }
 
 pub(super) fn routes() -> Router<Arc<AdminState>> {
     Router::new()
         .route("/api/v1/admin/warm-pools", get(list).post(configure))
         .route("/api/v1/admin/warm-pools/{id}", put(resize))
+        .route("/api/v1/admin/warm-pools/{id}/reconcile", post(reconcile))
 }
 
 #[utoipa::path(get, path = "/api/v1/admin/warm-pools", tag = "administration",
@@ -211,5 +230,26 @@ pub(crate) async fn resize(
     Ok((
         StatusCode::ACCEPTED,
         Json(service.resize(&caller, &id, body).await?),
+    ))
+}
+
+#[utoipa::path(post, path = "/api/v1/admin/warm-pools/{id}/reconcile", tag = "administration",
+    params(("id" = String, Path)), request_body = ReconcileWarmPoolBody,
+    responses((status = 202, body = WarmPoolView), (status = 409, body = crate::rest::ProblemDocument)))]
+pub(crate) async fn reconcile(
+    State(state): State<Arc<AdminState>>,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Path(id): Path<String>,
+    body: Result<Json<ReconcileWarmPoolBody>, axum::extract::rejection::JsonRejection>,
+) -> Result<(StatusCode, Json<WarmPoolView>), CollectionProblem> {
+    caller.require(Capability::ConfigurePlatform)?;
+    let body = body.map_err(|_| CollectionProblem::InvalidRequest)?.0;
+    let service = state
+        .warm_pools
+        .as_ref()
+        .ok_or(CollectionProblem::Unavailable)?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(service.reconcile(&caller, &id, body).await?),
     ))
 }

@@ -7,6 +7,8 @@ use layer2_core::sandbox::{
 };
 use layer2_core::seconds_from_rfc3339;
 
+use crate::sandbox::live_agents::LiveAgentAttachment;
+
 use super::connection_retry::{is_ambiguous_commit, publication_retry_backoff};
 use super::startup_support::{live_target, registry_failure};
 use super::support::{claimed_fence, WorkerFailure};
@@ -21,11 +23,14 @@ impl AgentWorker {
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
         let started = tokio::time::Instant::now();
-        if let Err(failure) = self.ensure_dispatch_connection(&agent).await {
-            return self
-                .retry_dispatch_failure(&agent, failure, now + started.elapsed(), None)
-                .await;
-        }
+        let attachment = match self.ensure_dispatch_connection(&agent).await {
+            Ok(attachment) => attachment,
+            Err(failure) => {
+                return self
+                    .retry_dispatch_failure(&agent, failure, now + started.elapsed(), None)
+                    .await;
+            }
+        };
         let fence = claimed_fence(&agent, &self.config.holder)?;
         let authority =
             AgentWorkAuthority::new(self.config.holder.clone(), fence).map_err(dispatch_error)?;
@@ -70,7 +75,16 @@ impl AgentWorker {
                     )
                     .await
                 {
-                    Ok(()) => Ok(()),
+                    Ok(()) => {
+                        // The stream-loss callback cannot schedule recovery while
+                        // this dispatch owns the work lease. Recheck the same
+                        // attachment after the confirmed release.
+                        self.dependencies
+                            .registry
+                            .recover_after_work(&attachment, agent.work.next_fence)
+                            .await;
+                        Ok(())
+                    }
                     Err(error) if is_ambiguous_commit(&error) => Err(error),
                     Err(error) => self
                         .release_stranded_dispatch_claim(&agent, now + started.elapsed())
@@ -250,14 +264,13 @@ impl AgentWorker {
         Err(SandboxStoreError::Conflict)
     }
 
-    async fn ensure_dispatch_connection(&self, agent: &Agent) -> Result<(), WorkerFailure> {
+    async fn ensure_dispatch_connection(
+        &self,
+        agent: &Agent,
+    ) -> Result<LiveAgentAttachment, WorkerFailure> {
         let target = live_target(agent)?;
-        if self
-            .dependencies
-            .registry
-            .published_target_is_attached(&target)
-        {
-            return Ok(());
+        if let Some(attachment) = self.dependencies.registry.published_attachment(&target) {
+            return Ok(attachment);
         }
         let context = self.connection_context(agent).await?;
         let attachment = self.reattach(agent, &context, &target).await?;
@@ -265,7 +278,7 @@ impl AgentWorker {
             self.dependencies.registry.rollback(&attachment);
             return Err(registry_failure(error));
         }
-        Ok(())
+        Ok(attachment)
     }
 
     async fn current_dispatch(

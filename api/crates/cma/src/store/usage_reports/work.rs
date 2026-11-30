@@ -106,6 +106,27 @@ impl ReportingStore {
         self.write_prepared_report_chunk(lease, rows, charts).await
     }
 
+    pub(crate) async fn write_classified_report_chunk(
+        &self,
+        lease: &ReportLease,
+        rows: &[(Row, &'static str)],
+        charts: Vec<mongodb::bson::RawDocumentBuf>,
+    ) -> Result<()> {
+        let rows = rows
+            .iter()
+            .map(|(row, status_sort)| {
+                mongodb::bson::RawDocumentBuf::try_from(&row_document_with_status(
+                    &lease.report,
+                    row,
+                    Some(status_sort),
+                )?)
+                .map_err(unavailable)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.write_encoded_report_chunk(lease, rows, charts).await
+    }
+
+    #[cfg(test)]
     pub(crate) async fn write_prepared_report_chunk(
         &self,
         lease: &ReportLease,
@@ -119,6 +140,15 @@ impl ReportingStore {
                     .map_err(unavailable)
             })
             .collect::<Result<Vec<_>>>()?;
+        self.write_encoded_report_chunk(lease, rows, charts).await
+    }
+
+    async fn write_encoded_report_chunk(
+        &self,
+        lease: &ReportLease,
+        rows: Vec<mongodb::bson::RawDocumentBuf>,
+        charts: Vec<mongodb::bson::RawDocumentBuf>,
+    ) -> Result<()> {
         // These exact bytes are also inserted below. Counting preencoded
         // documents avoids rebuilding large chart trees merely to budget them.
         let bytes = rows.iter().chain(&charts).try_fold(0_i64, |n, d| {
@@ -224,14 +254,39 @@ impl ReportLease {
 pub(super) fn server_seconds() -> Document {
     doc! {"$toLong":{"$divide":[{"$toLong":"$$NOW"},1000_i64]}}
 }
+#[cfg(test)]
 pub(super) fn row_document(report: &Report, row: &Row) -> Result<Document> {
-    let (sorts, nulls) = row_sort_keys(row);
+    row_document_with_status(report, row, None)
+}
+pub(super) fn row_document_with_status(
+    report: &Report,
+    row: &Row,
+    status_sort: Option<&str>,
+) -> Result<Document> {
+    let (sorts, nulls) = row_sort_keys_with_status(row, status_sort);
+    // Persisted report rows must never include the response-only lifecycle
+    // projection so rolling predecessor replicas with strict Row decoding
+    // never fail with 503 Unavailable.
+    let record = if row.lifecycle.is_some() {
+        let mut persisted = row.clone();
+        persisted.lifecycle = None;
+        encode(&persisted)?
+    } else {
+        encode(row)?
+    };
     Ok(
         doc! {"_id":format!("{}:{}",report.report_id,row.sandbox_id),"document_schema_version":1_i64,"report_id":&report.report_id,
-        "sandbox_id":&row.sandbox_id,"owner":&row.owner.subject,"sorts":sorts,"nulls":nulls,"expires_at":expires(report.expires_at+60),"record":encode(row)?},
+        "sandbox_id":&row.sandbox_id,"owner":&row.owner.subject,"sorts":sorts,"nulls":nulls,"expires_at":expires(report.expires_at+60),"record":record},
     )
 }
+#[cfg(test)]
 pub(super) fn row_sort_keys(row: &Row) -> (Document, Document) {
+    row_sort_keys_with_status(row, None)
+}
+pub(super) fn row_sort_keys_with_status(
+    row: &Row,
+    status_sort: Option<&str>,
+) -> (Document, Document) {
     let mut sorts = Document::new();
     let mut nulls = Document::new();
     let allocated = |value: f64| value.is_finite().then_some(value.into());
@@ -239,7 +294,12 @@ pub(super) fn row_sort_keys(row: &Row) -> (Document, Document) {
         let value = match sort {
             Sort::Name => Some(row.name.to_lowercase().into()),
             Sort::Owner => Some(row.owner.subject.clone().into()),
-            Sort::Status => Some(row.status.clone().into()),
+            Sort::Status => Some(
+                status_sort
+                    .unwrap_or_else(|| super::lifecycle::ReportStatusClass::fallback_sort_key(row))
+                    .to_owned()
+                    .into(),
+            ),
             Sort::LastActivityAt => row.last_activity_at.map(|v| (v as i64).into()),
             Sort::CpuMeanCores => row.measured.cpu.mean.map(Into::into),
             Sort::MemoryMeanBytes => row.measured.memory.mean.map(Into::into),

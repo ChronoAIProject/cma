@@ -27,7 +27,9 @@ impl From<WarmPoolError> for BeginError {
 }
 
 /// Proves a same-image Standard target belongs to an older, superseded
-/// deployment policy strictly below the uniquely selected Standard plan.
+/// deployment policy or deployment-activated default size strictly below the
+/// uniquely selected Standard plan. Operator-created custom sizes remain
+/// protected across default-size changes.
 pub(super) fn standard_policy_superseded(target: &PoolTarget, selected: &PoolTarget) -> bool {
     if target.machine || selected.machine || selected.retiring || selected.retired {
         return false;
@@ -37,30 +39,54 @@ pub(super) fn standard_policy_superseded(target: &PoolTarget, selected: &PoolTar
     else {
         return false;
     };
-    target.id != selected.id
-        && target.plan.spec.image.uri == selected.plan.spec.image.uri
-        && target.plan.config_sha256 != selected.plan.config_sha256
-        && (target.plan.spec.home != selected.plan.spec.home
-            || target.plan.pod_policy != selected.plan.pod_policy)
-        && target.activated_at.is_none_or(|at| at == latest)
+    if target.id == selected.id
+        || target.plan.spec.image.uri != selected.plan.spec.image.uri
+        || target.plan.config_sha256 == selected.plan.config_sha256
+    {
+        return false;
+    }
+    let policy_changed = target.plan.spec.home != selected.plan.spec.home
+        || target.plan.pod_policy != selected.plan.pod_policy;
+    let default_size_changed = (target.activated_at.is_some()
+        || target.agent_plan_activated_at.is_some())
+        && (target.plan.spec.cpu_millis != selected.plan.spec.cpu_millis
+            || target.plan.spec.memory_mib != selected.plan.spec.memory_mib);
+    if !policy_changed && !default_size_changed {
+        return false;
+    }
+    target.activated_at.is_none_or(|at| at <= latest)
         && target
             .agent_plan_activated_at
             .is_none_or(|at| at < selected_at)
+}
+
+fn agent_ambiguity_filter(store: &MongoNativeWarmPools, selected: &PoolTarget) -> Option<Document> {
+    let at = selected.agent_plan_activated_at?;
+    let mut scope = release_scope(store, false);
+    scope.extend(doc! {
+        "_id": {"$ne": &selected.id},
+        "$or": [
+            {
+                "activated_at": selected.activated_at,
+                "agent_plan_activated_at": at,
+            },
+            {
+                "plan.spec.image.uri": &selected.plan.spec.image.uri,
+                "activated_at": {"$type": "date"},
+                "agent_plan_activated_at": {"$gte": at},
+            },
+        ],
+    });
+    Some(scope)
 }
 
 pub(in crate::store::native_warm_pools) async fn agent_selection_ambiguous(
     store: &MongoNativeWarmPools,
     selected: &PoolTarget,
 ) -> Result<bool, WarmPoolError> {
-    let Some(at) = selected.agent_plan_activated_at else {
+    let Some(scope) = agent_ambiguity_filter(store, selected) else {
         return Ok(true);
     };
-    let mut scope = release_scope(store, false);
-    scope.extend(doc! {
-        "activated_at": selected.activated_at,
-        "agent_plan_activated_at": at,
-        "_id": {"$ne": &selected.id},
-    });
     Ok(store
         .targets
         .find_one(scope)
@@ -74,15 +100,9 @@ async fn agent_selection_ambiguous_in(
     selected: &PoolTarget,
     session: &mut ClientSession,
 ) -> Result<bool, BeginError> {
-    let Some(at) = selected.agent_plan_activated_at else {
+    let Some(scope) = agent_ambiguity_filter(store, selected) else {
         return Ok(true);
     };
-    let mut scope = release_scope(store, false);
-    scope.extend(doc! {
-        "activated_at": selected.activated_at,
-        "agent_plan_activated_at": at,
-        "_id": {"$ne": &selected.id},
-    });
     Ok(store
         .targets
         .find_one(scope)
@@ -227,7 +247,10 @@ pub(super) async fn begin_standard_in(
                     .ok_or(WarmPoolError::Conflict)?;
                 selected_filter.insert("agent_plan_activated_at", selected_at);
                 selected_filter.insert("plan.config_sha256", &selected.plan.config_sha256);
-            } else if target.activated_at.is_some_and(|at| at >= latest) {
+            } else if target.activated_at.is_some_and(|at| at >= latest)
+                || (selected.agent_plan_activated_at.is_some()
+                    && agent_selection_ambiguous_in(store, &selected, session).await?)
+            {
                 return Err(WarmPoolError::Conflict.into());
             }
             // Contend on the selected target document inside this same

@@ -1,5 +1,8 @@
 //! One-shot response gates prove concurrency without wall-time comparisons.
-use super::fixture::{Fixture, State};
+use super::{
+    fixture::{prefix, Fixture, State},
+    API_GROUP, POOL_RESOURCE, TEMPLATE_RESOURCE,
+};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -206,4 +209,15 @@ pub(super) fn failure(code: u16) -> (u16, Value) {
         json!({"apiVersion":"v1","kind":"Status","status":"Failure",
         "reason":"Fixture","message":"fixture failure","code":code}),
     )
+}
+
+pub(super) fn not_found(path: &str) -> Value {
+    let mut status = json!({"apiVersion":"v1","kind":"Status","status":"Failure",
+        "reason":"NotFound","message":"missing","code":404});
+    for resource in [POOL_RESOURCE, TEMPLATE_RESOURCE] {
+        if let Some(name) = path.strip_prefix(&format!("{}/{resource}/", prefix())) {
+            status["details"] = json!({"group":API_GROUP,"kind":resource,"name":name});
+        }
+    }
+    status
 }

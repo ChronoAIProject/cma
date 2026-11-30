@@ -11100,7 +11100,8 @@
   "info": {
     "description": "",
     "license": {
-      "name": ""
+      "identifier": "Apache-2.0",
+      "name": "Apache-2.0"
     },
     "title": "CMA Event Gateway",
     "version": "1.0"
@@ -12008,6 +12009,18 @@
             "description": "Organization owner UUID; caller must be an authorized NyxID organization administrator",
             "in": "header",
             "name": "X-CMAEG-Owner",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "1..=256 ASCII bytes. When durable update receipts are enabled, an identical committed update replays its result for ten minutes.",
+            "in": "header",
+            "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "type": [

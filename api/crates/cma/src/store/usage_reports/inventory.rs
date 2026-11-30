@@ -5,11 +5,12 @@ use layer2_core::{
     sandbox_metrics::{ReportQuery, Scope},
     sandbox_usage::SandboxUsage,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct Inventory {
     pub state: SandboxUsage,
     pub sandbox: Option<Sandbox>,
+    pub sandbox_quarantined: bool,
     pub agent_count: u64,
 }
 impl ReportingStore {
@@ -58,11 +59,10 @@ impl ReportingStore {
         }
         let ids: Vec<_> = states.iter().map(|s| s.sandbox_id.as_str()).collect();
         let mut sandboxes = BTreeMap::new();
+        let mut quarantined = BTreeSet::new();
         let mut cursor = self
             .collection("sandboxes")
-            .find(super::super::sandbox_quarantine::exclude(
-                doc! {"_id":{"$in":&ids}},
-            ))
+            .find(doc! {"_id":{"$in":&ids}})
             .max_time(DB_DEADLINE)
             .session(&mut *session)
             .await
@@ -73,6 +73,10 @@ impl ReportingStore {
             .transpose()
             .map_err(unavailable)?
         {
+            if super::super::sandbox_quarantine::contains(&doc) {
+                quarantined.insert(doc.get_str("_id").map_err(unavailable)?.to_owned());
+                continue;
+            }
             let sandbox = super::super::sandboxes::read_sandbox(&doc).map_err(unavailable)?;
             if states
                 .iter()
@@ -108,6 +112,7 @@ impl ReportingStore {
             .into_iter()
             .map(|state| Inventory {
                 sandbox: sandboxes.remove(state.sandbox_id.as_str()),
+                sandbox_quarantined: quarantined.contains(state.sandbox_id.as_str()),
                 agent_count: counts.remove(state.sandbox_id.as_str()).unwrap_or(0),
                 state,
             })
@@ -137,19 +142,25 @@ impl ReportingStore {
     }
 }
 impl Inventory {
+    pub(crate) fn authoritative_sandbox(&self) -> Option<&Sandbox> {
+        self.sandbox
+            .as_ref()
+            .filter(|sandbox| sandbox.owner == self.state.owner)
+    }
+
     pub(crate) fn matches(&self, query: &ReportQuery) -> bool {
         let filters = &query.filters;
+        let status_class = super::lifecycle::ReportStatusClass::from_inventory(self);
         (filters.statuses.is_empty()
             || filters.statuses.iter().any(|s| {
                 serde_json::to_value(s)
                     .ok()
                     .and_then(|s| s.as_str().map(str::to_owned))
                     .as_deref()
-                    == Some(&self.state.status)
+                    .is_some_and(|wanted| status_class.matches_filter(wanted))
             }))
             && filters.runtime_version.as_ref().is_none_or(|v| {
-                self.sandbox
-                    .as_ref()
+                self.authoritative_sandbox()
                     .and_then(|s| {
                         s.runtime
                             .as_ref()

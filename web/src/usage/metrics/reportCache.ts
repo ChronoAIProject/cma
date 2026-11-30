@@ -32,6 +32,7 @@ export interface ReportEntry {
   refreshReportId?: string;
   lastStarted: number;
   completedAt: number;
+  settledCount: number;
   attempted: boolean;
   authorityBlocked: boolean;
   inFlight?: Promise<void>;
@@ -161,6 +162,7 @@ export function entryFor(api: MetricsClient, key: string, owner: string): Report
       initialPending: false,
       lastStarted: 0,
       completedAt: 0,
+      settledCount: 0,
       attempted: false,
       authorityBlocked: false,
       listeners: new Set(),
@@ -193,6 +195,7 @@ export function retainVisible(entry: ReportEntry) {
   entry.visibleSubscribers += 1;
   return () => {
     entry.visibleSubscribers = Math.max(0, entry.visibleSubscribers - 1);
+    if (entry.visibleSubscribers === 0 && entry.initial) entry.initial = undefined;
     abortWhenIdle(entry);
   };
 }

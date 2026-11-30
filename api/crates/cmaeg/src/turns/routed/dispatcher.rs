@@ -1,6 +1,9 @@
 pub use super::dispatcher_authority::Authority;
 pub(super) use super::dispatcher_authority::{current_target, validate_current};
-use super::{journal::valid_response, model::*, BindingPreparation, Journal};
+use super::{
+    journal::valid_response, model::*, retained_recovery::RetainedRecovery, BindingPreparation,
+    Journal,
+};
 use crate::{
     channels::resolver::ResolvedChannel,
     ingress::routing_store::{
@@ -70,6 +73,17 @@ impl Dispatcher {
         target_id: &str,
         worker: &str,
     ) -> Result<DispatchOutcome, ExecutionError> {
+        self.dispatch_with_recovery(identity, target_id, worker, None)
+            .await
+    }
+
+    pub(super) async fn dispatch_with_recovery(
+        &self,
+        identity: &EventIdentity,
+        target_id: &str,
+        worker: &str,
+        recovery: Option<&RetainedRecovery>,
+    ) -> Result<DispatchOutcome, ExecutionError> {
         let plan = self
             .plans
             .load(identity)
@@ -81,6 +95,11 @@ impl Dispatcher {
             .iter()
             .find(|target| target.id == target_id)
             .ok_or(ExecutionError::Invalid)?;
+        if let Some(recovery) = recovery {
+            if let Some(outcome) = self.retained_outcome(&plan, target, recovery).await? {
+                return Ok(outcome);
+            }
+        }
         let mut lease = self.journal.claim(&plan, target, worker).await?;
         let result = match self.run(&plan, target, &mut lease).await {
             Err(ExecutionError::Expired) => match self.journal.expire_pending(&mut lease).await {
@@ -103,12 +122,11 @@ impl Dispatcher {
             }),
             Ok(RunResult::Done(outcome)) => {
                 if let DispatchOutcome::Terminal(Phase::Refused { code }) = &outcome {
-                    self.journal
-                        .observe(
-                            &plan.identity,
-                            crate::activity::Change::refused(target.launch.consumer.as_str(), code),
-                        )
-                        .await;
+                    // The recovery executor reports expiry from the journal
+                    // after relinquishing ownership.
+                    if recovery.is_none() || code != super::expiry::EXPIRED_BEFORE_START {
+                        self.observe_refusal(&plan, target, code).await;
+                    }
                 }
                 self.journal.release(&mut lease).await?;
                 Ok(outcome)
@@ -122,7 +140,21 @@ impl Dispatcher {
             }
         }
     }
-    async fn current(
+    pub(super) async fn observe_refusal(
+        &self,
+        plan: &AdmittedPlan,
+        target: &StoredTarget,
+        code: &str,
+    ) {
+        self.journal
+            .observe(
+                &plan.identity,
+                crate::activity::Change::refused(target.launch.consumer.as_str(), code),
+            )
+            .await;
+    }
+
+    pub(super) async fn current(
         &self,
         plan: &AdmittedPlan,
         target: &StoredTarget,

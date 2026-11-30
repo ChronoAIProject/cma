@@ -179,3 +179,6 @@ impl AgentLiveDelivery {
 #[cfg(test)]
 #[path = "conversation_live_budget_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+pub(super) use tests::requested_bytes;
