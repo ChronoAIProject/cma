@@ -79,7 +79,7 @@ impl Bridge {
             let mut params = json!({ "cwd": cwd, "mcpServers": [] });
             let (method, expected) = match conversation {
                 StartupConversation::New => ("session/new", None),
-                StartupConversation::Load(id) if !id.0.is_empty() => {
+                StartupConversation::Load(id) if valid_conversation_id(&id.0) => {
                     if initialized.pointer("/agentCapabilities/loadSession")
                         != Some(&Value::Bool(true))
                     {
@@ -91,7 +91,7 @@ impl Bridge {
                     ("session/load", Some(id))
                 }
                 StartupConversation::Load(_) => {
-                    return Err(invalid_startup("native conversation ID is empty"));
+                    return Err(invalid_startup("native conversation ID is invalid"));
                 }
             };
             let result = self
@@ -100,7 +100,7 @@ impl Bridge {
             match (expected, result.get("sessionId")) {
                 (Some(id), None) => Ok(id.clone()),
                 (Some(id), Some(value)) if value.as_str() == Some(id.0.as_ref()) => Ok(id.clone()),
-                (None, Some(Value::String(id))) if !id.is_empty() => {
+                (None, Some(Value::String(id))) if valid_conversation_id(id) => {
                     Ok(ConversationId(id.as_str().into()))
                 }
                 _ => Err(invalid_startup(
@@ -408,7 +408,11 @@ fn session(value: &Value) -> Option<&str> {
     value
         .pointer("/params/sessionId")
         .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
+        .filter(|id| valid_conversation_id(id))
+}
+
+fn valid_conversation_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 1_024 && !id.chars().any(char::is_control)
 }
 
 #[cfg(test)]
