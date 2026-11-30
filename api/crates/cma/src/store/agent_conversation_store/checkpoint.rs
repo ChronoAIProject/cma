@@ -234,11 +234,22 @@ async fn commit_inner(
                 }
             }
         }
-        let published = publication.is_some();
+        let previous_revision = mutation
+            .as_ref()
+            .map(|mutation| mutation.expected_agent_revision);
         match commit_checkpoint(&mut session).await {
             CommitOutcome::Committed => {
                 commit_confirmed((outcome.turn_closed && commit_is_observed()).then(Instant::now));
-                if published {
+                if let Some(receipt) = &publication {
+                    if let Some(previous_revision) = previous_revision {
+                        crate::telemetry::work::admission_writer_committed(
+                            &receipt.agent,
+                            previous_revision,
+                            &receipt.logs,
+                            "message_checkpoint",
+                            "committed",
+                        );
+                    }
                     publish_work(store, &outcome.appended, "committed");
                 }
                 return Ok(outcome);
@@ -279,7 +290,16 @@ async fn commit_inner(
                             ))
                         })?;
                         let confirmed_at = (observed && confirmed.turn_closed).then(Instant::now);
-                        if published {
+                        if let Some(receipt) = &publication {
+                            if let Some(previous_revision) = previous_revision {
+                                crate::telemetry::work::admission_writer_committed(
+                                    &receipt.agent,
+                                    previous_revision,
+                                    &receipt.logs,
+                                    "message_checkpoint",
+                                    "reconciled",
+                                );
+                            }
                             publish_work(&store, &confirmed.appended, "reconciled");
                         }
                         Ok::<_, SandboxStoreError>((confirmed, confirmed_at))

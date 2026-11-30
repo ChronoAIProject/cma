@@ -145,7 +145,7 @@ impl AgentRuntimeRegistry for ContractRuntime {
                                 &id,
                                 1,
                                 &mut AgentMessageAssembly::default(),
-                                update,
+                                &update,
                                 layer2_core::now_rfc3339(),
                             )
                             .await

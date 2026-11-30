@@ -469,7 +469,7 @@ impl layer2_core::sandbox::AgentUpdateRecorder for NoopRecorder {
         _id: &AgentId,
         _runtime_generation: u64,
         _assembly: &mut layer2_core::sandbox::AgentMessageAssembly,
-        _update: ConversationUpdate,
+        _update: &ConversationUpdate,
         _appended_at: String,
     ) -> Result<
         layer2_core::sandbox::AgentUpdateOutcome,

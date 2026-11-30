@@ -73,7 +73,7 @@ async fn terminal_case(bytes: bool, refuse_output: bool) {
             &full.id,
             1,
             &mut AgentMessageAssembly::default(),
-            retained(1, update.clone()),
+            &retained(1, update.clone()),
             MINUTE.into(),
         )
         .await
@@ -105,7 +105,7 @@ async fn terminal_case(bytes: bool, refuse_output: bool) {
             &full.id,
             1,
             &mut AgentMessageAssembly::default(),
-            retained(1, update),
+            &retained(1, update),
             MINUTE.into(),
         )
         .await;
@@ -120,7 +120,7 @@ async fn terminal_case(bytes: bool, refuse_output: bool) {
                 &full.id,
                 1,
                 &mut AgentMessageAssembly::default(),
-                retained(2, terminal),
+                &retained(2, terminal),
                 MINUTE.into()
             )
             .await
