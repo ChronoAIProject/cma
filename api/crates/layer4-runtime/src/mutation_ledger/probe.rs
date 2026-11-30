@@ -1,4 +1,5 @@
 use super::*;
+use layer3_adapter::wire::v4::MutationRefusal;
 use std::path::Path;
 
 pub(crate) async fn run(directory: &Path) -> Result<()> {
@@ -14,113 +15,176 @@ pub(crate) async fn run(directory: &Path) -> Result<()> {
         ),
     ]))
     .map_err(|_| invalid())?;
-    let operation = Operation::close_agent(&layer3_adapter::AgentCloseRequest::new(
-        "agent:storage-probe:close:v1",
-        layer3_adapter::AgentSlot::new("storage-probe"),
-    ));
-    let ledger = Ledger::open(directory.to_owned(), config.clone(), true, 16_384).await?;
-    ledger.admit(u64::MAX, vec![operation.clone()]).await?;
-    let entry = ledger.begin(operation.clone()).await?;
-    if !entry.new {
-        return Err(invalid());
-    }
-    if !ledger.admitted(operation.clone()).await?
-        || ledger.recovery_fence(operation.clone()).await? != Some(u64::MAX)
-        || ledger.started_page(0, String::new()).await?.len() != 1
-    {
-        return Err(invalid());
-    }
-    for filter in [
-        ProcessFilter::Any,
-        ProcessFilter::Agent("storage-probe".into()),
-        ProcessFilter::Worktree("/absent/worktree".into()),
-        ProcessFilter::Workspace("/absent".into()),
-    ] {
-        if ledger.active(filter).await? {
-            return Err(invalid());
-        }
-    }
-    let receipt = layer3_adapter::wire::AgentCloseReceipt {
-        operation_id: operation.operation_id.clone(),
-        request_sha256: operation.request_sha256.clone(),
-        agent_id: layer3_adapter::AgentSlot::new("storage-probe"),
+    let expected = MutationOutcome::Completed {
+        receipt: serde_json::json!({"workspace_id":"probe-workspace"}),
     };
-    ledger.finish(entry.record.completed(&receipt)?).await?;
+    let ledger = Ledger::open(directory.to_owned(), config.clone(), true, 16_384).await?;
+    let workspace = MutationScope::Workspace {
+        workspace: "probe-workspace".into(),
+    };
+    let operation = make_operation(
+        workspace.clone(),
+        "initialize",
+        Descendants::ActivateOnSuccess,
+    );
+    let permit = accepted(ledger.admit_mutation(1, operation.clone()).await)?;
+    if !matches!(
+        accepted(ledger.begin_mutation(&permit).await)?,
+        MutationEntry::New
+    ) {
+        return Err(invalid());
+    }
+    if !matches!(
+        accepted(ledger.begin_mutation(&permit).await)?,
+        MutationEntry::Started
+    ) {
+        return Err(invalid());
+    }
+    accepted(ledger.publish_mutation(&permit, || Ok(())).await)?;
+    accepted(ledger.finish_mutation(&permit, expected).await)?;
     ledger.close().await?;
+
     let ledger = Ledger::open(directory.to_owned(), config, false, 16_384).await?;
-    ledger.admit(u64::MAX, vec![operation.clone()]).await?;
-    let replay = ledger.begin(operation.clone()).await?;
-    if replay.new
-        || replay
-            .record
-            .receipt::<layer3_adapter::wire::AgentCloseReceipt>()?
-            != receipt
+    let permit = accepted(ledger.admit_mutation(u64::MAX, operation.clone()).await)?;
+    if permit.accepted_fence() != u64::MAX
+        || !matches!(
+            accepted(ledger.begin_mutation(&permit).await)?,
+            MutationEntry::Settled(MutationOutcome::Completed { receipt })
+                if receipt == serde_json::json!({"workspace_id":"probe-workspace"})
+        )
     {
         return Err(invalid());
     }
-    let failure_operation = Operation::close_agent(&layer3_adapter::AgentCloseRequest::new(
-        "agent:failure-probe:close:v1",
-        layer3_adapter::AgentSlot::new("failure-probe"),
-    ));
-    ledger.admit(1, vec![failure_operation.clone()]).await?;
-    let entry = ledger.begin(failure_operation.clone()).await?;
-    ledger
-        .finish(entry.record.failed(
-            &RuntimeError::rejected("probe_failure", "synthetic failure"),
-            false,
-        )?)
-        .await?;
-    if ledger.begin(failure_operation).await?.record.error()?.code != "probe_failure" {
+    if ledger.admit_mutation(u64::MAX - 1, operation).await?.err()
+        != Some(MutationRefusal::StaleFence {
+            current_fence: u64::MAX,
+        })
+    {
         return Err(invalid());
     }
-    let error = ledger
-        .admit(u64::MAX - 1, vec![operation])
+
+    let child: MutationPermit = accepted(ledger.admit_mutation(1, operation_for_slot()).await)?;
+    accepted(ledger.begin_mutation(&child).await)?;
+    verify_purge_evidence(&ledger).await?;
+    let remove = operation_for_removal(workspace);
+    let removal = accepted(ledger.admit_mutation(u64::MAX, remove).await)?;
+    if ledger
+        .publish_mutation(&child, || Ok(()))
         .await
         .err()
-        .ok_or_else(invalid)?;
-    if error.code != "mutation_authority_stale" {
-        return Err(invalid());
-    }
-    if !ledger.started_page(0, String::new()).await?.is_empty() {
-        return Err(invalid());
-    }
-    let snapshot = ledger.snapshot().await?;
-    if snapshot.operations != 2
-        || snapshot.terminal != 2
-        || snapshot.pending != 0
-        || snapshot.processes != 0
-        || snapshot.reserved_bytes != 0
+        .is_none_or(|error| error.code != "runtime_mutation_parent_superseded")
     {
         return Err(invalid());
     }
-    use sha2::{Digest, Sha256};
-    let mut previous = None;
-    for _ in 0..2 {
-        let mut cursor = None;
-        let mut rows = 0;
-        let mut digest = Sha256::new();
-        loop {
-            let page = ledger.retirement_inventory(cursor).await?;
-            if rows == 0 {
-                page.context.hash_into(&mut digest);
-            }
-            for row in &page.rows {
-                row.hash_into(&mut digest);
-                rows += 1;
-            }
-            cursor = page.next;
-            if cursor.is_none() {
-                break;
-            }
-        }
-        let hash = digest.finalize();
-        if rows != 6 || previous.as_ref().is_some_and(|prior| prior != &hash) {
-            return Err(invalid());
-        }
-        previous = Some(hash);
-    }
-    if ledger.snapshot().await? != snapshot {
+    accepted(ledger.begin_mutation(&removal).await)?;
+    accepted(
+        ledger
+            .finish_mutation(
+                &removal,
+                MutationOutcome::Failed {
+                    code: "probe_failure".into(),
+                    detail: "synthetic failure".into(),
+                },
+            )
+            .await,
+    )?;
+    if !matches!(accepted(ledger.begin_mutation(&removal).await)?,
+        MutationEntry::Settled(MutationOutcome::Failed { code, .. }) if code == "probe_failure"
+    ) {
         return Err(invalid());
     }
+
+    // The sandbox scope can advance independently of a workspace at MAX.
+    let sandbox = make_operation(MutationScope::Sandbox, "maintenance", Descendants::Preserve);
+    accepted(ledger.admit_mutation(1, sandbox).await)?;
+    ledger.reclaim_receipt_pages().await?;
     ledger.close().await
+}
+
+fn accepted<T>(result: Fenced<T>) -> Result<T> {
+    result?.map_err(|_| invalid())
+}
+
+fn make_operation(
+    scope: MutationScope,
+    action: &'static str,
+    descendants: Descendants,
+) -> Mutation {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(action);
+    Mutation {
+        scope,
+        action,
+        rt_op_id: format!("{digest:x}"),
+        originating_fence: 1,
+        fingerprint: digest.into(),
+        descendants,
+        lifetime: if matches!(action, "initialize" | "remove") {
+            MutationLifetime::Home
+        } else {
+            MutationLifetime::Runtime {
+                boot_id: "a".repeat(32),
+            }
+        },
+        historical_workspace: None,
+        historical_worktree: None,
+    }
+}
+
+fn operation_for_slot() -> Mutation {
+    make_operation(
+        MutationScope::AgentSlot {
+            workspace: "probe-workspace".into(),
+            slot: "probe-slot".into(),
+        },
+        "open",
+        Descendants::Preserve,
+    )
+}
+
+fn operation_for_removal(scope: MutationScope) -> Mutation {
+    make_operation(scope, "remove", Descendants::Invalidate)
+}
+
+async fn verify_purge_evidence(ledger: &Ledger) -> Result<()> {
+    use layer3_adapter::{wire::v4::PurgeAgentSlotReceipt, AgentSlot};
+    use sha2::{Digest, Sha256};
+
+    let request = make_operation(
+        MutationScope::AgentSlot {
+            workspace: "probe-workspace".into(),
+            slot: "probe-purge".into(),
+        },
+        "purge_agent_slot",
+        Descendants::Preserve,
+    );
+    let receipt = PurgeAgentSlotReceipt {
+        rt_op_id: request.rt_op_id.clone(),
+        slot: AgentSlot::new("probe-purge"),
+    };
+    let permit = accepted(ledger.admit_mutation(1, request.clone()).await)?;
+    accepted(ledger.begin_mutation(&permit).await)?;
+    accepted(
+        ledger
+            .finish_mutation(
+                &permit,
+                MutationOutcome::Completed {
+                    receipt: serde_json::to_value(&receipt).map_err(|_| invalid())?,
+                },
+            )
+            .await,
+    )?;
+    let store = ledger.store_id().await?;
+    let evidence = ledger
+        .read_bounded_retirement_evidence(store.clone(), request.clone())
+        .await?;
+    let bytes = evidence.encode()?;
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let readback = retirement_inventory::BoundedRetirementEvidence::decode_verified(
+        &bytes, &digest, &store, &request,
+    )?;
+    if readback.receipt() != &receipt || readback.active_revision() != evidence.active_revision() {
+        return Err(invalid());
+    }
+    Ok(())
 }
