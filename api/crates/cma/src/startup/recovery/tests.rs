@@ -278,6 +278,9 @@ pub(super) mod mongo {
                 doc! {"class": "fixture", "detail": "historical failure"},
             );
         }
+        if status == "paused" {
+            record.insert("lifecycle", generation::tests::paused_lifecycle(&id));
+        }
         if status == "retired" {
             record.insert("retired_at", AT);
         }

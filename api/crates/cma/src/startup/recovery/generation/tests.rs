@@ -447,3 +447,40 @@ pub(in crate::startup::recovery) fn test_runtime_role(
     }
     role
 }
+
+pub(in crate::startup::recovery) fn paused_lifecycle(id: &str) -> mongodb::bson::Document {
+    use layer2_core::sandbox::{SandboxHome, SandboxHomeRecovery, SandboxLifecycleState};
+    use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
+
+    let mut home = SandboxHome::reserve(
+        &layer2_core::SandboxId(id.into()),
+        HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture".into(),
+            capacity_gib: 64,
+            template_name: "fixture-seed".into(),
+            template_generation: "creation".into(),
+        },
+    )
+    .unwrap();
+    home.bind(HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: format!("fixture-home-{id}"),
+        storage_generation: "creation".into(),
+    })
+    .unwrap();
+    let home_identity = home.attachment().unwrap().identity().unwrap();
+    mongodb::bson::serialize_to_document(&SandboxLifecycleState {
+        home: Some(Box::new(home)),
+        home_recovery: Some(Box::new(SandboxHomeRecovery {
+            home_identity,
+            source_generation: 1,
+            resume_pause: None,
+        })),
+        runtime_generation_high_water: 1,
+        ..Default::default()
+    })
+    .unwrap()
+}
