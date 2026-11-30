@@ -4,6 +4,30 @@ impl LiveAgentRegistry {
     /// EOF can finish while the durable step is still PublishConnection. Recheck
     /// after its commit, when recovery can no longer be mistaken for pending work.
     pub(crate) async fn recover_lost_publication(&self, attachment: &LiveAgentAttachment) {
+        if let Some(next_fence) = attachment.authority_fence.checked_add(1) {
+            self.recover_after_work(attachment, next_fence).await;
+        }
+    }
+
+    pub(crate) fn published_attachment(
+        &self,
+        target: &LiveAgentTarget,
+    ) -> Option<LiveAgentAttachment> {
+        let state = self.lock();
+        if !target_matches_published(&state.entries, target) {
+            return None;
+        }
+        state
+            .entries
+            .get(&target.agent_id)
+            .map(|entry| attachment(&target.agent_id, entry, false))
+    }
+
+    pub(crate) async fn recover_after_work(
+        &self,
+        attachment: &LiveAgentAttachment,
+        next_fence: u64,
+    ) {
         let handler = {
             let state = self.lock();
             let lost = !state.entries.contains_key(&attachment.agent_id)
@@ -19,7 +43,9 @@ impl LiveAgentRegistry {
             lost.then(|| self.loss_handler.get().cloned()).flatten()
         };
         if let Some(handler) = handler {
-            handler.publication_lost(attachment.identity()).await;
+            handler
+                .publication_lost(attachment.identity(), next_fence)
+                .await;
         }
     }
 
