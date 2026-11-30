@@ -90,6 +90,30 @@ fn new_child(parent: &Sandbox) -> Agent {
     child
 }
 
+async fn seed_close_retry(store: &MongoSandboxStore, child: &Agent, ready_at: &str) -> Agent {
+    let update = store
+        .agents
+        .update_one(
+            doc! { "_id": child.id.as_str(), "revision": i64::try_from(child.revision).unwrap() },
+            doc! {
+                "$inc": {
+                    "revision": 1_i64, "record.revision": 1_i64, "record.work.attempts": 1_i64,
+                },
+                "$set": {
+                    "work_ready_at": ready_at, "record.work.ready_at": ready_at,
+                    "work_lease_holder": mongodb::bson::Bson::Null,
+                    "work_lease_fence": mongodb::bson::Bson::Null,
+                    "work_lease_expires_at": mongodb::bson::Bson::Null,
+                },
+                "$unset": { "record.work.lease": "" },
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(update.matched_count, 1);
+    store.get_agent(&child.id).await.unwrap().unwrap()
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retirement_reachable_close_retry_checks_claim_and_child_preimage() {
@@ -99,30 +123,33 @@ async fn retirement_reachable_close_retry_checks_claim_and_child_preimage() {
         let now = SystemTime::now();
         let at = layer2_core::rfc3339_at(now);
         let due = layer2_core::rfc3339_at(now + Duration::from_secs(90));
-        let mut backed_off = children[0].clone();
-        backed_off.revision += 1;
-        backed_off.work.lease = None;
-        backed_off.work.attempts = 1;
-        backed_off.work.ready_at = due;
-        store
-            .save_agent(children[0].revision, backed_off)
-            .await
-            .unwrap();
-        store
-            .append_agent_log(
-                &children[0].id,
-                at.clone(),
-                AgentLogKind::WorkStepFailed {
-                    step: AgentWorkStep::CloseProcess,
-                    failure: TypedFailure {
-                        class: crate::sandbox::work_retry::CLOSE_RECEIVER_UNAVAILABLE.into(),
-                        detail: "synthetic status exchange unavailable".into(),
-                    },
-                },
-            )
-            .await
-            .unwrap();
-        let backed_off = store.get_agent(&children[0].id).await.unwrap().unwrap();
+        let failed = AgentLogKind::WorkStepFailed {
+            step: AgentWorkStep::CloseProcess,
+            failure: TypedFailure {
+                class: crate::sandbox::work_retry::CLOSE_RECEIVER_UNAVAILABLE.into(),
+                detail: "synthetic status exchange unavailable".into(),
+            },
+        };
+        if segmented {
+            use crate::store::agent_log_segments::publication::request_digest;
+            use layer2_core::sandbox::store::AgentLogPublicationIdentity;
+            let identity = AgentLogPublicationIdentity {
+                key: "synthetic-close-attempt".into(),
+                appended_at: at.clone(),
+                fingerprint: request_digest(&failed).unwrap().bytes.try_into().unwrap(),
+            };
+            store
+                .append_agent_log_keyed(&children[0].id, &identity, failed)
+                .await
+                .unwrap();
+        } else {
+            store
+                .append_agent_log(&children[0].id, at.clone(), failed)
+                .await
+                .unwrap();
+        }
+        let child = store.get_agent(&children[0].id).await.unwrap().unwrap();
+        let backed_off = seed_close_retry(&store, &child, &due).await;
         let row = store
             .agents
             .find_one(doc! { "_id": backed_off.id.as_str() })
@@ -180,14 +207,8 @@ async fn retirement_reachable_close_retry_checks_claim_and_child_preimage() {
                 .unwrap(),
             at
         );
-        let mut requeued = expected.clone();
-        requeued.revision += 1;
-        requeued.work.attempts += 1;
-        requeued.work.ready_at = layer2_core::rfc3339_at(now + Duration::from_secs(120));
-        store
-            .save_agent(expected.revision, requeued.clone())
-            .await
-            .unwrap();
+        let later_retry = layer2_core::rfc3339_at(now + Duration::from_secs(120));
+        let requeued = seed_close_retry(&store, &expected, &later_retry).await;
         store
             .resume_close_retry(&parent, None, Some(&backed_off), &at)
             .await
