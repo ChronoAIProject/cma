@@ -2,8 +2,8 @@ use crate::agent_manager::shard_router::preferred_member;
 use crate::store::MongoSandboxStore;
 use layer2_core::{
     agent_ownership::{
-        observe_transport, transport_observation_scope, Authority, Member, OwnershipStore,
-        PROTOCOL_VERSION,
+        observe_transport, transport_observation_scope, AgentPlacementTarget, Authority, Member,
+        OwnershipStore, PROTOCOL_VERSION,
     },
     sandbox::{
         store::{SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxStoreError},
@@ -52,13 +52,17 @@ pub(super) async fn setup(
             .await
             .unwrap();
     }
-    let member = preferred_member(&agent.sandbox_id, &ownership.membership().await.unwrap())
-        .unwrap()
-        .unwrap()
-        .instance_id
-        .clone();
+    let placement = store.fixture_agent_placement(&agent).await;
+    let member = preferred_member(
+        &placement.sandbox_id,
+        &ownership.membership().await.unwrap(),
+    )
+    .unwrap()
+    .unwrap()
+    .instance_id
+    .clone();
     let token = ownership
-        .acquire(&agent.id, &member)
+        .acquire_target(&placement, &member)
         .await
         .unwrap()
         .unwrap()
@@ -96,13 +100,20 @@ pub(super) async fn publish(
         .heartbeat(&initial.token.instance_id, true)
         .await
         .unwrap();
-    let member = preferred_member(&mutation.sandbox.id, &ownership.membership().await.unwrap())
-        .unwrap()
-        .unwrap()
-        .instance_id
-        .clone();
+    let placement = AgentPlacementTarget {
+        agent_id: initial.token.agent_id.clone(),
+        sandbox_id: mutation.sandbox.id.clone(),
+    };
+    let member = preferred_member(
+        &placement.sandbox_id,
+        &ownership.membership().await.unwrap(),
+    )
+    .unwrap()
+    .unwrap()
+    .instance_id
+    .clone();
     let next = ownership
-        .acquire(&initial.token.agent_id, &member)
+        .acquire_target(&placement, &member)
         .await
         .unwrap()
         .unwrap()

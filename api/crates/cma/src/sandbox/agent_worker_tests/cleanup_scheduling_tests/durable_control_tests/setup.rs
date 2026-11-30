@@ -141,17 +141,21 @@ impl Fixture {
             );
             listeners.push(listener);
         }
-        let selected = preferred_member(&agent.sandbox_id, &ownership.membership().await.unwrap())
-            .unwrap()
-            .unwrap()
-            .instance_id
-            .clone();
+        let placement = store.fixture_agent_placement(&agent).await;
+        let selected = preferred_member(
+            &placement.sandbox_id,
+            &ownership.membership().await.unwrap(),
+        )
+        .unwrap()
+        .unwrap()
+        .instance_id
+        .clone();
         let owner = coordinators
             .iter()
             .position(|c| c.instance_id == selected)
             .unwrap();
         let authority = coordinators[owner]
-            .acquire(&agent.id)
+            .acquire_target(&placement)
             .await
             .unwrap()
             .unwrap();
