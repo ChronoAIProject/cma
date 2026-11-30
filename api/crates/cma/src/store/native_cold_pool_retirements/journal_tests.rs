@@ -181,11 +181,11 @@ async fn cold_journal_fences_each_wire_send_and_blocks_rollback_on_a_lost_acknow
 
     let revoked = authorization(&db, &scope, 2, "discovery").await;
     assert!(store
-        .rollback_receipt(&scope, 2, revoked, start)
+        .rollback_receipt(&scope, 2, revoked, start, None)
         .await
         .is_err());
     let receipt = store
-        .rollback_receipt(&scope, 2, revoked, revoked)
+        .rollback_receipt(&scope, 2, revoked, revoked, None)
         .await
         .unwrap();
     assert!(!receipt.clear());
@@ -232,7 +232,7 @@ async fn cold_journal_fences_each_wire_send_and_blocks_rollback_on_a_lost_acknow
         .get_timestamp("operationTime")
         .unwrap();
     let receipt = store
-        .rollback_receipt(&scope, 2, revoked, now)
+        .rollback_receipt(&scope, 2, revoked, now, None)
         .await
         .unwrap();
     assert!(receipt.clear());
@@ -245,7 +245,7 @@ async fn cold_journal_fences_each_wire_send_and_blocks_rollback_on_a_lost_acknow
     authorization(&db, &scope, 3, "all_eligible").await;
     authorization(&db, &scope, 4, "discovery").await;
     assert!(store
-        .rollback_receipt(&scope, 2, revoked, now)
+        .rollback_receipt(&scope, 2, revoked, now, None)
         .await
         .is_err());
     db.drop().await.unwrap();
@@ -311,7 +311,7 @@ async fn cold_journal_holds_lost_marker_and_prejournal_rows() {
     assert!(!store.record(&row, Phase::Removing, false).await.unwrap());
     let revoked = authorization(&db, &scope, 2, "discovery").await;
     let receipt = store
-        .rollback_receipt(&scope, 2, revoked, revoked)
+        .rollback_receipt(&scope, 2, revoked, revoked, None)
         .await
         .unwrap();
     assert!(!receipt.clear());
