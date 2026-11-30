@@ -181,11 +181,10 @@ async fn run_launch_scenario(stopped: bool) {
     assert_eq!(agent.workspace_id, admitted.workspace_id);
     assert_eq!(agent.creation_key, admitted.creation_key);
     assert_eq!(agent.origin, admitted.origin);
-    let receipt = agent
-        .conversation
-        .first_message
-        .as_ref()
-        .unwrap()
+    let first_message = agent.conversation.first_message.as_ref().unwrap();
+    assert_eq!(first_message.origin_key, admitted.creation_key);
+    let payload_sha256 = first_message.payload_sha256.clone();
+    let receipt = first_message
         .common_binding
         .as_ref()
         .unwrap()
@@ -268,10 +267,9 @@ async fn run_launch_scenario(stopped: bool) {
         durable.failure
     );
     let evidence = durable.first_message_evidence.as_ref().unwrap();
-    let expected_message = admitted.first_message.as_ref().unwrap();
     assert_eq!(evidence.agent_id, agent.id);
-    assert_eq!(evidence.origin_key, expected_message.origin_key);
-    assert_eq!(evidence.payload_sha256, expected_message.payload_sha256);
+    assert_eq!(evidence.origin_key, admitted.creation_key);
+    assert_eq!(evidence.payload_sha256, payload_sha256);
     assert_eq!(runtime.sends.load(Ordering::SeqCst), 1);
     let command = f
         .resources
