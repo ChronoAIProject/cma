@@ -56,7 +56,10 @@ pub use control::{
     ColdPoolMutationGuard, NativePoolControl, NativePoolDrain, NativePoolDrainStatus,
     NativePoolRetirement,
 };
-pub use dispatch_audit::NativePoolAuditRequest;
+pub use dispatch_audit::{
+    NativePoolAuditMode, NativePoolAuditRequest, NativePoolDispatchMarker,
+    DISPATCH_MARKER_ANNOTATION,
+};
 pub use home_origin::NativePoolHomeOrigin;
 pub use management::NativePoolConfiguration;
 pub use model::{

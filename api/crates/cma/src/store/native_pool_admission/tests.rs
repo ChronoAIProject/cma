@@ -266,6 +266,7 @@ fn dispatch_audit_request(sequence: i64) -> NativePoolAuditRequest {
         request_digest: "a".repeat(64),
         receiver_uid: None,
         receiver_version: None,
+        marker: None,
     }
 }
 
@@ -275,7 +276,8 @@ async fn native_pool_admission_audit_pending_send_holds_across_writer_fencing() 
     let (db, writer, collector) = stores().await;
     let binding = binding();
     let legacy = writer.reserve(&allocation(&binding)).await.unwrap();
-    let writer = writer.with_audit_principal(Some("system:serviceaccount:fixture:cma".into()));
+    let writer =
+        writer.with_audit_recording(Some("system:serviceaccount:fixture:cma".into()), false);
     assert!(writer
         .append_dispatch_audit(&legacy, "writer", &dispatch_audit_request(1))
         .await
@@ -387,5 +389,57 @@ async fn native_pool_admission_audit_pending_send_holds_across_writer_fencing() 
     assert!(!collector.close_for_retirement(&binding).await.unwrap());
     writer.release(&permit).await.unwrap();
     assert!(collector.close_for_retirement(&binding).await.unwrap());
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn native_pool_admission_retains_marked_uncertain_dispatch_after_sealing() {
+    use layer3_adapter::agent_sandbox::NativePoolDispatchMarker;
+
+    let (db, writer, collector) = stores().await;
+    let binding = binding();
+    let writer =
+        writer.with_audit_recording(Some("system:serviceaccount:fixture:cma".into()), true);
+    let permit = writer.reserve_target(&binding.config_sha256).await.unwrap();
+    let mut request = dispatch_audit_request(1);
+    assert!(writer
+        .append_dispatch_audit(&permit, "writer", &request)
+        .await
+        .is_err());
+    let id = uuid::Uuid::new_v4().to_string();
+    request.marker = Some(NativePoolDispatchMarker {
+        id: id.clone(),
+        checkpoint: "71".into(),
+    });
+    writer
+        .append_dispatch_audit(&permit, "writer", &request)
+        .await
+        .unwrap();
+    writer
+        .finish_dispatch_send(&permit, "writer", &request.audit_id, 1)
+        .await
+        .unwrap();
+    writer
+        .seal_dispatch_audit(&permit, "writer", 1)
+        .await
+        .unwrap();
+
+    let row = writer
+        .rows
+        .find_one(doc! {"_id": &permit})
+        .await
+        .unwrap()
+        .unwrap();
+    let journal = row.get_document("dispatch_audit").unwrap();
+    let entry = journal.get_array("requests").unwrap()[0]
+        .as_document()
+        .unwrap();
+    assert_eq!(
+        entry.get_document("marker").unwrap(),
+        &doc! {"id":id, "checkpoint":"71"}
+    );
+    assert_eq!(row.get_str("state").unwrap(), "dispatched");
+    assert!(!collector.close_for_retirement(&binding).await.unwrap());
     db.drop().await.unwrap();
 }

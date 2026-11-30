@@ -1,7 +1,8 @@
 //! The allocation writer and collector serialize on one configuration document.
 use layer3_adapter::{
     agent_sandbox::{
-        NativePoolAdmissionFence, NativePoolAllocation, NativePoolAuditRequest, NativePoolBinding,
+        NativePoolAdmissionFence, NativePoolAllocation, NativePoolAuditMode,
+        NativePoolAuditRequest, NativePoolBinding,
     },
     AdapterError, HomeVolumeScope,
 };
@@ -11,6 +12,7 @@ use mongodb::{
     ClientSession, Collection, Database,
 };
 
+mod allocation_retry;
 mod dispatch_audit;
 
 use super::{
@@ -20,14 +22,12 @@ use super::{
 };
 
 const KIND: &str = "native_pool_admission";
-mod allocation_retry;
-
 pub(crate) struct MongoNativePoolAdmission {
     rows: Collection<Document>,
     database: Database,
     scope: HomeVolumeScope,
     deployment: String,
-    audit_principal: Option<String>,
+    audit_recording: Option<dispatch_audit::Recording>,
 }
 
 struct Intent {
@@ -87,7 +87,7 @@ impl MongoNativePoolAdmission {
             database: database.clone(),
             scope,
             deployment: deployment.into(),
-            audit_principal: None,
+            audit_recording: None,
         })
     }
 
@@ -292,8 +292,10 @@ impl MongoNativePoolAdmission {
 
 #[async_trait::async_trait]
 impl NativePoolAdmissionFence for MongoNativePoolAdmission {
-    fn records_dispatch_audit(&self) -> bool {
-        self.audit_principal.is_some()
+    fn dispatch_audit_mode(&self) -> Option<NativePoolAuditMode> {
+        self.audit_recording
+            .as_ref()
+            .map(|recording| recording.mode)
     }
 
     async fn append_dispatch_audit(

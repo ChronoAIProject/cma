@@ -253,7 +253,8 @@ pub(super) fn respond(
     let (status, result) = match method {
         "GET"
             if path == format!("{}/sandboxwarmpools", prefix())
-                || path == format!("{}/sandboxclaims", prefix()) =>
+                || path == format!("{}/sandboxclaims", prefix())
+                || path == format!("{}/sandboxtemplates", prefix()) =>
         {
             state
                 .list_queries
@@ -283,7 +284,7 @@ pub(super) fn respond(
                 .collect();
             (
                 200,
-                json!({"apiVersion":API_VERSION,"kind":if path.ends_with("/sandboxclaims") {"SandboxClaimList"} else {"SandboxWarmPoolList"},
+                json!({"apiVersion":API_VERSION,"kind":match path.rsplit('/').next() { Some("sandboxclaims") => "SandboxClaimList", Some("sandboxtemplates") => "SandboxTemplateList", _ => "SandboxWarmPoolList" },
                 "metadata":{"resourceVersion":state.version.to_string()},"items":items}),
             )
         }
