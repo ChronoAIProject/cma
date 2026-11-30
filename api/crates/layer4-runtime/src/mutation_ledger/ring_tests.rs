@@ -152,6 +152,17 @@ async fn v4_ring_keeps_latest_256_terminal_per_slot_after_10k() {
 async fn v4_ring_survives_100k_without_ledger_exhaustion() {
     let fixture = Fixture::new();
     let ledger = fixture.open(true).await;
+    // Keep the production transactions and real SQLite file in this logical
+    // exhaustion test. The 10k and fault tests retain the production sync policy.
+    ledger
+        .storage
+        .call(|db| {
+            db.pragma_update(None, "synchronous", "OFF").unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
+
     for n in 1..=100_000 {
         complete(&ledger, slot("a"), n, n).await;
         if n.is_multiple_of(1_024) {
