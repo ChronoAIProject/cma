@@ -265,7 +265,7 @@ async fn trigger_waits_for_pause_to_settle_before_reviving() {
     for minute in [1, 2] {
         harness.run(minute).await;
         let waiting = harness.launch();
-        assert_eq!(waiting.state, LaunchState::SandboxPending);
+        assert_eq!(waiting.state, LaunchState::Resolving);
         assert_eq!(waiting.work.attempts, 0);
         assert!(waiting.work.effect.is_none());
         assert!(harness.driver.calls().is_empty());
@@ -277,6 +277,7 @@ async fn trigger_waits_for_pause_to_settle_before_reviving() {
         sandbox.lifecycle.operation = None;
     });
     harness.run(3).await;
+    assert_eq!(harness.launch().state, LaunchState::SandboxPending);
     assert_eq!(
         harness.driver.sandbox_value(&sandbox_id).status,
         SandboxStatus::Reviving
