@@ -193,6 +193,7 @@ export function retainVisible(entry: ReportEntry) {
   entry.visibleSubscribers += 1;
   return () => {
     entry.visibleSubscribers = Math.max(0, entry.visibleSubscribers - 1);
+    if (entry.visibleSubscribers === 0 && entry.initial) entry.initial = undefined;
     abortWhenIdle(entry);
   };
 }
