@@ -198,6 +198,7 @@ impl ShardRouter {
             .cloned()
     }
 
+    /// Synchronously and permanently withdraw this generation's dispatch scope.
     pub(crate) fn drain(&self) {
         let mut published = self.published.lock().expect("shard publication lock");
         published.draining = true;

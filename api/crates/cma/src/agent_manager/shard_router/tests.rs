@@ -99,6 +99,10 @@ async fn standalone_scheduler_handles_see_reconfirmation_and_synchronous_drain()
 
     router.drain();
     assert!(held.snapshot(renewed).is_none());
+    let drained_revision = router.published.lock().unwrap().revision;
+    router.drain();
+    assert_eq!(router.published.lock().unwrap().revision, drained_revision);
+    assert!(held.snapshot(renewed).is_none());
     assert!(matches!(
         router.replace_membership(&sample(renewed, 3, 2, vec![member("local")]), renewed),
         Err(OwnershipError::Stale)
