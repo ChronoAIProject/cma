@@ -122,7 +122,17 @@ pub(super) async fn retire_claimed(
             }
         }
         let binding = target.binding.as_ref().ok_or(PoolFailure::retirement("missing_binding", "The pool binding is missing. Check the recorded target and its pool definitions."))?;
-        provider.begin_retirement(binding).await.map_err(|_| {
+        provider.begin_retirement(binding).await.map_err(|error| {
+            if error == layer3_adapter::AdapterError::NativePoolBindingUidMismatch {
+                tracing::warn!(
+                    pool = %target.id,
+                    revision = target.revision,
+                    operation = "provider_barrier",
+                    %error,
+                    "native warm pool reconciliation failed"
+                );
+                return PoolFailure::retirement("binding_uid_mismatch", "The original pool or template has been replaced. Check the recorded pool binding.");
+            }
             PoolFailure::retirement("provider_barrier", "The provider did not confirm the retirement barrier. Check the original pool and template identities and controller health.")
         })?;
         // Single post-barrier scan computes both definition-removal eligibility

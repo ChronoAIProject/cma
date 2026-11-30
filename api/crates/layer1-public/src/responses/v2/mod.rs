@@ -14,6 +14,7 @@ mod activity_tests;
 pub(crate) mod binding_tests;
 mod bindings;
 mod cancel;
+pub(crate) mod command_review;
 mod control_receipt;
 pub(crate) mod controls;
 mod conversation;
@@ -209,6 +210,12 @@ pub fn router(state: ResponsesV2State) -> Router {
             "/api/v2/responses/{response_id}/output",
             get(routes::output::output_page),
         )
+        .route(
+            "/api/v2/agents/{agent_id}/command-reviews",
+            get(command_review::list).layer(axum::middleware::map_response(
+                crate::conversation::commands::no_store_receipt,
+            )),
+        )
         .route("/api/v2/commands/{command_id}", get(controls::status))
         .route(CONTROL_RECEIPT_PATH, post(control_receipt::lookup))
         .route(
@@ -257,6 +264,7 @@ pub(super) fn document() -> utoipa::openapi::OpenApi {
             control_receipt::lookup,
             interruption::submit,
             controls::status,
+            command_review::list,
             queued_cancellation::observe,
             queued_cancellation::submit,
             queued_input::list,

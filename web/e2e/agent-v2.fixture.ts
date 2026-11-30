@@ -370,6 +370,10 @@ export class LocalAgentV2 {
           503,
         );
       if (this.queued.handle('GET', path, response)) return;
+      if (path === `/api/v2/agents/${agent}/command-reviews`) {
+        response.writeHead(404);
+        return response.end();
+      }
       if (path === `/api/v2/agents/${agent}/queued-inputs`)
         return this.json(response, {
           object: 'cma.agent.queued_inputs',
