@@ -1,12 +1,18 @@
 //! Retryable startup failures defer one binding while its authority stays fenced.
-use super::super::{corrupt, diagnostics, provider_error, transient, SandboxReconciler};
+#[cfg(test)]
+use super::super::corrupt;
+use super::super::{diagnostics, provider_error, transient, SandboxReconciler};
 use layer2_core::sandbox::store::ReconciliationSandbox;
 use layer2_core::sandbox::{Sandbox, SandboxStoreError};
 use layer3_adapter::binding_diagnostics::{measure, Stage};
+#[cfg(test)]
 use layer3_adapter::RuntimeObservation;
+#[cfg(test)]
 use sha2::{Digest, Sha256};
+#[cfg(test)]
 use std::time::SystemTime;
 
+#[cfg(test)]
 const ATTEMPTS: usize = 3;
 
 impl SandboxReconciler {
@@ -15,6 +21,7 @@ impl SandboxReconciler {
         self
     }
 
+    #[cfg(test)]
     pub(super) async fn reconcile_startup_binding(
         &self,
         sandbox: &Sandbox,

@@ -229,6 +229,7 @@ impl BindingAttempt<'_> {
         self.complete = true;
     }
 
+    #[cfg(test)]
     pub(super) fn refused(mut self) {
         self.holds.failed(&self.id, "refused");
         self.complete = true;
@@ -236,6 +237,7 @@ impl BindingAttempt<'_> {
 
     /// Retain protection after a transient runtime failure at startup. The
     /// background sweep retries it with fresh reads under the same fences.
+    #[cfg(test)]
     pub(super) fn unavailable(mut self) {
         self.holds.failed(&self.id, "unavailable");
         if let Some(diagnostic) = self

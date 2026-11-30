@@ -3,7 +3,9 @@
 //! Runtime and store failures share `SandboxStoreError::Unavailable`. An
 //! attempt records the classified adapter failure and uses it only if the
 //! attempt returns that mapped store error.
-use std::{cell::RefCell, future::Future};
+use std::cell::RefCell;
+#[cfg(test)]
+use std::future::Future;
 
 use layer2_core::sandbox::SandboxStoreError;
 use layer3_adapter::AdapterError;
@@ -50,6 +52,7 @@ fn record(error: AdapterError, failure: Option<StartupFailure>) -> SandboxStoreE
     mapped
 }
 
+#[cfg(test)]
 pub(super) async fn classify<T>(
     attempt: impl Future<Output = Result<T, SandboxStoreError>>,
 ) -> (Result<T, SandboxStoreError>, Option<StartupFailure>) {
