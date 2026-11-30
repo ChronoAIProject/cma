@@ -297,6 +297,30 @@ pub(super) fn create_historical_sample(db: &mut Connection, config: &RuntimeConf
     verify_historical(db)
 }
 
+pub(super) fn verify_historical_sample(
+    db: &Connection,
+    config: &RuntimeConfig,
+    store_id: &str,
+) -> Result<()> {
+    verify_historical(db)?;
+    let (generation, admission) = identity(db, config)?;
+    let expected = uuid::Uuid::parse_str(store_id).map_err(|_| invalid())?;
+    let stored: Vec<u8> = db
+        .query_row(
+            "SELECT store_id FROM metadata WHERE singleton=1",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|_| invalid())?;
+    if admission != "fresh"
+        || fence::decode(&generation)? != config.generation
+        || stored != expected.as_bytes()
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 pub(super) fn open_historical_fixture(
     db: &mut Connection,
