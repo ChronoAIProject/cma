@@ -1,7 +1,7 @@
 use super::{fixture::Fixture, *};
 use serde_json::{json, Value};
 
-use super::spare_inventory::CLAIM_UID_LABEL;
+use super::spare_inventory::{CLAIM_UID_LABEL, POOL_LABEL};
 
 const PODS: &str = "/api/v1/namespaces/cma-test/pods";
 const MEMBERS: &str = "/apis/agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxes";
@@ -271,6 +271,7 @@ async fn cleanup_waits_for_a_late_pool_pod_without_a_sandbox_owner_reference() {
         (pool_member.as_str(), pool_labels.clone()),
         (pool_member.as_str(), json!({})),
         ("renamed-late-pod", pool_labels),
+        ("renamed-late-pod", json!({POOL_LABEL:pool.name})),
     ] {
         let mut pod = orphan(name, "late-uid", labels);
         pod["metadata"]
@@ -345,40 +346,58 @@ async fn cleanup_keeps_the_pvc_while_claim_or_pool_evidence_is_unresolved() {
         .is_err());
     fixture.state.lock().unwrap().rows.remove(&pod_path);
 
-    let foreign_member = format!("{}-spare", model::pool_name(FOREIGN_CONFIG));
+    let foreign_pool = model::pool_name(FOREIGN_CONFIG);
+    let foreign_member = format!("{foreign_pool}-spare");
     let foreign_path = format!("{PODS}/{foreign_member}");
-    let mut foreign = orphan(
+    let foreign = orphan(
         &foreign_member,
         "foreign-uid",
         json!({
-            OWNER_LABEL:"other-control-plane","cma/pool-config":FOREIGN_CONFIG
+            OWNER_LABEL:"other-control-plane","cma/pool-config":FOREIGN_CONFIG,POOL_LABEL:foreign_pool
         }),
     );
-    foreign["metadata"]["annotations"] = json!({"fixture/pool-uid":claim.request.pool.uid});
+    for conflicting in [
+        (
+            "annotations",
+            json!({"fixture/pool-uid":claim.request.pool.uid}),
+        ),
+        (
+            "labels",
+            json!({
+                OWNER_LABEL:"other-control-plane","cma/pool-config":FOREIGN_CONFIG,
+                POOL_LABEL:claim.request.pool.name
+            }),
+        ),
+    ] {
+        let (field, value) = conflicting;
+        let mut pod = foreign.clone();
+        pod["metadata"][field] = value;
+        fixture
+            .state
+            .lock()
+            .unwrap()
+            .rows
+            .insert(foreign_path.clone(), pod);
+        assert!(
+            matches!(
+                fixture.client.cleanup(&plan).await,
+                Err(crate::AdapterError::Unavailable(message)) if message == "native Pod parent finality remains uncertain"
+            ),
+            "{field}"
+        );
+        assert!(fixture
+            .state
+            .lock()
+            .unwrap()
+            .rows
+            .contains_key(super::home_tests::VOLUME));
+    }
     fixture
         .state
         .lock()
         .unwrap()
         .rows
         .insert(foreign_path.clone(), foreign);
-    assert!(matches!(
-        fixture.client.cleanup(&plan).await,
-        Err(crate::AdapterError::Unavailable(message)) if message == "native Pod parent finality remains uncertain"
-    ));
-    assert!(fixture
-        .state
-        .lock()
-        .unwrap()
-        .rows
-        .contains_key(super::home_tests::VOLUME));
-
-    fixture
-        .state
-        .lock()
-        .unwrap()
-        .rows
-        .get_mut(&foreign_path)
-        .unwrap()["metadata"]["annotations"] = json!({});
     fixture.client.cleanup(&plan).await.unwrap();
     let state = fixture.state.lock().unwrap();
     assert!(!state.rows.contains_key(super::home_tests::VOLUME));

@@ -1,3 +1,4 @@
+use super::super::spare_inventory::POOL_LABEL;
 use super::*;
 
 const PODS: &str = "/api/v1/namespaces/cma-test/pods";
@@ -49,7 +50,8 @@ async fn missing_allocation_requires_complete_read_only_absence() {
 
     let claim_pod = format!("{PODS}/claim-pod");
     let foreign_config = "a".repeat(52);
-    let foreign_member = format!("{}-spare", super::super::model::pool_name(&foreign_config));
+    let foreign_pool = super::super::model::pool_name(&foreign_config);
+    let foreign_member = format!("{foreign_pool}-spare");
     let foreign_pod = format!("{PODS}/{foreign_member}");
     {
         let mut state = fixture.state.lock().unwrap();
@@ -84,7 +86,15 @@ async fn missing_allocation_requires_complete_read_only_absence() {
     assert!(store.confirm_allocation_absent(&home).await.is_err());
     {
         let mut state = fixture.state.lock().unwrap();
-        state.rows.get_mut(&foreign_pod).unwrap()["metadata"]["annotations"] = json!({});
+        let pod = state.rows.get_mut(&foreign_pod).unwrap();
+        pod["metadata"]["annotations"] = json!({});
+        pod["metadata"]["labels"][POOL_LABEL] = json!(claim.request.pool.name);
+    }
+    assert!(store.confirm_allocation_absent(&home).await.is_err());
+    {
+        let mut state = fixture.state.lock().unwrap();
+        state.rows.get_mut(&foreign_pod).unwrap()["metadata"]["labels"][POOL_LABEL] =
+            json!(foreign_pool);
         state.list_replies.push_back((
             403,
             json!({

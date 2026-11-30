@@ -10,7 +10,7 @@ use crate::HomeVolumeAttachment;
 use super::{
     api_error, model, rejected,
     retirement_inventory::{associated, owners},
-    spare_inventory::CLAIM_UID_LABEL,
+    spare_inventory::{warm_pool_label_matches, CLAIM_UID_LABEL},
     unavailable, AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolCleanup,
     NativePoolMember, Result, API_VERSION, OWNER_LABEL,
 };
@@ -214,7 +214,8 @@ impl AgentSandboxPools {
             }
             // A late member may lose its Sandbox owner reference before its
             // identity reaches the cleanup plan. Pool evidence still blocks.
-            if !pod_owners.iter().any(is_sandbox_owner) && associated(&pod, &original.request.pool)
+            if !pod_owners.iter().any(is_sandbox_owner)
+                && cleanup_pod_pool_associated(&pod, &original.request.pool)
             {
                 return Err(unavailable("native Pod parent finality remains uncertain"));
             }
@@ -311,7 +312,11 @@ fn foreign_orphan(pod: &DynamicObject, member_name: &str, pool: &NativePoolBindi
                     .and_then(|suffix| suffix.strip_prefix('-'))
                     .is_some_and(dns_label)
         })
-        && !associated(pod, pool)
+        && !cleanup_pod_pool_associated(pod, pool)
+}
+
+fn cleanup_pod_pool_associated(pod: &DynamicObject, pool: &NativePoolBinding) -> bool {
+    associated(pod, pool) || warm_pool_label_matches(pod, &pool.name, &pods::name_hash(&pool.name))
 }
 
 fn lower_hex(value: &str) -> bool {
