@@ -184,7 +184,7 @@ pub(super) fn retired_sandbox_fence(
         .ok_or(Error::InvalidRecord("sandboxes"))?;
     let record_revision =
         i64::try_from(sandbox.revision).map_err(|_| Error::InvalidRecord("sandboxes"))?;
-    Ok(doc! {
+    Ok(super::super::sandbox_quarantine::exclude(doc! {
         "_id": sandbox.id.as_str(),
         "owner": sandbox.owner.as_str(),
         "revision": revision,
@@ -192,7 +192,7 @@ pub(super) fn retired_sandbox_fence(
         "status": "retired",
         "record.status": "retired",
         "record.work.lease": {"$eq": lease},
-    })
+    }))
 }
 pub(super) fn billing_filter(rows: &[Document], ids: &[Bson]) -> Document {
     let clauses: Vec<_> = rows

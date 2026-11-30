@@ -169,5 +169,84 @@ for (const width of [390, 1600]) {
       expect(boundary.unexpected).toEqual([]);
       expect(boundary.writes).toEqual([]);
     });
+
+    test(`LOCAL Usage keeps Sandbox details through a background refresh at ${width}px in ${theme} (#4889)`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      const { metrics } = await setupUsageRedesign(page, baseURL!, { theme });
+      await page.clock.install();
+      await page.route('**/api/v1/usage/sandboxes/*/events**', (route) =>
+        route.fulfill({ json: { items: [interval], next: null } }),
+      );
+      let releaseRefresh!: () => void;
+      const refresh = new Promise<void>((resolve) => {
+        releaseRefresh = resolve;
+      });
+      let initialRead = true;
+      let refreshedRead: string | undefined;
+      const memberPath = `/sandboxes/${sandboxId}`;
+      await page.route(`**/api/v1/usage/metrics/reports/*${memberPath}`, async (route) => {
+        if (initialRead) {
+          initialRead = false;
+          return route.fallback();
+        }
+        refreshedRead = new URL(route.request().url()).pathname;
+        await refresh;
+        return route.fallback();
+      });
+
+      await page.goto('/usage');
+      const dialog = page.getByRole('dialog', { name: 'Your usage' });
+      await dialog.getByRole('button', { name: 'Example environment', exact: true }).click();
+      const detail = dialog.getByRole('region', { name: 'Sandbox usage details' });
+      const toggle = detail.getByRole('button', { name: 'Lifecycle history', exact: true });
+      const history = detail.getByRole('region', { name: 'Sandbox usage history' });
+      await toggle.click();
+      await expect(history.getByRole('cell', { name: 'Checkpoint' })).toBeVisible();
+      const closeHistory = history.getByRole('button', { name: 'Close history' });
+      await closeHistory.scrollIntoViewIfNeeded();
+      await closeHistory.focus();
+      const body = dialog.locator('.modal__body');
+      const scrollTop = await body.evaluate((node) => node.scrollTop);
+      expect(scrollTop).toBeGreaterThan(0);
+      metrics.presentationRows = metrics.presentationRows!.map((row) =>
+        row.sandbox_id === sandboxId ? { ...row, name: 'Updated environment' } : row,
+      );
+
+      try {
+        await page.clock.fastForward(60_001);
+        await expect(
+          dialog.getByRole('button', { name: 'Updated environment', exact: true }),
+        ).toBeVisible();
+        await expect(detail).toBeVisible();
+        await expect
+          .poll(() => refreshedRead)
+          .toMatch(/\/reports\/[^/]+\/sandboxes\/sbx-redesign-0$/);
+        await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        await expect(closeHistory).toBeFocused();
+        await expect(
+          detail.getByRole('heading', { name: 'Example environment', exact: true }),
+        ).toBeVisible();
+      } finally {
+        releaseRefresh();
+      }
+
+      await expect(
+        detail.getByRole('heading', { name: 'Updated environment', exact: true }),
+      ).toBeVisible();
+      await expect(closeHistory).toBeFocused();
+      await expect
+        .poll(async () => Math.abs((await body.evaluate((node) => node.scrollTop)) - scrollTop))
+        .toBeLessThanOrEqual(1);
+      await page.screenshot({ path: info.outputPath('usage-detail-refreshed.png') });
+      await closeHistory.press('Enter');
+      await expect(history).toHaveCount(0);
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await toggle.press('Enter');
+      await expect(history).toBeVisible();
+    });
   }
 }
