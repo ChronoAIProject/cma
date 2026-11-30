@@ -58,6 +58,7 @@ mod agent_read_types;
 mod agent_reply_preview;
 pub use agent_failure_projection::{public_agent_turn_failure, sanitize_agent_transcript};
 pub use agent_reply_preview::{normalize_reply_preview, AgentReplyPreview, AssistantReplyPreview};
+pub mod agent_event_read_diagnostics;
 mod agent_reads;
 pub use admission_checkpoint::AgentLogCheckpoint;
 mod agent_log_projection;
@@ -432,7 +433,6 @@ pub use workspace_service::{
 };
 pub use workspace_work::{WorkspaceWorkLease, WorkspaceWorkState, WorkspaceWorkStep};
 pub use worktree::Worktree;
-
 #[cfg(test)]
 mod agent_model_tests;
 #[cfg(test)]

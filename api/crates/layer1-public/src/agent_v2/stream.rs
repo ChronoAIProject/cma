@@ -14,6 +14,7 @@ use axum::{
 use layer2_core::{
     agent_ownership::OwnershipToken,
     sandbox::{
+        agent_event_read_diagnostics as read_diagnostics,
         agent_io::{AgentEventKind, AgentMessageRole},
         AgentEventStreamAuthorization, AgentEventStreamHeader, AgentHeadSubscription,
         AgentLiveDelivery, AgentLiveInterruption, AgentLiveSubscription,
@@ -21,6 +22,7 @@ use layer2_core::{
     terminal_observation::{self, Correlation, Outcome, WaitMode},
     AgentId,
 };
+use sha2::{Digest, Sha256};
 use std::{collections::VecDeque, convert::Infallible, time::Duration};
 #[cfg(test)]
 #[path = "stream_reattach_tests.rs"]
@@ -421,15 +423,15 @@ fn response(open: Following) -> Response {
             if open.ended {
                 return None;
             }
-            let result = if let Some(interruption) = open.interruption.take() {
-                Box::pin(open.reattach(interruption)).await
+            let (result, failure) = if let Some(interruption) = open.interruption.take() {
+                (Box::pin(open.reattach(interruption)).await, None)
             } else if open.state.event_wake
                 && open.follow
                 && open.after == open.header.head
                 && !open.needs_catchup
             {
                 // Keep the nested replay future off the response poll stack.
-                Box::pin(open.wait_for_change()).await
+                read_diagnostics::observe("tail_wait", Box::pin(open.wait_for_change())).await
             } else {
                 if open.after == open.header.head && !open.needs_catchup {
                     let wake = tokio::time::Instant::now() + Duration::from_millis(100);
@@ -440,20 +442,32 @@ fn response(open: Following) -> Response {
                     tokio::time::sleep_until(wake).await;
                 }
                 let poll = Poll::new(Kind::AgentEventsV2);
-                let result = open.fill().await;
-                if result.is_ok() {
+                let outcome = read_diagnostics::observe("event_window", open.fill()).await;
+                if outcome.0.is_ok() {
                     poll.complete(!open.pending.is_empty());
                 }
-                result
+                outcome
             };
             if let Err(error) = result {
-                if open
+                let authorized = open
                     .state
                     .reads
                     .validate_event_stream(&open.authorization)
                     .await
-                    .is_err()
-                {
+                    .is_ok();
+                if let Some(failure) = failure {
+                    tracing::debug!(target: read_diagnostics::TARGET, parent: None,
+                        request_hash = %layer2_core::diagnostic_context::DiagnosticContext::current().request_hash,
+                        agent_sha256 = %format_args!("{:x}", Sha256::digest(open.header.id.as_str())),
+                        after_sequence = open.after,
+                        phase = failure.phase,
+                        cause = failure.cause,
+                        public_code = error.code(),
+                        error_frame_emitted = authorized,
+                        "Agent event stream read failed"
+                    );
+                }
+                if !authorized {
                     return None;
                 }
                 open.pending.clear();

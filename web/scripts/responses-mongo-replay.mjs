@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import ts from 'typescript';
 
@@ -28,24 +28,58 @@ registerHooks({
 });
 
 const { ResponsesV2 } = await import('../src/api-client/responses-v2.ts');
-const { resolveConfig } = await import('../src/api-client/config.ts');
-const [baseUrl, conversation, incrementalText] = process.argv.slice(2);
+const { resolveConfig, responseRequestId } = await import('../src/api-client/config.ts');
+const [baseUrl, conversation, incrementalText, progressPath] = process.argv.slice(2);
 assert.ok(['true', 'false'].includes(incrementalText));
 const writerOn = incrementalText === 'true';
 const calls = [];
 const events = [];
 const recoveries = [];
 const receipts = [];
+const replayRequests = [];
+let lastAcknowledgedCursor = null;
 let sawLiveDelta = false;
+
+function replayProgress() {
+  return JSON.stringify({
+    incrementalText: writerOn,
+    firstReplayGetRequestId: replayRequests[0]?.requestId ?? null,
+    finalReplayGetRequestId: replayRequests.at(-1)?.requestId ?? null,
+    lastAcknowledgedCursor,
+  });
+}
+
+function saveReplayProgress() {
+  if (!progressPath) return;
+  const pendingPath = `${progressPath}.tmp`;
+  // Leave the last complete snapshot readable even if the watchdog kills this process mid-write.
+  writeFileSync(pendingPath, replayProgress());
+  renameSync(pendingPath, progressPath);
+}
+
 const sdk = new ResponsesV2(
   resolveConfig({
     baseUrl,
     fetch: async (url, options) => {
+      const { pathname, searchParams } = new URL(url);
+      const replay =
+        options.method === 'GET' && /^\/api\/v2\/responses\/[^/]+\/events$/.test(pathname)
+          ? { requestId: new Headers(options.headers).get('x-request-id') }
+          : undefined;
+      if (replay) {
+        replayRequests.push(replay);
+        saveReplayProgress();
+      }
       const response = await fetch(url, options);
+      const returnedRequestId = responseRequestId(response);
+      if (replay && returnedRequestId && returnedRequestId !== replay.requestId) {
+        replay.requestId = returnedRequestId;
+        saveReplayProgress();
+      }
       calls.push({
         method: options.method,
-        path: new URL(url).pathname,
-        cursor: new URL(url).searchParams.get('starting_after'),
+        path: pathname,
+        cursor: searchParams.get('starting_after'),
         status: response.status,
         responseId: response.headers.get('x-cma-response-id'),
         commandId: response.headers.get('x-cma-command-id'),
@@ -54,46 +88,57 @@ const sdk = new ResponsesV2(
     },
   }),
 );
-const result = await sdk.create(
-  { conversation, input: 'question', stream: true },
-  {
-    idempotencyKey: 'capture-advance-fixture',
-    onReceipt: (receipt) => receipts.push(receipt),
-    onRecovery: (notice) =>
-      recoveries.push({ cursor: notice.startingAfter, reason: notice.reason }),
-    onEvent: (event) => {
-      events.push(event);
-      if (writerOn && event.type === 'response.output_text.delta' && !sawLiveDelta) {
-        sawLiveDelta = true;
-        console.log('first-live-delta');
-      }
+try {
+  saveReplayProgress();
+  const result = await sdk.create(
+    { conversation, input: 'question', stream: true },
+    {
+      idempotencyKey: 'capture-advance-fixture',
+      onReceipt: (receipt) => receipts.push(receipt),
+      onRecovery: (notice) =>
+        recoveries.push({ cursor: notice.startingAfter, reason: notice.reason }),
+      onEvent: (event) => {
+        events.push(event);
+        if (event.type !== 'error') {
+          lastAcknowledgedCursor = event.sequence_number;
+          saveReplayProgress();
+        }
+        if (writerOn && event.type === 'response.output_text.delta' && !sawLiveDelta) {
+          sawLiveDelta = true;
+          console.log('first-live-delta');
+        }
+      },
     },
-  },
-);
+  );
 
-const expected = 'part A part B';
-assert.equal(result.status, 'completed');
-assert.equal(receipts.length, 1);
-const { responseId, commandId } = receipts[0];
-assert.equal(result.id, responseId);
-assert.ok(commandId);
-const identity = { status: 200, responseId, commandId };
-assert.deepEqual(calls, [
-  { method: 'POST', path: '/api/v2/responses', cursor: null, ...identity },
-  { method: 'GET', path: `/api/v2/responses/${responseId}/events`, cursor: '1', ...identity },
-]);
-assert.deepEqual(recoveries, [{ cursor: 1, reason: 'premature_eof' }]);
-assert.deepEqual(
-  events.map((event) => event.sequence_number),
-  events.map((_, index) => index),
-);
-const deltas = events.filter((event) => event.type === 'response.output_text.delta');
-assert.deepEqual(
-  deltas.map((event) => event.delta),
-  writerOn ? ['part A', ' part B'] : [expected],
-);
-assert.equal(events.filter((event) => event.type === 'response.output_text.done').length, 1);
-assert.equal(events.filter((event) => event.type === 'response.completed').length, 1);
-assert.equal(events.at(-1).type, 'response.completed');
-assert.equal(result.output[0].content[0].text, expected);
-console.log(commandId);
+  const expected = 'part A part B';
+  assert.equal(result.status, 'completed');
+  assert.equal(receipts.length, 1);
+  const { responseId, commandId } = receipts[0];
+  assert.equal(result.id, responseId);
+  assert.ok(commandId);
+  const identity = { status: 200, responseId, commandId };
+  assert.deepEqual(calls, [
+    { method: 'POST', path: '/api/v2/responses', cursor: null, ...identity },
+    { method: 'GET', path: `/api/v2/responses/${responseId}/events`, cursor: '1', ...identity },
+  ]);
+  assert.deepEqual(recoveries, [{ cursor: 1, reason: 'premature_eof' }]);
+  assert.deepEqual(
+    events.map((event) => event.sequence_number),
+    events.map((_, index) => index),
+  );
+  const deltas = events.filter((event) => event.type === 'response.output_text.delta');
+  assert.deepEqual(
+    deltas.map((event) => event.delta),
+    writerOn ? ['part A', ' part B'] : [expected],
+  );
+  assert.equal(events.filter((event) => event.type === 'response.output_text.done').length, 1);
+  assert.equal(events.filter((event) => event.type === 'response.completed').length, 1);
+  assert.equal(events.at(-1).type, 'response.completed');
+  assert.equal(result.output[0].content[0].text, expected);
+  console.log(commandId);
+} catch (error) {
+  // The Rust fixture reads stdout as a protocol. Keep failure diagnostics on stderr.
+  console.error('Web SDK replay failed', replayProgress());
+  throw error;
+}

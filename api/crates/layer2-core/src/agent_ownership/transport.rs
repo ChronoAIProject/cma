@@ -155,6 +155,15 @@ impl TransportAuthority for Authority {
         result.map_err(|_| stale())
     }
 
+    fn observe_settlement_failure(
+        &self,
+        receiver: &str,
+        failure: OwnershipFailure,
+        kind: ReceiverSettlementFailure,
+    ) {
+        self.log_receiver_settlement_failure(receiver, failure, kind);
+    }
+
     async fn record_failure(&self, failure: OwnershipFailure) {
         if let Some(evidence) = self.retry_evidence.get() {
             evidence.record_unknown(self.owner(), failure);
