@@ -16,8 +16,26 @@ pub(super) struct RegisteredReceiver {
     settlement_watch: ReceiverSettlementWatch,
 }
 
+#[cfg(feature = "qualification-hooks")]
+pub(super) struct QualificationRevoke {
+    pub receiver: String,
+    pub fault: std::sync::Weak<dyn crate::qualification::ReceiverRevokeQualification>,
+}
+
 #[async_trait::async_trait]
 impl TransportAuthority for Authority {
+    #[cfg(feature = "qualification-hooks")]
+    fn qualification_revoke_fault(
+        &self,
+        receiver: &str,
+    ) -> Option<crate::qualification::RevokeQualificationFault> {
+        let registration = self.qualification_revoke.lock().unwrap();
+        let registration = registration
+            .as_ref()
+            .filter(|item| item.receiver == receiver)?;
+        registration.fault.upgrade()?.consume()
+    }
+
     fn retry_evidence(
         &self,
     ) -> Option<std::sync::Arc<layer3_adapter::owner_protocol::OwnershipEvidence>> {

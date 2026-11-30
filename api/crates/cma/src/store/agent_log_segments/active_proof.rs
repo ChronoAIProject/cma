@@ -2,8 +2,10 @@
 //! Older writers invalidate it automatically by advancing the log head.
 use super::{corrupt, digest, Head};
 use crate::store::{
-    agent_log_integrity::TransactionLogError, durability::majority_collection,
+    agent_log_integrity::TransactionLogError,
+    durability::majority_collection,
     sandbox_mongo::MongoSandboxStore,
+    task_audit::{measure_evidence_read, EvidenceRead},
 };
 use mongodb::{
     bson::{self, doc, Binary, Document, RawDocumentBuf},
@@ -181,14 +183,15 @@ async fn read_database(
 ) -> Result<Option<Binary>, TransactionLogError> {
     let agent_revision = i64::try_from(agent_revision).map_err(|_| corrupt())?;
     let rows = majority_collection::<Document>(database, COLLECTION);
-    let Some(row) = crate::store::stale_turns::find_with_proof_budget(
+    let query = crate::store::stale_turns::find_with_proof_budget(
         &rows,
         doc! {"_id": &head.agent_id},
         session,
         snapshot,
-    )
-    .await
-    .map_err(TransactionLogError::Driver)?
+    );
+    let Some(row) = measure_evidence_read(EvidenceRead::SegmentedPoint, query)
+        .await
+        .map_err(TransactionLogError::Driver)?
     else {
         return Ok(None);
     };
