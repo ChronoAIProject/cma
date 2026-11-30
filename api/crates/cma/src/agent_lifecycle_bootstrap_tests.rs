@@ -1,7 +1,7 @@
 //! Durable early hierarchy publication and exact restart ownership.
 use super::*;
 use layer2_core::sandbox::store::{AgentStore, SandboxStore, WorkspaceStore, WorktreeStore};
-use layer2_core::sandbox::{Agent, AgentStatus, AgentWorkStep, Workspace, WorkspaceOrigin};
+use layer2_core::sandbox::{Agent, AgentStatus, Workspace, WorkspaceOrigin};
 use layer2_core::WorkspaceId;
 use mongodb::bson::{doc, DateTime, Document};
 
@@ -228,17 +228,7 @@ async fn bootstrap_facade_active_parent_replay_retains_original_agent_and_exact_
         .save_worktree(worktree_revision, ready_worktree)
         .await
         .unwrap();
-    let mut ready_agent = agent.clone();
-    ready_agent.work.step = AgentWorkStep::None;
-    ready_agent.conversation.conversation_id = Some("original-conversation".into());
-    ready_agent.conversation.runtime_generation = Some(1);
-    ready_agent
-        .transition(AgentStatus::Ready, layer2_core::now_rfc3339(), None)
-        .unwrap();
-    f.store
-        .save_agent(agent.revision, ready_agent)
-        .await
-        .unwrap();
+    fixture::publish_ready_agent(&f.store, agent.clone(), layer2_core::now_rfc3339()).await;
     let id = tokio::time::timeout(
         Duration::from_secs(5),
         f.restart()
