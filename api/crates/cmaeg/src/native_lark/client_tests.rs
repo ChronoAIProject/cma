@@ -8,6 +8,53 @@ use futures_util::future::BoxFuture;
 use reqwest::{header::HeaderMap, Method, StatusCode, Url};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
+
+#[tokio::test]
+async fn native_lark_and_feishu_send_clickable_links_with_exact_labels() {
+    let target = "https://example.test/a_b?x=1&y=2";
+    for region in [LarkRegion::Lark, LarkRegion::Feishu] {
+        for (source, label, prefix, suffix) in [
+            (target.to_owned(), target, "", ""),
+            (format!("[预订 _服务_]({target})"), "预订 服务", "", ""),
+            (
+                format!("查看（{target}），继续。"),
+                target,
+                "查看（",
+                "），继续。",
+            ),
+            (format!("See ({target})."), target, "See (", ")."),
+        ] {
+            let io =
+                fake(json!({"code":0,"data":{"message_id":"om_sent","chat_id":"oc_native_chat"}}));
+            let mut destination = reply();
+            destination.identity.region = region;
+            Client::production()
+                .unwrap()
+                .with_transport(io.clone())
+                .send_text(&Secret::new("fixture-token"), &destination, &source)
+                .await
+                .unwrap();
+            let calls = io.calls.lock().unwrap();
+            assert_eq!(calls.len(), 1);
+            let wire = &calls[0].3;
+            assert_eq!(wire["msg_type"], "post", "{region:?}: {source}");
+            let content: Value = serde_json::from_str(wire["content"].as_str().unwrap()).unwrap();
+            let mut expected = Vec::new();
+            if !prefix.is_empty() {
+                expected.push(json!({"tag":"text","text":prefix}));
+            }
+            expected.push(json!({"tag":"a","text":label,"href":target}));
+            if !suffix.is_empty() {
+                expected.push(json!({"tag":"text","text":suffix}));
+            }
+            assert_eq!(
+                content["en_us"]["content"],
+                json!([expected]),
+                "{region:?}: {source}"
+            );
+        }
+    }
+}
 struct Fake {
     calls: Mutex<Vec<(Method, Url, HeaderMap, Value)>>,
     bot: String,
