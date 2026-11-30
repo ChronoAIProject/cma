@@ -1,4 +1,5 @@
 use super::*;
+use crate::owner_protocol::current_authority;
 use crate::{RetirementPod, RetirementReceiverProbe};
 
 #[path = "provider_control/guarded_close_telemetry.rs"]
@@ -215,6 +216,32 @@ impl ProviderHostedControlTransport {
         endpoint: &RuntimeEndpoint,
         request: &RequestFrame,
     ) -> crate::Result<ResponseFrame> {
+        let agent = match request {
+            RequestFrame::Browser(request) => Some(&request.agent_id),
+            RequestFrame::BrowserControl(request) => Some(&request.agent_id),
+            RequestFrame::UploadAgentAttachment(upload) => Some(&upload.request.agent_id),
+            RequestFrame::RuntimeStatus(_)
+            | RequestFrame::Resources
+            | RequestFrame::ToolProxyStatus(_)
+            | RequestFrame::CacheSkillArchive(_)
+            // These frames address the authenticated sandbox home.
+            | RequestFrame::ListAgentFiles(_)
+            | RequestFrame::ReadAgentFile(_)
+            | RequestFrame::WriteAgentFile(_)
+            | RequestFrame::RenameAgentFile(_)
+            | RequestFrame::DeleteAgentFile(_) => None,
+            #[allow(unreachable_patterns)] // The serving enum narrows with the runtime router.
+            _ => return Err(AdapterError::Unsupported("unsupported tagged control operation".into())),
+        };
+        let authority = current_authority();
+        if let Some((authority, agent)) = authority.as_ref().zip(agent) {
+            if authority.owner().agent_id != agent.as_str() {
+                return Err(AdapterError::AccessRevoked);
+            }
+        }
+        // These tagged operations also serve independently authorized callers.
+        // Only a scoped exchange may present a receiver's owner header.
+        let agent = authority.as_ref().and(agent);
         if matches!(request, RequestFrame::RuntimeStatus(_)) {
             let ownership = crate::reopen_diagnostics::measure(
                 "status_receiver",
@@ -230,7 +257,7 @@ impl ProviderHostedControlTransport {
             .await;
         }
         let ownership = self.receiver_lease_for_control(endpoint, request).await?;
-        self.exchange_on_receiver(endpoint, ownership.as_ref(), None, || {
+        self.exchange_on_receiver(endpoint, ownership.as_ref(), agent, || {
             self.control_exchange(endpoint, request)
         })
         .await
@@ -241,10 +268,11 @@ impl ProviderHostedControlTransport {
         endpoint: &RuntimeEndpoint,
         file: crate::AgentFileReadRequest,
     ) -> crate::Result<ResponseFrame> {
+        let receiver = self.live_file_receiver(endpoint, &file.sandbox_id).await?;
         let request = RequestFrame::ReadAgentFile(file);
-        if let Some(lease) = self.live_file_receiver(endpoint).await? {
+        if let Some((agent, lease)) = receiver {
             return self
-                .exchange_on_receiver(endpoint, Some(&lease), None, || {
+                .exchange_on_receiver(endpoint, Some(&lease), Some(&agent), || {
                     self.control_exchange(endpoint, &request)
                 })
                 .await;
@@ -255,13 +283,19 @@ impl ProviderHostedControlTransport {
     async fn live_file_receiver(
         &self,
         endpoint: &RuntimeEndpoint,
-    ) -> crate::Result<Option<std::sync::Arc<ownership::ReceiverLease>>> {
-        let (Some((handle, _)), Some(authority)) = (
-            endpoint.native_binding(),
-            crate::owner_protocol::current_authority(),
-        ) else {
+        sandbox: &str,
+    ) -> crate::Result<Option<(AgentSlot, Arc<ownership::ReceiverLease>)>> {
+        let (Some((handle, _)), Some(authority)) = (endpoint.native_binding(), current_authority())
+        else {
             return Ok(None);
         };
+        if endpoint
+            .native_identity()
+            .and_then(|identity| identity.sandbox_id.as_deref())
+            != Some(sandbox)
+        {
+            return Err(AdapterError::AccessRevoked);
+        }
         let owner = authority.owner();
         let agent = crate::AgentSlot(owner.agent_id.clone());
         let lease = self
@@ -269,7 +303,7 @@ impl ProviderHostedControlTransport {
             .lock()
             .await
             .links
-            .get(&(handle.clone(), agent))
+            .get(&(handle.clone(), agent.clone()))
             .filter(|link| !link.reader.is_finished() && !link.relay.is_finished())
             .and_then(|link| link._ownership.clone());
         let Some(lease) = lease else {
@@ -278,10 +312,10 @@ impl ProviderHostedControlTransport {
         if !lease.matches(self, endpoint, &authority, &owner.agent_id)? {
             return Ok(None);
         }
-        Ok(Some(lease))
+        Ok(Some((agent, lease)))
     }
 
-    fn control_exchange<'a>(
+    pub(super) fn control_exchange<'a>(
         &'a self,
         endpoint: &'a RuntimeEndpoint,
         request: &'a RequestFrame,

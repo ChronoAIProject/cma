@@ -6,6 +6,26 @@ pub(super) struct FailedAttempt {
     pub challenge_valid: bool,
 }
 
+pub(super) enum ReceiverSelectionFailure {
+    Changed,
+    Lookup(AdapterError),
+}
+
+impl ReceiverSelectionFailure {
+    pub(super) fn exchange_failure(self, phase: Phase) -> OwnershipExchangeFailure {
+        match self {
+            Self::Changed => OwnershipFailure::new(phase, Reason::AuthorityLost).into(),
+            Self::Lookup(error) => {
+                let error = match error {
+                    unavailable @ AdapterError::Unavailable(_) => unavailable,
+                    _ => AdapterError::Unavailable("receiver binding lookup failed".into()),
+                };
+                OwnershipFailure::new(phase, Reason::TransportUnavailable).with_error(error)
+            }
+        }
+    }
+}
+
 struct PendingConfirmation<'a> {
     authority: &'a dyn TransportAuthority,
     sent: bool,
@@ -23,9 +43,9 @@ impl ProviderHostedControlTransport {
     pub(super) async fn check_selected_receiver(
         &self,
         endpoint: &RuntimeEndpoint,
-    ) -> crate::Result<()> {
+    ) -> Result<(), ReceiverSelectionFailure> {
         if !native_pool::state_matches_endpoint(&*self.state.lock().await, endpoint) {
-            return Err(rejected());
+            return Err(ReceiverSelectionFailure::Changed);
         }
         // Direct HTTP cannot rely on the native stream's exact Pod checkout.
         let (NativeRuntimeTransport::Direct, RuntimeDiscovery::AgentSandbox(client)) =
@@ -33,17 +53,25 @@ impl ProviderHostedControlTransport {
         else {
             return Ok(());
         };
-        let (handle, expected) = endpoint.retirement_receiver().ok_or_else(rejected)?;
-        let pod = client.pod_binding(&handle).await?;
+        let (handle, expected) = endpoint
+            .retirement_receiver()
+            .ok_or(ReceiverSelectionFailure::Changed)?;
+        let pod = client
+            .pod_binding(&handle)
+            .await
+            .map_err(ReceiverSelectionFailure::Lookup)?;
         let host = match pod.pod_ip {
             std::net::IpAddr::V4(ip) => url::Host::Ipv4(ip),
             std::net::IpAddr::V6(ip) => url::Host::Ipv6(ip),
         };
-        if crate::RetirementPod::try_from(&pod)? != expected
-            || endpoint.control()?.host() != Some(host)
+        let control = endpoint
+            .control()
+            .map_err(|_| ReceiverSelectionFailure::Changed)?;
+        if crate::RetirementPod::try_from(&pod).ok().as_ref() != Some(&expected)
+            || control.host() != Some(host)
             || endpoint.control_token() != Some(client.control_token(&pod.sandbox_name).as_str())
         {
-            return Err(rejected());
+            return Err(ReceiverSelectionFailure::Changed);
         }
         Ok(())
     }
@@ -108,16 +136,13 @@ impl ProviderHostedControlTransport {
                     OwnershipFailure::new(Phase::Challenge, Reason::AuthorityLost).with_error(error)
                 })?;
             if retry {
-                self.check_retry_receiver(endpoint).await.map_err(|error| {
-                    OwnershipFailure::new(Phase::Challenge, Reason::TransportUnavailable)
-                        .with_error(error)
-                })?;
+                self.check_retry_receiver(endpoint)
+                    .await
+                    .map_err(|failure| failure.exchange_failure(Phase::Challenge))?;
             }
             self.check_selected_receiver(endpoint)
                 .await
-                .map_err(|error| {
-                    OwnershipFailure::new(Phase::Challenge, Reason::AuthorityLost).with_error(error)
-                })?;
+                .map_err(|failure| failure.exchange_failure(Phase::Challenge))?;
             if endpoint.native_binding().is_some_and(|(runtime, _)| {
                 crate::owner_protocol::staging_inspection_refused(runtime)
             }) {
@@ -160,9 +185,7 @@ impl ProviderHostedControlTransport {
             })?;
             self.check_selected_receiver(endpoint)
                 .await
-                .map_err(|error| {
-                    OwnershipFailure::new(Phase::Renew, Reason::AuthorityLost).with_error(error)
-                })?;
+                .map_err(|failure| failure.exchange_failure(Phase::Renew))?;
             check_owner(authority, owner, Phase::Renew)
                 .await
                 .map_err(|error| {
@@ -189,10 +212,10 @@ impl ProviderHostedControlTransport {
             validate_acknowledgement(&confirmed, owner, Phase::Confirm, status)?;
             self.check_selected_receiver(endpoint)
                 .await
-                .map_err(|error| {
-                    OwnershipFailure::new(Phase::Confirm, Reason::AuthorityLost)
-                        .with_status(status)
-                        .with_error(error)
+                .map_err(|failure| {
+                    let mut failure = failure.exchange_failure(Phase::Confirm);
+                    failure.observation.http_status = Some(status);
+                    failure
                 })?;
             check_owner(authority, owner, Phase::Confirm)
                 .await
@@ -240,20 +263,27 @@ impl ProviderHostedControlTransport {
         Ok(())
     }
 
-    async fn check_retry_receiver(&self, endpoint: &RuntimeEndpoint) -> crate::Result<()> {
+    async fn check_retry_receiver(
+        &self,
+        endpoint: &RuntimeEndpoint,
+    ) -> Result<(), ReceiverSelectionFailure> {
         let Some((handle, expected)) = endpoint.retirement_receiver() else {
-            return Err(rejected());
+            return Err(ReceiverSelectionFailure::Changed);
         };
-        let fresh = self.endpoint(&handle).await?;
+        let fresh = self
+            .endpoint(&handle)
+            .await
+            .map_err(ReceiverSelectionFailure::Lookup)?;
+        let control = endpoint
+            .control()
+            .map_err(|_| ReceiverSelectionFailure::Changed)?;
         if fresh.retirement_receiver() != Some((handle, expected))
             || fresh.native_identity() != endpoint.native_identity()
             || fresh.native_binding() != endpoint.native_binding()
-            || fresh.control()? != endpoint.control()?
+            || fresh.control().ok().as_ref() != Some(&control)
             || fresh.control_token() != endpoint.control_token()
         {
-            return Err(crate::AdapterError::Rejected(
-                "ownership receiver changed before retry".into(),
-            ));
+            return Err(ReceiverSelectionFailure::Changed);
         }
         Ok(())
     }

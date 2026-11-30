@@ -53,14 +53,12 @@ impl ReceiverLease {
         if !self.matches(transport, endpoint, authority, agent)? {
             return Err(rejected());
         }
-        if let Err(error) = transport.check_selected_receiver(endpoint).await {
+        if let Err(failure) = transport.check_selected_receiver(endpoint).await {
+            let failure = failure.exchange_failure(Phase::Confirm);
             authority
-                .record_failure_and_revoke(OwnershipFailure::new(
-                    Phase::Confirm,
-                    Reason::AuthorityLost,
-                ))
+                .record_failure_and_revoke(failure.observation)
                 .await;
-            return Err(error);
+            return Err(failure.error);
         }
         check_owner(authority, &self.owner, Phase::Confirm).await?;
         if !self.matches(transport, endpoint, authority, agent)? {

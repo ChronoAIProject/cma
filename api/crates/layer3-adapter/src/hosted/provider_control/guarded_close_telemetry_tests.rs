@@ -251,6 +251,29 @@ async fn quiet(listener: &tokio::net::TcpListener) {
 }
 
 #[tokio::test]
+async fn tagged_control_rejects_a_different_agent_before_negotiation() {
+    let listener = listener().await;
+    let (transport, endpoint) = transport(listener.local_addr().unwrap());
+    let authority = TestAuthority::new(12);
+    let request = super::super::RequestFrame::Browser(crate::BrowserRequest {
+        sandbox_id: "synthetic-home".into(),
+        runtime_generation: 1,
+        boot_id: "a".repeat(32),
+        agent_id: crate::AgentSlot::new("different-agent"),
+        operation: crate::BrowserOperation::Status,
+        observer: None,
+        context_id: None,
+    });
+    assert!(matches!(
+        scope(authority.clone(), transport.control(&endpoint, &request)).await,
+        Err(crate::AdapterError::AccessRevoked)
+    ));
+    assert!(authority.receivers.lock().unwrap().is_empty());
+    assert!(authority.is_current());
+    quiet(&listener).await;
+}
+
+#[tokio::test]
 async fn v4_receiver_requires_post_challenge_confirmation_after_transfer() {
     for loses_proof in [true, false] {
         let listener = listener().await;
