@@ -4,7 +4,7 @@ use super::*;
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owner_stop_settlement_fences_parents_and_retains_partial_output() {
     for segmented in [false, true] {
-        check_owner_stop_fences(false, segmented, false, false).await;
+        check_owner_stop_fences(false, segmented, false, false, false).await;
     }
 }
 
@@ -12,7 +12,7 @@ async fn owner_stop_settlement_fences_parents_and_retains_partial_output() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owner_stop_settlement_refuses_expired_lease_without_takeover() {
     for segmented in [false, true] {
-        check_owner_stop_fences(true, segmented, false, false).await;
+        check_owner_stop_fences(true, segmented, false, false, false).await;
     }
 }
 
@@ -20,7 +20,7 @@ async fn owner_stop_settlement_refuses_expired_lease_without_takeover() {
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn owner_stop_settlement_reconciles_a_lost_acknowledgement() {
     for segmented in [false, true] {
-        check_owner_stop_fences(false, segmented, true, false).await;
+        check_owner_stop_fences(false, segmented, true, false, false).await;
     }
 }
 
@@ -28,11 +28,25 @@ async fn owner_stop_settlement_reconciles_a_lost_acknowledgement() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owner_stop_finalizes_a_published_text_prefix_once() {
     for segmented in [false, true] {
-        check_owner_stop_fences(false, segmented, false, true).await;
+        check_owner_stop_fences(false, segmented, false, true, false).await;
     }
 }
 
-async fn check_owner_stop_fences(expire: bool, segmented: bool, lost_ack: bool, incremental: bool) {
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn owner_stop_settlement_commits_when_workspace_is_removing() {
+    for segmented in [false, true] {
+        check_owner_stop_fences(false, segmented, false, true, true).await;
+    }
+}
+
+async fn check_owner_stop_fences(
+    expire: bool,
+    segmented: bool,
+    lost_ack: bool,
+    incremental: bool,
+    workspace_removing: bool,
+) {
     use crate::store::budget_test_fixture::OwnerStopBudgetFixture;
     use layer2_core::sandbox::store::{
         AgentLogPublicationIdentity, AgentWorkPublication, AgentWorkPublicationLineage,
@@ -178,6 +192,14 @@ async fn check_owner_stop_fences(expire: bool, segmented: bool, lost_ack: bool, 
         agent = store.get_agent(&agent.id).await.unwrap().unwrap();
     }
     let budget = OwnerStopBudgetFixture::reserve(&store, &agent, 3).await;
+
+    if workspace_removing {
+        let removing = store
+            .begin_workspace_removal(&agent.workspace_id, &agent.owner, NOW.into())
+            .await
+            .unwrap();
+        assert_eq!(removing.status, WorkspaceStatus::Removing);
+    }
 
     let mut stopping = store
         .schedule_agent_stop(AgentStopRequest {
@@ -328,14 +350,12 @@ async fn check_owner_stop_fences(expire: bool, segmented: bool, lost_ack: bool, 
     if incremental {
         stopped.conversation.last_seq += 1;
     }
-    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(stopped));
-    let actual: Vec<_> = store
-        .agent_log(&agent.id, 0, 20)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|entry| entry.kind)
-        .collect();
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap(),
+        Some(stopped.clone())
+    );
+    let entries = store.agent_log(&agent.id, 0, 20).await.unwrap();
+    let actual: Vec<_> = entries.iter().map(|entry| entry.kind.clone()).collect();
     assert_eq!(&actual[..history.len()], history);
     budget.assert_settled_once(&store).await;
     let mut terminal = vec![];
@@ -351,5 +371,27 @@ async fn check_owner_stop_fences(expire: bool, segmented: bool, lost_ack: bool, 
         },
     ]);
     assert_eq!(&actual[history.len()..], terminal);
+    let mut projection = layer2_core::sandbox::AgentLogProjectionState::default();
+    for entry in &entries {
+        projection
+            .observe(
+                &stopped,
+                entry,
+                layer2_core::sandbox::AgentLogProjectionState::queued_owner(entry),
+            )
+            .unwrap();
+    }
+    projection.validate_aggregate(&stopped).unwrap();
+    if workspace_removing {
+        assert_eq!(
+            store
+                .get_workspace(&agent.workspace_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            WorkspaceStatus::Removing
+        );
+    }
     client.database(&name).drop().await.unwrap();
 }
