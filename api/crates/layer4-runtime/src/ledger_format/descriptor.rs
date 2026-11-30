@@ -217,7 +217,7 @@ impl Descriptor {
         let mut query = db
             .prepare(
                 "SELECT type,name,tbl_name,sql FROM sqlite_schema
-             WHERE name NOT LIKE 'sqlite_%' ORDER BY name LIMIT 10",
+             WHERE name NOT GLOB 'sqlite_*' ORDER BY name LIMIT 10",
             )
             .map_err(|_| hold_at("publication.historical_schema"))?;
         let mut rows = query
