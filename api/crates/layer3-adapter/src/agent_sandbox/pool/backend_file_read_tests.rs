@@ -148,7 +148,7 @@ async fn checked_file_read_reuses_home_proof_and_refuses_changed_live_template()
         .unwrap()["metadata"]["uid"] = json!("changed-template");
     assert!(matches!(
         fixture.read().await,
-        Err(AdapterError::Rejected(_))
+        Err(AdapterError::NativePoolBindingUidMismatch)
     ));
     assert_eq!(fixture.transport.0.load(Ordering::SeqCst), 2);
 }

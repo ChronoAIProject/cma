@@ -219,6 +219,158 @@ pub(super) async fn pause_preparation(state: &Arc<State>) -> Option<Active> {
 }
 
 #[tokio::test]
+async fn desktop_readiness_uses_the_exact_receiver_and_a_read_only_request() {
+    let fixture = Fixture::start(Mode::Persistent, NativeRuntimeTransport::KubernetesExec).await;
+    let handle = handle();
+    fixture
+        .transport
+        .bind_native_runtime(&handle, "logical-sandbox", &"a".repeat(64))
+        .await
+        .unwrap();
+    let result = fixture
+        .transport
+        .check_readiness(&handle, "wrong-sandbox", None, None)
+        .await;
+    assert!(matches!(result, Err(AdapterError::Unavailable(_))));
+    assert!(fixture.state.requests.lock().unwrap().is_empty());
+
+    for (body, expected) in [
+        (r#"{"status":"ready","desktop":"ready"}"#, Ok(())),
+        (r#"{"status":"ready"}"#, Ok(())),
+        (
+            r#"{"status":"ready","desktop":"starting"}"#,
+            Err(AdapterError::DesktopStarting),
+        ),
+        (
+            r#"{"status":"ready","desktop":"restarting"}"#,
+            Err(AdapterError::DesktopStarting),
+        ),
+        (
+            r#"{"status":"ready","desktop":"failed"}"#,
+            Err(AdapterError::DesktopFailed),
+        ),
+    ] {
+        *fixture.state.desktop_readiness.lock().unwrap() = body;
+        assert_eq!(
+            fixture
+                .transport
+                .check_readiness(&handle, "logical-sandbox", None, None)
+                .await,
+            expected
+        );
+    }
+    for body in [
+        "{}",
+        r#"["ready","starting"]"#,
+        r#"{"status":"ready","desktop":null}"#,
+        r#"{"status":"ready","desktop":"unknown"}"#,
+        r#"{"status":"failed","desktop":"starting"}"#,
+    ] {
+        *fixture.state.desktop_readiness.lock().unwrap() = body;
+        let result = fixture
+            .transport
+            .check_readiness(&handle, "logical-sandbox", None, None)
+            .await;
+        assert!(matches!(result, Err(AdapterError::Unavailable(_))));
+    }
+    {
+        let requests = fixture.state.requests.lock().unwrap();
+        assert_eq!(requests.len(), 10);
+        assert!(requests
+            .iter()
+            .all(|request| request.starts_with("GET /readyz ")));
+    }
+
+    let boot = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    for body in [
+        r#"{"status":"ready","desktop":"ready","boot_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#,
+        r#"{"status":"ready","desktop":"failed","boot_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#,
+        r#"{"status":"ready","desktop":"starting"}"#,
+        r#"{"status":"ready"}"#,
+    ] {
+        *fixture.state.desktop_readiness.lock().unwrap() = body;
+        assert!(matches!(
+            fixture
+                .transport
+                .check_readiness(&handle, "logical-sandbox", Some(boot), None)
+                .await,
+            Err(AdapterError::Unavailable(_))
+        ));
+    }
+    for (body, expected) in [
+        (
+            r#"{"status":"ready","desktop":"ready","boot_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+            Ok(()),
+        ),
+        (
+            r#"{"status":"ready","desktop":"starting","boot_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+            Err(AdapterError::DesktopStarting),
+        ),
+        (
+            r#"{"status":"ready","boot_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+            Ok(()),
+        ),
+    ] {
+        *fixture.state.desktop_readiness.lock().unwrap() = body;
+        assert_eq!(
+            fixture
+                .transport
+                .check_readiness(&handle, "logical-sandbox", Some(boot), None)
+                .await,
+            expected
+        );
+    }
+    let status = crate::RuntimeStatusRequest {
+        sandbox_id: "logical-sandbox".into(),
+        generation: 1,
+        home_identity: "a".repeat(43),
+    };
+    *fixture.state.desktop_readiness.lock().unwrap() = r#"{"status":"ready","desktop":"ready"}"#;
+    let before_proof = fixture.state.requests.lock().unwrap().len();
+    assert_eq!(
+        fixture
+            .transport
+            .check_readiness(&handle, "logical-sandbox", Some(boot), Some(&status))
+            .await,
+        Ok(())
+    );
+    {
+        let requests = fixture.state.requests.lock().unwrap();
+        assert_eq!(requests.len(), before_proof + 2);
+        assert!(requests[before_proof].starts_with("GET /readyz "));
+        let request = &requests[before_proof + 1];
+        assert!(request.starts_with("POST /runtime/control "));
+        let frame: RequestFrame =
+            serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert!(matches!(frame, RequestFrame::RuntimeStatus(ref sent) if sent == &status));
+    }
+    let replacement = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    assert!(matches!(
+        fixture
+            .transport
+            .check_readiness(&handle, "logical-sandbox", Some(replacement), Some(&status))
+            .await,
+        Err(AdapterError::Unavailable(_))
+    ));
+
+    fixture.state.fault.store(8, Ordering::SeqCst);
+    assert!(matches!(
+        fixture
+            .transport
+            .check_readiness(&handle, "logical-sandbox", Some(boot), Some(&status))
+            .await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    fixture.state.fault.store(12, Ordering::SeqCst);
+    assert!(matches!(
+        fixture.transport.challenge(&handle).await,
+        Err(AdapterError::DesktopStarting)
+    ));
+    fixture.transport.retire(&handle).await.unwrap();
+    fixture.drained().await;
+}
+
+#[tokio::test]
 async fn native_desktop_challenge_propagates_only_exact_terminal_failure_header() {
     for (fault, terminal) in [(8, true), (9, false), (10, false), (11, false)] {
         let fixture =

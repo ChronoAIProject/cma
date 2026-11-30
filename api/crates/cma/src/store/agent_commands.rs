@@ -16,6 +16,7 @@ use super::sandbox_mongo::{
 
 pub(super) mod audit;
 pub(super) mod binding;
+pub(super) mod command_review;
 mod interrupting_message;
 pub(in crate::store) mod lane_records;
 pub(in crate::store) mod queued_cancellation;
@@ -389,6 +390,16 @@ impl AgentCommandStore for MongoSandboxStore {
                 Ok((command, needs_review))
             })
             .transpose()
+    }
+
+    async fn command_review_page(
+        &self,
+        agent: &layer2_core::AgentId,
+        owner: &layer2_core::SubjectId,
+        after: u64,
+        limit: usize,
+    ) -> Result<layer2_core::sandbox::store::Page<AdmittedAgentCommand>, CommandLedgerError> {
+        command_review::page(self, agent, owner, after, limit).await
     }
 
     async fn response_source_matches(

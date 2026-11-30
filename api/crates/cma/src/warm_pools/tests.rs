@@ -67,6 +67,7 @@ pub(crate) fn target() -> PoolTarget {
         binding: None,
         target_replicas: 3,
         applied_revision: 0,
+        operator_resize: None,
         error: None,
         reconciliation_failure: None,
         lease: Some("lease".into()),

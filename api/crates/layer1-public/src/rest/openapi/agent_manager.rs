@@ -153,6 +153,7 @@ const OPERATIONS: &[(&str, &[&str])] = &[
         &["post"],
     ),
     ("/api/v2/agents/{agent_id}/queued-inputs", &["get"]),
+    ("/api/v2/agents/{agent_id}/command-reviews", &["get"]),
     (
         "/api/v2/agents/{agent_id}/responses/{response_id}/queued-input",
         &["post"],

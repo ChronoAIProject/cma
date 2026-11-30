@@ -93,6 +93,7 @@ impl AuthorityCheck {
 
 enum Surface {
     Environment,
+    Skills,
     FileRead,
     FileWrite,
     PeerLive(uuid::Uuid),
@@ -223,6 +224,7 @@ impl RelayDiagnostic {
                 let (_, suffix) = path.strip_prefix("/api/v1/agents/")?.split_once('/')?;
                 match (method, suffix) {
                     (&Method::GET, "environment") => Surface::Environment,
+                    (&Method::GET | &Method::HEAD, "skills") => Surface::Skills,
                     (&Method::POST, "files") => Surface::FileWrite,
                     _ if super::file_read::eligible(path, method) => Surface::FileRead,
                     _ => return None,
@@ -259,6 +261,23 @@ impl RelayDiagnostic {
                 reason = reason.as_str(),
                 "Agent Environment relay refused"
             );
+        } else if matches!(self.surface, Surface::Skills) {
+            if status != StatusCode::SERVICE_UNAVAILABLE {
+                return;
+            }
+            tracing::info!(
+                target: "cma::agent_manager::skills_relay",
+                parent: None,
+                request_hash = self.request_hash.as_ref(),
+                hop_hash = self.hop_hash.as_deref(),
+                http_status = status.as_u16(),
+                reason = reason.as_str(),
+                authority_check = match reason {
+                    Refusal::AuthorityChanged(check) => Some(check.as_str()),
+                    _ => None,
+                },
+                "Agent skills relay refused"
+            );
         } else {
             tracing::info!(
                 target: "cma::agent_manager::file_relay",
@@ -289,5 +308,84 @@ impl RelayDiagnostic {
             status = status.map(|status| status.as_u16()),
             "Agent file relay handoff recovery"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{io::Write, sync::Mutex};
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn skills_refusal_logs_opaque_correlation_and_typed_reason() {
+        let log = Log::default();
+        let output = log.clone();
+        let dispatch = tracing::Dispatch::new(
+            tracing_subscriber::fmt()
+                .json()
+                .with_current_span(false)
+                .with_span_list(false)
+                .without_time()
+                .with_writer(move || output.clone())
+                .finish(),
+        );
+        let request = Request::builder()
+            .method(Method::HEAD)
+            .uri("/api/v1/agents/agt-sensitive/skills")
+            .body(axum::body::Body::empty())
+            .unwrap();
+
+        tracing::dispatcher::with_default(&dispatch, || {
+            let context = DiagnosticContext {
+                route: "GET /api/v1/agents/{id}/skills".into(),
+                request_hash: "opaque-request-hash".into(),
+                worker: "request",
+                phase: "request",
+            };
+            context.sync_scope(|| {
+                let mut diagnostic = RelayDiagnostic::from_request(&request).unwrap();
+                diagnostic.correlate_hop(b"synthetic-hop");
+                diagnostic.record(Refusal::OwnerMissing);
+                diagnostic.record(Refusal::AuthorityChanged(AuthorityCheck::SignedOwnerToken));
+                diagnostic.record_status(Refusal::PeerResponse, StatusCode::NOT_FOUND);
+            });
+        });
+
+        let records: Vec<serde_json::Value> = String::from_utf8(log.0.lock().unwrap().clone())
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(records.len(), 2);
+        for event in &records {
+            assert_eq!(event["target"], "cma::agent_manager::skills_relay");
+            assert_eq!(event["fields"]["http_status"], 503);
+            assert_eq!(event["fields"]["request_hash"], "opaque-request-hash");
+            assert_eq!(event["fields"]["hop_hash"].as_str().unwrap().len(), 64);
+        }
+        assert_eq!(records[0]["fields"]["reason"], "owner_missing");
+        assert!(records[0]["fields"].get("authority_check").is_none());
+        assert_eq!(records[1]["fields"]["reason"], "authority_changed");
+        assert_eq!(
+            records[1]["fields"]["authority_check"],
+            "signed_owner_token"
+        );
+        let serialized = serde_json::to_string(&records).unwrap();
+        assert!(!serialized.contains("agt-sensitive"));
+        assert!(!serialized.contains("synthetic-hop"));
     }
 }
