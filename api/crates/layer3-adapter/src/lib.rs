@@ -231,7 +231,8 @@ pub use agent_filesystem::{
     valid_identity as valid_agent_filesystem_identity, valid_path as valid_agent_file_path,
     AgentFileDeleteReceipt, AgentFileDeleteRequest, AgentFileEntry, AgentFileKind,
     AgentFileListReceipt, AgentFileListRequest, AgentFileReadReceipt, AgentFileReadRequest,
-    AgentFileWriteReceipt, AgentFileWriteRequest, MAX_AGENT_FILE_BYTES, MAX_AGENT_FILE_ENTRIES,
+    AgentFileRenameReceipt, AgentFileRenameRequest, AgentFileWriteReceipt, AgentFileWriteRequest,
+    MAX_AGENT_FILE_BYTES, MAX_AGENT_FILE_ENTRIES,
 };
 pub mod owner_control;
 pub mod owner_protocol;

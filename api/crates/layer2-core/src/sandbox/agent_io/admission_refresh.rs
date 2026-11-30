@@ -1,7 +1,16 @@
 use super::*;
 use crate::sandbox::{
-    AgentOperationDelivery, AgentOperationIntent, AgentStatus, ConversationState, SandboxStatus,
+    Agent, AgentOperationDelivery, AgentOperationIntent, AgentStatus, AgentWorkStep,
+    ConversationState, Sandbox, SandboxStatus,
 };
+
+macro_rules! changed_fields {
+    ($fields:expr, $previous:expr, $next:expr, $prefix:literal; $($field:ident),+ $(,)?) => {
+        $(if $previous.$field != $next.$field {
+            $fields.push(concat!($prefix, stringify!($field)));
+        })+
+    };
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum RevisionRefresh {
@@ -68,36 +77,75 @@ impl RevisionRefresh {
         }
     }
 
-    pub(super) fn matches(
+    pub(super) fn target_mismatches(
         self,
         previous: &AuthorizedResource,
         next: &AuthorizedResource,
         fresh: &CommandReservation,
-    ) -> bool {
+    ) -> Vec<&'static str> {
         match self {
-            Self::Disabled => false,
-            Self::Creation => true,
-            Self::Retained => fresh.binding.is_none() && same_retained_target(previous, next),
+            Self::Disabled => vec!["refresh_disabled"],
+            Self::Creation => Vec::new(),
+            Self::Retained if fresh.binding.is_some() => vec!["binding"],
+            Self::Retained => retained_target_mismatches(previous, next),
         }
     }
 }
 
-fn same_retained_target(previous: &AuthorizedResource, next: &AuthorizedResource) -> bool {
+fn retained_target_mismatches(
+    previous: &AuthorizedResource,
+    next: &AuthorizedResource,
+) -> Vec<&'static str> {
     let previous = &previous.snapshot.lineage;
     let next = &next.snapshot.lineage;
     let (Some(agent), Some(updated_agent)) = (&previous.agent, &next.agent) else {
-        return false;
+        return vec!["agent_missing"];
     };
-    if updated_agent.revision < agent.revision
-        || next.sandbox.revision < previous.sandbox.revision
-        || previous.workspace != next.workspace
-        || previous.worktree != next.worktree
-    {
-        return false;
+    let mut fields = Vec::new();
+    if updated_agent.revision < agent.revision {
+        fields.push("agent.revision_regressed");
+    }
+    if next.sandbox.revision < previous.sandbox.revision {
+        fields.push("sandbox.revision_regressed");
+    }
+    changed_fields!(fields, previous, next, ""; workspace, worktree);
+    if !fields.is_empty() {
+        return fields;
     }
     let mut comparable_agent = updated_agent.clone();
     comparable_agent.revision = agent.revision;
     comparable_agent.updated_at.clone_from(&agent.updated_at);
+    // Ready precedes publication of the already-open connection. A claim or
+    // completion of that work changes scheduling, while the comparison below
+    // still requires the same conversation, boot, incarnation and custody.
+    if agent.status == AgentStatus::Ready
+        && updated_agent.status == AgentStatus::Ready
+        && agent.work.step == AgentWorkStep::PublishConnection
+        && matches!(
+            updated_agent.work.step,
+            AgentWorkStep::PublishConnection | AgentWorkStep::None
+        )
+        && updated_agent.work.next_fence >= agent.work.next_fence
+        && (updated_agent.work.step.is_pending() || updated_agent.work.lease.is_none())
+        && agent.conversation.first_message.is_none()
+        && agent.conversation.active_turn.is_none()
+    {
+        comparable_agent.work.step = agent.work.step;
+        comparable_agent.work.next_fence = agent.work.next_fence;
+        comparable_agent.work.attempts = agent.work.attempts;
+        comparable_agent.work.lease.clone_from(&agent.work.lease);
+        comparable_agent
+            .work
+            .ready_at
+            .clone_from(&agent.work.ready_at);
+        if updated_agent.work.step == AgentWorkStep::None
+            && agent.conversation.last_seq.checked_add(1)
+                == Some(updated_agent.conversation.last_seq)
+        {
+            // Completing PublishConnection appends its single work-step receipt.
+            comparable_agent.conversation.last_seq = agent.conversation.last_seq;
+        }
+    }
     // Output can advance the history cursor while the same turn is active.
     // Keep the turn, retained boot, settings and lifecycle in the comparison.
     let conversation = &agent.conversation;
@@ -156,7 +204,56 @@ fn same_retained_target(previous: &AuthorizedResource, next: &AuthorizedResource
     comparable_sandbox
         .updated_at
         .clone_from(&previous.sandbox.updated_at);
-    &comparable_agent == agent && comparable_sandbox == previous.sandbox
+    if &comparable_agent != agent {
+        record_agent_fields(&mut fields, agent, &comparable_agent);
+        if fields.is_empty() {
+            fields.push("agent.other");
+        }
+    }
+    if comparable_sandbox != previous.sandbox {
+        let before = fields.len();
+        record_sandbox_fields(&mut fields, &previous.sandbox, &comparable_sandbox);
+        if fields.len() == before {
+            fields.push("sandbox.other");
+        }
+    }
+    fields
+}
+
+fn record_agent_fields(fields: &mut Vec<&'static str>, previous: &Agent, next: &Agent) {
+    changed_fields!(fields, previous, next, "agent.";
+        id, worktree_id, workspace_id, sandbox_id, owner, creation_key, creation_fingerprint,
+        profile, capabilities, status, failure, title, created_at, ready_at, stopped_at,
+        requested_stop_reason, stop_reason, deleted_at, origin);
+    let (previous_work, next_work) = (&previous.work, &next.work);
+    let before = fields.len();
+    changed_fields!(fields, previous_work, next_work, "agent.work.";
+        worktree_recoveries, live_skills, warm_conversation_id, step, ready_at, next_fence,
+        pre_restart_command_order, attempts, lease, receipts, cleanup_debt, cleanup_not_before,
+        resolved_skills);
+    if fields.len() == before && previous_work != next_work {
+        fields.push("agent.work.other");
+    }
+    let (previous_conversation, next_conversation) = (&previous.conversation, &next.conversation);
+    let before = fields.len();
+    changed_fields!(fields, previous_conversation, next_conversation, "agent.conversation.";
+        settings, preferences, managed_guidance_revision, conversation_id, runtime_generation,
+        last_seq, first_message, active_turn, turn_timeout, operation, queued_messages);
+    let (previous_observations, next_observations) = (
+        &previous_conversation.observations,
+        &next_conversation.observations,
+    );
+    changed_fields!(fields, previous_observations, next_observations, "agent.conversation.observations.";
+        metadata, usage, task_acceptance);
+    if fields.len() == before && previous_conversation != next_conversation {
+        fields.push("agent.conversation.other");
+    }
+}
+
+fn record_sandbox_fields(fields: &mut Vec<&'static str>, previous: &Sandbox, next: &Sandbox) {
+    changed_fields!(fields, previous, next, "sandbox.";
+        id, owner, name, origin, profile, status, failure, runtime, credential, work, limits,
+        lifecycle, last_activity_at, created_at, retired_at, purge_after);
 }
 
 fn observes_confirmed_send(previous: &ConversationState, next: &ConversationState) -> bool {
@@ -176,4 +273,28 @@ fn observes_confirmed_send(previous: &ConversationState, next: &ConversationStat
     };
     let mut expected = operation.clone();
     expected.mark_execution_observed(at.clone()).is_ok() && &expected == observed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_target_diagnostics_name_changed_fields_without_values() {
+        let previous = crate::sandbox::tests::agent();
+        let mut next = previous.clone();
+        next.title = Some("example title".into());
+        next.conversation.last_seq += 1;
+        next.conversation.observations.metadata.description = Some("example description".into());
+        let mut fields = Vec::new();
+        record_agent_fields(&mut fields, &previous, &next);
+        assert_eq!(
+            fields,
+            [
+                "agent.title",
+                "agent.conversation.last_seq",
+                "agent.conversation.observations.metadata"
+            ]
+        );
+    }
 }

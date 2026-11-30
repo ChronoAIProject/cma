@@ -33,16 +33,40 @@ impl AgentCommandService {
     ) -> Result<RefreshDecision, CommandAdmissionError> {
         let same_scope =
             fresh.scope() == expected.scope() && fresh.envelope.owner == expected.envelope.owner;
-        if !same_scope
-            || fresh.envelope.authorization != expected.envelope.authorization
-            || fresh.policy != expected.policy
-            || !refresh.matches(previous, fresh_authorized, fresh)
-        {
-            return Ok(if same_scope && fresh.binding.is_none() {
-                RefreshDecision::RecoverTerminal
-            } else {
-                RefreshDecision::Conflict
-            });
+        let mut target_mismatches = Vec::new();
+        let refusal = if !same_scope {
+            Some("scope")
+        } else if fresh.envelope.authorization != expected.envelope.authorization {
+            Some("authorization")
+        } else if fresh.policy != expected.policy {
+            Some("policy")
+        } else {
+            target_mismatches = refresh.target_mismatches(previous, fresh_authorized, fresh);
+            (!target_mismatches.is_empty()).then_some("target")
+        };
+        let decision = match refusal {
+            None => RefreshDecision::Retry,
+            Some(_) if same_scope && fresh.binding.is_none() => RefreshDecision::RecoverTerminal,
+            Some(_) => RefreshDecision::Conflict,
+        };
+        tracing::info!(
+            agent_hash = %expected.admission_agent_hash(),
+            reason = refresh.code(),
+            ?refusal,
+            ?target_mismatches,
+            expected_agent_revision = expected.expected_agent_revision,
+            observed_agent_revision = fresh.expected_agent_revision,
+            expected_sandbox_revision = expected.parent.expected_revision,
+            observed_sandbox_revision = fresh.parent.expected_revision,
+            refresh = match decision {
+                RefreshDecision::Retry => "retry",
+                RefreshDecision::RecoverTerminal => "lookup",
+                RefreshDecision::Conflict => "refused",
+            },
+            "Command admission refresh evaluated"
+        );
+        if decision != RefreshDecision::Retry {
+            return Ok(decision);
         }
         fresh.envelope.clone_from(&expected.envelope);
         fresh.key_sha256.clone_from(&expected.key_sha256);
@@ -59,8 +83,8 @@ impl AgentCommandService {
         Ok(RefreshDecision::Retry)
     }
 
-    /// A reservation conflict can precede the store's key check.
-    /// A terminal receipt can be recovered without joining live work.
+    /// A reservation conflict may precede the key check. A lost commit reply
+    /// may already have an accepted receipt of any status.
     pub(super) async fn recover_terminal_on_conflict(
         &self,
         authorized: &AuthorizedResource,
@@ -69,10 +93,13 @@ impl AgentCommandService {
         retry_deadline: tokio::time::Instant,
         result: Result<CommandReservationResult, CommandLedgerError>,
     ) -> Result<Result<CommandReservationResult, CommandLedgerError>, CommandAdmissionError> {
-        if !matches!(
-            result,
-            Err(CommandLedgerError::Conflict | CommandLedgerError::KnownAborted)
-        ) {
+        let unavailable = matches!(result, Err(CommandLedgerError::Unavailable));
+        if !unavailable
+            && !matches!(
+                result,
+                Err(CommandLedgerError::Conflict | CommandLedgerError::KnownAborted)
+            )
+        {
             return Ok(result);
         }
         expected.require_current_authority()?;
@@ -90,7 +117,7 @@ impl AgentCommandService {
             }
         };
         match read {
-            Ok(Some(record)) if record.status.is_terminal() => {
+            Ok(Some(record)) if unavailable || record.status.is_terminal() => {
                 expected.require_current_authority()?;
                 Ok(Ok(CommandReservationResult::Existing(Box::new(record))))
             }

@@ -272,7 +272,7 @@ async fn concurrent_workers_and_restarts_send_exactly_once_and_recover_completio
                 &agent.id,
                 3,
                 &mut AgentMessageAssembly::default(),
-                ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+                &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
                 crate::now_rfc3339(),
             )
             .await

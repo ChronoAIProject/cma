@@ -82,6 +82,14 @@ export function WarmPoolDiagnostics({
             <dd>
               <code>{failure.reason}</code>
             </dd>
+            {failure.subreason ? (
+              <>
+                <dt>Subreason</dt>
+                <dd>
+                  <code>{failure.subreason}</code>
+                </dd>
+              </>
+            ) : null}
             <dt>Observed</dt>
             <dd>
               <EpochTimestamp ms={failure.observed_at_ms} />

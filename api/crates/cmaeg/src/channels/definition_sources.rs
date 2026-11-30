@@ -246,6 +246,7 @@ pub(super) fn build_sources(
 
 pub(super) fn build_secrets(credentials: &CredentialsRequest) -> ChannelSecrets {
     ChannelSecrets {
+        update_receipts: Vec::new(),
         profile_revisions: None,
         native_lark: credentials.native_lark.clone(),
         whatsapp: credentials.whatsapp.clone(),

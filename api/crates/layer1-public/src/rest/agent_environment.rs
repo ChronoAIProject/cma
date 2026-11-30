@@ -38,6 +38,8 @@ pub(crate) struct EnvironmentView {
     /// Deadline for the access decision, independent of capability retries.
     access_revalidate_at: Option<String>,
     files: FeatureView,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_rename: Option<bool>,
     operation_output: FeatureView,
     browser: FeatureView,
     replay: FeatureView,
@@ -57,6 +59,7 @@ impl From<AgentEnvironment> for EnvironmentView {
             revalidate_at: value.revalidate_at,
             access_revalidate_at: value.access_revalidate_at,
             files: value.files.into(),
+            file_rename: None,
             operation_output: value.operation_output.into(),
             browser: value.browser.into(),
             replay: value.replay.into(),
@@ -94,6 +97,7 @@ pub(super) async fn read(
     };
     let (environment, recovery) = tokio::join!(environment, recovery);
     let mut view = EnvironmentView::from(environment?);
+    view.file_rename = (service.file_rename_enabled() && view.files.writable).then_some(true);
     match recovery {
         Ok(Some(plan))
             if plan.runtime_incarnation == view.runtime_incarnation

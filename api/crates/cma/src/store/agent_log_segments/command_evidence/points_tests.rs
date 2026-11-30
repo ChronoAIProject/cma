@@ -5,6 +5,36 @@ use crate::store::sandbox_mongo::start_transaction;
 use layer2_core::sandbox::AgentLogEntry;
 use mongodb::Client;
 
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn audit_tail_keeps_only_selected_active_rows() {
+    let (client, name, store, agent) = fixture(2, 4, 5).await;
+    let row = store
+        .agents
+        .find_one(doc! {"_id":agent.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    let mut session = client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let head = read_head(&store, &row, &mut session, false).await.unwrap();
+    let mut tail = points::AuditTail::new([9, 13].into_iter());
+    let first = points::read_with_tail(&store, &head, [Some(2), Some(9)], &mut tail, &mut session)
+        .await
+        .unwrap();
+    assert_eq!(first.keys().copied().collect::<Vec<_>>(), [2, 9]);
+    let points::AuditTail::Verified(retained) = &tail else {
+        panic!("the complete tail proof should be reusable");
+    };
+    assert_eq!(retained.keys().copied().collect::<Vec<_>>(), [9, 13]);
+    let last = points::read_with_tail(&store, &head, [Some(13)], &mut tail, &mut session)
+        .await
+        .unwrap();
+    assert_eq!(last.keys().copied().collect::<Vec<_>>(), [13]);
+    session.abort_transaction().await.unwrap();
+    client.database(&name).drop().await.unwrap();
+}
+
 async fn fixture(
     closed: i64,
     width: i64,
