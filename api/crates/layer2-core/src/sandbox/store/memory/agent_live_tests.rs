@@ -124,6 +124,19 @@ async fn unseen_message_identity_survives_the_first_evidence_commit() {
     assert_eq!(first.after_seq, committed_seq);
     assert_eq!(second.after_seq, committed_seq);
     assert_eq!(live.try_recv(), Err(TryRecvError::Empty));
+    recorder
+        .record_update(
+            &working.id,
+            1,
+            &mut assembly,
+            message_chunk("new-reply", "€"),
+            NOW.into(),
+        )
+        .await
+        .unwrap();
+    let next = live.try_recv().unwrap();
+    assert_eq!(next.delta, "€");
+    assert_ne!(next.message_id, first.message_id);
 }
 
 #[tokio::test]

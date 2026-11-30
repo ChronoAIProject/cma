@@ -8,6 +8,7 @@ import type { StopRequestState } from './transport/controlStatus';
 export interface ResponseStopState {
   readonly turn?: string;
   readonly request?: StopRequestState;
+  readonly statusInConversation?: boolean;
 }
 
 const notices: Record<Exclude<ResponseControlAvailability, 'available'>, string> = {
@@ -68,7 +69,7 @@ export function useResponseStop({
       finish();
     }
   };
-  return { enabled, inProgress, notice, stop };
+  return { enabled, inProgress, notice, stop, statusInConversation: state?.statusInConversation };
 }
 
 export function ResponseStop({
@@ -81,6 +82,9 @@ export function ResponseStop({
   const id = useId();
   const scopeId = `${id}-scope`;
   const hint = control.notice ?? (shortcut ? 'Esc to stop' : undefined);
+  const hiddenHint =
+    control.statusInConversation &&
+    (control.inProgress || control.notice === 'Checking Stop request…');
   const description = [hint && id, control.enabled && scopeId].filter(Boolean).join(' ');
   const action = shortcut ? 'Stop response (Esc)' : 'Stop response';
   return (
@@ -94,8 +98,8 @@ export function ResponseStop({
         {hint ? (
           <span
             id={id}
-            className="agent-composer__stop-hint"
-            role={control.notice ? 'status' : undefined}
+            className={hiddenHint ? 'sr-only' : 'agent-composer__stop-hint'}
+            role={control.notice && !hiddenHint ? 'status' : undefined}
           >
             {hint}
           </span>

@@ -1,14 +1,22 @@
+#[cfg(test)]
 use axum::{
     extract::{Request, State},
-    http::{header::RETRY_AFTER, Method, StatusCode},
+    http::Method,
     middleware::{self, Next},
-    response::{IntoResponse, Response},
-    Json, Router,
+    Router,
 };
+use axum::{
+    http::{header::RETRY_AFTER, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
+#[cfg(test)]
 use std::sync::Arc;
 use tokio::sync::watch;
+#[cfg(test)]
 use tower::Layer as _;
 
+#[cfg(test)]
 use crate::agent_manager::relay::{Relay, DRAIN};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -59,6 +67,7 @@ impl Admission {
         let _ = phase.wait_for(|phase| *phase == Phase::Draining).await;
     }
 
+    #[cfg(test)]
     pub(super) async fn serving(&self) -> bool {
         let mut phase = self.phase.subscribe();
         let established = phase.wait_for(|phase| *phase != Phase::Starting).await;
@@ -79,10 +88,12 @@ impl Admission {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn finish_drain(&self, result: &Result<(), String>) {
         self.drained.send_replace(Some(result.is_ok()));
     }
 
+    #[cfg(test)]
     pub(crate) fn wrap(&self, app: Router, relay: Option<Arc<Relay>>) -> Router {
         // Apply the gate around routing itself, including CORS preflight,
         // fallback routes and relay ingress.
@@ -91,6 +102,7 @@ impl Admission {
     }
 }
 
+#[cfg(test)]
 async fn gate(
     State((admission, relay)): State<(Admission, Option<Arc<Relay>>)>,
     mut request: Request,
@@ -113,15 +125,19 @@ async fn gate(
     };
     let mut response = match (method, request.uri().path()) {
         (&Method::GET | &Method::HEAD, "/livez") => crate::health::liveness().await.into_response(),
-        _ => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            [(RETRY_AFTER, "1")],
-            Json(serde_json::json!({"status":"not-ready", "reason":reason})),
-        )
-            .into_response(),
+        _ => unavailable(reason),
     };
     if let Some(relay) = relay.filter(|_| phase == Phase::Draining) {
         relay.mark_draining_file_read(&request, &mut response);
     }
     response
+}
+
+pub(super) fn unavailable(reason: &'static str) -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [(RETRY_AFTER, "1")],
+        Json(serde_json::json!({"status":"not-ready", "reason":reason})),
+    )
+        .into_response()
 }

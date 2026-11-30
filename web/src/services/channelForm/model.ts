@@ -18,7 +18,7 @@ export function without(value: Fields, keys: readonly string[]): Fields {
 export function optional(value: Fields, key: string, next: unknown): Fields {
   return next === undefined ? without(value, [key]) : { ...value, [key]: next };
 }
-export function defaultProfile(owner = ''): Fields {
+function channelProfile(owner: string): Fields {
   return {
     schema_version: 1,
     metadata: {
@@ -31,11 +31,30 @@ export function defaultProfile(owner = ''): Fields {
       access: 'managed',
       service: 'chrono-llm-public',
       api_type: 'responses',
-      model: 'gpt-6',
       thinking_effort: 'high',
     },
     permission: { action_mode: 'autonomous', service_scope: ['chrono-llm-public', 'ornn-api'] },
     context: { skills: [], system_prompt: '', mcp_servers: [] },
+  };
+}
+const surroundingWhitespace = /^\p{White_Space}|\p{White_Space}$/u;
+export function validChannelModel(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    !surroundingWhitespace.test(value) &&
+    new TextEncoder().encode(value).length <= 512
+  );
+}
+export function newChannelDraft(owner: string): Fields {
+  return {
+    schema_version: 1,
+    name: '',
+    profile: channelProfile(owner),
+    provider: { slug: 'cma_codex' },
+    sources: [defaultSource('nyxid_relay')],
+    partition: { version: 1, key: 'conversation_and_sender' },
+    reply: { auto_final: true, ack_after_ms: 1500, sinks: [{ type: 'source' }] },
   };
 }
 export function defaultSource(type: string): Fields {
@@ -74,17 +93,7 @@ export function defaultSource(type: string): Fields {
 }
 /** Retain every writable field, including fields introduced by newer servers.
  * Server-owned identities, digests, receipts and secrets never become write input. */
-export function channelDraft(channel?: Channel, owner = ''): Fields {
-  if (!channel)
-    return {
-      schema_version: 1,
-      name: '',
-      profile: defaultProfile(owner),
-      provider: { slug: 'cma_codex' },
-      sources: [defaultSource('nyxid_relay')],
-      partition: { version: 1, key: 'conversation_and_sender' },
-      reply: { auto_final: true, ack_after_ms: 1500, sinks: [{ type: 'source' }] },
-    };
+export function channelDraft(channel: Channel): Fields {
   const d = channel.definition;
   return {
     ...without(d, [

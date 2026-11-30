@@ -6,15 +6,19 @@ use kube::{
 use serde_json::json;
 
 use super::{
-    api_error, management, model, rejected, AgentSandboxPools, NativePoolBinding,
-    NativePoolConfiguration, Result,
+    api_error, management, model, rejected, AgentSandboxPools, ColdPoolMutationGuard,
+    NativePoolBinding, NativePoolConfiguration, NativePoolRetirement, Result,
 };
 use crate::HomeVolumeAttachment;
 
 pub(super) const RETIRING: &str = "cma/native-pool-retiring";
 
 pub(super) fn admitting(pool: &DynamicObject) -> Result<()> {
-    if pool.annotations().contains_key(RETIRING) {
+    if pool.annotations().contains_key(RETIRING)
+        || pool
+            .annotations()
+            .contains_key(super::cold_retirement::RETIRING)
+    {
         return Err(rejected(
             "native pool is retiring and refuses new admission",
         ));
@@ -61,29 +65,62 @@ impl AgentSandboxPools {
         binding: &NativePoolBinding,
         retained_homes: &[HomeVolumeAttachment],
     ) -> Result<bool> {
+        Ok(self.retire_pool_outcome(binding, retained_homes).await?
+            == NativePoolRetirement::Removed)
+    }
+
+    pub(super) async fn retire_pool_outcome(
+        &self,
+        binding: &NativePoolBinding,
+        retained_homes: &[HomeVolumeAttachment],
+    ) -> Result<NativePoolRetirement> {
+        self.retire_definitions(binding, retained_homes, None, |_, pool| {
+            retirement_target(pool)
+        })
+        .await
+    }
+
+    pub(super) async fn retire_definitions(
+        &self,
+        binding: &NativePoolBinding,
+        retained_homes: &[HomeVolumeAttachment],
+        guard: Option<&dyn ColdPoolMutationGuard>,
+        check_pool: fn(&NativePoolBinding, &DynamicObject) -> Result<bool>,
+    ) -> Result<NativePoolRetirement> {
         let (_, pool) = self.retirement_definitions(binding).await?;
+        let pool_deleting = pool
+            .as_ref()
+            .is_some_and(|pool| pool.metadata.deletion_timestamp.is_some());
         if let Some(pool) = &pool {
-            if !retirement_target(pool)? {
-                return Ok(false);
+            let zero = check_pool(binding, pool)?;
+            if pool_deleting {
+                return Ok(NativePoolRetirement::PendingDeletion);
+            }
+            if !zero {
+                return Ok(NativePoolRetirement::PendingDrain);
             }
         }
         if !self.retirement_inventory(binding, retained_homes).await? {
-            return Ok(false);
+            return Ok(if pool_deleting {
+                NativePoolRetirement::PendingDeletion
+            } else {
+                NativePoolRetirement::PendingDrain
+            });
         }
         // Refresh definitions and all retained authority immediately before CAS.
         let (_, pool) = self.retirement_definitions(binding).await?;
         self.prove_retirement_homes(binding, retained_homes).await?;
         if let Some(pool) = pool {
-            if !retirement_target(&pool)? {
-                return Ok(false);
+            if !check_pool(binding, &pool)? || !mutation_allowed(guard, binding).await? {
+                return Ok(NativePoolRetirement::PendingDrain);
             }
             if !delete_definition(&self.pools, &pool).await? {
-                return Ok(false);
+                return Ok(NativePoolRetirement::PendingDeletion);
             }
         }
         // The second inventory also supports restart after the Pool disappeared.
         if !self.retirement_inventory(binding, retained_homes).await? {
-            return Ok(false);
+            return Ok(NativePoolRetirement::PendingDrain);
         }
         let (template, pool) = self.retirement_definitions(binding).await?;
         if pool.is_some() {
@@ -91,15 +128,22 @@ impl AgentSandboxPools {
         }
         self.prove_retirement_homes(binding, retained_homes).await?;
         if let Some(template) = template {
+            if !mutation_allowed(guard, binding).await? {
+                return Ok(NativePoolRetirement::PendingDrain);
+            }
             if !delete_definition(&self.templates, &template).await? {
-                return Ok(false);
+                return Ok(NativePoolRetirement::PendingDeletion);
             }
         }
         let (template, pool) = self.retirement_definitions(binding).await?;
         if template.is_some() || pool.is_some() {
-            return Ok(false);
+            return Ok(NativePoolRetirement::PendingDeletion);
         }
-        self.retirement_inventory(binding, retained_homes).await
+        if self.retirement_inventory(binding, retained_homes).await? {
+            Ok(NativePoolRetirement::Removed)
+        } else {
+            Ok(NativePoolRetirement::PendingDrain)
+        }
     }
 
     pub(super) async fn recover_retirement_binding(
@@ -240,15 +284,33 @@ fn verify_definition(actual: &DynamicObject, desired: &DynamicObject, uid: &str)
     Ok(())
 }
 
+async fn mutation_allowed(
+    guard: Option<&dyn ColdPoolMutationGuard>,
+    binding: &NativePoolBinding,
+) -> Result<bool> {
+    match guard {
+        Some(guard) => guard.allows(binding).await,
+        None => Ok(true),
+    }
+}
+
 async fn delete_definition(api: &Api<DynamicObject>, original: &DynamicObject) -> Result<bool> {
     if original.metadata.deletion_timestamp.is_some() {
         return Ok(false);
     }
+    let (Some(uid), Some(resource_version)) = (
+        original.uid().filter(|uid| !uid.is_empty()),
+        original
+            .resource_version()
+            .filter(|version| !version.is_empty()),
+    ) else {
+        return Err(rejected("native retirement definition has no CAS identity"));
+    };
     let params = DeleteParams {
         propagation_policy: Some(PropagationPolicy::Foreground),
         preconditions: Some(Preconditions {
-            uid: original.uid(),
-            resource_version: original.resource_version(),
+            uid: Some(uid),
+            resource_version: Some(resource_version),
         }),
         ..Default::default()
     };

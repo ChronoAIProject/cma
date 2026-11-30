@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn member_from(row: &Document) -> Result<Member, OwnershipError> {
+pub(in crate::store) fn member_from(row: &Document) -> Result<Member, OwnershipError> {
     super::super::sandbox_mongo::require_version(row).map_err(invalid)?;
     let member = Member {
         instance_id: row.get_str("_id").map_err(invalid)?.into(),

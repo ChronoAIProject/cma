@@ -28,6 +28,7 @@ export interface V2AgentProjectionOptions extends OperationOptions {
 }
 export interface V2AgentSnapshotOptions extends V2AgentProjectionOptions {
   readonly toolOutput?: boolean;
+  readonly toolExitCodes?: boolean;
   /** Request typed retained partial-output discovery; older servers may omit it. */
   readonly retainedOutput?: boolean;
   /** Opt into authoritative per-message command correlation; older servers may omit it. */
@@ -37,6 +38,7 @@ export interface V2AgentSnapshotOptions extends V2AgentProjectionOptions {
 }
 export interface V2AgentEventsOptions extends V2AgentProjectionOptions {
   readonly toolOutput?: boolean;
+  readonly toolExitCodes?: boolean;
   /** Request typed retained partial-output discovery; older servers may omit it. */
   readonly retainedOutput?: boolean;
   /** Request the server's real live-fragment observation time; older servers may omit it. */
@@ -99,12 +101,14 @@ export class AgentEventsV2 {
       options.externalApprovals ||
         options.messageBindings ||
         options.toolOutput ||
+        options.toolExitCodes ||
         options.retainedOutput
         ? {
             Prefer: [
               options.externalApprovals ? externalApprovalPreference : undefined,
               options.messageBindings ? 'cma-message-bindings' : undefined,
               options.toolOutput ? 'cma-tool-output' : undefined,
+              options.toolExitCodes ? 'cma-tool-exit-codes' : undefined,
               options.retainedOutput ? 'cma-retained-output' : undefined,
             ]
               .filter(Boolean)
@@ -164,6 +168,7 @@ export class AgentEventsV2 {
         options.messageBindings ||
         options.liveTimestamps ||
         options.toolOutput ||
+        options.toolExitCodes ||
         options.retainedOutput
           ? {
               Prefer: [
@@ -171,6 +176,7 @@ export class AgentEventsV2 {
                 options.messageBindings ? 'cma-message-bindings' : undefined,
                 options.liveTimestamps ? 'cma-live-observed-at' : undefined,
                 options.toolOutput ? 'cma-tool-output' : undefined,
+                options.toolExitCodes ? 'cma-tool-exit-codes' : undefined,
                 options.retainedOutput ? 'cma-retained-output' : undefined,
               ]
                 .filter(Boolean)

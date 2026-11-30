@@ -2,6 +2,7 @@ import { refreshSandboxCapacity } from '../sandbox/useSandboxCapacity';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ProtocolError } from '@cma/client';
 import { readGate, retryLifecycleRead } from '../api/readRetry';
+import { BusinessReadError } from '../api/rest/businessReadProblem';
 import { AgentLifecycleCreateError } from '../api/client';
 import { discardSubmittedTaskDraft } from './taskDraft';
 import { lifecycleFailure, type LifecycleFailure } from './lifecycleFailure';
@@ -27,7 +28,9 @@ export function useLifecycleIntent(
   sandboxId?: string,
   binding?: AgentBinding,
   enabled = true,
+  authorizedReadStartedAt?: number,
 ) {
+  const boundAgentId = binding?.agentId;
   const storageScope = { owner, workspaceId, sandboxId };
   const scope = JSON.stringify([owner ?? null, workspaceId ?? null, sandboxId ?? null, binding]);
   const [loadedScope, setLoadedScope] = useState(scope);
@@ -40,7 +43,15 @@ export function useLifecycleIntent(
   const [failure, setFailure] = useState<LifecycleFailure>();
   const [operation, setOperation] = useState<AgentLifecycleOperationView>();
   const [connection, setConnection] = useState<AgentLifecycleOperationView['connection']>();
-  const [pollVersion, setPollVersion] = useState(0);
+  const statusRead = useRef<{ retry: () => void; recover: (startedAt: number) => void }>(undefined);
+  const interruption = useRef<{
+    client: CmaWebClient;
+    scope: string;
+    requestKey: string | undefined;
+    operationId: string;
+    refusedAt: number;
+    automaticAttempted: boolean;
+  }>(undefined);
   if (loadedScope !== scope) {
     // Another location is another retained request with its own slot. Read
     // that slot and drop every observation of the previous one; nothing from
@@ -91,14 +102,25 @@ export function useLifecycleIntent(
     const requestKey = current.current?.key;
     const currentRequest = () =>
       !abort.signal.aborted &&
+      live.current === generation &&
       current.current?.key === requestKey &&
       current.current?.receipt?.id === receipt.id;
+    const held = interruption.current;
+    if (
+      held?.client !== client ||
+      held.scope !== scope ||
+      held.requestKey !== requestKey ||
+      held.operationId !== receipt.id
+    )
+      interruption.current = undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let inFlight = false;
     let phase: string | undefined;
     let phaseStartedAt = Date.now();
     let retryDelay = 500;
     const gate = readGate(client, JSON.stringify(['lifecycle', scope, receipt.id]));
     const poll = async () => {
+      inFlight = true;
       const readStartedAt = Date.now();
       const version = submitVersion.current;
       try {
@@ -115,6 +137,7 @@ export function useLifecycleIntent(
           phase = value.phase;
           phaseStartedAt = Date.now();
         }
+        interruption.current = undefined;
         setOperation(value);
         observedWait.current =
           version === submitVersion.current &&
@@ -146,18 +169,67 @@ export function useLifecycleIntent(
           // never erases the retained command or submits a replacement.
           setOperation(undefined);
           setConnection(undefined);
+          if (
+            boundAgentId !== undefined &&
+            error instanceof BusinessReadError &&
+            error.problem.shape === 'problem' &&
+            error.status === 503 &&
+            error.code === 'store_failed' &&
+            error.problem.retryable === false
+          ) {
+            interruption.current = {
+              client,
+              scope,
+              requestKey,
+              operationId: receipt.id,
+              refusedAt: performance.now(),
+              automaticAttempted: interruption.current?.automaticAttempted ?? false,
+            };
+          } else interruption.current = undefined;
           return;
         }
+        if (interruption.current) return;
         timer = setTimeout(() => void poll(), retryDelay);
         retryDelay = Math.min(retryDelay * 2, 5000);
+      } finally {
+        inFlight = false;
       }
     };
-    void poll();
+    const retry = () => {
+      if (!currentRequest() || inFlight) return;
+      observedWait.current = undefined;
+      clearTimeout(timer);
+      void poll();
+    };
+    statusRead.current = {
+      retry,
+      recover(startedAt) {
+        // A separate authorized read can reopen observation once. A refusal
+        // itself never schedules another lifecycle GET.
+        const held = interruption.current;
+        if (
+          !held ||
+          held.automaticAttempted ||
+          startedAt <= held.refusedAt ||
+          inFlight ||
+          !currentRequest()
+        )
+          return;
+        held.automaticAttempted = true;
+        retry();
+      },
+    };
+    if (!interruption.current) void poll();
     return () => {
       abort.abort();
-      if (timer !== undefined) clearTimeout(timer);
+      statusRead.current = undefined;
+      clearTimeout(timer);
     };
-  }, [client, receipt, pollVersion, owner, scope, enabled]);
+  }, [client, receipt, owner, scope, enabled, generation, boundAgentId]);
+  useEffect(() => {
+    if (failure && authorizedReadStartedAt !== undefined)
+      statusRead.current?.recover(authorizedReadStartedAt);
+  }, [authorizedReadStartedAt, failure, enabled]);
   const submit = async (body?: AgentLifecycleCreateInput, draftRevision?: string) => {
     if (
       live.current !== generation ||
@@ -242,8 +314,7 @@ export function useLifecycleIntent(
     },
     submit,
     retryStatus: () => {
-      observedWait.current = undefined;
-      setPollVersion((value) => value + 1);
+      statusRead.current?.retry();
     },
     canDiscardWaiting: waitingIntent !== undefined,
     discardWaiting: () => {

@@ -177,12 +177,24 @@ pub(super) async fn persist_observed(
             }
         }
     }
+    let detail = if store.workspace_authority_retry
+        && diagnostics.exhausted_on_parent_write_conflicts()
+        && matches!(&claim, ChildWriterClaim::Agent(agent)
+            if agent.status == layer2_core::sandbox::AgentStatus::Starting
+                && agent.work.step == layer2_core::sandbox::AgentWorkStep::WaitForWorkspace)
+    {
+        ClaimDetail::WorkspaceWaitParentFenceExhausted {
+            revision: expected_revision,
+        }
+    } else {
+        ClaimDetail::RetryExhausted
+    };
     Err(unavailable(
         format!(
             "writer claim exhausted its retry budget: {}",
             last_transient.unwrap_or_else(|| "no driver result".into())
         ),
-        ClaimDetail::RetryExhausted,
+        detail,
     ))
 }
 

@@ -125,6 +125,7 @@ export function AgentDetails({
         <AgentFiles
           key={`files:${detail.id}`}
           agentId={detail.id}
+          viewerId={viewerId}
           active={open}
           workingDirectory={agentWorkingDirectory(workingDirectory, detail)}
         />

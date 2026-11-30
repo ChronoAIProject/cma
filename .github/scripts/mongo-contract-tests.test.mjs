@@ -11,7 +11,7 @@ import { registerSelectionTests } from './mongo-contract-selection-tests.mjs';
 import { registerShardTests } from './mongo-contract-shards.test.mjs';
 import { registerRegistryRunnerTests } from './mongo-contract-registry-runner-tests.mjs';
 
-import { scaleTest, ownerTest, auditTest, diagnosticsTest, scanTest, bsonCeilingTest, firstResponseTest, historyTest, rankedProjectionTest, tc070ControlTest, responseReplayTest, isolatedTests, observationTest, runnerSetupTimeoutMs, fixturePredicate, qualificationPredicate, ordinaryPredicate, fixture } from './mongo-contract-test-fixture.mjs';
+import { scaleTest, ownerTest, auditTest, diagnosticsTest, scanTest, bsonCeilingTest, firstResponseTest, historyTest, rankedProjectionTest, tc070ControlTest, responseReplayTest, sdkReplayTest, isolatedTests, observationTest, runnerSetupTimeoutMs, fixturePredicate, qualificationPredicate, ordinaryPredicate, fixture } from './mongo-contract-test-fixture.mjs';
 
 registerRegistryRunnerTests({fixture, requiredPrefixes});
 
@@ -105,7 +105,7 @@ for (const reuse of [false, true]) {
   });
 
   test(`${mode}: isolated contracts run alone before concurrent Mongo partitions, preserves failures and removes only owned fixtures`, () => {
-    for (const scenario of ['entropy-error', 'entropy-malformed', 'success', 'scale-error', 'owner-error', 'audit-error', 'diagnostics-error', 'scan-error', 'bson-error', 'first-response-error', 'history-error', 'ranked-projection-error', 'tc070-control-error', 'response-replay-error', 'test-error']) {
+    for (const scenario of ['entropy-error', 'entropy-malformed', 'success', 'scale-error', 'owner-error', 'audit-error', 'diagnostics-error', 'scan-error', 'bson-error', 'first-response-error', 'history-error', 'ranked-projection-error', 'tc070-control-error', 'response-replay-error', 'sdk-replay-error', 'test-error']) {
       const f = fixture(scenario, reuse);
       try {
         const stderr = runCoordinator(f, scenario, scenario === 'success' ? 0 : 1);
@@ -123,7 +123,7 @@ for (const reuse of [false, true]) {
             : isolatedTest ? `package(=cma) and test(=${isolatedTest})` : ordinaryPredicate;
           const selection = `${predicate} & ${fixturePredicate} & (${requiredPrefixes.map(prefix => `test(${prefix})`).join(' | ')})`;
           const build = reuse ? ['--binaries-metadata', join(f.metadata, 'binaries-metadata.json'), '--cargo-metadata', join(f.metadata, 'cargo-metadata.json')]
-            : isolatedTest === responseReplayTest ? ['--locked', '-p', 'cma'] : ['--workspace', '--locked'];
+            : [responseReplayTest, sdkReplayTest].includes(isolatedTest) ? ['--locked', '-p', 'cma'] : ['--workspace', '--locked'];
           const budgeted = [rankedProjectionTest, responseReplayTest].includes(isolatedTest);
           const operation = action === 'list' ? ['--message-format', 'json'] : ['--no-tests', 'fail', '--test-threads', '1', '--no-fail-fast', ...(cargo.indexOf(row) < isolatedTests.length ? ['--success-output', 'final', ...(budgeted ? ['--profile', 'mongo-ordinary'] : [])] : ['--partition', row.args[row.args.indexOf('--partition')+1], '--profile', 'mongo-ordinary'])];
           assert.deepEqual(row.args, ['nextest', action, ...build, ...operation, '--run-ignored', 'only', '-E', selection]);
@@ -160,12 +160,14 @@ for (const reuse of [false, true]) {
         assert.deepEqual(tc070Control, [tc070ControlTest]);
         const responseReplay = JSON.parse(readFileSync(`${f.log}.selected--10`));
         assert.deepEqual(responseReplay, [responseReplayTest]);
+        const sdkReplay = JSON.parse(readFileSync(`${f.log}.selected--11`));
+        assert.deepEqual(sdkReplay, [sdkReplayTest]);
         const ordinary = [1, 2].flatMap(index => JSON.parse(readFileSync(`${f.log}.selected-${index}`)));
         assert.deepEqual(scale, [scaleTest]);
         assert.deepEqual(owner, [ownerTest]);
         assert.deepEqual(audit, [auditTest]);
         assert.equal(ordinary.length, 80);
-        assert.equal(new Set([...scale, ...owner, ...audit, ...diagnostics, ...scan, ...bson, ...firstResponse, ...history, ...rankedProjection, ...tc070Control, ...responseReplay, ...ordinary]).size, isolatedTests.length + 80, 'all isolated phases plus ordinary partitions select every mock test exactly once');
+        assert.equal(new Set([...scale, ...owner, ...audit, ...diagnostics, ...scan, ...bson, ...firstResponse, ...history, ...rankedProjection, ...tc070Control, ...responseReplay, ...sdkReplay, ...ordinary]).size, isolatedTests.length + 80, 'all isolated phases plus ordinary partitions select every mock test exactly once');
         const created = calls.filter(row => row.args[0] === 'run').map(row => row.args[row.args.indexOf('--name') + 1]);
         assert.equal(new Set(created).size, isolatedTests.length + 2);
         for (let index = 0; index < isolatedTests.length; index++) {
@@ -323,7 +325,7 @@ for (const reuse of [false, true]) {
   });
 
   test(`${mode}: unavailable, malformed, empty or non-ignored selection fails before allocating any fixture`, () => {
-    for (const scenario of ['list-omitted-module','list-selected-helper','list-stale-exception','list-error','list-malformed','list-empty','list-not-ignored','list-no-scale','list-scale-not-ignored','list-duplicate-scale','list-no-owner','list-owner-not-ignored','list-duplicate-owner','list-no-audit','list-audit-not-ignored','list-duplicate-audit','list-no-diagnostics','list-diagnostics-not-ignored','list-duplicate-diagnostics','list-no-scan','list-scan-not-ignored','list-duplicate-scan','list-no-bson','list-bson-not-ignored','list-duplicate-bson','list-no-first-response','list-first-response-not-ignored','list-duplicate-first-response','list-no-history','list-history-not-ignored','list-duplicate-history','list-no-ranked-projection','list-ranked-projection-not-ignored','list-duplicate-ranked-projection','list-no-tc070-control','list-tc070-control-not-ignored','list-duplicate-tc070-control','list-no-response-replay','list-response-replay-not-ignored','list-duplicate-response-replay','list-no-ordinary']) {
+    for (const scenario of ['list-omitted-module','list-selected-helper','list-stale-exception','list-error','list-malformed','list-empty','list-not-ignored','list-no-scale','list-scale-not-ignored','list-duplicate-scale','list-no-owner','list-owner-not-ignored','list-duplicate-owner','list-no-audit','list-audit-not-ignored','list-duplicate-audit','list-no-diagnostics','list-diagnostics-not-ignored','list-duplicate-diagnostics','list-no-scan','list-scan-not-ignored','list-duplicate-scan','list-no-bson','list-bson-not-ignored','list-duplicate-bson','list-no-first-response','list-first-response-not-ignored','list-duplicate-first-response','list-no-history','list-history-not-ignored','list-duplicate-history','list-no-ranked-projection','list-ranked-projection-not-ignored','list-duplicate-ranked-projection','list-no-tc070-control','list-tc070-control-not-ignored','list-duplicate-tc070-control','list-no-response-replay','list-response-replay-not-ignored','list-duplicate-response-replay','list-no-sdk-replay','list-sdk-replay-not-ignored','list-duplicate-sdk-replay','list-no-ordinary']) {
       const f = fixture(scenario, reuse);
       try {
         assert.throws(() => execFileSync('bash', f.args, {env:f.env, timeout:5000, stdio:'pipe'}));
@@ -337,7 +339,7 @@ for (const reuse of [false, true]) {
 
 
   test(`${mode}: zero-test runs fail despite an environment that allows empty selections`, () => {
-    const emptyModes = ['scale', 'owner', 'audit', 'diagnostics', 'scan', 'bson', 'first-response', 'history', 'ranked-projection', 'tc070-control', 'response-replay'];
+    const emptyModes = ['scale', 'owner', 'audit', 'diagnostics', 'scan', 'bson', 'first-response', 'history', 'ranked-projection', 'tc070-control', 'response-replay', 'sdk-replay'];
     for (const [mode, empty] of [...emptyModes.map((name, index) => [name, -index]), ['ordinary', 1]]) {
       const scenario = `${mode}-empty`;
       const f = fixture(scenario, reuse);
@@ -424,5 +426,5 @@ test('no nextest profile configures retries, so only the merge-queue flag can', 
   assert.equal(config.split('\n').filter(line => /^\s*(retries|flaky-result)\s*=/.test(line)).length, 0);
 });
 
-registerSelectionTests({scaleTest, ownerTest, auditTest, diagnosticsTest, scanTest, bsonCeilingTest, firstResponseTest, historyTest, rankedProjectionTest, tc070ControlTest, responseReplayTest, observationTest, fixturePredicate, ordinaryPredicate, qualificationPredicate});
-registerShardTests({fixture, scaleTest, ownerTest, auditTest, diagnosticsTest, scanTest, bsonCeilingTest, firstResponseTest, historyTest, rankedProjectionTest, tc070ControlTest, responseReplayTest});
+registerSelectionTests({scaleTest, ownerTest, auditTest, diagnosticsTest, scanTest, bsonCeilingTest, firstResponseTest, historyTest, rankedProjectionTest, tc070ControlTest, responseReplayTest, sdkReplayTest, observationTest, fixturePredicate, ordinaryPredicate, qualificationPredicate});
+registerShardTests({fixture, scaleTest, ownerTest, auditTest, diagnosticsTest, scanTest, bsonCeilingTest, firstResponseTest, historyTest, rankedProjectionTest, tc070ControlTest, responseReplayTest, sdkReplayTest});

@@ -91,8 +91,6 @@ it('starts added rows blank and retains invalid inputs without a write', async (
   await user.click(save());
   expect(client.admin.replaceSettings).not.toHaveBeenCalled();
   expect(screen.getByLabelText('Owner override 1: owner ID')).toBeInvalid();
-  // Native required fields block clicking Save; direct submits still validate every row.
-  fireEvent.submit(save().closest('form')!);
   expect(screen.getByLabelText('Owner override 1: owner ID')).toHaveAttribute(
     'aria-invalid',
     'true',
@@ -102,6 +100,9 @@ it('starts added rows blank and retains invalid inputs without a write', async (
     'aria-invalid',
     'true',
   );
+  // Direct form submits also validate every row without sending a request.
+  fireEvent.submit(save().closest('form')!);
+  expect(client.admin.replaceSettings).not.toHaveBeenCalled();
 });
 
 it.each([false, undefined])(

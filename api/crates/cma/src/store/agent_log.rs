@@ -15,7 +15,7 @@ use super::agent_log_integrity::{
 pub(super) use super::agent_log_integrity::{
     scan_complete_log_with_session, scan_complete_log_with_snapshot_session,
 };
-use super::agent_log_reads::{read_window, Window};
+use super::agent_log_reads::{read_window, snapshot_session, Window};
 use super::agent_log_segment_reads::transcript_page;
 use super::agent_log_segments::capture::CaptureMode;
 use super::agents::read_agent;
@@ -139,12 +139,24 @@ pub(in crate::store) async fn append_in_transaction(
         AppendCapacity::Normal,
     )
     .map_err(TransactionLogError::Domain)?;
-    let previous = signed(previous, "agent log sequence")
-        .map_err(SandboxStoreError::Corrupt)
-        .map_err(TransactionLogError::Domain)?;
-    let next = signed(seq, "agent log sequence")
-        .map_err(SandboxStoreError::Corrupt)
-        .map_err(TransactionLogError::Domain)?;
+    let previous = signed(previous, "agent log sequence").map_err(SandboxStoreError::Corrupt)?;
+    let next = signed(seq, "agent log sequence").map_err(SandboxStoreError::Corrupt)?;
+    let mut fields = doc! {
+        "last_seq": next,
+        "record.conversation.last_seq": next,
+        "agent_log_integrity_v1": integrity.integrity,
+    };
+    if !matches!(
+        entry.kind,
+        AgentLogKind::AgentMessage { .. } | AgentLogKind::AgentMessageDelta { .. }
+    ) {
+        super::agent_conversation_store::carry_checkpoint_fields(
+            &aggregate,
+            &agent,
+            &next_agent,
+            &mut fields,
+        )?;
+    }
     let advanced = store
         .agents
         .update_one(
@@ -155,21 +167,13 @@ pub(in crate::store) async fn append_in_transaction(
                 "record.conversation.last_seq": previous,
                 "channel_history_seal": { "$exists": false },
             },
-            doc! {
-                "$set": {
-                    "last_seq": next,
-                    "record.conversation.last_seq": next,
-                    "agent_log_integrity_v1": integrity.integrity,
-                }
-            },
+            doc! { "$set": fields },
         )
         .session(&mut *session)
         .await
         .map_err(TransactionLogError::Driver)?;
     if advanced.matched_count != 1 {
-        return Err(TransactionLogError::Domain(
-            SandboxStoreError::SequenceConflict,
-        ));
+        return Err(SandboxStoreError::SequenceConflict.into());
     }
     store
         .agent_log
@@ -330,16 +334,12 @@ impl AgentLogStore for MongoSandboxStore {
         through: u64,
         limit: u16,
     ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
-        read_window(
-            self,
-            agent_id,
-            Window::Range {
-                after,
-                through,
-                limit,
-            },
-        )
-        .await
+        let window = Window::Range {
+            after,
+            through,
+            limit,
+        };
+        read_window(self, agent_id, window).await
     }
 
     async fn agent_log_entry(
@@ -393,6 +393,14 @@ impl AgentLogStore for MongoSandboxStore {
             .map(Some)
     }
 
+    async fn agent_bound_log_prefix(
+        &self,
+        agent: &layer2_core::sandbox::Agent,
+        binding: &layer2_core::sandbox::agent_io::CommandOutputBinding,
+    ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+        super::agent_log_reads::read_bound_prefix(self, agent, binding).await
+    }
+
     async fn agent_log_prefix(
         &self,
         agent_id: &AgentId,
@@ -436,12 +444,7 @@ impl AgentLogStore for MongoSandboxStore {
         expected: &layer2_core::sandbox::Agent,
         sequence: u64,
     ) -> Result<Option<layer2_core::sandbox::store::AgentLogFinalAnswer>, SandboxStoreError> {
-        let mut session = self
-            .client
-            .start_session()
-            .snapshot(true)
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        let mut session = snapshot_session(self).await?;
         super::agent_log_segment_reads::answer::read(self, expected, sequence, &mut session).await
     }
 
@@ -458,12 +461,7 @@ impl AgentLogStore for MongoSandboxStore {
         &self,
         expected: &layer2_core::sandbox::Agent,
     ) -> Result<Option<layer2_core::sandbox::AgentTranscript>, SandboxStoreError> {
-        let mut session = self
-            .client
-            .start_session()
-            .snapshot(true)
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        let mut session = snapshot_session(self).await?;
         super::agent_log_segment_reads::projected_transcript(self, expected, &mut session).await
     }
 
@@ -478,12 +476,7 @@ impl AgentLogStore for MongoSandboxStore {
         &self,
         expected: &layer2_core::sandbox::Agent,
     ) -> Result<Option<layer2_core::sandbox::AgentUsageReading>, SandboxStoreError> {
-        let mut session = self
-            .client
-            .start_session()
-            .snapshot(true)
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        let mut session = snapshot_session(self).await?;
         super::agent_log_segment_reads::projected_usage(self, expected, &mut session).await
     }
 
