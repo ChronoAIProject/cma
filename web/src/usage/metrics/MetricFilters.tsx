@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import type { UsageMetricReport } from '@cma/client';
 import { useMetricFilterDraft } from './useMetricFilterDraft';
 import { CustomRangeFields } from './CustomRangeFields';
@@ -29,6 +29,8 @@ export function MetricFilters({
 }) {
   const { draft, error, errorId, fromInput, toInput, changed, update, resolveDraft, validate } =
     useMetricFilterDraft(selection, admin);
+  const searchId = useId();
+  const searchHintId = `${searchId}-hint`;
   return (
     <form
       className="usage-metric-filters"
@@ -106,9 +108,16 @@ export function MetricFilters({
           />
         </label>
       )}
-      <label className="usage-filter-field">
-        <span>Sandbox name or ID starts with</span>
+      <div className="usage-filter-field">
+        <label className="usage-filter-label" htmlFor={searchId}>
+          Sandbox name or ID starts with
+        </label>
+        <span className="usage-filter-label" id={searchHintId}>
+          Copy the ID below the Sandbox name.
+        </span>
         <Input
+          id={searchId}
+          aria-describedby={searchHintId}
           placement="usage-filter-control"
           type="search"
           value={draft.search}
@@ -118,7 +127,7 @@ export function MetricFilters({
             update((current) => ({ ...current, search }));
           }}
         />
-      </label>
+      </div>
       <div className="usage-filter-discovery">
         <ReportSelector
           api={api}

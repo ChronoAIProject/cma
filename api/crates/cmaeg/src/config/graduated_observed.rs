@@ -4,6 +4,31 @@ use super::{
 };
 use std::collections::BTreeMap;
 
+/// Retired Discord switches that older deployments can still supply.
+pub(super) const RETIRED_DISCORD_SWITCHES: &[&str] = &[
+    "CMAEG_DISCORD_CARD_EDITS_ENABLED",
+    "CMAEG_DISCORD_CARD_EFFECTS_ENABLED",
+    "CMAEG_DISCORD_FORMS_ENABLED",
+    "CMAEG_DISCORD_INTERACTIONS_ENABLED",
+    "CMAEG_DISCORD_MESSAGE_EVENTS_ENABLED",
+    "CMAEG_DISCORD_MULTISELECT_ENABLED",
+    "CMAEG_DISCORD_REACTIONS_ENABLED",
+    "CMAEG_NATIVE_DISCORD_CONVERSATION_HISTORY_ENABLED",
+    "CMAEG_NATIVE_DISCORD_EDITS_ENABLED",
+    "CMAEG_NATIVE_DISCORD_MEDIA_CARD_EDITS_ENABLED",
+    "CMAEG_NATIVE_DISCORD_MEDIA_CARD_REPLACEMENTS_ENABLED",
+    "CMAEG_NATIVE_DISCORD_MEDIA_CARD_SETS_ENABLED",
+    "CMAEG_NATIVE_DISCORD_MEDIA_CONTROLS_ENABLED",
+    "CMAEG_NATIVE_DISCORD_MEDIA_EDITS_ENABLED",
+    "CMAEG_NATIVE_DISCORD_MEDIA_EFFECTS_ENABLED",
+    "CMAEG_NATIVE_DISCORD_MESSAGE_EFFECTS_ENABLED",
+    "CMAEG_NATIVE_DISCORD_RECEIVED_REACTIONS_ENABLED",
+    "CMAEG_NATIVE_DISCORD_THREAD_HISTORY_ENABLED",
+    "CMAEG_NATIVE_DISCORD_THREAD_LIFECYCLE_ENABLED",
+    "CMAEG_NATIVE_DISCORD_THREAD_METADATA_ENABLED",
+    "CMAEG_NATIVE_DISCORD_WRITES_ENABLED",
+];
+
 #[test]
 fn retired_lark_rollout_settings_are_ignored_at_startup() {
     let retired = [
@@ -53,52 +78,10 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
     c::whatsapp_interactions_from_env().map_err(error)?;
     c::whatsapp_templates_from_env().map_err(error)?;
     c::telegram_message_effects_from_env().map_err(error)?;
-    let mut observed = BTreeMap::from([
-        (
-            "CMAEG_NATIVE_DISCORD_EDITS_ENABLED",
-            c::native_discord_edits_from_env().map_err(error)?,
-        ),
-        (
-            "CMAEG_NATIVE_DISCORD_MESSAGE_EFFECTS_ENABLED",
-            c::native_discord_effects_from_env().map_err(error)?,
-        ),
-        (
-            "CMAEG_NATIVE_DISCORD_MEDIA_EFFECTS_ENABLED",
-            c::native_discord_media_effects_from_env().map_err(error)?,
-        ),
-        (
-            "CMAEG_NATIVE_DISCORD_THREAD_METADATA_ENABLED",
-            c::native_discord_thread_metadata_from_env().map_err(error)?,
-        ),
-        (
-            "CMAEG_DISCORD_INTERACTIONS_ENABLED",
-            c::discord_interactions_from_env().map_err(error)?,
-        ),
-        (
-            "CMAEG_DISCORD_FORMS_ENABLED",
-            c::discord_forms_from_env().map_err(error)?,
-        ),
-        (
-            "CMAEG_DISCORD_CARD_EFFECTS_ENABLED",
-            c::discord_card_effects_from_env().map_err(error)?,
-        ),
-        (
-            "CMAEG_DISCORD_CARD_EDITS_ENABLED",
-            c::discord_card_edits_from_env().map_err(error)?,
-        ),
-        (
-            "CMAEG_DISCORD_MULTISELECT_ENABLED",
-            c::discord_multiselect_from_env().map_err(error)?,
-        ),
-        (
-            "CMAEG_DISCORD_MESSAGE_EVENTS_ENABLED",
-            c::discord_message_events_from_env().map_err(error)?,
-        ),
-        (
-            "CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED",
-            c::telegram_media_effects_from_env().map_err(error)?,
-        ),
-    ]);
+    let mut observed = BTreeMap::from([(
+        "CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED",
+        c::telegram_media_effects_from_env().map_err(error)?,
+    )]);
     let config = c::Config::from_env().map_err(error)?;
     // `serve` and storage composition read these before any network call.
     let replicas = crate::replicas::config::Config::from_env()?;
@@ -152,14 +135,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             config.dynamic_sources_writes_enabled,
         ),
         (
-            "CMAEG_DISCORD_REACTIONS_ENABLED",
-            config.native_discord_reactions_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_DISCORD_CONVERSATION_HISTORY_ENABLED",
-            config.native_discord_conversation_history_enabled,
-        ),
-        (
             "CMAEG_NATIVE_TELEGRAM_TOPIC_LIFECYCLE_ENABLED",
             config.native_telegram_topic_lifecycle_enabled,
         ),
@@ -170,14 +145,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
         (
             "CMAEG_NATIVE_TELEGRAM_GENERAL_TOPIC_LIFECYCLE_ENABLED",
             config.native_telegram_general_topic_lifecycle_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_DISCORD_THREAD_LIFECYCLE_ENABLED",
-            config.native_discord_thread_lifecycle_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_DISCORD_THREAD_HISTORY_ENABLED",
-            config.native_discord_thread_history_enabled,
         ),
         (
             "CMAEG_NATIVE_TELEGRAM_MESSAGE_EVENTS_WRITES_ENABLED",
@@ -210,26 +177,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
         (
             "CMAEG_NATIVE_TELEGRAM_MEDIA_EDITS_ENABLED",
             config.native_telegram_media_edits_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_DISCORD_MEDIA_CONTROLS_ENABLED",
-            config.native_discord_media_controls_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_DISCORD_MEDIA_CARD_EDITS_ENABLED",
-            config.native_discord_media_card_edits_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_DISCORD_MEDIA_CARD_SETS_ENABLED",
-            config.native_discord_media_card_sets_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_DISCORD_MEDIA_CARD_REPLACEMENTS_ENABLED",
-            config.native_discord_media_card_replacements_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_DISCORD_MEDIA_EDITS_ENABLED",
-            config.native_discord_media_edits_enabled,
         ),
         (
             "CMAEG_NATIVE_WHATSAPP_MESSAGE_EVENTS_ENABLED",
@@ -293,20 +240,12 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             config.native_telegram_received_reactions_enabled,
         ),
         (
-            "CMAEG_NATIVE_DISCORD_RECEIVED_REACTIONS_ENABLED",
-            config.native_discord_received_reactions_enabled,
-        ),
-        (
             "CMAEG_NATIVE_WHATSAPP_TEMPLATES_ENABLED",
             config.native_whatsapp_templates_enabled,
         ),
         (
             "CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED",
             config.native_whatsapp_media_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_DISCORD_WRITES_ENABLED",
-            config.native_discord_writes_enabled,
         ),
         (
             "CMAEG_RELAY_RAW_VERIFICATION_WRITES_ENABLED",

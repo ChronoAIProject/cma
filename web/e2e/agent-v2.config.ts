@@ -25,6 +25,7 @@ export default defineConfig({
   testMatch: [
     'agent-v2.check.ts',
     'agent-admission-recovery.check.ts',
+    'agent-detail-recovery.check.ts',
     'agent-draft-binding.check.ts',
     'agent-attachment-preview.check.ts',
     'agent-draft-identity-refresh.check.ts',
@@ -36,6 +37,7 @@ export default defineConfig({
     'agent-v2-queued.check.ts',
     'agent-v2-queued-edit.check.ts',
     'agent-v2-composer.check.ts',
+    'agent-concrete-models.check.ts',
     'agent-v2-attachment-copy.check.ts',
     'agent-v2-attachment-names.check.ts',
     'agent-deferred-send.check.ts',
@@ -48,6 +50,7 @@ export default defineConfig({
     'agent-partial-reply.check.ts',
     'agent-short-viewport.check.ts',
     'agent-recovery-consistency.check.ts',
+    'agent-navigation-focus.check.ts',
     'file-preview.check.ts',
     'file-rename.check.ts',
     'file-upload-recovery.check.ts',
