@@ -55,6 +55,66 @@ async fn c1b_paused_update_replays_pinned_two_stage_intent() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn c1b_ordinary_create_replays_composed_failure() {
+    use axum::{
+        body::{to_bytes, Body},
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let database = client.database(&format!(
+        "cma_c1b_plain_replay_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let operations = Arc::new(MongoAgentLifecycleStore::open(&database).await.unwrap());
+    let (app, _slots) = fixture::creation_test_router(&database, operations.clone()).await;
+    let submit = || {
+        let app = app.clone();
+        async move {
+            let response = app
+                .oneshot(
+                    Request::post("/api/v1/agents")
+                        .header("Content-Type", "application/json")
+                        .header("Idempotency-Key", "plain-failure")
+                        .body(Body::from(r#"{"name":"Recorded outcome"}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+            (status, body)
+        }
+    };
+
+    let admitted = submit().await;
+    assert_eq!(admitted.0, StatusCode::ACCEPTED);
+    let body: serde_json::Value = serde_json::from_slice(&admitted.1).unwrap();
+    let id = body["id"].as_str().unwrap();
+    let operation = operations.claim(id).await.unwrap().unwrap();
+    let lease = operation.lease().unwrap();
+    operations
+        .fail(&lease, "Synthetic provisioning failure")
+        .await
+        .unwrap();
+
+    let terminal = submit().await;
+    assert!(terminal.0.is_client_error() || terminal.0.is_server_error());
+    assert_eq!(submit().await, terminal);
+    assert!(operations.claim(id).await.unwrap().is_none());
+    let stored = operations
+        .read_for_owner(&SubjectId::new("owner"), id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.status, "failed");
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn contextual_facade_restarts_one_agent_without_new_parents_and_rechecks_authority() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
     let client = mongodb::Client::with_uri_str(uri).await.unwrap();
