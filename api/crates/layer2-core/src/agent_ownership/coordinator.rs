@@ -32,6 +32,7 @@ mod custody;
 mod handoff;
 #[path = "coordinator_heartbeat.rs"]
 mod heartbeat;
+pub use heartbeat::{ConfirmedMembership, MembershipUpdate};
 #[path = "coordinator_legacy_acquire.rs"]
 mod legacy_acquire;
 #[cfg(feature = "qualification-hooks")]
@@ -77,6 +78,8 @@ pub struct OwnershipCoordinator {
     acquired_wake: std::sync::OnceLock<AcquiredWake>,
     cancelled_cursor: AtomicUsize,
     member_deadline: std::sync::Mutex<Instant>,
+    membership_updates: watch::Sender<MembershipUpdate>,
+    membership_refresh: tokio::sync::Notify,
     skipped_heartbeats: AtomicU32,
     dependency_hold: AtomicBool,
     draining: AtomicBool,
@@ -273,13 +276,14 @@ impl OwnershipCoordinator {
             .map_err(|error| self.maintenance_error("member_store_deadline", None, error))?;
         {
             let mut current = self.member_deadline.lock().unwrap();
-            if *current <= Instant::now() {
+            if *current <= Instant::now() || self.is_draining() || *self.failed.borrow() {
                 return Err(self.maintenance_error(
                     "member_local_deadline",
                     None,
                     OwnershipError::Stale,
                 ));
             }
+            self.publish_membership(started, &membership, member_deadline)?;
             *current = member_deadline;
         }
         let owned: Vec<_> = self
@@ -398,6 +402,7 @@ impl OwnershipCoordinator {
         {
             let _deadline = self.member_deadline.lock().unwrap();
             self.draining.store(true, Ordering::Release);
+            self.withdraw_membership();
             self.lifecycle.send_if_modified(|state| {
                 if *state == Lifecycle::Serving {
                     *state = Lifecycle::Draining;
@@ -440,6 +445,7 @@ impl OwnershipCoordinator {
             let _deadline = self.member_deadline.lock().unwrap();
             self.failed.send_replace(true);
             self.lifecycle.send_replace(Lifecycle::Failed);
+            self.withdraw_membership();
         }
         for authority in self
             .owned

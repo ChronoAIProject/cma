@@ -102,6 +102,7 @@ impl OwnershipCoordinator {
             {
                 return Err(OwnershipError::Stale);
             }
+            self.publish_membership(now, &membership, until)?;
             *deadline = until;
         }
         let owned = self.owned().await;
@@ -146,7 +147,7 @@ impl OwnershipCoordinator {
         }
     }
 
-    fn validate_heartbeat(
+    pub(super) fn validate_heartbeat(
         &self,
         started: Instant,
         membership: &Membership,

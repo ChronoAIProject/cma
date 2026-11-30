@@ -56,6 +56,12 @@ impl OwnershipCoordinator {
             cancelled_cursor: AtomicUsize::new(0),
             // Already passed: nothing is ready until registration sets it.
             member_deadline: std::sync::Mutex::new(Instant::now()),
+            membership_updates: watch::channel(MembershipUpdate::Unavailable {
+                sequence: 0,
+                routing_generation: 0,
+            })
+            .0,
+            membership_refresh: tokio::sync::Notify::new(),
             skipped_heartbeats: AtomicU32::new(0),
             dependency_hold: AtomicBool::new(false),
             draining: AtomicBool::new(false),
@@ -111,20 +117,19 @@ impl OwnershipCoordinator {
         let started = Instant::now();
         let registered = async {
             let membership = bounded(self.store.register(member)).await?;
-            let member = membership
-                .members
-                .iter()
-                .find(|member| member.instance_id == self.instance_id)
-                .ok_or(OwnershipError::Stale)?;
-            deadline(started, membership.now_ms, member.expires_at_ms)
+            let deadline = self.validate_heartbeat(started, &membership)?;
+            let mut current = self.member_deadline.lock().unwrap();
+            if self.is_draining() || *self.failed.borrow() {
+                return Err(OwnershipError::Stale);
+            }
+            self.publish_membership(started, &membership, deadline)?;
+            *current = deadline;
+            self.registered.store(true, Ordering::Release);
+            Ok(())
         }
         .await;
         match registered {
-            Ok(deadline) => {
-                *self.member_deadline.lock().unwrap() = deadline;
-                self.registered.store(true, Ordering::Release);
-                Ok(())
-            }
+            Ok(()) => Ok(()),
             Err(error) => {
                 self.failed.send_replace(true);
                 Err(error)
