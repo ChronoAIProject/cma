@@ -73,7 +73,7 @@ test('LOCAL #4905 Warm pools exposes unique accessible names for every row and h
       expect(item.ariaLabel!.startsWith(item.visible)).toBe(true);
     }
 
-    if (info.project.name === 'chromium') {
+    if (info.project.use.browserName === 'chromium') {
       const disclosureNames = await disclosureNamesInAXTree(page);
       expect(new Set(disclosureNames).size).toBe(disclosureNames.length);
 
@@ -217,7 +217,7 @@ test('LOCAL #4906 Usage report renders administrator-facing coverage notices wit
     const visibleText = await page.locator('main').innerText();
     for (const token of rawTokens) expect(visibleText).not.toContain(token);
 
-    if (info.project.name === 'chromium') {
+    if (info.project.use.browserName === 'chromium') {
       const nodes = await chromiumAXTree(page);
       const axNames = nodes.map((node) => String(node.name?.value ?? '')).filter(Boolean);
       const combinedAX = axNames.join('\n');
@@ -229,6 +229,8 @@ test('LOCAL #4906 Usage report renders administrator-facing coverage notices wit
 
   await page.goto('/operations?tab=sandboxes');
   await verifyUsageNotices();
+  await page.getByRole('list', { name: 'Usage report coverage notices' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('usage-coverage.png') });
   await page.reload();
   await verifyUsageNotices();
 
@@ -297,7 +299,7 @@ test('LOCAL #4908 Platform settings exposes unique section-scoped Details and Co
         : [],
     );
 
-    if (info.project.name === 'chromium') {
+    if (info.project.use.browserName === 'chromium') {
       const disclosureNames = await disclosureNamesInAXTree(page);
       expect(new Set(disclosureNames).size).toBe(disclosureNames.length);
       expect(disclosureNames).not.toContain('Details');
