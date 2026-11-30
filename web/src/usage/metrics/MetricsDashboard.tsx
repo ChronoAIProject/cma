@@ -141,8 +141,9 @@ function MetricsDashboardContent({
       </div>
     );
   const report = !failure ? displayedReport : undefined;
+  const reportStale = state.stale || Boolean(preview) || Boolean(state.error);
   const safeActions = actions
-    ? (row: UsageMetricRow) => actions(row, state.busy || state.stale || !!state.error || !!preview)
+    ? (row: UsageMetricRow) => actions(row, state.busy || reportStale)
     : undefined;
   const resourceDetails = report && (
     <>
@@ -283,6 +284,7 @@ function MetricsDashboardContent({
             admin={admin}
             active={visible}
             measured={measured}
+            reportStale={reportStale}
             allocationMetric={allocationMetric}
             onAllocationMetricChange={setAllocationMetric}
             focusedMetric={admin || !measured ? undefined : metric}
@@ -312,6 +314,7 @@ function MetricsDashboardContent({
               reportId={report.report_id}
               sandboxId={detail.sandbox}
               measured={measured}
+              reportStale={reportStale}
               active={visible}
               admin={admin}
               onClose={closeDetail}
