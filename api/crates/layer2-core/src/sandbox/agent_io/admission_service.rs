@@ -225,8 +225,9 @@ impl AgentCommandService {
             });
         let mut deferred_refusal = self.model_credit_refusal();
         let result = async {
+            let mut setup_retried = false;
             for attempt in 0..ADMISSION_ATTEMPTS {
-                let may_refresh = refresh.enabled() && attempt + 1 < ADMISSION_ATTEMPTS;
+                let may_refresh = !setup_retried && refresh.enabled() && attempt + 1 < ADMISSION_ATTEMPTS;
                 let mut result = self
                     .reserve_with_model_credit(
                         &authorized,
@@ -247,28 +248,34 @@ impl AgentCommandService {
                     )
                     .await
                     .map_err(|_| CommandLedgerError::Unavailable)??;
-                    match Self::prepare_refresh(
+                    match Box::pin(self.prepare_refresh(
                         &expected,
                         refresh,
                         &authorized,
-                        &fresh_authorized,
-                        &mut fresh,
+                        (&fresh_authorized, &mut fresh),
                         retry_deadline,
-                    )? {
-                        recovery::RefreshDecision::Retry => {
+                        attempt == 0 && matches!(source, CommandSubmissionSource::Api),
+                    )).await {
+                        Ok(decision @ (recovery::RefreshDecision::Retry | recovery::RefreshDecision::RetrySetup)) => {
+                            setup_retried = decision == recovery::RefreshDecision::RetrySetup;
                             tracing::info!(agent_hash = %expected.admission_agent_hash(), attempt = attempt + 2,
                                 reason = refresh.code(), "Refreshing uncommitted command admission");
                             authorized = fresh_authorized;
                             request = fresh;
                             continue;
                         }
-                        recovery::RefreshDecision::RecoverTerminal => {
+                        Ok(recovery::RefreshDecision::RecoverTerminal) => {
                             authorized = fresh_authorized;
                             result = Err(CommandLedgerError::Conflict);
                         }
-                        recovery::RefreshDecision::Conflict => {
+                        Ok(recovery::RefreshDecision::Conflict) => {
                             return Err(CommandLedgerError::Conflict.into());
                         }
+                        Err(CommandAdmissionError::Ledger(CommandLedgerError::Unavailable)) => {
+                            authorized = fresh_authorized;
+                            result = Err(CommandLedgerError::Unavailable);
+                        }
+                        Err(error) => return Err(error),
                     }
                 }
                 let result = if recovery::can_recover_terminal(source, binding_policy, &expected) {

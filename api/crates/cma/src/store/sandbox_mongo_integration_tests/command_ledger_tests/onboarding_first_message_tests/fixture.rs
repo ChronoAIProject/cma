@@ -1,5 +1,12 @@
 use super::*;
 
+#[derive(Default)]
+pub(super) struct SetupSendGate {
+    pub(super) enabled: std::sync::atomic::AtomicBool,
+    pub(super) entered: tokio::sync::Notify,
+    pub(super) release: tokio::sync::Notify,
+}
+
 pub(super) struct Fixture {
     pub(super) client: Client,
     pub(super) database: String,
@@ -12,6 +19,7 @@ pub(super) struct Fixture {
     pub(super) owner: CallerContext,
     pub(super) sends: Arc<std::sync::atomic::AtomicUsize>,
     pub(super) effects: Arc<Mutex<Vec<ConversationInput>>>,
+    pub(super) setup_send_gate: Arc<SetupSendGate>,
 }
 
 impl Fixture {
@@ -145,10 +153,19 @@ impl Fixture {
             .unwrap();
         let effects = Arc::new(Mutex::new(Vec::new()));
         let received = effects.clone();
+        let setup_send_gate = Arc::new(SetupSendGate::default());
+        let gate = setup_send_gate.clone();
         let input = ConversationInputSender::spawn(4, move |input| {
             let lost = lose_ack && matches!(input, ConversationInput::RecoverablePrompt { .. });
+            let pause = matches!(input, ConversationInput::RecoverablePrompt { .. })
+                && gate.enabled.swap(false, Ordering::SeqCst);
+            let gate = gate.clone();
             received.lock().unwrap().push(input);
             async move {
+                if pause {
+                    gate.entered.notify_one();
+                    gate.release.notified().await;
+                }
                 if lost {
                     Err(layer3_adapter::AdapterError::Rejected(
                         "the native writer lost its receipt".into(),
@@ -219,6 +236,7 @@ impl Fixture {
             owner,
             sends,
             effects,
+            setup_send_gate,
         }
     }
 

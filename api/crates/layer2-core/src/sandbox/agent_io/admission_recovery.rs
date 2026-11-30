@@ -7,6 +7,7 @@ mod tests;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum RefreshDecision {
     Retry,
+    RetrySetup,
     RecoverTerminal,
     Conflict,
 }
@@ -23,14 +24,16 @@ pub(super) fn can_recover_terminal(
 }
 
 impl AgentCommandService {
-    pub(super) fn prepare_refresh(
+    pub(super) async fn prepare_refresh(
+        &self,
         expected: &CommandReservation,
         refresh: RevisionRefresh,
         previous: &AuthorizedResource,
-        fresh_authorized: &AuthorizedResource,
-        fresh: &mut CommandReservation,
+        fresh: (&AuthorizedResource, &mut CommandReservation),
         retry_deadline: tokio::time::Instant,
+        allow_setup: bool,
     ) -> Result<RefreshDecision, CommandAdmissionError> {
+        let (fresh_authorized, fresh) = fresh;
         let same_scope =
             fresh.scope() == expected.scope() && fresh.envelope.owner == expected.envelope.owner;
         let mut target_mismatches = Vec::new();
@@ -44,8 +47,35 @@ impl AgentCommandService {
             target_mismatches = refresh.target_mismatches(previous, fresh_authorized, fresh);
             (!target_mismatches.is_empty()).then_some("target")
         };
+        let setup_retry = if allow_setup
+            && refusal == Some("target")
+            && matches!(refresh, RevisionRefresh::Retained)
+            && fresh.binding.is_none()
+        {
+            if let Some((agent, binding, operation)) =
+                super::refresh::onboarding_setup_transition(previous, fresh_authorized)
+            {
+                let command = tokio::time::timeout_at(
+                    retry_deadline,
+                    self.store
+                        .get_operation_command(&agent.id, operation.sequence),
+                )
+                .await
+                .map_err(|_| CommandLedgerError::Unavailable)??;
+                command.as_ref().is_some_and(|command| {
+                    super::refresh::onboarding_setup_command_matches(
+                        binding, operation, agent, command,
+                    )
+                })
+            } else {
+                false
+            }
+        } else {
+            false
+        };
         let decision = match refusal {
             None => RefreshDecision::Retry,
+            Some("target") if setup_retry => RefreshDecision::RetrySetup,
             Some(_) if same_scope && fresh.binding.is_none() => RefreshDecision::RecoverTerminal,
             Some(_) => RefreshDecision::Conflict,
         };
@@ -60,12 +90,16 @@ impl AgentCommandService {
             observed_sandbox_revision = fresh.parent.expected_revision,
             refresh = match decision {
                 RefreshDecision::Retry => "retry",
+                RefreshDecision::RetrySetup => "retry_onboarding_setup",
                 RefreshDecision::RecoverTerminal => "lookup",
                 RefreshDecision::Conflict => "refused",
             },
             "Command admission refresh evaluated"
         );
-        if decision != RefreshDecision::Retry {
+        if !matches!(
+            decision,
+            RefreshDecision::Retry | RefreshDecision::RetrySetup
+        ) {
             return Ok(decision);
         }
         fresh.envelope.clone_from(&expected.envelope);
