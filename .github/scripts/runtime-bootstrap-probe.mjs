@@ -261,9 +261,16 @@ export async function requestHttp(url, body, token, accept) {
 }
 
 export async function responseJson(response, sensitive = []) {
-  const bytes = await response.text();
-  assert.ok(Buffer.byteLength(bytes) <= 32768 && sensitive.every(value => !bytes.includes(value)));
-  return JSON.parse(bytes);
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    assert.ok(size <= 32768, 'runtime evidence exceeds the byte limit');
+    chunks.push(chunk);
+  }
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size));
+  assert.ok(sensitive.every(value => !text.includes(value)));
+  return JSON.parse(text);
 }
 
 export async function negotiatedStatus(base, request, token, expectedBoot, previousBoot, expected) {

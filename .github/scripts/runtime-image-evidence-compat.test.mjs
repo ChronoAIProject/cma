@@ -5,7 +5,7 @@ import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { assertPublicHomeSeed, sha256, waitForWriterProgress } from './runtime-image-probe.mjs';
-import { assertInstallReceipt, assertInstallReplay, bootstrapRequest } from './runtime-bootstrap-probe.mjs';
+import { assertInstallReceipt, assertInstallReplay, bootstrapRequest, responseJson } from './runtime-bootstrap-probe.mjs';
 import { pins, validateEvidence, validateHistoricalEvidence } from './runtime-image-evidence.mjs';
 
 // Reviewer #1742 reproduction: a complete pre-change v1 record bound to its
@@ -21,6 +21,20 @@ const current = () => {
   return value;
 };
 const read = value => validateHistoricalEvidence(value, historical.commit, historical.image.Id, expected);
+
+test('runtime response readback bounds bytes before decoding and rejects sensitive output', async () => {
+  const exact = '{"ok":true}'.padEnd(32768);
+  assert.deepEqual(await responseJson(new Response(exact)), { ok: true });
+  let cancelled = false;
+  const stream = new ReadableStream({
+    start(controller) { controller.enqueue(Buffer.from(exact + ' ')); },
+    cancel() { cancelled = true; },
+  });
+  await assert.rejects(responseJson(new Response(stream)), /exceeds the byte limit/);
+  assert.equal(cancelled, true);
+  await assert.rejects(responseJson(new Response(Buffer.from([0xff]))), TypeError);
+  await assert.rejects(responseJson(new Response('{"value":"private-marker"}'), ['private-marker']));
+});
 
 test('historical v1 passes its original artifact rules and valid v2 passes the new rules', () => {
   assert.ok(!Object.hasOwn(historical.proof.artifacts, 'psVersion'));
