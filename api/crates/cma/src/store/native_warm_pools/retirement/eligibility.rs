@@ -265,6 +265,55 @@ fn is_parked_failed_runtime_update(
     })
 }
 
+fn superseded_native_settled(
+    old: &layer2_core::sandbox::SandboxHome,
+    native: &layer2_core::sandbox::SandboxNativePool,
+) -> Result<bool, WarmPoolError> {
+    native
+        .validate_for(&old.request)
+        .map_err(|_| WarmPoolError::Conflict)?;
+    if let Some(origin) = old
+        .receipt
+        .as_ref()
+        .and_then(|receipt| receipt.native_authority.as_deref())
+    {
+        if origin.claim.request != native.request {
+            return Err(WarmPoolError::Conflict);
+        }
+        if let Some(claim) = native.claim.as_ref() {
+            if claim.uid != origin.claim.uid
+                || claim.name != origin.claim.name
+                || claim.sandbox_name != origin.claim.sandbox_name
+            {
+                return Err(WarmPoolError::Conflict);
+            }
+        }
+    }
+    if !(old.released && native.cleaned) {
+        return Ok(false);
+    }
+    let Some(cleanup) = native.cleanup.as_ref() else {
+        return Err(WarmPoolError::Conflict);
+    };
+    if let Some(origin) = old
+        .receipt
+        .as_ref()
+        .and_then(|receipt| receipt.native_authority.as_deref())
+    {
+        let claim_matches = cleanup.claim.as_ref().is_some_and(|c| {
+            c.request == origin.claim.request
+                && c.uid == origin.claim.uid
+                && c.name == origin.claim.name
+                && (origin.claim.sandbox_name.is_none()
+                    || c.sandbox_name == origin.claim.sandbox_name)
+        });
+        if !claim_matches {
+            return Err(WarmPoolError::Conflict);
+        }
+    }
+    Ok(true)
+}
+
 pub(super) fn superseded_home_blocks_target(
     sandbox: &Sandbox,
     target: &PoolTarget,
@@ -272,16 +321,7 @@ pub(super) fn superseded_home_blocks_target(
     for entry in &sandbox.lifecycle.superseded_homes {
         let old = entry.home.as_ref();
         if let Some(native) = old.native_pool.as_deref() {
-            if let Some(origin) = old
-                .receipt
-                .as_ref()
-                .and_then(|receipt| receipt.native_authority.as_deref())
-            {
-                if origin.claim.request.pool != native.request.pool {
-                    return Err(WarmPoolError::Conflict);
-                }
-            }
-            if old.released && native.cleaned && native.cleanup.is_none() {
+            if superseded_native_settled(old, native)? {
                 continue;
             }
             if native.request.pool.config_sha256 == target.plan.config_sha256 {

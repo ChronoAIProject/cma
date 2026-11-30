@@ -419,6 +419,18 @@ pub(super) fn tombstone(target: &PoolTarget) -> Document {
 /// retired Sandboxes accumulate. Quarantined, non-retired, or unreleased-home
 /// rows remain included for strict ownership and corruption checks.
 pub(super) fn retirement_sandbox_filter() -> Document {
+    let no_superseded = doc! {
+        "$or": [
+            { "record.lifecycle.superseded_homes": { "$exists": false } },
+            { "record.lifecycle.superseded_homes": { "$size": 0 } },
+        ]
+    };
+    let no_restore = doc! {
+        "$or": [
+            { "record.lifecycle.home_restore": { "$exists": false } },
+            { "record.lifecycle.home_restore": mongodb::bson::Bson::Null },
+        ]
+    };
     doc! {
         "$nor": [
             {
@@ -426,6 +438,7 @@ pub(super) fn retirement_sandbox_filter() -> Document {
                 "record.status": "retired",
                 crate::store::sandbox_quarantine::FIELD: {"$exists": false},
                 "record.lifecycle.home.released": true,
+                "$and": [no_superseded.clone(), no_restore.clone()],
             },
             {
                 "status": "retired",
@@ -435,6 +448,7 @@ pub(super) fn retirement_sandbox_filter() -> Document {
                 "record.runtime": mongodb::bson::Bson::Null,
                 "record.lifecycle.suspended_runtime": mongodb::bson::Bson::Null,
                 "record.lifecycle.runtime_update": mongodb::bson::Bson::Null,
+                "$and": [no_superseded, no_restore],
             },
         ]
     }
