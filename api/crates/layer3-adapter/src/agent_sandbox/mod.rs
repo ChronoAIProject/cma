@@ -68,8 +68,9 @@ pub use pool::{
 };
 pub use pool::{
     ColdPoolHold, ColdPoolMutationGuard, NativePoolAdmissionFence, NativePoolAllocation,
-    NativePoolAuditRequest, NativePoolConfiguration, NativePoolControl, NativePoolDrain,
-    NativePoolDrainStatus, NativePoolRetirement, NativePoolTarget,
+    NativePoolAuditMode, NativePoolAuditRequest, NativePoolConfiguration, NativePoolControl,
+    NativePoolDispatchMarker, NativePoolDrain, NativePoolDrainStatus, NativePoolRetirement,
+    NativePoolTarget, DISPATCH_MARKER_ANNOTATION,
 };
 pub use pool::{NativeFsGroupChangePolicy, NativePoolPodPolicy};
 pub use pool::{

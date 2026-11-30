@@ -26,6 +26,7 @@ export default defineConfig({
     'usage-sign-in.check.ts',
     'usage-initial.check.ts',
     'usage-legal-consent.check.ts',
+    'usage-runtime-status.check.ts',
     'spend-controls.check.ts',
   ],
   workers: 1,

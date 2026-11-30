@@ -4,7 +4,7 @@ use crate::store::agent_ownership::MongoAgentOwnership;
 use layer2_core::agent_ownership::{
     Authority, Member, OwnershipCoordinator, OwnershipStore, PROTOCOL_VERSION,
 };
-use layer2_core::sandbox::{Agent, AgentWorkReceipt, AgentWorkStep};
+use layer2_core::sandbox::{Agent, AgentWorkStep};
 use serde_json::json;
 mod faults;
 mod negatives;

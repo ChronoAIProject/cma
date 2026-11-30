@@ -143,19 +143,31 @@ impl Fixture {
             .collect()
     }
 
+    pub(super) async fn claimed_checkpoint(
+        &self,
+        suffix: &str,
+    ) -> (
+        Sandbox,
+        Vec<Agent>,
+        layer2_core::sandbox::store::SandboxCheckpointMutation,
+    ) {
+        // Renewable claims are checked against MongoDB time at the acquisition write.
+        let (claimed, agents) = claimed_pause_fixture_at(&self.independent, suffix, &now()).await;
+        let at = now();
+        let checkpoint = checkpoint_for_agents_at(&agents, 1, &at);
+        let mutation = checkpoint_mutation_at(&claimed, &agents, checkpoint, &at);
+        (claimed, agents, mutation)
+    }
+
     pub(super) async fn phase(&self) -> (Sandbox, Vec<Agent>, SandboxLifecycleMutation) {
-        let (claimed, agents) = claimed_pause_fixture(&self.independent, "work_fence").await;
+        let (claimed, agents, checkpoint) = self.claimed_checkpoint("work_fence").await;
         self.independent
-            .publish_sandbox_checkpoint(checkpoint_mutation(
-                &claimed,
-                &agents,
-                checkpoint_for_agents(&agents, 1),
-            ))
+            .publish_sandbox_checkpoint(checkpoint)
             .await
             .unwrap();
         let claimed = self
             .independent
-            .claim_sandbox_work(&claimed.id, "worker", MINUTE.into(), work_lease_deadline())
+            .claim_sandbox_work(&claimed.id, "worker", now(), work_lease_deadline())
             .await
             .unwrap()
             .unwrap();
@@ -202,6 +214,7 @@ pub(super) fn now() -> String {
 }
 
 fn pause_mutation(claimed: &Sandbox, agents: &[Agent]) -> SandboxLifecycleMutation {
+    let at = claimed.updated_at.as_str();
     let mut next = claimed.clone();
     let Some(SandboxLifecycleOperation::Pause { phase, .. }) = next.lifecycle.operation.as_mut()
     else {
@@ -214,17 +227,17 @@ fn pause_mutation(claimed: &Sandbox, agents: &[Agent]) -> SandboxLifecycleMutati
             &lease.holder,
             lease.fence,
             SandboxWorkStep::RunLifecycleOperation,
-            MINUTE.into(),
+            at.into(),
         )
         .unwrap();
     next.revision += 1;
-    next.updated_at = MINUTE.into();
+    next.updated_at = at.into();
     let mut events = Vec::new();
     let agents = agents
         .iter()
         .map(|current| {
             let mut next = current.clone();
-            next.transition(AgentStatus::Paused, MINUTE.into(), None)
+            next.transition(AgentStatus::Paused, at.into(), None)
                 .unwrap();
             next.conversation.last_seq += 1;
             events.push(SandboxEventKind::AgentStatusChanged {
@@ -250,7 +263,7 @@ fn pause_mutation(claimed: &Sandbox, agents: &[Agent]) -> SandboxLifecycleMutati
         sandbox: next,
         agents,
         agent_scope: SandboxLifecycleAgentScope::AllLive,
-        appended_at: MINUTE.into(),
+        appended_at: at.into(),
         events,
     }
 }
