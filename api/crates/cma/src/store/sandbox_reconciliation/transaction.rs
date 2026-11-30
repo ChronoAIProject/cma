@@ -183,7 +183,7 @@ async fn persist_sandbox(
         }
         let mut change = crate::store::work_lease_update::replacement(fields);
         if mutation.recovery_image.is_none() {
-            change.push(doc! {"$unset": "runtime_loss_image"});
+            change.push(doc! {"$unset": super::RUNTIME_LOSS_IMAGE});
         }
         if retirement.is_some() {
             change.push(doc! {"$unset": [native_retirement_action::FIELD, native_retirement_action::OBSERVATION]});
