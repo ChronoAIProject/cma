@@ -45,8 +45,7 @@ enum DispatchMembership {
         coordinator: Arc<OwnershipCoordinator>,
         updates: watch::Receiver<MembershipUpdate>,
     },
-    #[cfg(test)]
-    Fixture,
+    Standalone,
 }
 
 pub(crate) struct ShardView {
@@ -289,68 +288,66 @@ impl DispatchRouting {
         }
     }
 
+    pub(crate) fn standalone(
+        local_instance_id: String,
+        confirmed: ConfirmedMembership,
+    ) -> Result<Self, OwnershipError> {
+        let eligible = eligible_members(&confirmed.membership)?;
+        if !matches!(eligible.as_slice(), [member] if member.instance_id == local_instance_id) {
+            return Err(OwnershipError::Invalid(
+                "standalone routing requires a confirmed local singleton".into(),
+            ));
+        }
+        let router = Arc::new(ShardRouter::new(local_instance_id));
+        router.replace_membership(&MembershipUpdate::Confirmed(confirmed), Instant::now())?;
+        Ok(Self {
+            source: DispatchMembership::Standalone,
+            router,
+        })
+    }
+
     pub(crate) fn snapshot(&self, now: Instant) -> Option<Arc<ShardView>> {
         let (coordinator, updates) = match &self.source {
             DispatchMembership::Coordinator {
                 coordinator,
                 updates,
             } => (coordinator, updates),
-            #[cfg(test)]
-            DispatchMembership::Fixture => return self.router.snapshot(now),
+            DispatchMembership::Standalone => return self.router.snapshot(now),
         };
-        if updates.has_changed().is_err() {
-            return None;
-        }
-        let update = updates.borrow();
-        let MembershipUpdate::Confirmed(sample) = &*update else {
-            return None;
-        };
-        if !coordinator.is_ready() || now >= sample.valid_until {
-            return None;
-        }
+        let (generation, now) = dispatch_generation(updates, now, || coordinator.is_ready())?;
         // The composition subscriber publishes wakes. A dispatcher must
         // refuse a replaced generation while that subscriber catches up.
         self.router.snapshot(now).filter(|view| {
-            view.routing_generation == sample.routing_generation
+            view.routing_generation == generation
                 && view
                     .work_scope()
                     .is_some_and(|scope| !scope.buckets.is_empty())
         })
     }
+}
 
-    #[cfg(test)]
-    pub(crate) fn fixture() -> Self {
-        use layer2_core::agent_ownership::PROTOCOL_VERSION;
-        let now = Instant::now();
-        let expires = std::time::Duration::from_secs(3_600);
-        let router = Arc::new(ShardRouter::new("fixture-member".into()));
-        router
-            .replace_membership(
-                &MembershipUpdate::Confirmed(ConfirmedMembership {
-                    sequence: 1,
-                    routing_generation: 1,
-                    membership: Membership {
-                        now_ms: 0,
-                        members: vec![Member {
-                            instance_id: "fixture-member".into(),
-                            protocol: PROTOCOL_VERSION,
-                            relay_address: "http://example.invalid".into(),
-                            expires_at_ms: expires.as_millis() as i64,
-                            draining: false,
-                            owned_agents: 0,
-                            max_owned_agents: 10,
-                        }],
-                    },
-                    sample_started_at: now,
-                    valid_until: now + expires,
-                }),
-                now,
-            )
-            .unwrap();
-        Self {
-            source: DispatchMembership::Fixture,
-            router,
+fn dispatch_generation(
+    updates: &watch::Receiver<MembershipUpdate>,
+    now: Instant,
+    is_ready: impl FnOnce() -> bool,
+) -> Option<(u64, Instant)> {
+    let generation = match &*updates.borrow() {
+        MembershipUpdate::Confirmed(sample) => sample.routing_generation,
+        MembershipUpdate::Unavailable { .. } => return None,
+    };
+    // Heartbeat publishes while holding the member deadline. Drop the watch
+    // guard before checking readiness, then check for intervening publication.
+    if !is_ready() || updates.has_changed().is_err() {
+        return None;
+    }
+    let now = now.max(Instant::now());
+    match &*updates.borrow() {
+        MembershipUpdate::Confirmed(sample)
+            if sample.routing_generation == generation && now < sample.valid_until =>
+        {
+            Some((generation, now))
         }
+        _ => None,
     }
 }
 

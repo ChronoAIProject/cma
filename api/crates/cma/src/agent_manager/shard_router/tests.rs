@@ -31,6 +31,97 @@ fn sample(
     })
 }
 
+impl DispatchRouting {
+    pub(crate) fn fixture() -> Self {
+        let now = Instant::now();
+        let duration = Duration::from_secs(3_600);
+        let mut local = member("fixture-member");
+        local.expires_at_ms = duration.as_millis() as i64;
+        Self::standalone(
+            local.instance_id.clone(),
+            ConfirmedMembership {
+                sequence: 1,
+                routing_generation: 1,
+                membership: Membership {
+                    now_ms: 0,
+                    members: vec![local],
+                },
+                sample_started_at: now,
+                valid_until: now + duration,
+            },
+        )
+        .unwrap()
+    }
+}
+
+#[test]
+fn standalone_dispatch_requires_an_explicit_confirmed_local_member() {
+    let now = Instant::now();
+    for members in [
+        vec![],
+        vec![member("peer")],
+        vec![member("local"), member("peer")],
+    ] {
+        let MembershipUpdate::Confirmed(confirmed) = sample(now, 1, 1, members) else {
+            unreachable!();
+        };
+        assert!(matches!(
+            DispatchRouting::standalone("local".into(), confirmed),
+            Err(OwnershipError::Invalid(_))
+        ));
+    }
+    let dispatch = DispatchRouting::fixture();
+    assert_eq!(
+        dispatch
+            .snapshot(Instant::now())
+            .unwrap()
+            .my_assigned_buckets()
+            .len(),
+        BUCKETS
+    );
+}
+
+#[test]
+fn heartbeat_publication_progresses_while_dispatch_checks_readiness() {
+    use std::sync::mpsc::sync_channel;
+    let now = Instant::now();
+    for (next, expected) in [
+        (sample(now, 2, 1, vec![member("a")]), Some(1)),
+        (
+            MembershipUpdate::Unavailable {
+                sequence: 2,
+                routing_generation: 2,
+            },
+            None,
+        ),
+    ] {
+        let (publisher, subscriber) = watch::channel(sample(now, 1, 1, vec![member("a")]));
+        let _publisher_keeps_watch_open = publisher.clone();
+        let member_deadline = Mutex::new(());
+        let (dispatch_entered, heartbeat_waits) = sync_channel(0);
+        let (heartbeat_published, dispatch_waits) = sync_channel(0);
+        std::thread::scope(|scope| {
+            let deadline = &member_deadline;
+            let heartbeat = scope.spawn(move || {
+                let _deadline = deadline.lock().unwrap();
+                heartbeat_waits
+                    .recv_timeout(Duration::from_secs(2))
+                    .unwrap();
+                publisher.send_replace(next);
+                heartbeat_published.send(()).unwrap();
+            });
+            let result = dispatch_generation(&subscriber, now, || {
+                dispatch_entered.send(()).unwrap();
+                dispatch_waits.recv_timeout(Duration::from_secs(2)).unwrap();
+                let _deadline = member_deadline.lock().unwrap();
+                true
+            });
+            assert_eq!(result.map(|(generation, _)| generation), expected);
+            heartbeat.join().unwrap();
+        });
+    }
+}
+
 #[test]
 fn jump_matches_reference_vectors() {
     for (bucket, slots) in [
@@ -209,6 +300,28 @@ fn coalesced_withdrawal_discards_old_work_and_wakes_regained_buckets() {
 }
 
 #[test]
+fn reconfirmation_after_expiry_wakes_and_invalidates_the_previous_scope() {
+    let now = Instant::now();
+    let router = ShardRouter::new("a".into());
+    router
+        .replace_membership(&sample(now, 1, 1, vec![member("a")]), now)
+        .unwrap();
+    let first = router.snapshot(now).unwrap();
+    let expired_at = first.valid_until();
+    assert!(router.snapshot(expired_at).is_none());
+    let candidate = current_candidate(&first);
+
+    // A paused subscriber can see only the reconfirmation, after the publisher
+    // accounts for both expiry and the renewed availability.
+    let change = router
+        .replace_membership(&sample(expired_at, 2, 3, vec![member("a")]), expired_at)
+        .unwrap();
+    assert!(change.wake_local_lanes);
+    let refreshed = router.snapshot(expired_at).unwrap();
+    assert!(!refreshed.work_scope().unwrap().accepts(&candidate));
+}
+
+#[test]
 fn coalesced_freshness_renewals_keep_cursor_and_skip_rebalance_wake() {
     let now = Instant::now();
     let router = ShardRouter::new("a".into());
@@ -242,21 +355,23 @@ fn coalesced_freshness_renewals_keep_cursor_and_skip_rebalance_wake() {
 
 mod mongo {
     use super::*;
-    use crate::store::{
-        agent_ownership::MongoAgentOwnership,
-        sandbox_maintenance::mongo_integration_tests::database,
-    };
+    use crate::store::agent_ownership::MongoAgentOwnership;
     use layer2_core::{
         agent_ownership::{AgentPlacementTarget, OwnershipStore},
         AgentId,
     };
-    use mongodb::bson::{doc, Document};
+    use mongodb::bson::{doc, Bson, Document};
+    use mongodb::Client;
 
     #[tokio::test]
     #[ignore = "requires the disposable Mongo replica-set runner"]
     async fn same_parent_agents_use_one_placement_for_acquisition_and_retry() {
-        let (client, name, _store) = database().await;
+        let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
+            .expect("CHRONO_TEST_MONGODB_URI must name a MongoDB replica set");
+        let name = format!("cma_e2_placement_{}", uuid::Uuid::new_v4().simple());
+        let client = Client::with_uri_str(uri).await.unwrap();
         let database = client.database(&name);
+        database.create_collection("agents").await.unwrap();
         let store = MongoAgentOwnership::open(&client, &name).await.unwrap();
         for id in ["a", "b"] {
             store.register(member(id)).await.unwrap();
@@ -280,6 +395,26 @@ mod mongo {
                 agent_id: AgentId(id.into()),
                 sandbox_id: parent.clone(),
             };
+            for malformed in [
+                doc! {"sandbox_id": [parent.as_str()]},
+                doc! {"record.sandbox_id": [parent.as_str()]},
+                doc! {"shard_id": [i32::from(shard)]},
+                doc! {"shard_id": f64::from(shard)},
+            ] {
+                agents
+                    .update_one(doc! {"_id": id}, doc! {"$set": malformed})
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    store.acquire(&target, "b").await,
+                    Err(OwnershipError::Stale)
+                );
+                assert!(store.owner(&target.agent_id).await.unwrap().is_none());
+                agents.update_one(doc! {"_id": id}, doc! {"$set": {
+                    "sandbox_id": parent.as_str(), "record.sandbox_id": parent.as_str(),
+                    "shard_id": if id.ends_with("first") { Bson::Int32(i32::from(shard)) } else { Bson::Int64(i64::from(shard)) },
+                }}).await.unwrap();
+            }
             assert!(store.acquire(&target, "a").await.unwrap().is_none());
             let first = store.acquire(&target, "b").await.unwrap().unwrap();
             assert_eq!(first.token.instance_id, "b");

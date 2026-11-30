@@ -158,9 +158,17 @@ impl ScheduledWork {
         if spent.is_empty() {
             return;
         }
+        let routing = self.routing.clone();
         let worker = Arc::clone(&self.worker);
-        let metadata = TaskMetadata::new(TaskKind::ClaimRetryReap(view.placement_revision()));
+        let revision = view.placement_revision();
+        let metadata = TaskMetadata::new(TaskKind::ClaimRetryReap(revision));
         let task = self.tasks.spawn(async move {
+            if routing
+                .snapshot(Instant::now())
+                .is_none_or(|view| view.placement_revision() != revision)
+            {
+                return Ok(TaskOutput::ReapedClaimRetries(Vec::new()));
+            }
             let checked = futures_util::future::join_all(spent.into_iter().map(|entry| {
                 let worker = &worker;
                 async move {

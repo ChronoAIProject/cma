@@ -14,7 +14,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 enum Change<'a> {
-    Acquire(&'a AgentPlacementTarget, &'a str, &'a Membership),
+    Acquire(&'a AgentPlacementTarget, &'a str),
     Renew(RenewalDiagnostic<'a>),
     Release(&'a OwnershipToken),
 }
@@ -68,10 +68,8 @@ impl MongoAgentOwnership {
         target: &AgentPlacementTarget,
         instance: &str,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
-        let membership = self.membership().await?;
         self.ensure_owner_row(&target.agent_id).await?;
-        self.change(Change::Acquire(target, instance, &membership))
-            .await
+        self.change(Change::Acquire(target, instance)).await
     }
 
     async fn ensure_owner_row(&self, id: &AgentId) -> Result<(), OwnershipError> {
@@ -201,7 +199,10 @@ impl MongoAgentOwnership {
                 AttemptOutcome::Finished(result) => return Ok(result),
                 AttemptOutcome::Retry(error) => {
                     let backoff = Instant::now();
-                    wait_after_abort(error, &mut delay, last_conflict).await;
+                    // A competing transaction can retain the shared member row across retries.
+                    *last_conflict = Some(error.to_string());
+                    tokio::time::sleep(delay).await;
+                    delay = (delay * 2).min(Duration::from_millis(100));
                     if let Some(diagnostic) = change.renewal() {
                         diagnostic.backoff_completed(backoff.elapsed());
                     }
@@ -221,9 +222,8 @@ impl MongoAgentOwnership {
         change.phase("start_transaction");
         let result = match start_transaction(session).await {
             Ok(()) => match change {
-                Change::Acquire(target, instance, membership) => {
-                    self.acquire_attempt(target, instance, membership, session)
-                        .await
+                Change::Acquire(target, instance) => {
+                    self.acquire_attempt(target, instance, session).await
                 }
                 Change::Renew(diagnostic) => self.renew_attempt(diagnostic, session).await,
                 Change::Release(token) => self.release_attempt(token, session).await,
@@ -265,14 +265,22 @@ impl MongoAgentOwnership {
         &self,
         target: &AgentPlacementTarget,
         instance: &str,
-        membership: &Membership,
         session: &mut ClientSession,
     ) -> Result<Option<OwnershipLease>, AttemptError> {
         let id = &target.agent_id;
         let parent = target.sandbox_id.as_str();
         let shard_id = i32::from(sandbox_shard_id(parent));
-        if self.database.collection::<Document>(super::super::sandbox_mongo::AGENTS)
-            .find_one(doc! {"_id": id.as_str(), "sandbox_id": parent, "record.sandbox_id": parent, "shard_id": shard_id})
+        if self
+            .database
+            .collection::<Document>(super::super::sandbox_mongo::AGENTS)
+            .find_one(doc! {"_id": id.as_str(), "$expr": {"$and": [
+                {"$eq": [{"$type": "$sandbox_id"}, "string"]},
+                {"$eq": ["$sandbox_id", {"$literal": parent}]},
+                {"$eq": [{"$type": "$record.sandbox_id"}, "string"]},
+                {"$eq": ["$record.sandbox_id", {"$literal": parent}]},
+                {"$in": [{"$type": "$shard_id"}, ["int", "long"]]},
+                {"$eq": ["$shard_id", shard_id]},
+            ]}})
             .projection(doc! {"_id": 1})
             .session(&mut *session)
             .await?
@@ -309,7 +317,9 @@ impl MongoAgentOwnership {
                 Ok(None)
             };
         }
-        if crate::agent_manager::shard_router::preferred_member(&target.sandbox_id, membership)?
+        // Each retry selects from a fresh store sample after checking the incumbent.
+        let membership = self.current_membership().await?;
+        if crate::agent_manager::shard_router::preferred_member(&target.sandbox_id, &membership)?
             .is_none_or(|member| member.instance_id != instance)
         {
             return Ok(None);
@@ -481,17 +491,4 @@ fn acquisition_outcome(result: &mongodb::error::Result<Option<Document>>) -> Cas
             _ => CasOutcome::Other,
         },
     }
-}
-
-// Another Agent's valid effect can hold the shared member document for longer
-// than five immediate attempts. Retry definite aborts within the same absolute
-// store deadline, with a short delay so the competing transaction can finish.
-async fn wait_after_abort(
-    error: mongodb::error::Error,
-    delay: &mut Duration,
-    last_conflict: &mut Option<String>,
-) {
-    *last_conflict = Some(error.to_string());
-    tokio::time::sleep(*delay).await;
-    *delay = (*delay * 2).min(Duration::from_millis(100));
 }
