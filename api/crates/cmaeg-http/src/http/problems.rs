@@ -16,6 +16,7 @@ pub fn problem(status: StatusCode, code: ProblemCode, detail: impl Into<String>)
 }
 
 pub fn problem_document(body: Problem) -> Response {
+    let code = body.code;
     let label = serde_json::to_value(body.code)
         .unwrap()
         .as_str()
@@ -28,6 +29,7 @@ pub fn problem_document(body: Problem) -> Response {
         HeaderValue::from_static("application/problem+json"),
     );
     response.extensions_mut().insert(RefusalReason(label));
+    response.extensions_mut().insert(code);
     response
 }
 
