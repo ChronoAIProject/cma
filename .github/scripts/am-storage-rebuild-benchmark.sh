@@ -98,9 +98,11 @@ receipt.write_text(json.dumps(sections, sort_keys=True) + "\n")
 PYTHON
 }
 assert_binary warm
+cp "$binary" "$evidence/warm.cma"
 rm -rf -- "$CARGO_TARGET_DIR"
 run_timed clean >"$evidence/clean.ndjson"
 assert_binary clean
+python3 /elf-diff.py "$evidence/warm.cma" "$binary" "$(dirname "$result")/elf-diff.json"
 
 python3 - "$evidence" "$result" "$source_sha" "$rust_version" <<'PY'
 import json
