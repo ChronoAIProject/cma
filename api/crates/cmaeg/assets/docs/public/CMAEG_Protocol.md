@@ -1054,6 +1054,15 @@ The result contains `consumer_id`, `transport_conversation_id`, and `mapping`
 with `binding_id`, `generation`, canonical `conversation_id`, `agent_id`,
 conversation `state`, nullable `agent_status`, and optional `incarnation` (absent or zero means no reset). A null Agent status means
 the retained mapping has no Agent record; `deleted` means a tombstone remains.
+The top-level `reset_advice` object contains `eligible` and a nullable `reason`.
+`eligible: true` with `reason: null` means the current mapping passed the
+server's read-only reset eligibility checks. When `eligible` is false, `reason`
+is a partition reset refusal code, such as `partition_reset_disabled`,
+`partition_reset_cleanup_pending`, or `partition_reset_parents_unavailable`.
+`partition_reset_eligibility_unknown` covers unavailable advice and operations
+whose eligibility cannot be determined from the source mapping, including
+profile transfers. The reset request checks the Channel version, current
+authority, and admission conditions again.
 An `existing_agent` target resolves its canonical shared conversation alias.
 Inspection never reserves, recreates, deletes, or rebinds an Agent. A 404 can
 mean no mapping exists in the current binding generation. Provider managers
@@ -1077,8 +1086,9 @@ reset. Worker credentials are refused. `X-CMAEG-Owner` may select an organizatio
 through the existing owner authentication path; both its subject and owner kind
 must match the channel.
 
-1. Inspect the partition and retain its exact raw partition key and current
-   mapped Agent ID. Read the channel's current version.
+1. Inspect the partition and use `reset_advice.eligible` to decide whether to
+   offer a new reset. Retain its exact raw partition key and current mapped
+   Agent ID. Read the channel's current version.
 2. Send `POST /v1/channels/{channel_id}/partition/resets` with exactly one
    `Idempotency-Key` containing 1–128 visible ASCII bytes (no whitespace), and
    the request below. Unknown fields, including profile or scope overrides,
@@ -1147,12 +1157,11 @@ not affect replay. Omitted and null `consumer_id` are equivalent; explicitly
 sending `"default"` is a different request representation. Keep that choice
 unchanged on retries.
 
-A concurrent channel edit can occur after the initial version check. A committed
-response describes the authorized snapshot and is returned even if channel
-metadata subsequently changes. A retry after version, owner, consumer, provider,
-or default-binding changes may refuse before CMA can look up its receipt.
-Inspect and reconcile the prior operation; do not silently refresh the version,
-change its scope, or generate another key to work around an uncertain result.
+A committed response describes the authorized snapshot. After a metadata edit,
+the original key and request can recover the committed receipt under the same
+current owner, consumer and binding authority. A stale version with no matching
+receipt returns 409. An authority change can prevent recovery. Keep the original
+version, scope and key while reconciling an uncertain operation.
 
 Recognized reset refusals return HTTP 409, `Problem.code=conflict`, and exactly
 one of these fixed values in `Problem.detail`:
