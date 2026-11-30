@@ -1,6 +1,9 @@
 use std::time::{Duration, SystemTime};
 
-use layer2_core::sandbox::store::{SandboxLifecycleStore, SandboxStoreError, SandboxTransaction};
+use layer2_core::sandbox::store::{
+    SandboxLifecycleStore, SandboxStoreError, SandboxTransaction, SandboxTransactionError,
+    SandboxTransactionOutcome,
+};
 use layer2_core::sandbox::work_retry::WorkRetryFailure;
 use layer2_core::sandbox::{
     Sandbox, SandboxEventKind, SandboxStatus, SandboxWorkStep, TypedFailure,
@@ -8,12 +11,11 @@ use layer2_core::sandbox::{
 use layer2_core::{rfc3339_at, seconds_from_rfc3339};
 use layer3_adapter::{AdapterError, RuntimeHandle};
 
-use crate::sandbox::credential::CredentialError;
+use super::{retirement_credentials::OwnerReauthorization, SandboxDependencyError, SandboxWorker};
 use crate::sandbox::funding::FundingError;
-
-use super::{SandboxDependencyError, SandboxWorker};
-
+mod credential_failure;
 mod credential_policy;
+pub(super) use credential_failure::credential_failure;
 pub(super) use credential_policy::{
     credential_rotation_at, credential_valid_for_delivery, material_matches,
 };
@@ -55,7 +57,8 @@ impl SandboxWorker {
             event_at,
             event,
         )
-        .await
+        .await?;
+        Ok(())
     }
 
     pub(super) async fn advance_status(
@@ -71,12 +74,25 @@ impl SandboxWorker {
 
     pub(super) async fn advance_status_at(
         &self,
-        mut sandbox: Sandbox,
+        sandbox: Sandbox,
         status: SandboxStatus,
         next: SandboxWorkStep,
         now: SystemTime,
         ready_at: SystemTime,
     ) -> Result<(), SandboxStoreError> {
+        Ok(self
+            .advance_status_with_outcome(sandbox, status, next, now, ready_at)
+            .await?)
+    }
+
+    pub(super) async fn advance_status_with_outcome(
+        &self,
+        mut sandbox: Sandbox,
+        status: SandboxStatus,
+        next: SandboxWorkStep,
+        now: SystemTime,
+        ready_at: SystemTime,
+    ) -> Result<(), SandboxTransactionError> {
         let expected_revision = sandbox.revision;
         let previous = sandbox.status;
         let fence = self.claimed_fence(&sandbox)?;
@@ -99,6 +115,7 @@ impl SandboxWorker {
             },
         )
         .await
+        .map(|_| ())
     }
 
     pub(super) async fn handle_failure(
@@ -133,7 +150,8 @@ impl SandboxWorker {
             event_at,
             SandboxEventKind::Failed { failure: typed },
         )
-        .await
+        .await?;
+        Ok(())
     }
 
     pub(super) async fn retry_failure(
@@ -142,6 +160,12 @@ impl SandboxWorker {
         failure: WorkerFailure,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
+        let reauthorization = failure.reauthorization.as_deref().copied();
+        if let Some(OwnerReauthorization::Replace(authority)) = reauthorization {
+            return self
+                .replace_retirement_admission(sandbox, authority, now)
+                .await;
+        }
         let decision = self.retry_decision(&sandbox, &failure, self.config.retry_delay);
         let telemetry = self.retry_telemetry(&sandbox, &failure, decision, now);
         let native_retry = self.native_retry_class(&sandbox, &failure);
@@ -149,10 +173,20 @@ impl SandboxWorker {
         let step = sandbox.work.step;
         let fence = self.claimed_fence(&sandbox)?;
         let event_at = rfc3339_at(now);
-        let exhausted = sandbox.status == SandboxStatus::Retiring
-            && step.is_retirement()
-            && sandbox.work.attempts >= failure.retry_kind().retry_budget();
-        if exhausted {
+        let exhausted = self.retirement_retry_exhausted(&sandbox, &failure).await?;
+        let recovery = super::retirement_credentials::park_reauthorization(
+            &mut sandbox,
+            reauthorization,
+            exhausted,
+            now,
+        );
+        if let Some(ready_at) = recovery {
+            sandbox
+                .work
+                .retry(&self.config.holder, fence, ready_at)
+                .map_err(|_| SandboxStoreError::Conflict)?;
+        } else if exhausted {
+            sandbox.work.retirement_credential_recovery = None;
             sandbox
                 .work
                 .stop_retirement(&self.config.holder, fence)
@@ -175,7 +209,7 @@ impl SandboxWorker {
         } else {
             failure.typed()
         };
-        commit_advance(
+        let outcome = commit_advance(
             &self.dependencies.store,
             expected_revision,
             sandbox,
@@ -187,7 +221,7 @@ impl SandboxWorker {
         )
         .await?;
         if exhausted {
-            metrics::counter!("cma_sandbox_retirement_retry_exhausted_total").increment(1);
+            record_retirement_exhaustion(outcome);
             return Ok(());
         }
         super::retry::native_retry_published(native_retry);
@@ -214,12 +248,12 @@ async fn commit_advance(
     sandbox: Sandbox,
     event_at: String,
     event: SandboxEventKind,
-) -> Result<(), SandboxStoreError> {
+) -> Result<SandboxTransactionOutcome, SandboxTransactionError> {
     sandbox.validate().map_err(|error| {
         SandboxStoreError::Corrupt(format!("advanced sandbox is invalid: {error}"))
     })?;
     store
-        .commit(SandboxTransaction::SaveSandboxAndAppend {
+        .commit_with_outcome(SandboxTransaction::SaveSandboxAndAppend {
             command_revival: None,
             released_runtime: None,
             expected_revision,
@@ -229,6 +263,15 @@ async fn commit_advance(
         })
         .await
 }
+
+fn record_retirement_exhaustion(outcome: SandboxTransactionOutcome) {
+    if outcome == SandboxTransactionOutcome::Applied {
+        metrics::counter!("cma_sandbox_retirement_retry_exhausted_total").increment(1);
+    }
+}
+
+#[cfg(test)]
+mod retirement_metrics_tests;
 
 pub(super) fn runtime(sandbox: &Sandbox) -> Option<RuntimeHandle> {
     sandbox
@@ -263,6 +306,7 @@ pub(super) struct WorkerFailure {
     detail: String,
     retryable: bool,
     retry_kind: WorkRetryFailure,
+    reauthorization: Option<Box<OwnerReauthorization>>,
     pub(super) native_claim_pending: bool,
     pub(super) startup_hold: bool,
     pub(super) credential_issuance_pending: bool,
@@ -307,6 +351,7 @@ impl WorkerFailure {
         Self {
             class,
             detail: safe_detail(detail),
+            reauthorization: None,
             retryable,
             native_claim_pending: false,
             startup_hold: false,
@@ -393,33 +438,10 @@ pub(super) fn adapter_failure(error: AdapterError) -> WorkerFailure {
 
 pub(super) use super::install_failure::install_failure;
 
-pub(super) fn credential_failure(error: CredentialError) -> WorkerFailure {
-    match error {
-        CredentialError::Uncertain => {
-            let mut failure = WorkerFailure::waiting(
-                "credential issuance is uncertain; reconciliation will retry",
-            );
-            failure.credential_issuance_pending = true;
-            failure
-        }
-        CredentialError::ServiceNotGranted(service) => {
-            WorkerFailure::service_not_granted(service.as_str())
-        }
-        CredentialError::Unavailable(_) => {
-            WorkerFailure::retryable("credential dependency unavailable")
-        }
-
-        CredentialError::Security(_) => {
-            WorkerFailure::terminal_security("credential authority was refused")
-        }
-    }
-}
-
 pub(super) fn dependency_failure(error: SandboxDependencyError) -> WorkerFailure {
     match error {
         SandboxDependencyError::AgentsStopping => {
-            WorkerFailure::retryable("lifecycle dependency unavailable")
-                .with_retry_kind(WorkRetryFailure::Waiting)
+            WorkerFailure::waiting(super::AGENTS_STOPPING_DETAIL)
         }
         SandboxDependencyError::Transient(detail) => WorkerFailure::retryable(
             "lifecycle dependency unavailable",

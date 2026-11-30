@@ -168,12 +168,18 @@ impl AgentOperationService {
                 metadata,
             });
         }
-        logs.extend(
-            next.conversation
-                .observations
-                .metadata
-                .record_task_preview(&text),
-        );
+        let onboarding_setup = self
+            .trigger_authority
+            .as_ref()
+            .is_some_and(|authority| authority.fence().binding().is_onboarding_setup());
+        if !onboarding_setup {
+            logs.extend(
+                next.conversation
+                    .observations
+                    .metadata
+                    .record_task_preview(&text),
+            );
+        }
         if let Some(authority) = &self.trigger_authority {
             super::agent_io::trigger::fence_first(
                 authority,
@@ -388,7 +394,22 @@ impl AgentOperationService {
         target: &AgentRuntimeTarget,
         required: &[RuntimeCapability],
     ) -> Result<(), AgentOperationError> {
-        let connection = self.runtimes.resolve(target).await.map_err(runtime_error)?;
+        let connection = match self.runtimes.resolve(target).await {
+            Ok(connection) => connection,
+            Err(error) => {
+                if self.command_claim.is_some()
+                    && matches!(
+                        error,
+                        super::AgentRuntimeError::NotFound
+                            | super::AgentRuntimeError::StaleGeneration
+                    )
+                {
+                    self.runtimes.recover_missing_attachment(target).await;
+                    return Err(AgentOperationError::RuntimeAttachmentUnavailable(error));
+                }
+                return Err(runtime_error(error));
+            }
+        };
         connection
             .capabilities
             .require(required.iter().copied())

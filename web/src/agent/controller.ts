@@ -28,17 +28,18 @@ import {
   approvalProjectionView,
 } from './transport/approvalProjectionObserver';
 import { followV2Agent } from './transport/replay';
+import { noteTerminalProjection } from './transport/terminalTiming';
 import { useAgentActions } from './actions';
-import { lifecycleCommands } from './lifecycleCommands';
+import { lifecycleCommands, sameStopResponse } from './lifecycleCommands';
 import { useAgentActionError, useAgentIdentityChange } from './actionError';
-import { useControlStatus } from './transport/controlStatus';
+import { useStopObservation } from './transport/useStopObservation';
+import { useFirstReplyStop } from './transport/firstReplyStop';
 import { useQueuedInputs } from './transport/queuedInputsStatus';
 import { usePresentedAgent, usePresentedRetainedInputs } from './presentation';
 import { useAgentSummary } from './useAgentSummary';
 import type { AgentCommand, AgentController, AgentControllerOptions } from './controllerTypes';
 export type { AgentCommand, AgentController } from './controllerTypes';
 export type { AgentResourceState, ApprovalDecision } from './controllerTypes';
-
 export function useAgentController(
   client: CmaWebClient,
   agentId: string | undefined,
@@ -77,6 +78,7 @@ export function useAgentController(
     state.status === 'ready' &&
     state.detail.id === agentId &&
     state.conversation.activeRunId !== undefined;
+  const responseTarget = activeTurn ? state.conversation.responseBinding : undefined;
   const [pending, setPending] = useState<AgentCommand>();
   const [actionError, setActionError, recoverInputError] = useAgentActionError();
   const [streamError, setStreamError] = useState<string>();
@@ -119,6 +121,7 @@ export function useAgentController(
     [agentId, setState],
   );
   const reload = useAgentReload(
+    client,
     agentId,
     stateRef,
     setState,
@@ -252,7 +255,6 @@ export function useAgentController(
     suspended,
     metadataVersion,
   ]);
-
   const historyUnavailable =
     state.status === 'ready' && state.detail.id === agentId && state.historyUnavailable === true;
   const historyLoading =
@@ -261,6 +263,14 @@ export function useAgentController(
   const controlReady = controlReadiness.controlBaselineReady(state, agentId, suspended);
   const v2 =
     !suspended && state.status === 'ready' && state.detail.id === agentId ? state.v2 : undefined;
+  const { controlStatus, stop } = useStopObservation(
+    v2,
+    responseTarget,
+    stateRef,
+    onIdentityChange,
+    reload,
+    pending,
+  );
   useHistoryRetry({
     agentId,
     client,
@@ -283,7 +293,6 @@ export function useAgentController(
       ? state.replayReady === true || !historyIncomplete
       : state.conversation.agentCursor !== undefined) &&
     (v2 !== undefined || (pending !== 'send' && pending !== 'approval'));
-
   const provisioning =
     !suspended &&
     state.status === 'ready' &&
@@ -292,7 +301,7 @@ export function useAgentController(
     (state.detail.status === 'starting' ||
       (state.detail.firstMessage !== undefined &&
         !['completed', 'failed', 'recovery_required'].includes(state.detail.firstMessage.state)));
-  usePreparationProgress({
+  const setupAuthority = usePreparationProgress({
     agentId,
     client,
     pending,
@@ -304,6 +313,7 @@ export function useAgentController(
     hierarchyChanged,
     onIdentityChange,
     wake: readinessWake,
+    authority: options,
   });
   useEffect(() => {
     if (!replayEnabled || agentId === undefined) return;
@@ -345,11 +355,13 @@ export function useAgentController(
                 agentId,
                 current.historyLoading === true || current.historyUnavailable === true,
               );
+              noteTerminalProjection(current.conversation, conversation, frame, controller.signal);
               liveCursor.current = conversation.cursor;
               setState({ ...current, conversation });
             },
             setStreamError,
             observeApprovalProjection(v2, agentId, controller.signal, stateRef, setState),
+            stop,
           );
     void replay.catch((error: unknown) => {
       if (controller.signal.aborted || onIdentityChange(error)) return;
@@ -370,8 +382,8 @@ export function useAgentController(
     stateRef,
     onIdentityChange,
     readinessWake,
+    stop,
   ]);
-
   useLayoutEffect(() => {
     return () => {
       const controller = actionAbortRef.current;
@@ -419,7 +431,10 @@ export function useAgentController(
     onIdentityChange,
     recoverInputError,
   );
-  const controlNotice = useControlStatus(v2, onIdentityChange);
+  const responseControls = useFirstReplyStop(
+    state,
+    controlReadiness.responseControlAvailability(state, agentId, suspended),
+  );
   const queuedInputs = useQueuedInputs(
     v2,
     controlReady,
@@ -431,13 +446,14 @@ export function useAgentController(
       ? state.conversation.messages
       : undefined,
   );
+  const lifecycle = lifecycleCommands(client, command);
   return {
     retained,
     ...retainedInputs,
     queuedInputs: v2 === undefined ? undefined : queuedInputs,
-    controlNotice,
+    ...controlStatus,
     controlBaselineReady: controlReady,
-    responseControls: controlReadiness.responseControlAvailability(state, agentId, suspended),
+    responseControls,
     controlsUnavailable: controlReadiness.controlsUnavailable(state, v2 !== undefined, suspended),
     recoverPending: v2 === undefined && legacy === undefined ? undefined : recoverPending,
     state: presented,
@@ -446,6 +462,7 @@ export function useAgentController(
       ? { state: 'unavailable', notice: 'Agent access is being checked. Live resources are held.' }
       : resourceAvailability,
     progressObservation,
+    setupAuthority,
     pending,
     initialSendPending: pending === 'send' && initialSend,
     actionError: actionError ?? streamError,
@@ -470,6 +487,14 @@ export function useAgentController(
         : (content, onAccepted, onReceiptObserved, onRefused, onOrdinaryInput) =>
             run(content, onAccepted, onReceiptObserved, onRefused, 'interrupt', onOrdinaryInput),
     approve: (approvalId, decision) => run({ id: approvalId, decision }),
-    ...lifecycleCommands(client, command),
+    ...lifecycle,
+    interrupt: async () => {
+      if (sameStopResponse(state, stateRef.current)) await lifecycle.interrupt();
+    },
+    interruptForControl: async () => {
+      if (!sameStopResponse(state, stateRef.current))
+        throw new Error('This response is no longer active.');
+      await lifecycle.interruptForControl();
+    },
   };
 }

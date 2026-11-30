@@ -3,6 +3,7 @@
 mod acp;
 mod acp_context_refresh;
 mod acp_correlation;
+mod acp_credit_diagnostic;
 mod acp_credit_failure;
 mod acp_handshake;
 mod acp_inbound;
@@ -32,6 +33,7 @@ mod deployment_request;
 mod home;
 #[cfg(test)]
 mod home_tests;
+mod hosted_control_transport;
 #[cfg(test)]
 mod indexed_ledger_hold_tests;
 mod inspection_timing;
@@ -48,6 +50,7 @@ mod provider_endpoint;
 mod provider_http;
 mod provider_tools;
 mod provider_transport;
+pub(crate) use provider_transport::NativeHttpObservation;
 #[cfg(test)]
 mod released_selection_tests;
 mod reply;
@@ -79,12 +82,13 @@ pub use deployment::{
     HostedDeployment, MODEL_PROXY_BASE_URL, NYXID_PROXY_BASE_URL, PLACEHOLDER_CREDENTIAL,
 };
 pub(crate) use deployment_request::JOURNAL_RECOVERY;
+pub use hosted_control_transport::HostedControlTransport;
 pub use managed_context::HostedContextRefresh;
 pub use memory::{InMemoryHostedBackend, InMemoryRuntimeSnapshot};
 pub(crate) use nonexecuting::IdleBootstrapProof;
 #[doc(hidden)]
 pub use nonexecuting::NonexecutingRuntimeProof;
-pub use provider_backend::{HostedControlTransport, ProviderHostedBackend};
+pub use provider_backend::ProviderHostedBackend;
 pub use provider_tools::{
     HostedProviderToolBinding, HostedProviderToolSource, HostedToolOpenReceipt,
 };

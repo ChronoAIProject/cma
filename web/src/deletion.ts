@@ -10,6 +10,7 @@ import { sandboxRetirementFailed, sandboxRetirementWaitExceeded } from './sandbo
 import {
   sandboxDeletionReason,
   sandboxHasParkedRuntimeUpdate,
+  workspaceDeletionReason,
 } from './sandbox/deletionEligibility';
 
 export type DeleteAction = Extract<
@@ -20,6 +21,7 @@ export interface DeletionRequest {
   readonly action: DeleteAction;
   readonly key: string;
   readonly accepted: boolean;
+  readonly acceptedAt?: string;
   readonly deleteSent?: boolean;
   readonly stop?: {
     readonly key: string;
@@ -160,12 +162,7 @@ export async function observeDeletion(
       observedAt: new Date().toISOString(),
       complete,
       events,
-      blocked:
-        sandbox.status === 'paused'
-          ? 'Resume the Sandbox before deleting this Workspace.'
-          : sandbox.lifecycle?.checkpoint !== undefined
-            ? 'Wait for the Sandbox to finish saving.'
-            : undefined,
+      blocked: workspaceDeletionReason(sandbox, workspace),
       failure: workspace.status === 'failed' ? workspace.failure : undefined,
       steps: [
         step('Stop Agents', complete || !live, accepted || workspace.status === 'removing'),
@@ -235,6 +232,10 @@ export async function observeDeletion(
           String(event.kind.step),
         ),
     );
+  const failure =
+    latestFailure !== undefined && !complete && !completed.has(latestFailure.kind.step)
+      ? (latestFailure.kind.failure as Failure)
+      : undefined;
   return {
     sandboxId: agent.sandbox.id,
     agent: { status: agent.status, workspaceId: agent.workspace.id, worktreeId: agent.worktree.id },
@@ -244,10 +245,7 @@ export async function observeDeletion(
     complete,
     events: [],
     agentEvents,
-    failure:
-      latestFailure !== undefined && !complete && !completed.has(latestFailure.kind.step)
-        ? (latestFailure.kind.failure as Failure)
-        : undefined,
+    failure,
     blocked,
     steps: [
       step('Confirm Agent stopped', closed, accepted),

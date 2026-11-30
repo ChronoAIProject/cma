@@ -1,6 +1,12 @@
 use std::collections::BTreeMap;
 
 const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
+const MAX_BUNDLE_BYTES: usize = 16 * 1024;
+
+const STRING_SETTINGS: &[&str] = &[
+    "CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT",
+    "CHRONO_MANAGED_MACHINE_RUNTIME_UPDATES",
+];
 
 // Each switch uses the startup lookup on its serving path. Switches that also
 // drive independent environment readers, such as role generation, stay standalone.
@@ -8,6 +14,7 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_ACCESS_SNAPSHOT_SESSION_ENABLED",
     "CHRONO_ACCOUNT_DELETION_ENABLED",
     "CHRONO_ACCOUNT_PRIVACY_EXPORT_ENABLED",
+    "CHRONO_ACTIVITY_INGRESS_AUDIT_ENABLED",
     "CHRONO_ADMISSION_CEILINGS_WRITES_ENABLED",
     "CHRONO_ADMISSION_CONTROL_WRITES_ENABLED",
     "CHRONO_AGENT_APPROVAL_BOUNDED_READS_ENABLED",
@@ -16,11 +23,15 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_AGENT_ENVIRONMENT_ASYNC_ENABLED",
     "CHRONO_AGENT_EVENT_PAGE_SINGLE_FENCE_ENABLED",
     "CHRONO_AGENT_FILE_READ_TIMINGS_ENABLED",
+    "CHRONO_AGENT_FILE_SINGLE_EXCHANGE_ENABLED",
+    "CHRONO_AGENT_FILE_WRITE_HANDOFF_ENABLED",
+    "CHRONO_AGENT_INCREMENTAL_TEXT_ENABLED",
     "CHRONO_AGENT_LOG_ACTIVE_PROOFS_ENABLED",
     "CHRONO_AGENT_LOG_SCAN_COOPERATIVE_ENABLED",
     "CHRONO_AGENT_LOG_SEGMENT_ADOPTION_ENABLED",
     "CHRONO_AGENT_MANAGER_FAILURE_CONTAINMENT_ENABLED",
     "CHRONO_AGENT_MODEL_CREDIT_REQUIRED",
+    "CHRONO_AGENT_MODEL_DISCOVERY_CACHE_ENABLED",
     "CHRONO_AGENT_OUTPUT_QUIET_COALESCE_ENABLED",
     "CHRONO_AGENT_RECONCILIATION_VALIDATION_REUSE_ENABLED",
     "CHRONO_AGENT_RESPONSE_BOUNDED_READS_ENABLED",
@@ -30,12 +41,14 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_AGENT_SESSION_GUIDANCE_V6_ENABLED",
     "CHRONO_AGENT_SESSION_GUIDANCE_V7_ENABLED",
     "CHRONO_AGENT_SESSION_GUIDANCE_V8_ENABLED",
+    "CHRONO_AGENT_SETTINGS_OWNER_RELAY_ENABLED",
     "CHRONO_AGENT_SHARED_OBSERVATION_ENABLED",
     "CHRONO_AGENT_SKILL_UPGRADE_ENABLED",
     "CHRONO_AGENT_STARTUP_SIBLING_HOLD_ENABLED",
     "CHRONO_AGENT_TITLE_BOUNDED_READS_ENABLED",
     "CHRONO_AGENT_TRANSCRIPT_BOUNDED_READS_ENABLED",
     "CHRONO_AM_BATCH_OWNERSHIP_RENEWAL",
+    "CHRONO_AM_MEMBER_WRITE_ADMISSION_ENABLED",
     "CHRONO_BOT_EFFECT_RESERVATIONS_ENABLED",
     "CHRONO_CMAEG_CONTEXT_DIAGNOSTICS_ENABLED",
     "CHRONO_DOCUMENT_DELETION_ENABLED",
@@ -45,6 +58,7 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_DOCUMENT_REVOCATION_RESERVE_ENABLED",
     "CHRONO_DOCUMENT_SOURCE_COMMITS_ENABLED",
     "CHRONO_DOCUMENT_STORAGE_RESILIENCE_ENABLED",
+    "CHRONO_FRESH_MACHINE_IMAGE_ORIGIN_ENABLED",
     "CHRONO_GITHUB_CONNECTION_APPROVAL_ENABLED",
     "CHRONO_GITHUB_CONNECTION_RECOVERY_ENABLED",
     "CHRONO_GITHUB_REPOSITORY_PREFLIGHT_ENABLED",
@@ -56,7 +70,10 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_MODEL_BUDGET_WRITES_ENABLED",
     "CHRONO_MODEL_REQUEST_BUDGET_WRITES_ENABLED",
     "CHRONO_NATIVE_CLOSE_AGENT_LANE_ENABLED",
+    "CHRONO_NATIVE_PREPARED_GUIDANCE_ALIGNMENT_ENABLED",
     "CHRONO_NYXID_PROXY_REPLAY_PRINCIPAL_ENABLED",
+    "CHRONO_NYXID_PROXY_REQUIRE_REQUEST_PROOF",
+    "CHRONO_OWNER_AGENT_RESTART_ENABLED",
     "CHRONO_PENDING_HOME_RECONCILIATION_ENABLED",
     "CHRONO_PLATFORM_COUNTER_SHARDS_ENABLED",
     "CHRONO_PLATFORM_SPEND_WRITES_ENABLED",
@@ -75,6 +92,8 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_SANDBOX_BATCHED_READS_ENABLED",
     "CHRONO_SANDBOX_CREATION_OUTCOME_LEGACY_CUSTODY",
     "CHRONO_SANDBOX_DETAIL_ENRICHMENT_CONCURRENT_ENABLED",
+    "CHRONO_SANDBOX_NATIVE_HOME_READINESS_RECHECK_ENABLED",
+    "CHRONO_SANDBOX_NATIVE_INSTALL_FALLBACK_ENABLED",
     "CHRONO_SANDBOX_RECONCILIATION_RESERVED_LANE_ENABLED",
     "CHRONO_SANDBOX_SNAPSHOT_READS_ENABLED",
     "CHRONO_SERVER_RATE_CONTROL_ENABLED",
@@ -82,51 +101,73 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_SERVICE_AUTHORIZATION_ENABLED",
     "CHRONO_SILENT_SIGN_IN_ENABLED",
     "CHRONO_STALE_TURN_TERMINAL_ENABLED",
+    "CHRONO_STARTUP_DOCUMENT_CONTAINMENT_ENABLED",
     "CHRONO_STRICT_INACTIVITY_SESSION_EVIDENCE_ENABLED",
     "CHRONO_USAGE_METRICS_ENABLED",
     "CHRONO_USAGE_SNAPSHOT_CURSORS_ENABLED",
     "CHRONO_V2_UI_TRANSPORT_ENABLED",
     "CHRONO_VISITOR_TWO_SANDBOX_DEFAULTS_ENABLED",
+    "CHRONO_WORKSPACE_AUTHORITY_RETRY_ENABLED",
 ];
 
-/// Read the optional bundle once, then let each existing reader parse its
-/// effective value. An explicitly set standalone value takes precedence.
+/// Read comma-separated key=value entries once. String settings use JSON string
+/// literals so delimiters and whitespace survive unchanged. Each existing reader
+/// validates its effective value, with an explicit standalone value taking precedence.
 pub(super) fn with_bundle(
     mut lookup: impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<impl FnMut(&str) -> Result<Option<String>, String>, String> {
     let raw = lookup(BUNDLE)?.unwrap_or_default();
-    let bundled = parse(raw.trim())?;
-    Ok(move |key: &str| Ok(lookup(key)?.or_else(|| bundled.get(key).map(bool::to_string))))
+    let bundled = parse(&raw)?;
+    Ok(move |key: &str| Ok(lookup(key)?.or_else(|| bundled.get(key).cloned())))
 }
 
-fn parse(raw: &str) -> Result<BTreeMap<String, bool>, String> {
-    let mut switches = BTreeMap::new();
-    if raw.is_empty() {
-        return Ok(switches);
+fn parse(raw: &str) -> Result<BTreeMap<String, String>, String> {
+    if raw.len() > MAX_BUNDLE_BYTES {
+        return Err(format!("{BUNDLE} exceeds {MAX_BUNDLE_BYTES} bytes"));
     }
-    for (index, entry) in raw.split(',').enumerate() {
-        let invalid = || {
-            format!(
-                "{BUNDLE} entry {} must be CHRONO switch=true or switch=false",
-                index + 1
-            )
-        };
+    let mut settings = BTreeMap::new();
+    let mut remaining = Some(raw.trim()).filter(|bundle| !bundle.is_empty());
+    let mut index = 0;
+    while let Some(entry) = remaining {
+        index += 1;
+        let invalid = || format!("{BUNDLE} entry {index} must be a key=value pair");
         let (name, value) = entry.split_once('=').ok_or_else(invalid)?;
         let name = name.trim();
-        if !SUPPORTED.contains(&name) {
-            return Err(format!(
-                "{BUNDLE} entry {} has an unsupported switch",
-                index + 1
-            ));
-        }
-        let value = match value.trim() {
-            "true" => true,
-            "false" => false,
-            _ => return Err(invalid()),
+        let (value, next) = if name.contains(',') {
+            return Err(invalid());
+        } else if STRING_SETTINGS.contains(&name) {
+            parse_string(value).ok_or_else(|| {
+                format!("{BUNDLE} entry {index} must use a JSON string value for {name}")
+            })?
+        } else if SUPPORTED.contains(&name) {
+            let (value, next) = value
+                .split_once(',')
+                .map_or((value, None), |(value, next)| (value, Some(next)));
+            let value = value.trim();
+            if !matches!(value, "true" | "false") {
+                return Err(format!(
+                    "{BUNDLE} entry {index} must set {name} to true or false"
+                ));
+            }
+            (value.to_owned(), next)
+        } else {
+            return Err(format!("{BUNDLE} entry {index} has an unsupported switch"));
         };
-        if switches.insert(name.to_owned(), value).is_some() {
-            return Err(format!("{BUNDLE} entry {} repeats a switch", index + 1));
+        if settings.insert(name.to_owned(), value).is_some() {
+            return Err(format!("{BUNDLE} entry {index} repeats {name}"));
         }
+        remaining = next;
     }
-    Ok(switches)
+    Ok(settings)
+}
+
+fn parse_string(raw: &str) -> Option<(String, Option<&str>)> {
+    let mut values = serde_json::Deserializer::from_str(raw).into_iter::<String>();
+    let value = values.next()?.ok()?;
+    let rest = raw.get(values.byte_offset()..)?.trim_start();
+    if rest.is_empty() {
+        Some((value, None))
+    } else {
+        Some((value, Some(rest.strip_prefix(',')?)))
+    }
 }

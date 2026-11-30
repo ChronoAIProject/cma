@@ -1,7 +1,6 @@
 import { selectAgentAction } from './agentActionDispatch';
 import { RuntimeAttentionDisclosure } from './RuntimeAttentionDisclosure';
 import { runtimeAttention } from './runtimeAttention';
-import { CharacterAvatar } from '../character/CharacterAvatar';
 import { Button } from '../ui/Button';
 import { useEffect, useMemo } from 'react';
 import {
@@ -16,11 +15,11 @@ import { useTaskClock } from './useTaskClock';
 import type { TreeProps } from './Tree';
 import { TreeRow } from './TreeRow';
 import { agentActions } from './treeActions';
-import { keyboardNavigation, agentSignal } from './treePresentation';
+import { agentListAction, agentSignal, keyboardNavigation } from './treePresentation';
 import { taskPresentation } from './taskPresentation';
 import { IconDataOutline16 } from '../ui/icons';
-import { sandboxChildStatus } from '../sandbox/lifecycle';
 import { taskTitle } from './taskTitle';
+import { duplicateActionTargetLabels } from './treeActionLabels';
 import type { AgentDetail, AgentSummary, SandboxDetail } from '../api/types';
 import { setupEnvironmentRoute, SETUP_ENVIRONMENT_NOTICE } from '../agent/setupEnvironment';
 
@@ -43,6 +42,12 @@ function agentCards(items: TreeProps['items']): readonly AgentCard[] {
         taskActivityOrder(b.agent) - taskActivityOrder(a.agent) ||
         a.agent.id.localeCompare(b.agent.id),
     );
+}
+
+function agentCardTitle(agent: AgentSummary): string {
+  return agent.status === 'starting'
+    ? agent.ownerTitle?.trim() || agent.title?.trim() || 'New agent'
+    : taskTitle(agent);
 }
 
 /** Agent view uses the same authorized hierarchy and parent lifecycle barriers. */
@@ -82,7 +87,7 @@ export function PersonalAgentTree({
   | 'onAgentIntent'
   | 'onAction'
 >) {
-  const cards = useMemo(
+  const allCards = useMemo(
     () =>
       agentCards(items).flatMap((card) => {
         const presentation = taskPresentation(
@@ -91,14 +96,27 @@ export function PersonalAgentTree({
           refreshError === undefined ? 'fresh' : 'stale',
           currentTask,
         );
-        if (
-          !presentation ||
-          (statusFilter && statusFilter !== 'all' && presentation.status !== statusFilter)
-        )
-          return [];
-        return [{ ...card, presentation }];
+        return presentation ? [{ ...card, presentation }] : [];
       }),
-    [items, statusFilter, refreshError, currentTask],
+    [items, refreshError, currentTask],
+  );
+  const cards = useMemo(
+    () =>
+      statusFilter && statusFilter !== 'all'
+        ? allCards.filter(({ presentation }) => presentation.status === statusFilter)
+        : allCards,
+    [allCards, statusFilter],
+  );
+  const actionTargetLabels = useMemo(
+    () =>
+      duplicateActionTargetLabels(
+        allCards.map(({ agent, presentation }) => ({
+          id: agent.id,
+          label: agentCardTitle(agent),
+          context: [presentation.label, presentation.parentNotice],
+        })),
+      ),
+    [allCards],
   );
   const listPrefetchAgent =
     active && route.kind !== 'agent' && refreshError === undefined ? cards[0]?.agent.id : undefined;
@@ -126,10 +144,7 @@ export function PersonalAgentTree({
     (card) => !collapsedCards.includes(card) && card.agent.id !== selectedRetired?.id,
   );
   const renderCard = ({ sandbox, agent, presentation }: (typeof cards)[number]) => {
-    const title =
-      agent.status === 'starting'
-        ? agent.ownerTitle?.trim() || agent.title?.trim() || 'New agent'
-        : taskTitle(agent);
+    const title = agentCardTitle(agent);
     const setupRoute = setupEnvironmentRoute(
       agent.status,
       agent.sandboxId,
@@ -140,6 +155,7 @@ export function PersonalAgentTree({
     const { status, label, parentNotice, showRunningTime } = presentation;
     const environmentNotice =
       parentNotice !== undefined || presentation.group === 'Status unavailable';
+    const ready = status === 'starting' || status === 'not_started';
     const displayedTime =
       environmentNotice || status === 'not_started'
         ? ''
@@ -153,19 +169,14 @@ export function PersonalAgentTree({
         level={1}
         label={title}
         accessibleLabel={`${title}, ${label}${parentNotice && parentNotice !== label ? `, ${parentNotice}` : ''}${displayedTime ? `, ${displayedTime}` : ''}`}
+        actionTargetLabel={actionTargetLabels.get(agent.id)}
         layout={environmentNotice ? 'stacked' : 'line'}
-        icon={
-          environmentNotice ? (
-            <IconDataOutline16 />
-          ) : (
-            agentSignal(
-              sandboxChildStatus(sandbox, agent.status),
-              agent.id,
-              24,
-              sandbox.color ?? taskColor(agent.id),
-            )
-          )
-        }
+        icon={agentSignal(
+          agentListAction(agent.status, sandbox, presentation),
+          label,
+          16,
+          sandbox.color ?? taskColor(agent.id),
+        )}
         route={{ kind: 'agent', agentId: agent.id }}
         selected={route.kind === 'agent' && route.agentId === agent.id}
         dimmed={sandbox.status === 'paused'}
@@ -177,14 +188,12 @@ export function PersonalAgentTree({
                 {parentNotice && parentNotice !== label ? ` · ${parentNotice}` : ''}
               </span>
             ) : (
-              <span className="sr-only">{label}</span>
+              <span className={ready ? 'task-ready' : undefined}>{label}</span>
             )}
-            {environmentNotice ? null : status === 'starting' || status === 'not_started' ? (
-              <span className="task-ready">{status === 'starting' ? 'Preparing' : 'Ready'}</span>
-            ) : showRunningTime ? (
+            {environmentNotice || ready ? null : showRunningTime ? (
               <span className="task-running">
                 <span aria-hidden="true" className="task-running__dot" />
-                {runningTaskTime(agent.taskStartedAt, now)}
+                <span className="task-running__time">{displayedTime}</span>
               </span>
             ) : !Number.isFinite(taskActivityOrder(agent)) ? (
               <span>Task time unavailable</span>
@@ -294,7 +303,7 @@ export function RetiredAgentRow({
         level={1}
         label={taskTitle(detail)}
         accessibleLabel={`${taskTitle(detail)}, Retired`}
-        icon={<CharacterAvatar pose="paused" still size={24} />}
+        icon={agentSignal('rest', 'Retired', 16)}
         route={{ kind: 'agent', agentId: detail.id }}
         selected
         meta={<span>Shown because you’re viewing it.</span>}

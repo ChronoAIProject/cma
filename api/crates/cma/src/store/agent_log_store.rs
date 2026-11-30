@@ -2,18 +2,19 @@
 use crate::store::{
     agent_log::read_entry,
     agent_log_integrity::{scan_collection, TransactionLogError},
-    agent_log_reads::integrity::{LogReadIntegrity, PreparedIntegrity},
+    agent_log_reads::integrity::{LogReadIntegrity, PreparedIntegrity, ReadHead},
     agent_log_segments::{self as segments, LogRange},
     agent_log_telemetry::ScanCaller,
     sandbox_mongo::MongoSandboxStore,
 };
 use layer2_core::{
-    sandbox::{store::SandboxStoreError, AgentLogEntry},
+    sandbox::{agent_io::CommandOutputBinding, store::SandboxStoreError, AgentLogEntry},
     AgentId,
 };
 use mongodb::{
     bson::{doc, Document, RawDocumentBuf},
     options::ReadConcern,
+    ClientSession,
 };
 
 type Result<T> = std::result::Result<T, SandboxStoreError>;
@@ -166,7 +167,95 @@ pub(in crate::store) async fn point(
     let Some(head) = PreparedIntegrity.read_head(store, id, &mut session).await? else {
         return Ok(None);
     };
-    if seq > head.last_seq {
+    point_at(store, id, seq, &head, &mut session).await
+}
+
+pub(in crate::store) async fn command_points(
+    store: &MongoSandboxStore,
+    binding: &CommandOutputBinding,
+) -> Result<(Option<AgentLogEntry>, Option<AgentLogEntry>)> {
+    let mut session = store
+        .client
+        .start_session()
+        .snapshot(true)
+        .await
+        .map_err(unavailable)?;
+    let id = &binding.agent_id;
+    let Some(head) = PreparedIntegrity.read_head(store, id, &mut session).await? else {
+        return Ok((None, None));
+    };
+    command_points_at(store, binding, &head, &mut session).await
+}
+
+async fn command_points_at(
+    store: &MongoSandboxStore,
+    binding: &CommandOutputBinding,
+    head: &ReadHead,
+    session: &mut ClientSession,
+) -> Result<(Option<AgentLogEntry>, Option<AgentLogEntry>)> {
+    let id = &binding.agent_id;
+    if head.segmented.is_some() {
+        let fence = point_at(store, id, binding.operation_sequence, head, session).await?;
+        let turn = point_at(store, id, binding.turn_sequence, head, session).await?;
+        return Ok((fence, turn));
+    }
+    let coordinates = [binding.operation_sequence, binding.turn_sequence]
+        .into_iter()
+        .filter(|seq| *seq > 0 && *seq <= head.last_seq)
+        .map(|seq| seq as i64)
+        .collect::<Vec<_>>();
+    let mut cursor = store
+        .agent_log
+        .find(doc! {"agent_id": id.as_str(), "seq": {"$in": coordinates}})
+        .limit(3)
+        .batch_size(3)
+        .read_concern(ReadConcern::snapshot())
+        .session(&mut *session)
+        .await
+        .map_err(unavailable)?;
+    let mut fence = None;
+    let mut turn = None;
+    while let Some(document) = cursor
+        .next(session)
+        .await
+        .transpose()
+        .map_err(unavailable)?
+    {
+        let row = read_entry(&document)?;
+        head.validate_lineage(&row)?;
+        if row.agent_id != *id {
+            return Err(SandboxStoreError::SequenceConflict);
+        }
+        if row.seq == binding.operation_sequence && fence.is_none() {
+            fence = Some(row);
+        } else if row.seq == binding.turn_sequence && turn.is_none() {
+            turn = Some(row);
+        } else {
+            return Err(SandboxStoreError::SequenceConflict);
+        }
+    }
+    Ok((fence, turn))
+}
+
+pub(super) async fn verify_command_at(
+    store: &MongoSandboxStore,
+    binding: &CommandOutputBinding,
+    head: &ReadHead,
+    session: &mut ClientSession,
+) -> Result<AgentLogEntry> {
+    let (fence, turn) = command_points_at(store, binding, head, session).await?;
+    binding.verify(fence.as_ref(), turn.as_ref())?;
+    turn.ok_or(SandboxStoreError::CommandOutputMismatch)
+}
+
+pub(super) async fn point_at(
+    store: &MongoSandboxStore,
+    id: &AgentId,
+    seq: u64,
+    head: &ReadHead,
+    session: &mut ClientSession,
+) -> Result<Option<AgentLogEntry>> {
+    if seq == 0 || seq > head.last_seq {
         return Ok(None);
     }
     let Some(segmented) = &head.segmented else {
@@ -174,7 +263,7 @@ pub(in crate::store) async fn point(
             .agent_log
             .find_one(doc! {"agent_id":id.as_str(),"seq":seq as i64})
             .read_concern(ReadConcern::snapshot())
-            .session(&mut session)
+            .session(&mut *session)
             .await
             .map_err(unavailable)?
             .as_ref()
@@ -197,7 +286,7 @@ pub(in crate::store) async fn point(
             through: seq,
             limit: 1,
         },
-        &mut session,
+        session,
         true,
         |entry| {
             head.validate_lineage(&entry)?;

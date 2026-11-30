@@ -8,10 +8,11 @@ use std::{
 };
 
 use super::{
-    api_error, rejected, unavailable, AgentSandboxClient, PodBinding, RuntimePermit,
-    RuntimePermitKind, RuntimeWorkloadClass,
+    api_error, observe_receiver_dependency, rejected, unavailable, AgentSandboxClient, PodBinding,
+    RuntimePermit, RuntimePermitKind, RuntimeWorkloadClass,
 };
-use crate::hosted::NativeRuntimeTransport;
+use crate::hosted::{NativeHttpObservation, NativeRuntimeTransport};
+use crate::owner_protocol::ReceiverSettlementFailure;
 use crate::{AdapterError, Result, RuntimeHandle};
 use kube::api::{AttachedProcess, Portforwarder};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -123,6 +124,7 @@ impl AgentSandboxClient {
         let started = tokio::time::Instant::now();
         let stream = tokio::time::timeout(OPEN_TIMEOUT, async {
             if self.pod_binding(runtime).await? != *expected {
+                NativeHttpObservation::record_origin(ReceiverSettlementFailure::AuthorityLost);
                 return Err(rejected("Sandbox Pod changed before runtime stream opened"));
             }
             let stream = match transport {
@@ -130,7 +132,7 @@ impl AgentSandboxClient {
                     self.portforward_stream(expected, permit).await?
                 }
                 NativeRuntimeTransport::KubernetesExec => {
-                    exec::open(self, expected, permit).await?
+                    exec::open(self, expected, permit, started + OPEN_TIMEOUT).await?
                 }
                 NativeRuntimeTransport::Direct => {
                     return Err(rejected("direct transport cannot open a Kubernetes stream"));
@@ -139,20 +141,21 @@ impl AgentSandboxClient {
             Ok(stream)
         })
         .await
-        .map_err(|_| unavailable("Kubernetes runtime stream opening timed out"))??;
+        .map_err(|_| stream_deadline())??;
         // Waiting for the control mutation does not consume the stream I/O
         // deadline; a slow Open retains its existing independent timeout.
         let remaining = OPEN_TIMEOUT.saturating_sub(started.elapsed());
         authorized.await?;
         tokio::time::timeout(remaining, async {
             if self.pod_binding(runtime).await? != *expected {
+                NativeHttpObservation::record_origin(ReceiverSettlementFailure::AuthorityLost);
                 return Err(rejected("Sandbox Pod changed while runtime stream opened"));
             }
             // No runtime request or token has been sent before both identity checks pass.
             Ok(stream)
         })
         .await
-        .map_err(|_| unavailable("Kubernetes runtime stream opening timed out"))?
+        .map_err(|_| stream_deadline())?
     }
 
     async fn portforward_stream(
@@ -190,17 +193,25 @@ impl AgentSandboxClient {
 
 fn stream_error(error: kube::Error) -> AdapterError {
     match error {
-        kube::Error::UpgradeConnection(kube::client::UpgradeConnectionError::ProtocolSwitch(
-            status,
-        )) => match status.as_u16() {
-            429 => AdapterError::AtCapacity("Kubernetes runtime stream was throttled".into()),
-            400 | 401 | 403 | 405 | 422 => {
-                rejected(&format!("Kubernetes rejected runtime stream ({status})"))
+        error @ kube::Error::UpgradeConnection(
+            kube::client::UpgradeConnectionError::ProtocolSwitch(status),
+        ) => {
+            observe_receiver_dependency(&error);
+            match status.as_u16() {
+                429 => AdapterError::AtCapacity("Kubernetes runtime stream was throttled".into()),
+                400 | 401 | 403 | 405 | 422 => {
+                    rejected(&format!("Kubernetes rejected runtime stream ({status})"))
+                }
+                _ => unavailable("Kubernetes runtime stream upgrade failed"),
             }
-            _ => unavailable("Kubernetes runtime stream upgrade failed"),
-        },
+        }
         other => api_error(other),
     }
+}
+
+fn stream_deadline() -> AdapterError {
+    NativeHttpObservation::record_origin(ReceiverSettlementFailure::Deadline);
+    unavailable("Kubernetes runtime stream opening timed out")
 }
 
 impl RuntimeStream {

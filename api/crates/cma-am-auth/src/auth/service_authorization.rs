@@ -12,7 +12,10 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use layer2_core::{resource_access::CredentialSource, ServiceId, StoreError, SubjectId};
+use layer2_core::{
+    resource_access::CredentialSource, sandbox::RetirementAuthorityVersion, ServiceId, StoreError,
+    SubjectId,
+};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -58,6 +61,12 @@ pub struct ConsentIdentity {
     pub missing: BTreeSet<ServiceId>,
 }
 
+#[async_trait::async_trait]
+pub trait RetirementWake: Send + Sync {
+    async fn wake_retirement(&self, owner: &SubjectId) -> Result<(), StoreError>;
+    fn notify_retirement_wake(&self);
+}
+
 /// Only a reviewed provider integration may implement a grant read or issue consent.
 /// None means the provider could not attest to the requested scope. It carries
 /// no information about the presence or absence of a grant.
@@ -80,6 +89,15 @@ pub trait GrantAuthority: Send + Sync {
         auth: &AuthState,
         subject: &SubjectId,
     ) -> Result<Option<VerifiedAccountGrant>, StoreError>;
+
+    async fn retirement_authority_version(
+        &self,
+        _auth: &AuthState,
+        _token: &SecretValue,
+        _required: &BTreeSet<ServiceId>,
+    ) -> Result<Option<RetirementAuthorityVersion>, StoreError> {
+        Ok(None)
+    }
 
     /// Authoritative, complete missing subset for this issuer, subject and set.
     async fn missing(
@@ -153,6 +171,34 @@ impl GrantAuthority for Unsupported {
 }
 
 impl AuthState {
+    pub fn with_retirement_wake(mut self: Arc<Self>, wake: Arc<dyn RetirementWake>) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("configure before sharing")
+            .retirement_wake = Some(wake);
+        self
+    }
+
+    pub fn retirement_wake_enabled(&self) -> bool {
+        self.retirement_wake.is_some()
+    }
+
+    pub(super) fn notify_retirement_wake(&self) {
+        if let Some(wake) = &self.retirement_wake {
+            wake.notify_retirement_wake();
+        }
+    }
+
+    pub(super) async fn wake_retirement(&self, owner: &SubjectId) -> Result<(), StoreError> {
+        let Some(wake) = &self.retirement_wake else {
+            return Ok(());
+        };
+        tokio::time::timeout(Duration::from_secs(3), wake.wake_retirement(owner))
+            .await
+            .map_err(|_| {
+                StoreError::Unavailable("retirement wake acknowledgement timed out".into())
+            })?
+    }
+
     pub fn with_service_authorization(
         mut self: Arc<Self>,
         enabled: bool,
@@ -168,6 +214,63 @@ impl AuthState {
                 .service_authorization = Some(provider);
         }
         self
+    }
+
+    /// Bind the provider's consent evidence to the retained credential supplied by the worker.
+    pub async fn retirement_authority_version(
+        &self,
+        owner: &SubjectId,
+        token: &SecretValue,
+        required: &BTreeSet<ServiceId>,
+    ) -> Result<Option<RetirementAuthorityVersion>, StoreError> {
+        let Some(provider) = self.service_authorization.as_ref() else {
+            return Ok(None);
+        };
+        let matches = |state: &super::persistence::SubjectAuthState| {
+            &state.subject == owner
+                && state
+                    .usable_tokens(SystemTime::now())
+                    .is_some_and(|current| current.access_token.expose() == token.expose())
+        };
+        if self
+            .standing
+            .authoritative(owner)
+            .await
+            .map_err(|_| StoreError::Unavailable("owner account standing is unavailable".into()))?
+        {
+            return Ok(None);
+        }
+        let Some(before) = self.store.subject(owner).await?.filter(matches) else {
+            return Ok(None);
+        };
+        let observed = provider
+            .retirement_authority_version(self, token, required)
+            .await?;
+        if !self
+            .store
+            .subject(owner)
+            .await?
+            .as_ref()
+            .is_some_and(|after| {
+                matches(after)
+                    && after.incarnation == before.incarnation
+                    && after.token_generation == before.token_generation
+            })
+        {
+            return Ok(None);
+        }
+        Ok(observed.map(|version| RetirementAuthorityVersion {
+            token_generation: Some(before.token_generation),
+            ..version
+        }))
+    }
+
+    pub async fn retirement_token_generation(&self, owner: &SubjectId) -> Result<u64, StoreError> {
+        Ok(self
+            .store
+            .subject(owner)
+            .await?
+            .map_or(0, |state| state.token_generation))
     }
 
     pub fn service_authorization_enabled(&self) -> bool {

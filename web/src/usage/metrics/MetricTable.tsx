@@ -10,7 +10,7 @@ import type { Metric, MetricsClient } from './model';
 import { sandboxCount } from './sandboxCount';
 import { MetricsNotice } from './MetricsNotice';
 import './UsageInventory.css';
-import type { MetricsFailure } from './failure';
+import { invalidatesUsageReport, type MetricsFailure } from './failure';
 import type { AllocationCoverageEvidence } from './allocationCoverage';
 
 export function MetricTable({
@@ -22,6 +22,8 @@ export function MetricTable({
   admin,
   active,
   measured,
+  allocationMetric,
+  onAllocationMetricChange,
   initialPage,
   onSort,
   onDetail,
@@ -36,10 +38,12 @@ export function MetricTable({
   readonly admin: boolean;
   readonly active: boolean;
   readonly measured: boolean;
+  readonly allocationMetric: Metric;
+  readonly onAllocationMetricChange: (metric: Metric) => void;
   readonly initialPage?: UsageMetricPage;
   readonly focusedMetric?: Metric;
   readonly onSort: (sort: UsageMetricSort) => void;
-  readonly onDetail: (row: UsageMetricRow) => void;
+  readonly onDetail: (row: UsageMetricRow, trigger?: HTMLElement | null) => void;
   readonly onFailure: (failure: MetricsFailure) => void;
   readonly actions?: (row: UsageMetricRow) => ReactNode;
 }) {
@@ -61,7 +65,7 @@ export function MetricTable({
   const records = useUsageRead(load, active && !(cursor === undefined && initialPage), api);
   const page = cursor === undefined && initialPage ? initialPage : records.data;
   useEffect(() => {
-    if (records.error?.denied || records.error?.expired) onFailure(records.error);
+    if (records.error && invalidatesUsageReport(records.error)) onFailure(records.error);
   }, [records.error, onFailure]);
   const column = (header: string, key?: UsageMetricSort): TableColumn => ({
     header,
@@ -108,6 +112,8 @@ export function MetricTable({
         reportId={reportId}
         reportCoverage={reportCoverage}
         active={active}
+        metric={allocationMetric}
+        onMetricChange={onAllocationMetricChange}
         onFailure={onFailure}
       />
       <div className="usage-section-heading">

@@ -179,7 +179,7 @@ async fn local_commit_wakes_before_fallback_and_precedes_stale_live() {
 async fn live_racing_durable_head_delivers_durable_first() {
     let (mut open, f, _) = prepared(true).await;
     publish(&open, "live after steering").await;
-    open.queue_live();
+    open.queue_live(false);
     append(
         &f.store,
         AgentLogKind::OwnerMessage {
@@ -280,6 +280,66 @@ async fn changed_head_keeps_tail_integrity_failure_visible() {
     let mut body = response(open).into_body().into_data_stream();
     assert!(next_wire(&mut body).await.contains("cma.agent.error"));
     assert!(body.next().await.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_event_page_reports_the_redacted_read_phase() {
+    use std::io::{self, Write};
+    use std::sync::Mutex;
+    use tracing::instrument::WithSubscriber;
+
+    #[derive(Clone, Default)]
+    struct Output(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Output {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    for enabled in [false, true] {
+        let (open, _, probe) = prepared(false).await;
+        let fixture_id = open.header.id.to_string();
+        probe.log_failed.store(true, Ordering::Relaxed);
+        let output = Output::default();
+        let writer = output.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(if enabled {
+                "info,cma_agent_event_read=debug"
+            } else {
+                "info"
+            })
+            .with_writer(move || writer.clone())
+            .without_time()
+            .with_ansi(false)
+            .finish();
+        let wire = async {
+            let mut body = response(open).into_body().into_data_stream();
+            let wire = next_wire(&mut body).await;
+            assert!(body.next().await.is_none());
+            wire
+        }
+        .with_subscriber(subscriber)
+        .await;
+        assert!(wire.contains("event: cma.agent.error"));
+        assert!(wire.contains("\"code\":\"agent_read_unavailable\""));
+        assert!(!wire.contains("private fixture store detail"));
+        let output = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+        if enabled {
+            assert!(output.contains("phase=\"event_log_page\""), "{output}");
+            assert!(output.contains("public_code=\"agent_read_unavailable\""));
+            assert!(output.contains("error_frame_emitted=true"));
+            assert!(!output.contains("private fixture store detail"));
+            assert!(!output.contains(&fixture_id));
+        } else {
+            assert!(!output.contains("Agent event stream read failed"));
+        }
+    }
 }
 
 #[path = "stream_wake_race_tests.rs"]

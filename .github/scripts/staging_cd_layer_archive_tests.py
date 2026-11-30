@@ -295,7 +295,9 @@ class ProducerTests(unittest.TestCase):
         release = yaml.safe_load((workflows / 'staging-release.yml').read_text())
         publisher = release['jobs']['publish']
         self.assertEqual(publisher['cache-mode'], 'read')
-        self.assertEqual(set(release['jobs']), {'publish', 'finalize'})
+        self.assertEqual(set(release['jobs']), {'native', 'publish', 'finalize'})
+        self.assertEqual(release['jobs']['native']['permissions'], {'contents': 'read', 'actions': 'read'})
+        self.assertEqual(publisher['needs'], 'native')
         step = next(s for s in publisher['steps'] if s.get('id') == 'seal-layer-archive')
         self.assertIn("vars.CMA_BOUNDED_LAYER_CACHE == 'true'", step['if'])
         self.assertIn('success()', step['if'])
@@ -335,7 +337,8 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(replay['if'], replay_condition)
         self.assertEqual(setup['if'], replay_condition)
         self.assertEqual(reader['steps'][-1]['if'],
-                         "steps.verify-reuse.outcome == 'success' && vars.CMA_BOUNDED_LAYER_PREDECESSOR_RETIREMENT == 'true'")
+                         "steps.verify-reuse.outcome == 'success' && vars.CMA_BOUNDED_LAYER_PREDECESSOR_RETIREMENT == 'true' && "
+                         "vars.CMA_LEGACY_BUILDKIT_DRAIN != 'true'")
         for step in publisher['steps']:
             if step.get('id') in ('producer', 'publication'):
                 self.assertEqual(step['env']['CD_LAYER_ARCHIVE_RESTORED'], "${{ steps.layer-validate.outcome == 'success' }}")

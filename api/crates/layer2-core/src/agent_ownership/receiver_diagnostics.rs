@@ -1,6 +1,8 @@
 use super::{Authority, OwnershipError, OwnershipToken};
 use crate::AgentId;
-use layer3_adapter::owner_protocol::{OwnershipFailure, OwnershipFailureReason};
+use layer3_adapter::owner_protocol::{
+    OwnershipFailure, OwnershipFailureReason, ReceiverSettlementFailure,
+};
 use sha2::{Digest, Sha256};
 
 pub const TARGET: &str = "receiver_ownership";
@@ -97,6 +99,23 @@ impl Authority {
             epoch = self.token.epoch, stage = "receiver_revocation", after_local_drain,
             reason = super::transport::failure_reason(error).as_str(),
             "Receiver revocation could not be confirmed")
+        });
+    }
+
+    pub(super) fn log_receiver_settlement_failure(
+        &self,
+        receiver: &str,
+        failure: OwnershipFailure,
+        kind: ReceiverSettlementFailure,
+    ) {
+        let fields = self.correlation_for_receiver(Some(receiver));
+        with_root(|| {
+            tracing::warn!(target: TARGET, parent: None,
+                agent_sha256 = %fields.agent_sha256, sandbox_sha256 = fields.sandbox_sha256.as_deref(),
+                instance_sha256 = %fields.instance_sha256, receiver_sha256 = fields.receiver_sha256.as_deref(),
+                epoch = self.token.epoch, phase = failure.phase.as_str(), reason = failure.reason.as_str(),
+                settlement_failure = kind.as_str(), http_status = failure.http_status,
+                "Receiver settlement attempt failed");
         });
     }
 }

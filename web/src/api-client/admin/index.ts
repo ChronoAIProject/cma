@@ -1,3 +1,5 @@
+import { autoPausePreview, pauseIdleNow, pauseIdleNowRequest } from './auto-pause.js';
+export type { AutoPausePreview, PauseIdleNow } from './auto-pause.js';
 import {
   pendingHomesReconciliation,
   reconcilePendingHomesRequest,
@@ -52,7 +54,6 @@ import {
   integer,
   nullable,
   object,
-  optional,
   text,
   type Output,
 } from '../schema.js';
@@ -67,6 +68,7 @@ import {
 } from './settings.js';
 import {
   activityAction,
+  activityChannel,
   activityRecord,
   activitySummary,
   adminPage,
@@ -75,6 +77,8 @@ import {
   adminSandboxDetail,
   adminSandboxSummary,
   type ActivityAction,
+  type ActivityChannel,
+  type ActivityResult,
 } from './types.js';
 
 export type * from './types.js';
@@ -97,29 +101,13 @@ export interface AdminProfileListOptions extends PageOptions {
 export interface ActivityListOptions extends PageOptions {
   readonly actor?: string;
   readonly action?: ActivityAction;
+  readonly channel?: ActivityChannel;
+  readonly result?: ActivityResult;
+  readonly recordedFrom?: string;
+  readonly recordedBefore?: string;
   readonly excludeSuccessfulReads?: boolean;
 }
 
-const autoPauseBatch = {
-  failed: optional(integer),
-  next: optional(nullable(text)),
-  enabled: optional(boolean),
-  policy_revision: optional(integer),
-};
-const autoPausePreview = object({ candidates: integer, ...autoPauseBatch });
-export type AutoPausePreview = Output<typeof autoPausePreview>;
-const pauseIdleNowRequest = object({
-  confirmed: boolean,
-  cursor: optional(text),
-  limit: optional(integer),
-});
-const pauseIdleNow = object({
-  scheduled: integer,
-  already_satisfied: integer,
-  skipped: integer,
-  ...autoPauseBatch,
-});
-export type PauseIdleNow = Output<typeof pauseIdleNow>;
 const setSandboxAlwaysOnRequest = object({ always_on: boolean, expected_revision: integer });
 export type SetSandboxAlwaysOnRequest = Output<typeof setSandboxAlwaysOnRequest>;
 
@@ -445,6 +433,7 @@ export class Administration {
   listActivitySummary(options: ActivityListOptions = {}) {
     bound(options);
     if (options.action !== undefined) input(activityAction, options.action);
+    if (options.channel !== undefined) input(activityChannel, options.channel);
     const request = (excludeSuccessfulReads: boolean) =>
       read(
         this.config,
@@ -452,6 +441,10 @@ export class Administration {
           view: 'summary',
           actor: options.actor,
           action: options.action,
+          channel: options.channel,
+          result: options.result,
+          recorded_from: options.recordedFrom,
+          recorded_before: options.recordedBefore,
           exclude_successful_reads: excludeSuccessfulReads ? 'true' : undefined,
           cursor: options.cursor,
           limit: options.limit,
@@ -476,11 +469,16 @@ export class Administration {
   listActivity(options: ActivityListOptions = {}) {
     bound(options);
     if (options.action !== undefined) input(activityAction, options.action);
+    if (options.channel !== undefined) input(activityChannel, options.channel);
     return read(
       this.config,
       query('/api/v1/admin/activity', {
         actor: options.actor,
         action: options.action,
+        channel: options.channel,
+        result: options.result,
+        recorded_from: options.recordedFrom,
+        recorded_before: options.recordedBefore,
         exclude_successful_reads: options.excludeSuccessfulReads === true ? 'true' : undefined,
         cursor: options.cursor,
         limit: options.limit,

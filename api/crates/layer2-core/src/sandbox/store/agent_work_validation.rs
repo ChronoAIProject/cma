@@ -77,6 +77,7 @@ pub fn validate_agent_work_mutation_with_sandbox(
         actual_last_seq,
         mutation,
         retiring_sandbox_process_is_absent(current, sandbox)
+            || missing_runtime_stop_is_eligible(current, sandbox)
             || retired_sandbox_cleanup_is_absent(current, sandbox)
             || retired_failed_worktree_cleanup_is_absent(current, current_worktree, sandbox),
     )
@@ -200,6 +201,8 @@ pub fn retiring_sandbox_process_is_absent(agent: &Agent, sandbox: &Sandbox) -> b
                 }))
 }
 
+pub use super::missing_runtime_stop::missing_runtime_stop_is_eligible;
+
 fn validate_mutation(
     current: &Agent,
     current_worktree: &Worktree,
@@ -229,7 +232,7 @@ fn validate_mutation(
     if current.work.live_skills != mutation.agent.work.live_skills {
         return Err(SandboxStoreError::Conflict);
     }
-    validate_position(current, current_worktree)?;
+    validate_position(current, current_worktree, retired_process_absent)?;
     validate_histories(current, &mutation.agent, &mutation.appended_at)?;
     let kind = classify_publication(current, &mutation.agent)?;
     validate_work_delta(

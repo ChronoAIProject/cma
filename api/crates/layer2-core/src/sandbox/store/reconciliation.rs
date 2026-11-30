@@ -10,7 +10,7 @@ use crate::sandbox::{
 };
 use crate::{seconds_from_rfc3339, SandboxId};
 
-use super::{Page, PageRequest, SandboxStoreError};
+use super::{Page, PageRequest, SandboxStore, SandboxStoreError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxRuntimeLossRequest {
@@ -59,14 +59,38 @@ pub enum SandboxRuntimeLossApplication {
     Complete(SandboxRuntimeLossOutcome),
 }
 
+pub enum ReconciliationSandbox {
+    Missing,
+    Quarantined,
+    Present(Box<Sandbox>),
+}
+
+pub enum ReconciliationHomeReservation {
+    Missing,
+    Held,
+    Present(Box<crate::sandbox::SandboxHome>),
+}
+
 #[async_trait]
-pub trait SandboxReconciliationStore: Send + Sync {
+pub trait SandboxReconciliationStore: SandboxStore {
+    /// Read the owned row after checking unowned authority. Quarantine holds its
+    /// provider resources even when the stored aggregate cannot be decoded.
+    async fn reconciliation_sandbox(
+        &self,
+        id: &SandboxId,
+    ) -> Result<ReconciliationSandbox, SandboxStoreError> {
+        Ok(match self.get_sandbox(id).await? {
+            Some(sandbox) => ReconciliationSandbox::Present(Box::new(sandbox)),
+            None => ReconciliationSandbox::Missing,
+        })
+    }
+
     /// Read the exact unowned home reservation before the fresh owned Sandbox read.
     async fn unowned_home_reservation(
         &self,
         _id: &SandboxId,
-    ) -> Result<Option<crate::sandbox::SandboxHome>, SandboxStoreError> {
-        Ok(None)
+    ) -> Result<ReconciliationHomeReservation, SandboxStoreError> {
+        Ok(ReconciliationHomeReservation::Missing)
     }
 
     /// Read unowned home authority before owned authority, across atomic warm claims.

@@ -102,6 +102,24 @@ async fn owner_managed_runtime_update_refuses_an_explicit_image_on_a_retained_ho
         let f = runtime_update_fixture(original.clone(), true).await;
         let (status, body) = json_response(
             &f.router,
+            authenticated(Method::GET, "/api/v1/sandboxes/sbx_update", None, None),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let view = &body["runtime_update"];
+        if custom {
+            assert_eq!(view["image_origin"], "unknown");
+            assert_eq!(view["can_update"], false);
+            assert_eq!(view["update_available"], false);
+            assert_eq!(view["blocked_reason"], "The original source of this Sandbox image is unknown. Managed runtime updates require a confirmed origin. If you used the platform's default image, contact the deployment operator to check this Sandbox's image origin and update eligibility.");
+        } else {
+            assert_eq!(view["image_origin"], "managed_agent");
+            assert_eq!(view["can_update"], true);
+            assert!(view["blocked_reason"].is_null());
+        }
+
+        let (status, body) = json_response(
+            &f.router,
             authenticated(
                 Method::POST,
                 PATH,
@@ -118,6 +136,42 @@ async fn owner_managed_runtime_update_refuses_an_explicit_image_on_a_retained_ho
         } else {
             assert_eq!(status, StatusCode::ACCEPTED, "{body}");
             assert_managed_update_queued(&original, &stored, &body);
+        }
+    }
+}
+
+#[tokio::test]
+async fn owner_runtime_view_distinguishes_desktop_image_selection_at_the_same_digest() {
+    use crate::rest::sandbox_runtime_update::SandboxRuntimeUpdateView;
+    use layer2_core::sandbox::SandboxRuntimeImageOrigin::{ManagedDesktop, UserSelected};
+
+    let mut original = native_runtime_update_sandbox(
+        stored_sandbox("sbx_update", "owner", SandboxStatus::Active, 4),
+        true,
+    );
+    original.origin = SandboxOrigin::Lifecycle {
+        operation_id: "fixture-operation".into(),
+    };
+    let image = original.profile.content.runtime_image.clone().unwrap();
+    let service =
+        SandboxRuntimeUpdateService::new(Arc::new(InMemorySandboxStore::default()), image.clone());
+    for (origin, expected, preserves_home) in [
+        (ManagedDesktop, "managed_desktop", true),
+        (UserSelected, "user_selected", false),
+    ] {
+        let mut sandbox = original.clone();
+        sandbox.lifecycle.runtime_image_origin = Some(origin);
+        sandbox.validate().unwrap();
+        let view =
+            serde_json::to_value(SandboxRuntimeUpdateView::new(&sandbox, &service).await).unwrap();
+        assert_eq!(view["image_origin"], expected);
+        assert_eq!(view["current_version"], image);
+        assert_eq!(view["preserves_home"], preserves_home);
+        if origin == ManagedDesktop {
+            assert_eq!(view["current_version_confirmed"], true);
+        } else {
+            assert_eq!(view["can_update"], false);
+            assert_eq!(view["blocked_reason"], "This Sandbox uses a custom image. Automatic CMA runtime updates do not replace custom images.");
         }
     }
 }
@@ -294,7 +348,6 @@ async fn failed_sandbox_reports_new_runtime_without_suggesting_pending_work() {
 
 #[test]
 fn runtime_update_blocked_reasons_describe_each_lifecycle_status() {
-    use crate::rest::sandbox_runtime_update::runtime_update_lifecycle_reason;
     for (status, description) in [
         (SandboxStatus::Provisioning, "provisioning"),
         (SandboxStatus::Installing, "installing software"),
@@ -306,12 +359,12 @@ fn runtime_update_blocked_reasons_describe_each_lifecycle_status() {
         (SandboxStatus::Retiring, "retiring"),
         (SandboxStatus::Retired, "retired"),
     ] {
-        let reason = runtime_update_lifecycle_reason(status).unwrap();
+        let reason = status.runtime_update_blocked_reason().unwrap();
         assert!(reason.contains(description), "{reason}");
         assert!(!reason.contains("Wait for the current Sandbox operation"));
     }
     for status in [SandboxStatus::Active, SandboxStatus::Paused] {
-        assert_eq!(runtime_update_lifecycle_reason(status), None);
+        assert_eq!(status.runtime_update_blocked_reason(), None);
     }
 }
 
@@ -433,3 +486,9 @@ async fn parked_update_guidance_matches_available_retry_and_keeps_the_pinned_req
         );
     }
 }
+
+#[path = "sandbox_runtime_update_eligibility_tests.rs"]
+mod eligibility;
+
+#[path = "sandbox_runtime_update_origin_tests.rs"]
+mod origin_tests;

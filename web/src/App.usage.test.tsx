@@ -96,6 +96,16 @@ it.each([false, true])(
     }
     expect(metrics.create).toHaveBeenCalledTimes(1);
     expect(editor).toBeInTheDocument();
+    const sandboxRow = within(dialog).getByRole('button', { name: 'Research Sandbox' });
+    await actor.click(sandboxRow);
+    await within(dialog).findByRole('region', { name: 'Sandbox usage details' });
+    await actor.keyboard('{Escape}');
+    expect(
+      within(dialog).queryByRole('region', { name: 'Sandbox usage details' }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Your usage' })).toBeVisible();
+    expect(window.location.pathname).toBe('/usage');
+    expect(sandboxRow).toHaveFocus();
     await actor.keyboard('{Escape}');
     await waitFor(() => expect(window.location.pathname).toBe('/agents/agt_1'));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

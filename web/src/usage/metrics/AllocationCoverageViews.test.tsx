@@ -1,3 +1,4 @@
+import { useState, type ComponentProps } from 'react';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
@@ -6,7 +7,15 @@ import { AllocationHistory } from './AllocationHistory';
 import { UsageInventoryRow } from './UsageInventoryRow';
 import { OwnerAllocationChart } from './OwnerAllocationChart';
 import { MetricSummary } from './MetricSummary';
+import type { Metric } from './model';
 import { asOf, metricRow, metricsClient, reportFixture } from './testFixtures';
+
+function InteractiveAllocationChart(
+  props: Omit<ComponentProps<typeof AllocationChart>, 'metric' | 'onMetricChange'>,
+) {
+  const [metric, setMetric] = useState<Metric>('cpu');
+  return <AllocationChart {...props} metric={metric} onMetricChange={setMetric} />;
+}
 
 const props = {
   api: metricsClient(),
@@ -58,7 +67,7 @@ it('does not turn unverified coverage with zero confirmed missing time into a ch
     },
   };
   render(
-    <AllocationChart
+    <InteractiveAllocationChart
       {...props}
       admin={false}
       page={{ report_id: props.reportId, as_of: asOf, next: null, total_count: 1, items: [row] }}
@@ -80,9 +89,9 @@ for (const state of states) {
       render(
         <>
           <section aria-label="Report coverage">
-            <AllocationHistory value={period} />
+            <AllocationHistory scope="sandboxes" value={period} />
           </section>
-          <AllocationChart
+          <InteractiveAllocationChart
             {...props}
             admin={false}
             page={{
@@ -125,7 +134,9 @@ for (const state of states) {
         } else expect(view).not.toHaveTextContent('(estimated)');
       }
       await actor.click(within(views[0]!).getByText('How this is calculated'));
-      expect(within(views[0]!).getByText('Missing intervals').nextElementSibling).toHaveTextContent(
+      expect(
+        within(views[0]!).getByText('Missing intervals across Sandboxes').nextElementSibling,
+      ).toHaveTextContent(
         state.label === 'Coverage unverified'
           ? 'None confirmed'
           : state.unknown_seconds === '0'
@@ -155,6 +166,7 @@ it('keeps report, plotted resource ranking, and off-chart row coverage in their 
     <>
       <section aria-label="Report coverage">
         <AllocationHistory
+          scope="sandboxes"
           value={{
             ...metricRow.allocated_period,
             complete: false,
@@ -163,7 +175,7 @@ it('keeps report, plotted resource ranking, and off-chart row coverage in their 
           }}
         />
       </section>
-      <AllocationChart
+      <InteractiveAllocationChart
         {...props}
         admin={false}
         page={{ report_id: props.reportId, as_of: asOf, next: null, total_count: 100, items }}
@@ -200,7 +212,7 @@ it('adds confirmed and projected durations within a Sandbox group without roundi
     },
   }));
   render(
-    <AllocationChart
+    <InteractiveAllocationChart
       {...props}
       admin={false}
       page={{ report_id: props.reportId, as_of: asOf, next: null, total_count: 1, items }}
@@ -285,7 +297,7 @@ it.each(['CPU', 'Disk'] as const)(
       ],
     });
     render(
-      <AllocationChart
+      <InteractiveAllocationChart
         {...props}
         api={api}
         admin
@@ -303,7 +315,7 @@ it.each(['CPU', 'Disk'] as const)(
     await actor.click(screen.getByRole('menuitemradio', { name: resource }));
     const report = screen.getByRole('note', { name: 'Report allocation coverage' });
     expect(report).toHaveTextContent('Missing intervals confirmed');
-    expect(report).toHaveTextContent('Confirmed missing duration: 1h');
+    expect(report).toHaveTextContent('Confirmed missing duration (sum across Sandboxes): 1h');
     await actor.click(screen.getByRole('button', { name: 'Allocation chart grouping' }));
     await actor.click(screen.getByRole('menuitemradio', { name: 'By owner' }));
     const owners = await screen.findByRole('note', { name: 'Selected owners coverage' });
@@ -311,6 +323,6 @@ it.each(['CPU', 'Disk'] as const)(
     expect(owners).toHaveTextContent('Missing-interval durations are unavailable for this scope');
     expect(owners).not.toHaveTextContent('No missing interval has been established');
     expect(report).toBeVisible();
-    expect(report).toHaveTextContent('Confirmed missing duration: 1h');
+    expect(report).toHaveTextContent('Confirmed missing duration (sum across Sandboxes): 1h');
   },
 );
