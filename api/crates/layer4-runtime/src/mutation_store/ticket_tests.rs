@@ -234,7 +234,7 @@ async fn v4_a2_replay_checks_fence_before_effect() {
     ));
     let effect = fixture.0.home.join("effect");
     let published = effect.clone();
-    store
+    ledger_ref
         .publish_mutation(&old, move || {
             std::fs::write(published, b"published once").unwrap();
             Ok(())
@@ -255,7 +255,7 @@ async fn v4_a2_replay_checks_fence_before_effect() {
     assert_eq!(current.accepted_fence(), 2);
     let refusal = MutationRefusal::StaleFence { current_fence: 2 };
     assert_eq!(
-        store
+        ledger_ref
             .publish_mutation(&old, || -> Result<()> { panic!("stale publisher ran") })
             .await
             .unwrap(),
@@ -266,7 +266,7 @@ async fn v4_a2_replay_checks_fence_before_effect() {
         MutationEntry::Started
     ));
     let retained = effect.clone();
-    store
+    ledger_ref
         .publish_mutation(&current, move || {
             assert_eq!(std::fs::read(retained).unwrap(), b"published once");
             Ok(())
@@ -328,12 +328,9 @@ async fn v4_a2_legacy_path_is_absent() {
         MutationEntry::New
     ));
     let legacy = Store::new(fixture.0.clone(), None);
-    let error = legacy
-        .publish_mutation(&permit, || -> Result<()> {
-            panic!("legacy storage authorized a fenced effect")
-        })
-        .await
-        .unwrap_err();
+    let Err(error) = legacy.mutation_ledger() else {
+        panic!("legacy storage authorized a fenced effect");
+    };
     assert_eq!(error.code, "runtime_mutation_ledger_required");
     assert!(!fixture.0.state_root.join("runtime-mutations").exists());
     assert!(matches!(

@@ -6,7 +6,7 @@ pub(crate) use ticket::{finish, Ticket};
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_journal::{self as v1, Operation, Record, Status};
-use crate::mutation_ledger::{Fenced, Ledger, MutationPermit};
+use crate::mutation_ledger::Ledger;
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
 
@@ -50,10 +50,12 @@ impl Store {
         self
     }
     pub(crate) async fn observation(&self) -> Result<layer3_adapter::RuntimeLedgerStatus> {
-        self.verify()?;
         match &self.ledger {
-            Some(ledger) => ledger.observation().await,
-            None => Ok(layer3_adapter::RuntimeLedgerStatus::LegacyMigrationRequired),
+            Some(_) => self.mutation_ledger()?.observation().await,
+            None => {
+                self.verify()?;
+                Ok(layer3_adapter::RuntimeLedgerStatus::LegacyMigrationRequired)
+            }
         }
     }
     pub(crate) fn verify(&self) -> Result<()> {
@@ -77,7 +79,7 @@ impl Store {
         Ok(())
     }
 
-    /// Current wire mutations require a verified persistent home and an indexed ledger.
+    /// Current ledger clients require an indexed store on the bound persistent home.
     pub(crate) fn mutation_ledger(&self) -> Result<&Ledger> {
         self.verify()?;
         let ledger = self.ledger.as_deref().ok_or_else(|| {
@@ -86,25 +88,13 @@ impl Store {
                 "fenced runtime mutation requires a published indexed ledger",
             )
         })?;
-        require_bound_home(&self.config)?;
+        crate::persistent_home::verify(&self.config)?.ok_or_else(|| {
+            RuntimeError::rejected(
+                "runtime_mutation_home_required",
+                "current runtime ledger requires a bound persistent home",
+            )
+        })?;
         Ok(ledger)
-    }
-
-    /// Publish a short synchronous effect on the ledger writer, serialized with
-    /// fence changes. Callers hold the runtime operation gate across this call.
-    pub(crate) async fn publish_mutation<T: Send + 'static>(
-        &self,
-        permit: &MutationPermit,
-        publish: impl FnOnce() -> Result<T> + Send + 'static,
-    ) -> Fenced<T> {
-        self.require_serving().await?;
-        let config = self.config.clone();
-        self.mutation_ledger()?
-            .publish_mutation(permit, move || {
-                require_bound_home(&config)?;
-                publish()
-            })
-            .await
     }
     pub(crate) async fn admit(&self, fence: u64, operations: &[Operation]) -> Result<()> {
         self.authorize_retirement(operations).await?;
@@ -305,14 +295,4 @@ impl Store {
         }
         Ok(())
     }
-}
-
-fn require_bound_home(config: &RuntimeConfig) -> Result<()> {
-    crate::persistent_home::verify(config)?.ok_or_else(|| {
-        RuntimeError::rejected(
-            "runtime_mutation_home_required",
-            "fenced runtime mutation requires a bound persistent home",
-        )
-    })?;
-    Ok(())
 }

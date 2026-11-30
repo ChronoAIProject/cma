@@ -193,6 +193,8 @@ async fn newer_cleanup_supersedes_a_started_create_before_restart_recovery() {
 
     let error = supervisor
         .mutations
+        .mutation_ledger()
+        .unwrap()
         .publish_mutation(&permit, || -> Result<()> {
             panic!("the superseded publication ran after restart")
         })

@@ -300,6 +300,8 @@ async fn indexed_cleanup_admission_supersedes_started_create_before_resource_rec
     assert_eq!(
         supervisor
             .mutations
+            .mutation_ledger()
+            .unwrap()
             .publish_mutation(&permit, || -> Result<()> {
                 panic!("purged slot attempted to publish")
             })
