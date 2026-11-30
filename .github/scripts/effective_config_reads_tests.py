@@ -72,5 +72,79 @@ class GateTests(unittest.TestCase):
             self.assertIn("obsolete", next(gate.changes(original, {}, include_obsolete=True)))
 
 
+    def inventory(self, files):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            crate = root / "api/crates/cma"
+            for name, body in files.items():
+                path = crate / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(body)
+            return {
+                Path(name).relative_to("api/crates/cma").as_posix(): rows
+                for name, rows in gate.inventory(root).items()
+            }
+
+    def test_external_test_modules_and_includes_inherit_rust_cfg(self):
+        entries = self.inventory({
+            "src/main.rs": "#[cfg(all(test, unix))] mod fixture;",
+            "src/fixture.rs": 'mod data; mod nested { include!("included.rs"); }',
+            "src/fixture/data.rs": 'fn read() { std::env::var("FIXTURE").ok(); }',
+            "src/included.rs": 'fn read() { std::env::var_os("FIXTURE").is_some(); }',
+        })
+        self.assertEqual(set(entries), {"src/fixture/data.rs", "src/included.rs"})
+        for rows in entries.values():
+            self.assertEqual(rows[0][:2], ["test", "env_read"])
+
+    def test_source_reachable_from_a_custom_binary_remains_runtime(self):
+        entries = self.inventory({
+            "Cargo.toml": '[[bin]]\nname = "tool"\npath = "tool.rs"\n',
+            "src/lib.rs": '#[cfg(test)] #[path = "../tool.rs"] mod tool;',
+            "tool.rs": 'fn read() { std::env::var("RUNTIME").ok(); }',
+        })
+        self.assertEqual(entries["tool.rs"][0][:2], ["runtime", "env_read"])
+
+    def test_a_cfg_that_also_runs_in_production_keeps_runtime_reads(self):
+        entries = self.inventory({
+            "src/lib.rs": '#[cfg(any(test, feature = "feature"))] mod checks;',
+            "src/checks.rs": 'fn read() { std::env::var("RUNTIME").ok(); }',
+        })
+        self.assertEqual(entries["src/checks.rs"][0][:2], ["runtime", "env_read"])
+
+    def test_local_config_imports_are_not_loaders(self):
+        source = b"""
+        mod config {}
+        use crate::{domain::Thing, config::{self as settings, Config}};
+        use super::config::Config as ParentConfig;
+        use self::config::Config as OwnConfig;
+        use config::Config as SiblingConfig;
+        """
+        self.assertFalse(gate.read_sites(PROBE, source))
+
+    def test_external_config_loaders_and_ffi_imports_are_detected(self):
+        source = b"""
+        use config::{Config as External, File};
+        use ::config::Config as Absolute;
+        use libc::{getenv as env_read, secure_getenv as secure_read};
+        """
+        self.assertEqual(sum(gate.read_sites(PROBE, source).values()), 3)
+        shadowed = b"mod config {} use ::config::Config as Absolute;"
+        self.assertEqual(sum(gate.read_sites(PROBE, shadowed).values()), 1)
+
+    def test_legacy_reclassification_preserves_runtime_check_and_counts(self):
+        digest = "1" * 64
+        path = PROBE
+        old = {path: [["runtime", "env_read", digest, 1]]}
+        demoted = {path: [["test", "env_read", digest, 1]]}
+        self.assertFalse(list(gate.changes(old, demoted)))
+        self.assertTrue(list(gate.changes(demoted, old)))
+        duplicated = {path: [["runtime", "env_read", digest, 1], *demoted[path]]}
+        self.assertTrue(list(gate.changes(old, duplicated)))
+
+    def test_build_macros_in_other_macros_are_not_runtime_reads(self):
+        source = b'const NAME: &str = concat!("service-", env!("CARGO_PKG_NAME"));'
+        self.assertEqual({key[:2] for key in gate.read_sites(PROBE, source)}, {("build", "build_env")})
+
+
 if __name__ == "__main__":
     unittest.main()
