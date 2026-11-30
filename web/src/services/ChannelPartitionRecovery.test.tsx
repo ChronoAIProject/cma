@@ -248,10 +248,28 @@ it.each([
   recovery();
   inspect();
   fireEvent.click(await screen.findByRole('button', { name: 'Reset deleted partition' }));
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm reset' }));
   expect(await screen.findByText(message)).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Retry original reset' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Reset deleted partition' })).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it('requires a fresh inspection when a partition key changes during confirmation', async () => {
+  const fetcher = vi.fn().mockResolvedValue(Response.json(inspection));
+  vi.stubGlobal('fetch', fetcher);
+  recovery();
+  inspect();
+  fireEvent.click(await screen.findByRole('button', { name: 'Reset deleted partition' }));
+  expect(screen.getByRole('button', { name: 'Confirm reset' })).toBeVisible();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Exact partition key' }), {
+    target: { value: 'other partition' },
+  });
+  expect(screen.queryByRole('button', { name: 'Confirm reset' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Reset deleted partition' })).not.toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(sessionStorage.length).toBe(0);
 });
 
 it('keeps the exact request across remount and a conflict until a scoped receipt arrives', async () => {
@@ -278,6 +296,9 @@ it('keeps the exact request across remount and a conflict until a scoped receipt
   expect(read.searchParams.get('partition_key')).toBe(key);
   expect(read.searchParams.get('consumer_id')).toBe('default');
   fireEvent.click(reset);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(sessionStorage.length).toBe(0);
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm reset' }));
   expect(await screen.findByText(/outcome is unknown/)).toBeVisible();
   first.unmount();
 

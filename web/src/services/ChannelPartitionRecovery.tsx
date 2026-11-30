@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
+import { InlineConfirm } from '../ui/InlineConfirm';
 import { Picker } from '../ui/Picker';
 import { TextField } from './channelForm/Fields';
 import { can, ServiceError, type Denied, type ServiceSession } from './client';
@@ -40,6 +41,8 @@ export function ChannelPartitionRecovery({
   const details = useRef<HTMLDetailsElement>(null);
   const summary = useRef<HTMLElement>(null);
   const inspectButton = useRef<HTMLButtonElement>(null);
+  const resetButton = useRef<HTMLButtonElement>(null);
+  const restoreResetButton = useRef(false);
   const resetFocusOrigin = useRef<HTMLButtonElement | null>(null);
   const storageKey = `cma.eg.partition-reset:v1:${JSON.stringify([session.subject, channel.record_id, channel.channel_id])}`;
   const [saved] = useState(() => {
@@ -58,6 +61,7 @@ export function ChannelPartitionRecovery({
     key: saved.intent?.request.partition_key ?? '',
   });
   const [inspection, setInspection] = useState<Inspection>();
+  const [confirmation, setConfirmation] = useState<Inspection>();
   const [message, setMessage] = useState<{ text: string; success?: boolean }>();
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
@@ -72,6 +76,7 @@ export function ChannelPartitionRecovery({
     channel.version > 0 &&
     consumer &&
     !consumer.borrowed;
+  const reviewingReset = resetAllowed && !retained && canConfirm && confirmation === inspection;
 
   useEffect(() => {
     if (requested && active && details.current) {
@@ -95,8 +100,20 @@ export function ChannelPartitionRecovery({
     }
   }, [active, busy, message]);
 
+  useLayoutEffect(() => {
+    if (reviewingReset || !restoreResetButton.current) return;
+    restoreResetButton.current = false;
+    if (active && details.current?.open) resetButton.current?.focus();
+  }, [active, reviewingReset]);
+
+  function cancelReset() {
+    restoreResetButton.current = true;
+    setConfirmation(undefined);
+  }
+
   function edit(next: typeof target) {
     setTarget(next);
+    setConfirmation(undefined);
     setInspection(undefined);
     setMessage(undefined);
   }
@@ -110,6 +127,7 @@ export function ChannelPartitionRecovery({
     if (!canInspect() || running.current || !consumer || !validPartitionKey(target.key)) return;
     running.current = true;
     setBusy(true);
+    setConfirmation(undefined);
     setInspection(undefined);
     setMessage(undefined);
     try {
@@ -129,7 +147,9 @@ export function ChannelPartitionRecovery({
   }
 
   async function reset(trigger: HTMLButtonElement) {
-    if (!canReset() || saved.unavailable || running.current || (!retained && !canConfirm)) return;
+    if (!canReset() || saved.unavailable || running.current || (!retained && !reviewingReset))
+      return;
+    setConfirmation(undefined);
     resetFocusOrigin.current = document.activeElement === trigger ? trigger : null;
     running.current = true;
     setBusy(true);
@@ -294,12 +314,24 @@ export function ChannelPartitionRecovery({
         {message ? (
           <Alert tone={message.success ? 'success' : 'warning'}>{message.text}</Alert>
         ) : null}
-        {resetAllowed && (retained || canConfirm) ? (
+        {reviewingReset ? (
+          <InlineConfirm
+            question="Reserve a successor Agent for future events in this partition? Earlier events keep their original mapping."
+            confirmLabel="Confirm reset"
+            onCancel={cancelReset}
+            onConfirm={(event) => void reset(event.currentTarget)}
+            autoFocusCancel
+          />
+        ) : resetAllowed && (retained || canConfirm) ? (
           <div>
             <Button
+              ref={resetButton}
               variant={retained ? 'outline' : 'danger'}
               disabled={busy}
-              onClick={(event) => void reset(event.currentTarget)}
+              onClick={(event) => {
+                if (retained) void reset(event.currentTarget);
+                else setConfirmation(inspection);
+              }}
             >
               {retained ? 'Retry original reset' : 'Reset deleted partition'}
             </Button>

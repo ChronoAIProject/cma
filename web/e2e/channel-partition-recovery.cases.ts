@@ -119,7 +119,20 @@ export function registerChannelPartitionRecoveryCases() {
           path: info.outputPath('partition-recovery.png'),
           animations: 'disabled',
         });
+        const review = view.getByRole('button', { name: 'Confirm reset' });
+        const cancel = view.getByRole('button', { name: 'Keep it' });
         await reset.press('Enter');
+        await expect(cancel).toBeFocused();
+        expect(calls).toEqual(['GET']);
+        await cancel.press('Enter');
+        await expect(reset).toBeFocused();
+        await expect(review).toHaveCount(0);
+        expect(calls).toEqual(['GET']);
+
+        await reset.press('Enter');
+        await page.keyboard.press('Tab');
+        await expect(review).toBeFocused();
+        await page.keyboard.press('Enter');
         await expect(view.getByText(/cleanup is still in progress/)).toBeVisible();
         await expect(reset).toHaveCount(0);
         await expect(inspect).toBeFocused();
@@ -130,6 +143,9 @@ export function registerChannelPartitionRecoveryCases() {
         await inspect.press('Enter');
         await expect(view.getByText(/mapped Agent is deleted/)).toBeVisible();
         await reset.press('Enter');
+        await page.keyboard.press('Tab');
+        await expect(review).toBeFocused();
+        await page.keyboard.press('Enter');
         await expect(view.getByText(/successor Agent is reserved/)).toBeVisible();
         await expect(reset).toHaveCount(0);
         await expect(inspect).toBeFocused();
