@@ -346,12 +346,16 @@ async fn coherent_prepared_health_session_failure_is_not_hidden_by_process_statu
     let pools = pools(&harness, &[]);
     let prepared = ready(&harness, &pools, reservation(&harness).await).await;
     let (adapter, probe) = coherent(&harness, pools, Observation::Exact);
-    harness.backend.fail_next(
-        WireOperation::OpenAgent,
-        "session_unavailable",
-        "session health fixture",
+    let failure = AdapterError::Rejected("session_unavailable: session health fixture".into());
+    probe
+        .session_faults
+        .lock()
+        .unwrap()
+        .push_back(ProbeFault::Fail(failure.clone()));
+    assert_eq!(
+        check(adapter.as_ref(), &prepared).await.unwrap_err(),
+        failure
     );
-    assert!(check(adapter.as_ref(), &prepared).await.is_err());
     assert_eq!(probe.inspections.load(Ordering::SeqCst), 1);
     assert_eq!(probe.reconnects.load(Ordering::SeqCst), 1);
     assert_eq!(probe.separate_status.load(Ordering::SeqCst), 0);
