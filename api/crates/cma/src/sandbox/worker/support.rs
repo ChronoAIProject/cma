@@ -1,5 +1,4 @@
 use std::time::{Duration, SystemTime};
-
 use layer2_core::sandbox::store::{
     SandboxLifecycleStore, SandboxStoreError, SandboxTransaction, SandboxTransactionError,
     SandboxTransactionOutcome,
@@ -426,6 +425,7 @@ pub(super) fn adapter_failure(error: AdapterError) -> WorkerFailure {
         | AdapterError::AdmittedSandboxSpecDrift
         | AdapterError::NativePoolBindingUidMismatch
         | AdapterError::NativePoolConfigurationDrift
+        | AdapterError::DesktopStarting
         | AdapterError::DesktopFailed
         | AdapterError::SkillUpgradeRefused(_)
         | AdapterError::OperationIdentityConflict(_)

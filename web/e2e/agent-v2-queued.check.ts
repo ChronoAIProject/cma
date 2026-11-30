@@ -3,6 +3,57 @@ import { LocalAgentV2 } from './agent-v2.fixture';
 import { commandStatus } from './agent-v2-command.fixture';
 
 import './agent-v2-queued-ack.cases';
+import './agent-v2-command-review.cases';
+
+test('LOCAL: a parked message still needs review after reload without replay or resubmission', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  const commandReads: string[] = [];
+  const responseReads: string[] = [];
+  try {
+    await fixture.route(page, baseURL!);
+    await page.route('**/api/v2/commands/cmd_1', (route) => {
+      commandReads.push(route.request().method());
+      return route.fulfill({
+        json: {
+          ...commandStatus(fixture.started),
+          observed_cursor: null,
+          delivery: 'dispatch_fenced',
+          review_required: true,
+        },
+      });
+    });
+    page.on('request', (request) => {
+      const { pathname } = new URL(request.url());
+      if (pathname.startsWith('/api/v2/responses/resp_1')) responseReads.push(pathname);
+    });
+
+    await page.goto('/agents/agt_contract');
+    const review = page.getByText('Needs review', { exact: true });
+    await expect(review).toHaveCount(0);
+    await page.getByRole('textbox', { name: 'Message', exact: true }).fill('An admitted message');
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await expect(review).toBeVisible();
+    expect(commandReads).toEqual(['GET']);
+
+    await page.reload();
+    await expect(review).toBeVisible();
+    expect(commandReads).toEqual(['GET', 'GET']);
+    expect(fixture.writes.map(({ path }) => path)).toEqual([
+      '/api/v2/agents/agt_contract/responses',
+    ]);
+    expect(fixture.receiptReads).toEqual([]);
+    expect(responseReads).toEqual([]);
+    expect(fixture.boundary.writes).toEqual([]);
+    expect(fixture.boundary.unexpected).toEqual([]);
+    expect(fixture.boundary.errors).toEqual([]);
+    expect(fixture.errors).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
 
 for (const theme of ['light', 'dark']) {
   test(`LOCAL ${theme}: preserve a conflicting queued edit through reload and original-key recovery`, async ({

@@ -267,6 +267,7 @@ fn terminal(error: &layer3_adapter::AdapterError) -> bool {
         | AdmittedSandboxSpecDrift
         | NativePoolBindingUidMismatch
         | NativePoolConfigurationDrift
+        | DesktopStarting
         | DesktopFailed => true,
         PromptNotWritten(_)
         | InputAuthorityUnavailable(_)
