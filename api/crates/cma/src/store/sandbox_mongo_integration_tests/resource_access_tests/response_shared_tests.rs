@@ -19,14 +19,34 @@ mod trace;
 async fn retained(rows: u64) -> (Fixture, layer2_core::ids::AgentResponseId) {
     let mut f = Fixture::semantic(rows).await;
     let turn = rows - 9;
+    let row = f
+        .store
+        .agent_commands
+        .find_one(doc! {"response_id":{"$type":"string"}})
+        .await
+        .unwrap()
+        .unwrap();
+    let mut command = crate::store::agent_commands::records::read(&row).unwrap();
+    let dispatch = command.work.dispatch.as_mut().unwrap();
+    dispatch.operation_sequence = turn - 1;
+    dispatch.turn_sequence = turn;
+    let envelope = &command.receipt.envelope;
     for (seq, kind) in [
-        (turn - 1, AgentLogKind::TurnCompleted { turn_sequence: 3 }),
+        (turn - 2, AgentLogKind::TurnCompleted { turn_sequence: 3 }),
+        (
+            dispatch.operation_sequence,
+            AgentLogKind::OperationDeliveryChanged {
+                operation_sequence: dispatch.operation_sequence,
+                operation: envelope.command.kind(),
+                state: dispatch.delivery,
+            },
+        ),
         (
             turn,
             AgentLogKind::TurnStarted {
                 turn_sequence: turn,
                 model: Some("retained-model".into()),
-                origin_key: None,
+                origin_key: Some(format!("command:{}", envelope.command_id)),
             },
         ),
         (
@@ -67,17 +87,6 @@ async fn retained(rows: u64) -> (Fixture, layer2_core::ids::AgentResponseId) {
         )
         .await
         .unwrap();
-    let row = f
-        .store
-        .agent_commands
-        .find_one(doc! {"response_id":{"$type":"string"}})
-        .await
-        .unwrap()
-        .unwrap();
-    let mut command = crate::store::agent_commands::records::read(&row).unwrap();
-    let dispatch = command.work.dispatch.as_mut().unwrap();
-    dispatch.turn_sequence = turn;
-    dispatch.operation_sequence = turn;
     let response = command.receipt.response_id.clone().unwrap();
     f.store
         .agent_commands
