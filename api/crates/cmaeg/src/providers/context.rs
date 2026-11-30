@@ -9,7 +9,7 @@ use cmaeg_core::{
 };
 use context_retry::diagnostics::{self, Attempt};
 use serde::{Deserialize, Serialize};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -103,10 +103,9 @@ impl ProviderClient {
     }
 
     fn context_policy(&self, static_retry: bool) -> (bool, bool) {
-        let Some(reader) = &self.runtime_policy else {
+        let Some(policy) = self.runtime_policy_for_operation() else {
             return (self.context_diagnostics_enabled, static_retry);
         };
-        let policy = reader.for_operation(Instant::now());
         (
             policy.enabled(GatewayContextDiagnostics) == Some(true),
             policy.enabled(GatewayContextRetry) == Some(true),

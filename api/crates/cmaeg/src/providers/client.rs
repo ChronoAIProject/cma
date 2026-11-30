@@ -36,7 +36,7 @@ pub struct ProviderClient {
     tracking_required: bool,
     pub(super) turn_trace_enabled: bool,
     pub(super) context_diagnostics_enabled: bool,
-    pub(super) runtime_policy: Option<Arc<dyn cma_runtime_policy::RuntimePolicyReader>>,
+    runtime_policy: Option<Arc<dyn cma_runtime_policy::RuntimePolicyReader>>,
 }
 
 impl ProviderClient {
@@ -134,12 +134,20 @@ impl ProviderClient {
     pub fn provider_count(&self) -> usize {
         self.providers.len()
     }
-    pub(crate) fn with_runtime_policy(
+    /// Attach the shared policy used by provider reads and Gateway admission.
+    pub fn with_runtime_policy(
         mut self,
         policy: Arc<dyn cma_runtime_policy::RuntimePolicyReader>,
     ) -> Self {
         self.runtime_policy = Some(policy);
         self
+    }
+    pub(crate) fn runtime_policy_for_operation(
+        &self,
+    ) -> Option<cma_runtime_policy::OperationPolicy> {
+        self.runtime_policy
+            .as_ref()
+            .map(|reader| reader.for_operation(std::time::Instant::now()))
     }
     pub fn with_execution_verifiers(
         mut self,

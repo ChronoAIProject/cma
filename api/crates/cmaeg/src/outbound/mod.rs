@@ -43,7 +43,7 @@ async fn channel(
         })
 }
 fn enabled(state: &ManagementState) -> Result<&RelayClient, Problem> {
-    if !state.outbound_messages_writes_enabled {
+    if !state.allows_new_outbound_messages() {
         return Err(Problem::new(
             ProblemCode::Forbidden,
             403,

@@ -102,6 +102,14 @@ pub(crate) struct CachedResponse {
 }
 
 impl ManagementState {
+    pub(crate) fn allows_new_outbound_messages(&self) -> bool {
+        self.providers
+            .runtime_policy_for_operation()
+            .map_or(self.outbound_messages_writes_enabled, |policy| {
+                policy.allows_new_outbound()
+            })
+    }
+
     pub(crate) fn telegram_member_join_authoring(&self) -> bool {
         self.native_telegram_member_joins_enabled
             && self.native_telegram_durable_admission_enabled
