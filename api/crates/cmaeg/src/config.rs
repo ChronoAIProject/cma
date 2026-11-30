@@ -185,11 +185,6 @@ pub struct Config {
     pub native_telegram_media_edits_enabled: bool,
     pub native_telegram_media_controls_enabled: bool,
     pub native_telegram_media_control_edits_enabled: bool,
-    pub native_discord_media_edits_enabled: bool,
-    pub native_discord_media_controls_enabled: bool,
-    pub native_discord_media_card_edits_enabled: bool,
-    pub native_discord_media_card_replacements_enabled: bool,
-    pub native_discord_media_card_sets_enabled: bool,
     pub native_lark_controls_enabled: bool,
     pub native_lark_forms_enabled: bool,
     pub native_lark_message_effects_enabled: bool,
@@ -217,22 +212,16 @@ pub struct Config {
     pub native_whatsapp_media_controls_enabled: bool,
     pub native_whatsapp_reactions_enabled: bool,
     pub native_telegram_received_reactions_enabled: bool,
-    pub native_discord_received_reactions_enabled: bool,
     pub native_whatsapp_templates_enabled: bool,
     pub lark_message_effects_writes_enabled: bool,
-    pub native_discord_writes_enabled: bool,
     pub native_telegram_message_events_writes_enabled: bool,
     pub native_telegram_member_joins_enabled: bool,
     pub relay_telegram_member_joins_enabled: bool,
-    pub native_discord_thread_history_enabled: bool,
     pub native_telegram_topic_lifecycle_enabled: bool,
     pub native_telegram_topic_creation_enabled: bool,
     pub native_telegram_general_topic_lifecycle_enabled: bool,
-    pub native_discord_thread_lifecycle_enabled: bool,
     pub native_lark_conversation_history_enabled: bool,
     pub native_lark_mixed_history_enabled: bool,
-    pub native_discord_conversation_history_enabled: bool,
-    pub native_discord_reactions_enabled: bool,
     pub native_discord: NativeDiscordConfig,
     pub outbound_messages_writes_enabled: bool,
     pub event_side_messages_enabled: bool,
@@ -310,17 +299,11 @@ impl Config {
             dynamic_sources_writes_enabled: routing::write_flag(
                 "CMAEG_DYNAMIC_SOURCES_WRITES_ENABLED",
             )?,
-            native_discord_reactions_enabled: routing::write_flag(
-                "CMAEG_DISCORD_REACTIONS_ENABLED",
-            )?,
             native_lark_conversation_history_enabled: routing::write_flag(
                 "CMAEG_NATIVE_LARK_CONVERSATION_HISTORY_ENABLED",
             )?,
             native_lark_mixed_history_enabled: routing::write_flag(
                 "CMAEG_NATIVE_LARK_MIXED_HISTORY_ENABLED",
-            )?,
-            native_discord_conversation_history_enabled: routing::write_flag(
-                "CMAEG_NATIVE_DISCORD_CONVERSATION_HISTORY_ENABLED",
             )?,
             native_telegram_topic_lifecycle_enabled: routing::write_flag(
                 "CMAEG_NATIVE_TELEGRAM_TOPIC_LIFECYCLE_ENABLED",
@@ -330,12 +313,6 @@ impl Config {
             )?,
             native_telegram_general_topic_lifecycle_enabled: routing::write_flag(
                 "CMAEG_NATIVE_TELEGRAM_GENERAL_TOPIC_LIFECYCLE_ENABLED",
-            )?,
-            native_discord_thread_lifecycle_enabled: routing::write_flag(
-                "CMAEG_NATIVE_DISCORD_THREAD_LIFECYCLE_ENABLED",
-            )?,
-            native_discord_thread_history_enabled: routing::write_flag(
-                "CMAEG_NATIVE_DISCORD_THREAD_HISTORY_ENABLED",
             )?,
             native_telegram_message_events_writes_enabled: routing::write_flag(
                 "CMAEG_NATIVE_TELEGRAM_MESSAGE_EVENTS_WRITES_ENABLED",
@@ -372,21 +349,6 @@ impl Config {
             )?,
             native_telegram_media_edits_enabled: routing::write_flag(
                 "CMAEG_NATIVE_TELEGRAM_MEDIA_EDITS_ENABLED",
-            )?,
-            native_discord_media_controls_enabled: routing::write_flag(
-                "CMAEG_NATIVE_DISCORD_MEDIA_CONTROLS_ENABLED",
-            )?,
-            native_discord_media_card_edits_enabled: routing::write_flag(
-                "CMAEG_NATIVE_DISCORD_MEDIA_CARD_EDITS_ENABLED",
-            )?,
-            native_discord_media_card_sets_enabled: routing::write_flag(
-                "CMAEG_NATIVE_DISCORD_MEDIA_CARD_SETS_ENABLED",
-            )?,
-            native_discord_media_card_replacements_enabled: routing::write_flag(
-                "CMAEG_NATIVE_DISCORD_MEDIA_CARD_REPLACEMENTS_ENABLED",
-            )?,
-            native_discord_media_edits_enabled: routing::write_flag(
-                "CMAEG_NATIVE_DISCORD_MEDIA_EDITS_ENABLED",
             )?,
             native_lark_controls_enabled: routing::write_flag(
                 "CMAEG_NATIVE_LARK_CONTROLS_ENABLED",
@@ -457,15 +419,11 @@ impl Config {
                 "CMAEG_NATIVE_WHATSAPP_REACTIONS_ENABLED",
             )?,
             native_telegram_received_reactions_enabled: routing::telegram_received_reactions()?,
-            native_discord_received_reactions_enabled: routing::discord_received_reactions()?,
             native_whatsapp_templates_enabled: routing::write_flag(
                 "CMAEG_NATIVE_WHATSAPP_TEMPLATES_ENABLED",
             )?,
             native_whatsapp_media_enabled: routing::write_flag(
                 "CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED",
-            )?,
-            native_discord_writes_enabled: routing::write_flag(
-                "CMAEG_NATIVE_DISCORD_WRITES_ENABLED",
             )?,
             relay_raw_verification_writes_enabled: routing::write_flag(
                 "CMAEG_RELAY_RAW_VERIFICATION_WRITES_ENABLED",

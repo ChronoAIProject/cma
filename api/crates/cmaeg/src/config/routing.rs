@@ -246,10 +246,6 @@ fn default_set(registry: &ProviderRegistry) -> BTreeSet<String> {
 pub(super) fn telegram_received_reactions() -> Result<bool, super::ConfigError> {
     write_flag("CMAEG_NATIVE_TELEGRAM_RECEIVED_REACTIONS_ENABLED")
 }
-pub(super) fn discord_received_reactions() -> Result<bool, super::ConfigError> {
-    write_flag("CMAEG_NATIVE_DISCORD_RECEIVED_REACTIONS_ENABLED")
-}
-
 /// The GitHub write flag, shared by the server and the offline importer.
 pub(crate) fn github_writes_enabled() -> Result<bool, super::ConfigError> {
     write_flag("CMAEG_GITHUB_ENABLED")
