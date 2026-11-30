@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::time::Duration;
 
-use layer2_core::operation_keys::DeterministicKeyTree;
+use layer2_core::operation_keys::{DerivedOpKey, DeterministicKeyTree};
 use layer2_core::sandbox::lifecycle_v2::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::SandboxId;
@@ -37,6 +37,14 @@ impl OperationContext {
     pub(crate) fn keys(&self) -> DeterministicKeyTree {
         DeterministicKeyTree::new(self.resource_id(), &self.lease.op_id, self.lease.op_fence)
     }
+
+    pub(crate) fn quiescence_key(&self) -> DerivedOpKey {
+        let action = match self.quiescence_target {
+            QuiescenceTarget::Allocation { .. } => "rollback.fence_allocation",
+            QuiescenceTarget::AgentSlot { .. } => "rollback.fence_agent_slot",
+        };
+        self.keys().supervisor_operation_key(action)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,22 +62,36 @@ pub(crate) enum QuiescenceTarget {
     },
     AgentSlot {
         runtime_id: String,
+        boot_id: String,
         slot: String,
         authority_fence: u64,
     },
+}
+
+/// Identity confirmed by the effect receipt and bound to its observation.
+#[derive(Debug)]
+pub(crate) struct QuiescenceAuthority {
+    /// Action ID echoed by the authenticated receipt.
+    pub action_key: String,
+    pub runtime_generation: u64,
+    pub owner_member: String,
+    pub owner_epoch: u64,
 }
 
 /// Facts observed after the external fence took effect on the recorded target.
 #[derive(Debug)]
 pub(crate) enum QuiescenceEvidence {
     Allocation {
+        authority: QuiescenceAuthority,
         target: QuiescenceTarget,
         late_requests_fenced: bool,
         inventory_complete: bool,
         surviving_pods: usize,
     },
     AgentSlot {
+        authority: QuiescenceAuthority,
         runtime_id: String,
+        boot_id: String,
         slot: String,
         authority_fence: u64,
         surviving_processes: usize,
@@ -77,11 +99,34 @@ pub(crate) enum QuiescenceEvidence {
 }
 
 #[derive(Debug)]
-pub(crate) struct QuiescenceProof(OperationContext);
+pub(crate) struct QuiescenceProof(QuiescenceEvidence);
 
 impl QuiescenceProof {
     pub(crate) fn confirm(ctx: &OperationContext, evidence: QuiescenceEvidence) -> Option<Self> {
-        let verified = match (&ctx.quiescence_target, evidence) {
+        let proof = Self(evidence);
+        proof.matches(ctx).then_some(proof)
+    }
+
+    pub(crate) fn observation(&self) -> &QuiescenceEvidence {
+        &self.0
+    }
+
+    pub(crate) fn matches(&self, ctx: &OperationContext) -> bool {
+        if ctx.lease.phase != OpExecPhase::FencingRollback {
+            return false;
+        }
+        let observed_authority = match self.observation() {
+            QuiescenceEvidence::Allocation { authority, .. }
+            | QuiescenceEvidence::AgentSlot { authority, .. } => authority,
+        };
+        if observed_authority.action_key != ctx.quiescence_key().as_str()
+            || observed_authority.runtime_generation != ctx.runtime_generation
+            || observed_authority.owner_member != ctx.lease.owner_member
+            || observed_authority.owner_epoch != ctx.owner_epoch
+        {
+            return false;
+        }
+        match (&ctx.quiescence_target, self.observation()) {
             (
                 expected @ QuiescenceTarget::Allocation {
                     allocation_id,
@@ -93,6 +138,7 @@ impl QuiescenceProof {
                     late_requests_fenced: true,
                     inventory_complete: true,
                     surviving_pods: 0,
+                    ..
                 },
             ) => {
                 !allocation_id.is_empty()
@@ -100,44 +146,34 @@ impl QuiescenceProof {
                         .iter()
                         .chain(controller)
                         .all(|id| !id.uid.is_empty() && !id.resource_version.is_empty())
-                    && expected == &target
+                    && expected == target
             }
             (
                 QuiescenceTarget::AgentSlot {
                     runtime_id: expected_runtime,
+                    boot_id: expected_boot,
                     slot: expected_slot,
                     authority_fence: old_fence,
                 },
                 QuiescenceEvidence::AgentSlot {
                     runtime_id,
+                    boot_id,
                     slot,
                     authority_fence,
                     surviving_processes: 0,
+                    ..
                 },
             ) => {
                 !runtime_id.is_empty()
+                    && !boot_id.is_empty()
                     && !slot.is_empty()
-                    && expected_runtime == &runtime_id
-                    && expected_slot == &slot
-                    && authority_fence > *old_fence
+                    && expected_runtime == runtime_id
+                    && expected_boot == boot_id
+                    && expected_slot == slot
+                    && authority_fence > old_fence
             }
             _ => false,
-        };
-        verified.then(|| Self(ctx.clone()))
-    }
-
-    pub(crate) fn matches(&self, ctx: &OperationContext) -> bool {
-        let observed = &self.0;
-        observed.sandbox_id == ctx.sandbox_id
-            && observed.resource == ctx.resource
-            && observed.lease.op_id == ctx.lease.op_id
-            && observed.lease.op_kind == ctx.lease.op_kind
-            && observed.lease.op_fence == ctx.lease.op_fence
-            && observed.lease.owner_member == ctx.lease.owner_member
-            && observed.lease.deadline_at_ms == ctx.lease.deadline_at_ms
-            && observed.owner_epoch == ctx.owner_epoch
-            && observed.runtime_generation == ctx.runtime_generation
-            && observed.quiescence_target == ctx.quiescence_target
+        }
     }
 }
 
@@ -261,10 +297,12 @@ impl<'a> FencedTimeoutGuard<'a> {
             Confirmed::StaleFence => return Ok(Outcome::StaleFence),
             Confirmed::Superseded => return Ok(Outcome::Superseded),
         };
-        let Some(proof) = fence_and_confirm(ctx).await? else {
+        let mut rollback = ctx.clone();
+        rollback.lease.phase = OpExecPhase::FencingRollback;
+        let Some(proof) = fence_and_confirm(&rollback).await? else {
             return Ok(Outcome::AwaitingQuiescence);
         };
-        if !proof.matches(ctx) {
+        if !proof.matches(&rollback) {
             return Err(ExecError::MismatchedProof);
         }
         Ok(outcome(commit_r(proof, cause).await?, Outcome::RolledBack))
@@ -276,5 +314,137 @@ fn outcome(result: Confirmed<()>, applied: Outcome) -> Outcome {
         Confirmed::Applied(()) | Confirmed::Replayed(()) => applied,
         Confirmed::StaleFence => Outcome::StaleFence,
         Confirmed::Superseded => Outcome::Superseded,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer2_core::sandbox::lifecycle_v2::MajorOpKind;
+
+    struct ConfirmedRollback;
+
+    #[async_trait::async_trait]
+    impl TimeoutPersistence for ConfirmedRollback {
+        async fn mark_fencing_rollback(
+            &self,
+            _: &OperationContext,
+            cause: Option<RollbackCause>,
+        ) -> Result<Confirmed<RollbackCause>, SandboxStoreError> {
+            assert_eq!(cause, None);
+            Ok(Confirmed::Replayed(RollbackCause::Deadline))
+        }
+
+        async fn schedule_retry(
+            &self,
+            _: &OperationContext,
+            _: i64,
+        ) -> Result<Confirmed<()>, SandboxStoreError> {
+            panic!("a fencing rollback cannot retry Phase B")
+        }
+    }
+
+    fn slot_context() -> OperationContext {
+        OperationContext {
+            sandbox_id: SandboxId("sbx-proof-fixture".into()),
+            resource: OperationResource::Agent("agt-proof-fixture".into()),
+            lease: ActiveOpLease {
+                op_id: "stop-original".into(),
+                op_kind: MajorOpKind::StopAgent,
+                op_fence: 4,
+                owner_member: "member-a".into(),
+                lease_until_ms: 5_000,
+                deadline_at_ms: 45_000,
+                phase: OpExecPhase::FencingRollback,
+            },
+            owner_epoch: 2,
+            runtime_generation: 9,
+            quiescence_target: QuiescenceTarget::AgentSlot {
+                runtime_id: "runtime-retained".into(),
+                boot_id: "boot-a".into(),
+                slot: "slot-one".into(),
+                authority_fence: 10,
+            },
+        }
+    }
+
+    fn slot_evidence(ctx: &OperationContext) -> QuiescenceEvidence {
+        QuiescenceEvidence::AgentSlot {
+            authority: QuiescenceAuthority {
+                action_key: ctx.quiescence_key().as_str().into(),
+                runtime_generation: ctx.runtime_generation,
+                owner_member: ctx.lease.owner_member.clone(),
+                owner_epoch: ctx.owner_epoch,
+            },
+            runtime_id: "runtime-retained".into(),
+            boot_id: "boot-a".into(),
+            slot: "slot-one".into(),
+            authority_fence: 11,
+            surviving_processes: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn old_zero_process_receipt_keeps_successor_rollback_pending() {
+        let original = slot_context();
+        let mut new_operation = original.clone();
+        new_operation.lease.op_id = "stop-successor".into();
+        new_operation.lease.op_fence += 1;
+        let mut new_generation = original.clone();
+        new_generation.runtime_generation += 1;
+        let mut new_boot = original.clone();
+        if let QuiescenceTarget::AgentSlot { boot_id, .. } = &mut new_boot.quiescence_target {
+            *boot_id = "boot-b".into();
+        }
+        let mut new_epoch = original.clone();
+        new_epoch.owner_epoch += 1;
+        let mut new_member = original.clone();
+        new_member.lease.owner_member = "member-b".into();
+        let guard = FencedTimeoutGuard::new(&ConfirmedRollback, &|| 1);
+
+        for successor in [
+            new_operation,
+            new_generation,
+            new_boot,
+            new_epoch,
+            new_member,
+        ] {
+            let observation = slot_evidence(&original);
+            let result = guard
+                .run(
+                    &successor,
+                    async { panic!("Phase B cannot run after R1") },
+                    async |ctx| Ok(QuiescenceProof::confirm(ctx, observation)),
+                    async |()| panic!("Phase C cannot run after R1"),
+                    async |_, _| panic!("R3 cannot consume the superseded observation"),
+                )
+                .await
+                .unwrap();
+            assert_eq!(result, Outcome::AwaitingQuiescence);
+        }
+
+        let observation = slot_evidence(&original);
+        let result = guard
+            .run(
+                &original,
+                async { panic!("Phase B cannot run after R1") },
+                async |ctx| Ok(QuiescenceProof::confirm(ctx, observation)),
+                async |()| panic!("Phase C cannot run after R1"),
+                async |proof, cause| {
+                    assert_eq!(cause, RollbackCause::Deadline);
+                    assert!(matches!(
+                        proof.observation(),
+                        QuiescenceEvidence::AgentSlot {
+                            authority_fence: 11,
+                            surviving_processes: 0,
+                            ..
+                        }
+                    ));
+                    Ok(Confirmed::Applied(()))
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(result, Outcome::RolledBack);
     }
 }
