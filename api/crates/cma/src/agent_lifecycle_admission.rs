@@ -103,7 +103,10 @@ impl InlineAgentLifecycle {
         self.sandbox
             .read(caller, &parent)
             .await
-            .map_err(sandbox_error)?;
+            .map_err(|error| match error {
+                SandboxServiceError::NotFound => AgentLifecycleProvisioningError::Forbidden,
+                error => sandbox_error(error),
+            })?;
         Ok(())
     }
 

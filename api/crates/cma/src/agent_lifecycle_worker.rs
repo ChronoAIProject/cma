@@ -414,10 +414,9 @@ impl InlineAgentLifecycle {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         };
-        let resumed = tokio::select! {
+        tokio::select! {
             result = self.recheck_connection(pending_id) => panic!("worker exited before binding its Agent: {result:?}"),
             row = tokio::time::timeout(Duration::from_secs(10), progress) => row.unwrap(),
-        };
-        resumed
+        }
     }
 }
