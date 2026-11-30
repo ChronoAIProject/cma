@@ -7,8 +7,8 @@ use serde_json::json;
 
 use super::{
     api_error, management, model, rejected, AgentSandboxPools, ColdPoolMutationGuard,
-    NativePoolBinding, NativePoolConfiguration, NativePoolRetirement, Result, API_GROUP,
-    API_VERSION, DIGEST_ANNOTATION, OWNER_LABEL, POOL_RESOURCE,
+    NativePoolBinding, NativePoolConfiguration, NativePoolRetirement, Result, API_VERSION,
+    DIGEST_ANNOTATION, OWNER_LABEL,
 };
 use crate::{AdapterError, HomeVolumeAttachment};
 
@@ -61,7 +61,7 @@ impl AgentSandboxPools {
         Ok(self.read_retirement_pool(binding).await?.is_none())
     }
 
-    async fn read_retirement_pool(
+    pub(super) async fn read_retirement_pool(
         &self,
         binding: &NativePoolBinding,
     ) -> Result<Option<DynamicObject>> {
@@ -79,22 +79,8 @@ impl AgentSandboxPools {
         {
             return Err(rejected("native retirement binding has another authority"));
         }
-        let pool = match self.pools.get(&binding.name).await {
-            Ok(pool) => pool,
-            // A missing API route can also return 404. Require the named
-            // object's GroupResource and name in the Kubernetes status.
-            Err(kube::Error::Api(status))
-                if status.code == 404
-                    && status.reason == "NotFound"
-                    && status.details.as_ref().is_some_and(|details| {
-                        details.group == API_GROUP
-                            && details.kind == POOL_RESOURCE
-                            && details.name == binding.name
-                    }) =>
-            {
-                return Ok(None);
-            }
-            Err(error) => return Err(api_error(error)),
+        let Some(pool) = self.get_original_retirement_pool(binding).await? else {
+            return Ok(None);
         };
         if pool.name_any() != binding.name
             || pool.namespace().as_deref() != Some(self.config.namespace.as_str())
@@ -276,6 +262,27 @@ impl AgentSandboxPools {
 
     /// Validate each original definition independently so lost deletion replies
     /// and restarts do not require recreating an already removed definition.
+    pub(super) async fn get_original_retirement_pool(
+        &self,
+        binding: &NativePoolBinding,
+    ) -> Result<Option<DynamicObject>> {
+        match self.pools.get(&binding.name).await {
+            Ok(pool) => Ok(Some(pool)),
+            Err(kube::Error::Api(status))
+                if status.code == 404
+                    && status.reason == "NotFound"
+                    && status.details.as_ref().is_some_and(|details| {
+                        details.group == super::API_GROUP
+                            && details.kind == super::POOL_RESOURCE
+                            && details.name == binding.name
+                    }) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(api_error(error)),
+        }
+    }
+
     pub(super) async fn retirement_definitions(
         &self,
         binding: &NativePoolBinding,
@@ -294,21 +301,23 @@ impl AgentSandboxPools {
         desired_template.metadata.uid = Some(binding.template_uid.clone());
         let (template, pool) = tokio::join!(
             self.templates.get_opt(&binding.template_name),
-            self.pools.get_opt(&binding.name)
+            self.get_original_retirement_pool(binding)
         );
         let template = template.map_err(api_error)?;
         if let Some(actual) = &template {
-            verify_definition(actual, &desired_template, &binding.template_uid)?;
+            verify_definition_uid(actual, &binding.template_uid)?;
+            verify_definition(actual, &desired_template)?;
         }
-        let pool = pool.map_err(api_error)?;
+        let pool = pool?;
         if let Some(actual) = &pool {
+            verify_definition_uid(actual, &binding.uid)?;
             let desired = model::pool(
                 &config,
                 &binding.spec,
                 &desired_template,
                 management::target(actual)?,
             )?;
-            verify_definition(actual, &desired, &binding.uid)?;
+            verify_definition(actual, &desired)?;
             if template.is_none() {
                 return Err(rejected("native pool still references a missing template"));
             }
@@ -347,14 +356,17 @@ fn retirement_target(pool: &DynamicObject) -> Result<bool> {
     Ok(management::target(pool)? == 0)
 }
 
-fn verify_definition(actual: &DynamicObject, desired: &DynamicObject, uid: &str) -> Result<()> {
-    let mut observed = actual.clone();
-    observed.metadata.deletion_timestamp = None;
-    model::verify(&observed, desired)?;
+fn verify_definition_uid(actual: &DynamicObject, uid: &str) -> Result<()> {
     if actual.uid().as_deref() != Some(uid) {
-        return Err(rejected("native retirement definition UID changed"));
+        return Err(crate::AdapterError::NativePoolBindingUidMismatch);
     }
     Ok(())
+}
+
+fn verify_definition(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
+    let mut observed = actual.clone();
+    observed.metadata.deletion_timestamp = None;
+    model::verify(&observed, desired)
 }
 
 async fn mutation_allowed(

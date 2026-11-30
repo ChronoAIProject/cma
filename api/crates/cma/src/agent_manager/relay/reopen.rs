@@ -266,6 +266,10 @@ fn terminal(error: &layer3_adapter::AdapterError) -> bool {
         | SkillUpgradeRefused(_)
         | AdmittedSandboxSpecDrift
         | NativePoolBindingUidMismatch
+        | NativePoolTargetWatermarkDrift
+        | NativePoolTargetSuperseded
+        | NativePoolDrainUnrecordedClaim
+        | NativePoolDrainAttachedMember
         | NativePoolConfigurationDrift
         | DesktopStarting
         | DesktopFailed => true,
