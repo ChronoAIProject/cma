@@ -13,8 +13,12 @@ export function hmacSecretMessage(value: unknown): string | undefined {
 }
 
 export function hmacKeyIdMessage(value: unknown): string | undefined {
-  const size = new TextEncoder().encode(text(value)).length;
-  return size === 0 || size > 512 ? 'Use a key ID containing 1–512 UTF-8 bytes.' : undefined;
+  const id = text(value);
+  const size = new TextEncoder().encode(id).length;
+  if (size === 0 || size > 512) return 'Use a key ID containing 1–512 UTF-8 bytes.';
+  if (/^\p{White_Space}|\p{White_Space}$/u.test(id))
+    return 'Remove leading or trailing whitespace from the key ID.';
+  return undefined;
 }
 
 export function hmacCredentialIdMessage(

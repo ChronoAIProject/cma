@@ -10,7 +10,7 @@ import {
   writeNewChannelDraft,
   type NewChannelDraft,
 } from './channelForm/newChannelDraft';
-import { validateConnectorFields } from './channelForm/connectorValidation';
+import { providerSlugMessage, validateConnectorFields } from './channelForm/connectorValidation';
 import { hasInvalidProfile, validateProfile } from './channelForm/profileIdentifiers';
 import { channelNameRequired } from './channelForm/ChannelPolicyFields';
 import { validateReplyFields } from './channelForm/replyValidation';
@@ -160,7 +160,8 @@ export function ChannelEditor({
   const additional = section.kind === 'consumer' && section.id !== 'default';
   const { consumer: activeConsumer, path: activeConsumerPath } = selectedConsumer(routing, section);
   const editingProfile = create || (section.kind === 'consumer' && section.id === 'default');
-  const invalidProfile = editingProfile && hasInvalidProfile(profile, create);
+  const providerError = create && providerSlugMessage(provider.slug);
+  const invalidProfile = !!providerError || (editingProfile && hasInvalidProfile(profile, create));
   const limitErrors = routingLimitErrors(routing);
   const invalidRouting =
     (section.kind === 'channel' &&
@@ -257,6 +258,7 @@ export function ChannelEditor({
         ? nodeCredentials(credentials, section, projected)
         : channelCredentials(credentials, projected, true);
       if (kind === 'channel') {
+        if (providerError) throw new Error(`/provider/slug: ${providerError}`);
         if (editingProfile) validateProfile(projected, create);
         validateConnectorFields(projected);
         validateReplyFields(projected, baseline ? channelDraft(baseline) : undefined);

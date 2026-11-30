@@ -116,8 +116,8 @@ describe('credential references (#3201)', () => {
       hmac_secrets: [...credentials.hmac_secrets, { key_id: 'second', secret }],
     };
     expect(() => validateHmacCredentials(draft, values, true)).not.toThrow();
-    for (const key of ['Events', 'events '])
-      expect(hmacReferenceMessage(key, credentials, true)).toContain('exact key ID');
+    expect(hmacReferenceMessage('Events', credentials, true)).toContain('exact key ID');
+    expect(hmacReferenceMessage('events ', credentials, true)).toContain('whitespace');
     expect(hmacReferenceMessage('events', credentials, true)).toBeUndefined();
   });
 
@@ -129,7 +129,9 @@ describe('credential references (#3201)', () => {
   });
 
   it('enforces unique IDs and the backend UTF-8 byte boundaries', () => {
-    expect(hmacKeyIdMessage('')).toBeTruthy();
+    for (const input of ['', '   ', '\u3000', ' key', 'key\u00a0'])
+      expect(hmacKeyIdMessage(input)).toBeTruthy();
+    expect(hmacKeyIdMessage('key part')).toBeUndefined();
     expect(hmacKeyIdMessage('界'.repeat(170))).toBeUndefined();
     expect(hmacKeyIdMessage('界'.repeat(171))).toBeTruthy();
     expect(hmacKeyIdMessage('a'.repeat(512))).toBeUndefined();
@@ -188,7 +190,9 @@ describe('result webhook destination references (#4755)', () => {
           thrown = error instanceof Error ? error.message : String(error);
         }
         expect(thrown).toContain(
-          '/reply/sinks/1/hmac_key_id: Add an HMAC credential with this exact key ID',
+          key === 'events '
+            ? '/reply/sinks/1/hmac_key_id: Remove leading or trailing whitespace'
+            : '/reply/sinks/1/hmac_key_id: Add an HMAC credential with this exact key ID',
         );
         expect(thrown).not.toContain(secret);
       }
