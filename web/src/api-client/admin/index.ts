@@ -50,6 +50,7 @@ import {
   object,
   text,
   type Output,
+  type Parser,
 } from '../schema.js';
 import {
   patchSettingsRequest,
@@ -408,27 +409,8 @@ export class Administration {
   }
   /** Table fields only; use listActivity for the complete retained audit details. */
   listActivitySummary(options: ActivityListOptions = {}) {
-    bound(options);
-    if (options.action !== undefined) input(activityAction, options.action);
-    if (options.channel !== undefined) input(activityChannel, options.channel);
     const request = (excludeSuccessfulReads: boolean) =>
-      read(
-        this.config,
-        query('/api/v1/admin/activity', {
-          view: 'summary',
-          actor: options.actor,
-          action: options.action,
-          channel: options.channel,
-          result: options.result,
-          recorded_from: options.recordedFrom,
-          recorded_before: options.recordedBefore,
-          exclude_successful_reads: excludeSuccessfulReads ? 'true' : undefined,
-          cursor: options.cursor,
-          limit: options.limit,
-        }),
-        adminPage(activitySummary),
-        options,
-      );
+      this.activityPage(activitySummary, options, excludeSuccessfulReads, 'summary');
     if (options.excludeSuccessfulReads !== true) return request(false);
     return request(true).catch((error: unknown) => {
       // Older Agent Managers reject unknown query options during a mixed rollout.
@@ -444,23 +426,32 @@ export class Administration {
     });
   }
   listActivity(options: ActivityListOptions = {}) {
+    return this.activityPage(activityRecord, options, options.excludeSuccessfulReads === true);
+  }
+  private activityPage<T>(
+    item: Parser<T>,
+    options: ActivityListOptions,
+    excludeSuccessfulReads: boolean,
+    view?: 'summary',
+  ) {
     bound(options);
     if (options.action !== undefined) input(activityAction, options.action);
     if (options.channel !== undefined) input(activityChannel, options.channel);
     return read(
       this.config,
       query('/api/v1/admin/activity', {
+        view,
         actor: options.actor,
         action: options.action,
         channel: options.channel,
         result: options.result,
         recorded_from: options.recordedFrom,
         recorded_before: options.recordedBefore,
-        exclude_successful_reads: options.excludeSuccessfulReads === true ? 'true' : undefined,
+        exclude_successful_reads: excludeSuccessfulReads ? 'true' : undefined,
         cursor: options.cursor,
         limit: options.limit,
       }),
-      adminPage(activityRecord),
+      adminPage(item),
       options,
     );
   }

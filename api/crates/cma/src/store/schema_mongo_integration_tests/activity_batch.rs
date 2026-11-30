@@ -73,6 +73,23 @@ async fn activity_batch_is_majority_unordered_idempotent_and_cursor_readable() {
     }
     read.sort_by(|a, b| a.id.0.cmp(&b.id.0));
     let mut expected = records.clone();
+    for record in &mut expected {
+        let persisted = documents
+            .iter()
+            .find(|document| document.get_str("_id").unwrap() == record.id.0)
+            .unwrap();
+        assert!(!persisted
+            .get_document("record")
+            .unwrap()
+            .contains_key("recorded_at"));
+        record.recorded_at = Some(
+            persisted
+                .get_datetime("recorded_at")
+                .unwrap()
+                .try_to_rfc3339_string()
+                .unwrap(),
+        );
+    }
     expected.sort_by(|a, b| a.id.0.cmp(&b.id.0));
     assert_eq!(read, expected);
     {

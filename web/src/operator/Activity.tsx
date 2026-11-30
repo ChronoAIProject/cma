@@ -11,7 +11,7 @@ import type { OperatorClient } from './client';
 import { FailureNotice, RecordControls, Timestamp, stateWord, useRecords } from './records';
 
 const COLUMNS = [
-  { header: 'Time (SGT)' },
+  { header: 'Recorded time (SGT)' },
   { header: 'Actor' },
   { header: 'Channel' },
   { header: 'Action' },
@@ -417,7 +417,22 @@ function ActivitySummarys({
         {records.page?.items.map((row) => (
           <tr key={row.id}>
             <TableCell>
-              <Timestamp value={row.at} />
+              {row.recorded_at === undefined ? (
+                <>
+                  <div>Event time (SGT)</div>
+                  <Timestamp value={row.at} />
+                </>
+              ) : (
+                <>
+                  <Timestamp value={row.recorded_at} />
+                  {row.at !== row.recorded_at ? (
+                    <details>
+                      <summary>Event time (SGT)</summary>
+                      <Timestamp value={row.at} />
+                    </details>
+                  ) : null}
+                </>
+              )}
             </TableCell>
             <TableCell>{actorLabel(row)}</TableCell>
             <TableCell>{CHANNELS[row.channel ?? 'unknown']}</TableCell>

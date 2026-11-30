@@ -12,6 +12,49 @@ const row = {
   action: 'gateway_record_read',
   outcome: { status: 'succeeded' },
 };
+const recorded = '2026-01-02T03:04:05.123Z';
+
+it.each(['summary', 'full'] as const)(
+  'Activity %s page preserves recorded time, server order and old rows',
+  async (view) => {
+    const t = transport();
+    const admin = new Administration(t.client.config);
+    const items = [
+      { ...row, id: 'act-z', recorded_at: recorded },
+      { ...row, id: 'act-a', recorded_at: recorded },
+      { ...row, id: 'act-old' },
+    ].map((item) => (view === 'full' ? { ...item, detail: { setting: 'fixture' } } : item));
+    t.answer({ items, next: 'opaque-next' });
+    const options = {
+      actor: 'fixture',
+      action: 'read',
+      channel: 'api',
+      result: 'succeeded',
+      recordedFrom: recorded,
+      recordedBefore: '2026-01-03T00:00:00Z',
+      excludeSuccessfulReads: true,
+      limit: 3,
+      cursor: 'opaque-current',
+    } as const;
+    const page = await (view === 'summary'
+      ? admin.listActivitySummary(options)
+      : admin.listActivity(options));
+    expect(page).toEqual({ items, next: 'opaque-next' });
+    expect(Object.fromEntries(new URL(t.calls[0]!.url).searchParams)).toEqual({
+      ...(view === 'summary' ? { view } : {}),
+      actor: options.actor,
+      action: options.action,
+      channel: options.channel,
+      result: options.result,
+      recorded_from: options.recordedFrom,
+      recorded_before: options.recordedBefore,
+      exclude_successful_reads: 'true',
+      limit: '3',
+      cursor: options.cursor,
+    });
+  },
+);
+
 describe('Activity summary contract', () => {
   it('requests explicit summary fields and preserves the full-record method', async () => {
     const t = transport();
