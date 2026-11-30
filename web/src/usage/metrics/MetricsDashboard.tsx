@@ -13,7 +13,7 @@ import { UsageAllocationOverview } from './UsageAllocationOverview';
 import { MetricTable } from './MetricTable';
 import { MetricsNotice } from './MetricsNotice';
 import { useUsageReport, useUsageVisible } from './useReport';
-import { clearReportOwner } from './reportCache';
+import { clearReportOwner, reportKey } from './reportCache';
 import {
   UsageReportOwnerContext,
   anonymousReportOwner,
@@ -60,7 +60,7 @@ function MetricsDashboardContent({
   readonly onSelection: (value: Selection) => void;
   readonly active?: boolean;
   readonly measured?: boolean;
-  readonly actions?: (row: UsageMetricRow, disabled: boolean) => ReactNode;
+  readonly actions?: (row: UsageMetricRow, disabled: boolean, identity?: string) => ReactNode;
   readonly agentPicker?: (draft: Selection, update: (value: Selection) => void) => ReactNode;
 }) {
   const effectiveSelection = useMemo(
@@ -93,7 +93,11 @@ function MetricsDashboardContent({
   const [group, setGroup] = useState<Group>('total');
   const [metric, setMetric] = useState<Metric>('cpu');
   const [allocationMetric, setAllocationMetric] = useState<Metric>('cpu');
-  const [detail, setDetail] = useState<{ report: string; sandbox: string }>();
+  const [detail, setDetail] = useState<{
+    api: MetricsClient;
+    scope: string;
+    sandbox: string;
+  }>();
   const dashboardRef = useRef<HTMLDivElement>(null);
   const detailTriggerRef = useRef<HTMLElement | null>(null);
   const [blocked, setBlocked] = useState<{ report: string; failure: MetricsFailure }>();
@@ -134,16 +138,22 @@ function MetricsDashboardContent({
     [api, principal.cacheKey, reportId],
   );
   const failure = blocked?.report === reportId ? blocked?.failure : undefined;
+  // A replacement snapshot in the same selection can update an open detail in place.
+  const detailScope = reportKey(effectiveSelection, admin, principal.cacheKey);
+  const report = !failure ? displayedReport : undefined;
+  if (detail && (detail.api !== api || detail.scope !== detailScope || !report)) {
+    setDetail(undefined);
+  }
   if (state.error?.signInRequired)
     return (
       <div className="usage-metrics" data-usage-state="error">
         <MetricsNotice failure={state.error} onRetry={state.refresh} />
       </div>
     );
-  const report = !failure ? displayedReport : undefined;
   const reportStale = state.stale || Boolean(preview) || Boolean(state.error);
   const safeActions = actions
-    ? (row: UsageMetricRow) => actions(row, state.busy || reportStale)
+    ? (row: UsageMetricRow, identity?: string, revalidating = false) =>
+        actions(row, state.busy || reportStale || revalidating, identity)
     : undefined;
   const resourceDetails = report && (
     <>
@@ -300,15 +310,15 @@ function MetricsDashboardContent({
             }
             onDetail={(row, trigger) => {
               detailTriggerRef.current = trigger ?? null;
-              setDetail({ report: report.report_id, sandbox: row.sandbox_id });
+              setDetail({ api, scope: detailScope, sandbox: row.sandbox_id });
             }}
             onFailure={onFailure}
             actions={safeActions}
           />
           {!admin && resourceDetails}
-          {detail?.report === report.report_id && (
+          {detail && (
             <MetricDetail
-              key={report.report_id + detail.sandbox}
+              key={detail.sandbox}
               api={api}
               history={history}
               reportId={report.report_id}

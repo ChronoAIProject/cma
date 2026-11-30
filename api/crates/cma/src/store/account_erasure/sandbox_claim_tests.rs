@@ -1,5 +1,8 @@
 use super::{sandbox_claims::FIELD, tests::*, *};
-use crate::store::{account_deletions::MongoAccountDeletionStore, MongoSandboxStore};
+use crate::store::{
+    account_deletions::MongoAccountDeletionStore, durability::majority_collection,
+    sandbox_quarantine, MongoSandboxStore,
+};
 use layer2_core::{
     account_deletion::{AccountDeletion, AccountDeletionStore},
     sandbox::store::{
@@ -9,6 +12,13 @@ use layer2_core::{
     SandboxId,
 };
 use mongodb::bson::{doc, Document};
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 fn options<'a>(
     operations: &'a BTreeMap<String, AccountDeletionId>,
@@ -262,5 +272,145 @@ async fn sandbox_claim_parent_delete_rejects_replacement_and_stale_operation() {
         0
     );
     assert_eq!(count(&db, "sandboxes").await, 1);
+    db.drop().await.unwrap();
+}
+
+async fn corrupt_parent(db: &Database, id: &str) -> Document {
+    let sandboxes = majority_collection::<Document>(db, "sandboxes");
+    sandboxes
+        .update_one(
+            doc! {"_id": id},
+            doc! {"$set": {"name": "inconsistent projection"}},
+        )
+        .await
+        .unwrap();
+    sandboxes.find_one(doc! {"_id": id}).await.unwrap().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn quarantine_wins_after_erasure_selects_first_child() {
+    let (db, independent, at_claim, resume) = race_tests::intercepted("update", "sandboxes").await;
+    let owner = SubjectId::new("owner");
+    let deletion = account(&independent, &owner).await;
+    let id = log(&independent, "quarantined").await;
+    let quarantined = Arc::new(AtomicBool::new(false));
+    let observed_quarantine = quarantined.clone();
+    let task = tokio::spawn(async move {
+        let operations = BTreeMap::from([(owner.as_str().into(), deletion.id)]);
+        let mut inventory = ErasureInventory::default();
+        let mut cursor = Cursor {
+            test_drain_seconds: Some(0),
+            ..Default::default()
+        };
+        for _ in 0..100 {
+            let batch = erase_records_with_options(
+                &db,
+                &[Target {
+                    subject: &owner,
+                    inventory: &inventory,
+                }],
+                &mut cursor,
+                NOW,
+                options(&operations, true),
+            )
+            .await
+            .unwrap();
+            if observed_quarantine.load(Ordering::Acquire) {
+                return batch;
+            }
+            progress::acknowledge(&mut inventory, &batch, owner.as_str());
+            assert!(batch.has_more);
+            assert!(batch.deleted.is_empty());
+        }
+        panic!("erasure did not select the first child page");
+    });
+    tokio::time::timeout(Duration::from_secs(20), at_claim.notified())
+        .await
+        .unwrap();
+    let sandboxes = majority_collection::<Document>(&independent, "sandboxes");
+    let damaged = corrupt_parent(&independent, &id).await;
+    assert!(!damaged.contains_key(FIELD));
+    assert_eq!(
+        sandbox_quarantine::retained(&sandboxes, damaged.clone())
+            .await
+            .unwrap(),
+        None
+    );
+    let current = sandboxes
+        .find_one(doc! {"_id": &id})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(sandbox_quarantine::contains(&current));
+    assert_eq!(current.get("revision"), damaged.get("revision"));
+    quarantined.store(true, Ordering::Release);
+    resume.send(()).unwrap();
+    let batch = task.await.unwrap();
+    assert!(batch.has_more && batch.waiting && batch.deleted.is_empty());
+    assert_eq!(count(&independent, "agent_log").await, 1);
+    assert!(!sandboxes
+        .find_one(doc! {"_id": &id})
+        .await
+        .unwrap()
+        .unwrap()
+        .contains_key(FIELD));
+    independent.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn erasure_claim_wins_and_quarantine_defers_custody() {
+    let db = database().await;
+    let owner = SubjectId::new("owner");
+    let deletion = account(&db, &owner).await;
+    let operations = BTreeMap::from([(owner.as_str().into(), deletion.id.clone())]);
+    let id = log(&db, "claimed").await;
+    let mut contexts = context::load_cohort(
+        &db,
+        &[Target {
+            subject: &owner,
+            inventory: &ErasureInventory::default(),
+        }],
+    )
+    .await
+    .unwrap();
+    assert!(
+        sandbox_claims::confirm_page(&db, &mut contexts, Some(&operations))
+            .await
+            .unwrap()
+    );
+    let sandboxes = majority_collection::<Document>(&db, "sandboxes");
+    let damaged = corrupt_parent(&db, &id).await;
+    assert_eq!(
+        damaged.get_document(FIELD).unwrap(),
+        &doc! {"deletion_id": deletion.id.as_str()}
+    );
+    assert_eq!(
+        sandbox_quarantine::retained(&sandboxes, damaged.clone())
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        sandboxes.find_one(doc! {"_id": &id}).await.unwrap(),
+        Some(damaged)
+    );
+    assert_eq!(count(&db, "agent_log").await, 1);
+
+    // A conflicting marker from an older writer must still hold the final
+    // delete when the page has already confirmed the same operation claim.
+    sandboxes
+        .update_one(
+            doc! {"_id": &id},
+            doc! {"$set": {sandbox_quarantine::FIELD: "legacy-marker"}},
+        )
+        .await
+        .unwrap();
+    let filter = guards::sandbox_filter(&contexts, &[id.into()], NOW).unwrap();
+    assert_eq!(
+        sandboxes.delete_many(filter).await.unwrap().deleted_count,
+        0
+    );
     db.drop().await.unwrap();
 }
