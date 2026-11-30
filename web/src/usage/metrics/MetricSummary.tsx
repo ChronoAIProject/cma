@@ -113,7 +113,7 @@ export function AllocatedPeriod({ value }: { readonly value: UsageMetricRow['all
           <dd>{displayQuantity(value.disk_gib_hours)}</dd>
         </div>
       </dl>
-      <AllocationHistory value={value} />
+      <AllocationHistory value={value} scope="sandbox" />
     </section>
   );
 }

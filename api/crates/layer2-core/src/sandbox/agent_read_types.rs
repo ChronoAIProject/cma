@@ -177,6 +177,8 @@ pub enum AgentReadError {
     Forbidden,
     #[error("agent not found")]
     NotFound,
+    #[error("the Agent's Sandbox is missing")]
+    SandboxMissing,
     #[error("invalid page request")]
     InvalidPage,
     #[error("transcript exceeds the complete result budget; request limit=32 and follow next")]
@@ -191,6 +193,8 @@ pub enum AgentReadError {
     HistoryRuntimeUnavailable,
     #[error("Agent output capture advanced")]
     CaptureAdvanced,
+    #[error("captured output does not match the command dispatch")]
+    CommandOutputMismatch,
     #[error("agent data is not usable: {0}")]
     Corrupt(String),
     #[error("agent read dependency is unavailable: {0}")]
@@ -204,10 +208,12 @@ impl AgentReadError {
             Self::Access(_) => "resource_access_failed",
             Self::Forbidden => "forbidden",
             Self::NotFound => "agent_not_found",
+            Self::SandboxMissing => "agent_sandbox_missing",
             Self::InvalidPage => "invalid_page",
             Self::TranscriptPaginationRequired => "transcript_pagination_required",
             Self::CapabilityUnsupported { .. } => "agent_capability_unsupported",
             Self::ResourcesUnsupported(_) => "agent_resources_unsupported",
+            Self::CommandOutputMismatch => "command_output_mismatch",
             Self::HistoryRuntimeUnavailable => "history_runtime_unavailable",
             Self::Corrupt(_) | Self::CaptureAdvanced => "stored_agent_corrupt",
             Self::Unavailable(_) => "agent_read_unavailable",

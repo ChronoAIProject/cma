@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 mod apply;
 use apply::{reconcile_claimed, PoolApply};
 mod candidate;
+mod cold_retirement;
 mod current;
 mod defaults;
 mod failure;
@@ -41,6 +42,9 @@ pub(crate) struct PoolTarget {
     pub id: String,
     #[serde(default)]
     pub activated_at: Option<mongodb::bson::DateTime>,
+    /// Independent order of immutable Standard policy plans within a released image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_plan_activated_at: Option<mongodb::bson::DateTime>,
     /// Independent order of immutable Desktop plans within a released image.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine_plan_activated_at: Option<mongodb::bson::DateTime>,
@@ -97,6 +101,12 @@ pub(crate) trait PoolTargetStore: Send + Sync {
     async fn activate(&self, _id: &str) -> Result<(), WarmPoolError> {
         Err(WarmPoolError::Unavailable)
     }
+    async fn corrupt_default_target(
+        &self,
+        _plan: &NativePoolConfiguration,
+    ) -> Result<bool, WarmPoolError> {
+        Ok(false)
+    }
     async fn default_pin_conflicts(
         &self,
         _plan: &NativePoolConfiguration,
@@ -104,6 +114,7 @@ pub(crate) trait PoolTargetStore: Send + Sync {
     ) -> Result<bool, WarmPoolError> {
         Ok(false)
     }
+    #[cfg(test)]
     async fn retirement_homes(
         &self,
         _target: &PoolTarget,
@@ -248,6 +259,7 @@ pub(crate) struct NativeWarmPools {
     fixed_prewarm_generation: Option<i64>,
     default_holds: Arc<DefaultPoolHolds>,
     versions: Option<Arc<versions::RuntimeVersions>>,
+    cold_retirements: Option<Arc<cold_retirement::Worker>>,
 }
 
 impl NativeWarmPools {
@@ -276,6 +288,7 @@ impl NativeWarmPools {
             fixed_prewarm_generation: None,
             default_holds: Arc::default(),
             versions: None,
+            cold_retirements: None,
         })
         .with_target_fencing(false)
     }
@@ -356,6 +369,7 @@ impl WarmPoolAdministration for NativeWarmPools {
         let target = PoolTarget {
             id,
             activated_at: None,
+            agent_plan_activated_at: None,
             machine_plan_activated_at: None,
             machine: false,
             retiring: false,
@@ -422,6 +436,7 @@ fn default_target(plan: NativePoolConfiguration, requested: ConfigureWarmPoolBod
     PoolTarget {
         id: target_id(SYSTEM_ACTOR, &key),
         activated_at: None,
+        agent_plan_activated_at: None,
         machine_plan_activated_at: None,
         machine: false,
         retiring: false,

@@ -53,6 +53,7 @@ impl AgentManager {
             self.handoffs.lock().unwrap().remove(&id);
             self.retired_since.lock().unwrap().remove(&id);
         }
+        self.recover_unconfirmed_retirements().await?;
         let cancelled = self.coordinator.cancelled_receivers().await;
         for authority in cancelled.into_iter().chain(candidates) {
             if authority.receiver_cancelled() {
@@ -115,4 +116,69 @@ impl AgentManager {
         }
         Ok(())
     }
+
+    async fn recover_unconfirmed_retirements(&self) -> Result<(), OwnershipError> {
+        let unconfirmed: Vec<_> = self
+            .coordinator
+            .owned()
+            .await
+            .into_iter()
+            .filter(|authority| {
+                authority.is_retiring()
+                    && !authority.receiver_cancelled()
+                    && !authority.is_current()
+                    && !authority.is_unpublished()
+                    && !self.contained.contains(authority)
+            })
+            .collect();
+        if unconfirmed.is_empty() {
+            return Ok(());
+        }
+        let start = self.unconfirmed_cursor.fetch_add(4, Ordering::Relaxed) % unconfirmed.len();
+        for index in 0..unconfirmed.len().min(4) {
+            let authority = &unconfirmed[(start + index) % unconfirmed.len()];
+            match self
+                .coordinator
+                .forget_unconfirmed_retirement(authority)
+                .await
+            {
+                Ok(true) => {
+                    self.handoffs
+                        .lock()
+                        .unwrap()
+                        .remove(&authority.token.agent_id);
+                    self.retired_since
+                        .lock()
+                        .unwrap()
+                        .remove(&authority.token.agent_id);
+                    continue;
+                }
+                Ok(false) | Err(OwnershipError::Unavailable(_)) => {}
+                Err(error) => return Err(error),
+            }
+            self.registry.detach_owner(&authority.token);
+            match self.handoff_receiver(authority).await {
+                Ok(true) => {
+                    self.handoffs
+                        .lock()
+                        .unwrap()
+                        .remove(&authority.token.agent_id);
+                    self.retired_since
+                        .lock()
+                        .unwrap()
+                        .remove(&authority.token.agent_id);
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    self.contained
+                        .contain("unconfirmed_retirement", authority, error)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
+
+#[cfg(test)]
+#[path = "maintenance_tests.rs"]
+mod tests;

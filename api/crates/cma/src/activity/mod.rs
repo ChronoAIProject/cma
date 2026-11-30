@@ -185,6 +185,7 @@ fn classify(method: &Method, path: &str) -> ActivityAction {
             path,
             "/api/v1/profile-authoring/repositories/resolve"
                 | "/api/v1/admin/usage/metrics/options"
+                | layer1_public::responses::v2::CONTROL_RECEIPT_PATH
         )
     {
         return ActivityAction::Read;

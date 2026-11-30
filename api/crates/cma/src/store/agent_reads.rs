@@ -2,12 +2,16 @@
 
 use layer2_core::ids::SubjectId;
 use layer2_core::sandbox::store::{
-    AgentReadQueryStore, Page, PageRequest, SandboxStoreError, MAX_PAGE_SIZE,
+    AgentMessageCheckpoint, AgentReadQueryStore, AgentRetainedOutputCapture, Page, PageRequest,
+    SandboxStoreError, MAX_PAGE_SIZE,
 };
-use layer2_core::sandbox::{Agent, AgentListQuery};
+use layer2_core::sandbox::{
+    agent_io::CommandOutputBinding, Agent, AgentListQuery, AgentLogEntry, AgentLogKind,
+};
 use mongodb::{
     bson::{doc, Document},
-    Collection,
+    options::ReadConcern,
+    ClientSession, Collection,
 };
 
 use super::agents::read_agent;
@@ -29,15 +33,65 @@ impl AgentReadQueryStore for MongoSandboxStore {
         }).projection(doc! {"agent_capacity_prefix_v1": 1}).await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
             .ok_or(SandboxStoreError::NotFound)?;
-        row.get("agent_capacity_prefix_v1")
-            .map(|value| {
-                let prefix: layer2_core::sandbox::store::AgentMessageCheckpoint =
-                    mongodb::bson::deserialize_from_bson(value.clone())
-                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-                prefix.validate()?;
-                Ok(prefix)
-            })
-            .transpose()
+        retained_checkpoint(&row)
+    }
+
+    async fn agent_bound_retained_output(
+        &self,
+        agent: &Agent,
+        binding: &CommandOutputBinding,
+    ) -> Result<Option<AgentRetainedOutputCapture>, SandboxStoreError> {
+        use super::agent_log_reads::integrity::{CapturedIntegrity, LogReadIntegrity};
+        use super::agent_log_store::verify_command_at;
+
+        if binding.agent_id != agent.id || binding.turn_sequence > agent.conversation.last_seq {
+            return Err(SandboxStoreError::CommandOutputMismatch);
+        }
+        let mut session = self
+            .client
+            .start_session()
+            .snapshot(true)
+            .await
+            .map_err(unavailable)?;
+        let head = CapturedIntegrity(agent)
+            .read_head(self, &agent.id, &mut session)
+            .await?
+            .ok_or(SandboxStoreError::NotFound)?;
+        let start = verify_command_at(self, binding, &head, &mut session).await?;
+        let row = self
+            .agents
+            .find_one(doc! {"_id": agent.id.as_str()})
+            .projection(doc! {"agent_capacity_prefix_v1": 1})
+            .read_concern(ReadConcern::snapshot())
+            .session(&mut session)
+            .await
+            .map_err(unavailable)?
+            .ok_or(SandboxStoreError::NotFound)?;
+        let Some(checkpoint) = retained_checkpoint(&row)? else {
+            return Ok(None);
+        };
+        let mut evidence = Vec::new();
+        if checkpoint.active_turn == Some(binding.turn_sequence) {
+            evidence.push(start);
+            let through = agent
+                .conversation
+                .last_seq
+                .min(checkpoint.after_seq.saturating_add(64));
+            append_retained_evidence(
+                self,
+                agent,
+                &head,
+                checkpoint.after_seq,
+                through,
+                &mut evidence,
+                &mut session,
+            )
+            .await?;
+        }
+        Ok(Some(AgentRetainedOutputCapture {
+            checkpoint,
+            evidence,
+        }))
     }
 
     async fn list_owned_agents(
@@ -55,6 +109,91 @@ impl AgentReadQueryStore for MongoSandboxStore {
         )
         .await
     }
+}
+
+async fn append_retained_evidence(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    head: &super::agent_log_reads::integrity::ReadHead,
+    after: u64,
+    through: u64,
+    evidence: &mut Vec<AgentLogEntry>,
+    session: &mut ClientSession,
+) -> Result<(), SandboxStoreError> {
+    let mut remaining: usize = 8 * 1024 * 1024;
+    let mut append = |row: AgentLogEntry| -> Result<bool, SandboxStoreError> {
+        let size = serde_json::to_vec(&row)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
+            .len();
+        remaining = remaining
+            .checked_sub(size)
+            .ok_or(SandboxStoreError::AgentLogCapacityExceeded)?;
+        let boundary = matches!(row.kind, AgentLogKind::StatusChanged { .. });
+        evidence.push(row);
+        Ok(boundary)
+    };
+    if after >= through {
+        return Ok(());
+    }
+    if head.segmented.is_some() {
+        for sequence in after + 1..=through {
+            let row = super::agent_log_store::point_at(store, &agent.id, sequence, head, session)
+                .await?
+                .ok_or(SandboxStoreError::SequenceConflict)?;
+            if append(row)? {
+                break;
+            }
+        }
+        return Ok(());
+    }
+    let mut rows = store
+        .agent_log
+        .find(doc! {
+            "agent_id": agent.id.as_str(),
+            "seq": {"$gt": after as i64, "$lte": through as i64},
+        })
+        .sort(doc! {"seq": 1})
+        .limit((through - after) as i64)
+        .batch_size(4)
+        .read_concern(ReadConcern::snapshot())
+        .session(&mut *session)
+        .await
+        .map_err(unavailable)?;
+    for sequence in after + 1..=through {
+        let document = rows
+            .next(session)
+            .await
+            .transpose()
+            .map_err(unavailable)?
+            .ok_or(SandboxStoreError::SequenceConflict)?;
+        let row = super::agent_log::read_entry(&document)?;
+        head.validate_lineage(&row)?;
+        if row.agent_id != agent.id || row.seq != sequence {
+            return Err(SandboxStoreError::SequenceConflict);
+        }
+        if append(row)? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
+    SandboxStoreError::Unavailable(error.to_string())
+}
+
+fn retained_checkpoint(
+    row: &Document,
+) -> Result<Option<AgentMessageCheckpoint>, SandboxStoreError> {
+    row.get("agent_capacity_prefix_v1")
+        .map(|value| {
+            let prefix: AgentMessageCheckpoint =
+                mongodb::bson::deserialize_from_bson(value.clone())
+                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            prefix.validate()?;
+            Ok(prefix)
+        })
+        .transpose()
 }
 
 #[tracing::instrument(

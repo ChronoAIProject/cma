@@ -181,7 +181,8 @@ impl CommandExecutionAuthorization {
                     super::CommandAuthorizationError::Revoked => {
                         ResourceAccessError::from(AccessError::NotFound)
                     }
-                    super::CommandAuthorizationError::Unavailable => {
+                    super::CommandAuthorizationError::Unavailable
+                    | super::CommandAuthorizationError::RenewalRequired => {
                         ResourceAccessError::from(ResourceAccessStoreError::Unavailable)
                     }
                 })?;

@@ -2,7 +2,7 @@
 use layer2_core::{sandbox::Sandbox, SandboxId, SubjectId};
 use layer3_adapter::RuntimeObservation;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     sync::{
         atomic::{AtomicBool, Ordering},
         Mutex,
@@ -140,6 +140,16 @@ impl BindingHolds {
             .unwrap()
             .values()
             .any(|hold| hold.ids.contains(id))
+    }
+
+    pub(super) fn held_sandbox_ids(&self) -> HashSet<String> {
+        let holds = self.holds.lock().unwrap();
+        let mut ids = HashSet::with_capacity(holds.len());
+        for (id, hold) in holds.iter() {
+            ids.insert(id.to_string());
+            ids.extend(hold.ids.iter().cloned());
+        }
+        ids
     }
 
     pub(super) fn protects_runtime(&self, runtime: &RuntimeObservation) -> bool {

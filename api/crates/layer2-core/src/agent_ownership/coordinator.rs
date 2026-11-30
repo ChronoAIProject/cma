@@ -6,7 +6,7 @@ use std::sync::{
 use std::time::Duration;
 
 use futures_util::{stream, StreamExt, TryStreamExt};
-use tokio::sync::{watch, Mutex};
+use tokio::sync::{watch, Mutex, RwLock};
 use tokio::time::Instant;
 
 use super::{
@@ -15,6 +15,8 @@ use super::{
 };
 use crate::AgentId;
 
+#[path = "acquisition_locks.rs"]
+mod acquisition_locks;
 #[path = "coordinator_reconciliation.rs"]
 mod reconciliation;
 pub use reconciliation::ForeignReconciliationOwners;
@@ -56,6 +58,8 @@ enum Lifecycle {
     Failed,
 }
 
+type AcquiredWake = Arc<dyn Fn(&AgentId) + Send + Sync>;
+
 /// One process incarnation. Membership or authority invariant loss revokes it;
 /// an unavailable renewal cancels only its still-live captured Agent authority,
 /// and an unavailable member heartbeat skips one tick while membership holds.
@@ -68,10 +72,13 @@ pub struct OwnershipCoordinator {
     owned: std::sync::Mutex<BTreeMap<AgentId, slot::Slot>>,
     #[cfg(feature = "qualification-hooks")]
     qualification_renewal: std::sync::OnceLock<Arc<dyn crate::qualification::RenewalHook>>,
-    acquisition: Mutex<()>,
+    acquisition: RwLock<()>,
+    agent_acquisitions: acquisition_locks::AgentAcquisitionLocks,
+    acquired_wake: std::sync::OnceLock<AcquiredWake>,
     cancelled_cursor: AtomicUsize,
     member_deadline: std::sync::Mutex<Instant>,
     skipped_heartbeats: AtomicU32,
+    dependency_hold: AtomicBool,
     draining: AtomicBool,
     lifecycle: watch::Sender<Lifecycle>,
     retry: Mutex<super::heartbeat_retry::RetryState>,
@@ -119,12 +126,34 @@ impl OwnershipCoordinator {
             && Instant::now() < *self.member_deadline.lock().unwrap()
     }
 
+    /// Expiry applies only to a previously confirmed membership.
+    pub fn membership_expired(&self) -> bool {
+        self.is_registered() && Instant::now() >= *self.member_deadline.lock().unwrap()
+    }
+
+    pub fn hold_new_ownership(&self, hold: bool) {
+        let _deadline = self.member_deadline.lock().unwrap();
+        self.dependency_hold.store(hold, Ordering::Release);
+    }
+
     pub fn is_draining(&self) -> bool {
         self.draining.load(Ordering::Acquire)
     }
 
     pub fn failure_signal(&self) -> watch::Receiver<bool> {
         self.failed.subscribe()
+    }
+
+    /// Install a non-blocking wake invoked whenever this replica publishes new
+    /// ownership authority for an Agent (after coordinator locks are released).
+    pub fn install_acquired_wake(&self, wake: AcquiredWake) {
+        let _ = self.acquired_wake.set(wake);
+    }
+
+    pub(super) fn notify_acquired(&self, id: &AgentId) {
+        if let Some(wake) = self.acquired_wake.get() {
+            wake(id);
+        }
     }
 
     pub async fn maintenance_stopped(&self) {

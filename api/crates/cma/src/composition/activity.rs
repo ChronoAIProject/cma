@@ -38,6 +38,6 @@ pub(super) fn compose(
 
 pub(crate) fn spawn(worker: Option<ActivityWorker>, shutdown: &mut ShutdownCoordinator) {
     if let Some(worker) = worker {
-        shutdown.push(worker.spawn(shutdown.subscribe()));
+        shutdown.push("activity", worker.spawn(shutdown.subscribe()));
     }
 }

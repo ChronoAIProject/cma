@@ -94,6 +94,7 @@ class CatchUpTests(unittest.TestCase):
         develop.finalize(second["web"])
         develop.deploy(802, "web")
         develop.complete(802, 801)  # The AM build failed.
+        self.assertEqual(decide(develop, am_promotion_hold=True), ("nothing-behind", None, []))
         reason, run, lanes = decide(develop)
         # The runtimes' finals wait for the whole group, so nothing has deployed them.
         self.assertEqual((reason, run["id"], lanes), ("rerun", 802, [
@@ -105,6 +106,24 @@ class CatchUpTests(unittest.TestCase):
         self.assertEqual((retried["am"]["mode"], retried["am"]["reservation"]["source"]), ("publish", anchor))
         for key in GROUP - {"am"}:
             self.assertEqual(retried[key], {"component": key, "mode": "resume", "receipt": finals[key]})
+
+    def test_am_hold_leaves_web_and_gateway_catch_up_enabled(self):
+        develop = Develop()
+        release = develop.push(GROUP | {"web", "eg"}, transition=develop.source(0))
+        for component in release.keys() - {"am"}:
+            develop.finalize(release[component])
+        develop.complete(801)
+        reason, run, lanes = decide(develop, am_promotion_hold=True)
+        self.assertEqual((reason, run["id"], lanes),
+                         ("rerun", 801, [("eg", "undeployed-final"), ("web", "undeployed-final")]))
+
+    def test_am_hold_preserves_proof_of_a_previous_mixed_deployment(self):
+        develop = Develop()
+        for task in develop.push({"am", "web", "eg"}).values():
+            develop.finalize(task)
+        develop.complete(801)
+        develop.redeploy()
+        self.assertEqual(decide(develop, am_promotion_hold=True), ("nothing-behind", None, []))
 
     def test_nothing_behind_never_re_runs(self):
         develop = Develop()
@@ -789,9 +808,10 @@ class EntryTests(unittest.TestCase):
     def test_both_authorized_triggers_use_the_same_fresh_decision(self):
         for event in ("workflow_run", "schedule"):
             env = self.environment(event, COMPLETED if event == "workflow_run" else {"schedule": "3-59/10 * * * *"})
-            decide = Mock(return_value=("nothing-behind", None, []))
-            self.run_main(decide, env=env)
-            self.assertEqual(decide.call_args.kwargs, {})
+            for value, held in (("", False), ("false", False), ("true", True)):
+                decide = Mock(return_value=("nothing-behind", None, []))
+                self.run_main(decide, env=dict(env, CMA_STAGING_AM_PROMOTION_HOLD=value))
+                self.assertEqual(decide.call_args.kwargs, {"am_promotion_hold": held})
 
     def test_completion_event_rechecks_and_reruns_a_stopped_plan_without_a_schedule(self):
         develop = Develop()

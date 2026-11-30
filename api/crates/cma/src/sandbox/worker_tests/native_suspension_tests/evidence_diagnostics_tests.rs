@@ -212,13 +212,29 @@ async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_p
                 .to_string()
                 .contains("private provider detail"));
         }
-        if provider_response.is_some() {
+        let provider_returned_refusal = provider_response.is_some() || case == "deadline";
+        if provider_returned_refusal {
             assert_eq!(history_calls(), history_before + 1, "{case}");
-            assert!(result
-                .as_ref()
-                .unwrap_err()
-                .to_string()
-                .contains("original runtime recovery evidence is incomplete or changed"));
+            if matches!(reason, "Unavailable" | "Deadline") {
+                assert!(
+                    matches!(
+                        result,
+                        Err(SandboxStoreError::Unavailable(ref detail))
+                            if detail.contains("original runtime recovery evidence is temporarily unavailable")
+                    ),
+                    "{case}: {result:?}"
+                );
+            } else {
+                assert!(
+                    matches!(
+                        result,
+                        Err(SandboxStoreError::InvalidTransaction(
+                            "original runtime recovery evidence refused"
+                        ))
+                    ),
+                    "{case}: {result:?}"
+                );
+            }
         }
         let logs = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
         let diagnostics = logs
@@ -231,10 +247,20 @@ async fn original_evidence_keeps_typed_refusals_and_never_weakens_boot_or_home_p
                 .any(|line| line.contains(&format!("reason={reason}"))),
             "{case}: {logs}"
         );
-        if provider_response.is_some() {
+        if provider_returned_refusal {
+            let proof_reason = if matches!(reason, "Unavailable" | "Deadline") {
+                "Unavailable"
+            } else {
+                "Ineligible"
+            };
             assert!(
                 diagnostics.iter().any(|line| line.contains("stage=History")
                     && line.contains(&format!("reason={reason}"))),
+                "{case}: {logs}"
+            );
+            assert!(
+                diagnostics.iter().any(|line| line.contains("stage=Proof")
+                    && line.contains(&format!("reason={proof_reason}"))),
                 "{case}: {logs}"
             );
         }

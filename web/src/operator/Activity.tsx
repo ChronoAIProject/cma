@@ -1,5 +1,5 @@
 import { Picker } from '../ui/Picker';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ActivityAction, ActivityChannel, ActivityResult, ActivitySummary } from '@cma/client';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -75,7 +75,26 @@ type ActivityFilters = {
   before: string;
 };
 
-const singaporeTime = (value: string) => (value ? `${value}:00+08:00` : undefined);
+const INVALID_DATE_RANGE_MESSAGE = 'Recorded from must be earlier than Recorded before.';
+
+const singaporeTime = (value: string) => {
+  if (!value) return undefined;
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return `${value}:00+08:00`;
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(value)) return `${value}+08:00`;
+  return undefined;
+};
+
+function activityDateRangeError(from: string, before: string): string | undefined {
+  if (!from || !before) return undefined;
+  const start = singaporeTime(from);
+  const end = singaporeTime(before);
+  const startMs = start ? Date.parse(start) : Number.NaN;
+  const endMs = end ? Date.parse(end) : Number.NaN;
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs >= endMs) {
+    return INVALID_DATE_RANGE_MESSAGE;
+  }
+  return undefined;
+}
 
 export function Activity({
   client,
@@ -102,6 +121,11 @@ export function Activity({
   const [reply, setReply] = useState<{ text: string; options?: readonly ActorOption[] }>();
   const [selection, setSelection] = useState<ActorOption>();
   const [recent, setRecent] = useState<readonly ActorOption[]>([]);
+  const rangeErrorId = useId();
+  const fromInput = useRef<HTMLInputElement>(null);
+  const rangeError = activityDateRangeError(from, before);
+  const rangeInvalid = rangeError !== undefined;
+  const rangeDescribedBy = rangeInvalid ? rangeErrorId : undefined;
   const text = search.trim();
   const bytes = new TextEncoder().encode(text).length;
   const searching = canSearchActors && bytes >= 2 && bytes <= 128;
@@ -155,8 +179,13 @@ export function Activity({
       <p>Newest recorded first.</p>
       <form
         className="operator-filters"
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
+          if (rangeError !== undefined) {
+            fromInput.current?.focus();
+            return;
+          }
           setFilters({ actor, action, channel, result: outcome, from, before });
         }}
       >
@@ -227,8 +256,11 @@ export function Activity({
         <label className="operator-field">
           <span>Recorded from (SGT)</span>
           <Input
+            ref={fromInput}
             type="datetime-local"
             value={from}
+            aria-invalid={rangeInvalid}
+            aria-describedby={rangeDescribedBy}
             onChange={(event) => setFrom(event.target.value)}
           />
         </label>
@@ -237,13 +269,19 @@ export function Activity({
           <Input
             type="datetime-local"
             value={before}
-            min={from || undefined}
+            aria-invalid={rangeInvalid}
+            aria-describedby={rangeDescribedBy}
             onChange={(event) => setBefore(event.target.value)}
           />
         </label>
         <Button type="submit" icon={<IconSearchOutline16 />}>
           Apply filters
         </Button>
+        {rangeError === undefined ? null : (
+          <p id={rangeErrorId} className="operator-failure" role="alert">
+            {rangeError}
+          </p>
+        )}
       </form>
       <ActivitySummarys
         key={JSON.stringify(filters)}

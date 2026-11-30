@@ -260,6 +260,7 @@ async fn scenario(name: &str) -> Scenario {
         store,
         Some("https://identity.example.test".into()),
     )
+    .with_browser_origins(&["https://cma.example.test".parse().unwrap()])
     .with_silent_sign_in(name != "auth_anonymous_disabled")
     .with_legal_terms(legal.then(|| {
         layer2_core::legal_consent::LegalTerms::new(

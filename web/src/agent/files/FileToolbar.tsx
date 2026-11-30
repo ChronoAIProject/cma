@@ -1,12 +1,13 @@
 import { useRef } from 'react';
 import { Button } from '../../ui/Button';
 import { IconRefreshOutline16, IconPlusOutline16, IconPaperclipOutline16 } from '../../ui/icons';
+import { fileBlockLabel, type FileBlockReason } from './fileAccessState';
 
 export function FileToolbar({
   hidden,
   onHidden,
   busy,
-  blocked,
+  blockReason,
   denied,
   onRefresh,
   onCreate,
@@ -15,7 +16,7 @@ export function FileToolbar({
   readonly hidden: boolean;
   readonly onHidden: (hidden: boolean) => void;
   readonly busy: boolean;
-  readonly blocked: boolean;
+  readonly blockReason?: FileBlockReason;
   readonly denied: boolean;
   readonly onRefresh: () => void;
   readonly onCreate: (kind: 'file' | 'directory') => void;
@@ -40,7 +41,7 @@ export function FileToolbar({
         disabled={busy || denied}
         onClick={onRefresh}
       />
-      {!blocked ? (
+      {blockReason === undefined ? (
         <>
           <Button
             size="sm"
@@ -74,7 +75,7 @@ export function FileToolbar({
           />
         </>
       ) : (
-        <span className="agent-files__read-only">View only</span>
+        <span className="agent-files__read-only">{fileBlockLabel(blockReason)}</span>
       )}
     </div>
   );

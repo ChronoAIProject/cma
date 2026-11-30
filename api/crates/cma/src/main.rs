@@ -175,7 +175,11 @@ async fn run() {
         }
         return;
     }
-    if let Some(result) = store::agent_inspection_park::command(&arguments).await {
+    let recovery = match store::agent_inspection_park::command(&arguments).await {
+        Some(result) => Some(result),
+        None => store::command_reconciliation_recovery::command(&arguments).await,
+    };
+    if let Some(result) = recovery {
         match result {
             Ok(receipt) => println!("{receipt}"),
             Err(reason) => {
