@@ -23,6 +23,7 @@ const suites = [
       "resource-lifecycle-history",
       "resource-lifecycle-deletion",
       "agent-stop-deletion",
+      "paused-agent-delete-guidance",
       "parked-runtime-status",
       "parked-task-deletion",
       "home-navigation-simplification",
