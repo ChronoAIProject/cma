@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { pins, validateEvidence } from './runtime-image-evidence.mjs';
+import { assertPublicHomeSeed, sha256, waitForWriterProgress } from './runtime-image-probe.mjs';
+import { assertInstallReceipt, assertInstallReplay, bootstrapRequest } from './runtime-bootstrap-probe.mjs';
+import { pins, validateEvidence, validateHistoricalEvidence } from './runtime-image-evidence.mjs';
 
 // Reviewer #1742 reproduction: a complete pre-change v1 record bound to its
 // original commit/image, with the eight original artifact fields. This frozen
@@ -18,7 +20,7 @@ const current = () => {
   Object.assign(value.proof.artifacts, { psVersion: '4.0.4', jqVersion: '1.7' });
   return value;
 };
-const read = value => validateEvidence(value, historical.commit, historical.image.Id, expected);
+const read = value => validateHistoricalEvidence(value, historical.commit, historical.image.Id, expected);
 
 test('historical v1 passes its original artifact rules and valid v2 passes the new rules', () => {
   assert.ok(!Object.hasOwn(historical.proof.artifacts, 'psVersion'));
@@ -51,6 +53,13 @@ test('unknown schemas fail without fallback and v1 retains its exact artifact sh
   assert.throws(() => read({ ...current(), schema: 'cma-runtime-image-v1' }));
 });
 
+test('current release admission refuses immutable historical contract-3 records', () => {
+  for (const value of [historical, current()]) {
+    assert.throws(() => validateEvidence(value, historical.commit, historical.image.Id, expected));
+    assert.doesNotThrow(() => read(value));
+  }
+});
+
 test('both schema profiles preserve original commit, image, artifact, probe and cleanup fences', () => {
   for (const original of [historical, current()]) {
     for (const mutate of [
@@ -71,9 +80,9 @@ test('both schema profiles preserve original commit, image, artifact, probe and 
     const published = structuredClone(original);
     published.sourceReference = reference;
     published.image.RepoDigests = [reference];
-    validateEvidence(published, historical.commit, historical.image.Id, expected, reference);
+    validateHistoricalEvidence(published, historical.commit, historical.image.Id, expected, reference);
     published.image.RepoDigests = [];
-    assert.throws(() => validateEvidence(published, historical.commit, historical.image.Id, expected, reference));
+    assert.throws(() => validateHistoricalEvidence(published, historical.commit, historical.image.Id, expected, reference));
   }
 });
 
@@ -108,7 +117,7 @@ test('verify CLI dispatches historical v1 and v2 and refuses incomplete or unkno
     ]) {
       const output = join(directory, 'evidence.json');
       writeFileSync(output, JSON.stringify(value), { mode: 0o600 });
-      const result = spawnSync(process.execPath, [script, 'verify', 'runtime:historical', historical.commit, output], {
+      const result = spawnSync(process.execPath, [script, 'verify-historical', 'runtime:historical', historical.commit, output], {
         cwd: dirname(script), env: { ...process.env, PATH: `${directory}:${process.env.PATH}` },
         encoding: 'utf8', timeout: 10000,
       });
@@ -119,4 +128,91 @@ test('verify CLI dispatches historical v1 and v2 and refuses incomplete or unkno
       else assert.equal(result.stderr, 'Runtime image evidence is not passing; raw diagnostics withheld\n');
     }
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('public seed requires materialized NyxID aliases and preserves their exact content', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cma-public-seed-test-'));
+  const source = join(root, 'image-home');
+  const seed = join(root, 'public-seed');
+  const skill = join(source, '.codex', 'skills', 'nyxid');
+  try {
+    mkdirSync(join(skill, 'references'), { recursive: true });
+    mkdirSync(join(skill, 'scripts'));
+    writeFileSync(join(skill, 'references', 'post-install.md'), 'public install instructions');
+    writeFileSync(join(skill, 'scripts', 'inspect.sh'), 'public executable script', { mode: 0o755 });
+    symlinkSync('references/post-install.md', join(skill, 'POST_INSTALL.md'));
+    symlinkSync('scripts', join(skill, 'tools'));
+    assert.throws(() => assertPublicHomeSeed(source), /public home seed must contain only ordinary entries/);
+    execFileSync('cp', ['-aL', source, seed], { stdio: ['ignore', 'pipe', 'pipe'] });
+    assertPublicHomeSeed(seed);
+    assert.ok(lstatSync(join(skill, 'POST_INSTALL.md')).isSymbolicLink());
+    assert.ok(lstatSync(join(skill, 'tools')).isSymbolicLink());
+    const copied = join(seed, '.codex', 'skills', 'nyxid');
+    // GNU cp may preserve alias hardlinks; replace one entry to simulate drift.
+    rmSync(join(copied, 'POST_INSTALL.md'));
+    writeFileSync(join(copied, 'POST_INSTALL.md'), 'changed instructions');
+    assert.throws(() => assertPublicHomeSeed(seed));
+    writeFileSync(join(copied, 'POST_INSTALL.md'), readFileSync(join(skill, 'references', 'post-install.md')));
+    rmSync(join(copied, 'tools', 'inspect.sh'));
+    writeFileSync(join(copied, 'tools', 'inspect.sh'), readFileSync(join(skill, 'scripts', 'inspect.sh')), { mode: 0o644 });
+    assert.throws(() => assertPublicHomeSeed(seed));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('writer progress waits for scheduling and refuses stopped or truncated counters', async () => {
+  let value = '1';
+  const started = performance.now();
+  const writer = setTimeout(() => { value = '2'; }, 250);
+  try {
+    assert.equal(await waitForWriterProgress(() => value), '2');
+    assert.ok(performance.now() - started >= 200);
+  } finally { clearTimeout(writer); }
+  for (const frozen of ['1', '', 'invalid']) {
+    await assert.rejects(waitForWriterProgress(() => frozen, { timeoutMs: 30, intervalMs: 5 }),
+      /background writer did not advance/);
+  }
+  const observations = ['1', '', '1', '2'];
+  assert.equal(await waitForWriterProgress(() => observations.shift(), { intervalMs: 1 }), '2');
+});
+
+test('bootstrap retains its original U2 operation key across a higher fence and a new boot', () => {
+  const origin = { sandbox_id: 'release-smoke-sandbox', generation: 1,
+    home_identity: 'a'.repeat(43), boot_id: 'b'.repeat(32) };
+  const first = bootstrapRequest(origin, 'fixture', ['true']);
+  const replay = bootstrapRequest({ ...origin, boot_id: 'c'.repeat(32) }, 'fixture', ['true'], 2);
+  assert.deepEqual(replay.request, first.request);
+  assert.equal(replay.provenance.originating_fence, 1);
+  assert.equal(replay.authority_fence, 2);
+  assert.notEqual(replay.provenance.runtime.boot_id, first.provenance.runtime.boot_id);
+  const payload = value => sha256(JSON.stringify(bootstrapRequest(origin, 'fixture', value).request.install));
+  assert.notEqual(payload(['true']), payload(['true ']));
+  assert.notEqual(payload(['a', 'bc']), payload(['ab', 'c']));
+});
+
+test('installation proof refuses failed commands, receipt drift and rerun marker', () => {
+  const request = bootstrapRequest({}, 'fixture', ['true']);
+  const workspace = request.request.default_workspace;
+  const receipt = { authority_fence: 1, receipt: { rt_op_id: request.request.rt_op_id,
+    default_workspace: { workspace_id: workspace.workspace_id, name: workspace.name,
+      path: '/fixture', resolved_commit: 'a'.repeat(40) },
+    install_commands: [{ index: 0, exit_code: 0, stdout_sha256: sha256(''), stderr_sha256: sha256('') }] } };
+  assertInstallReceipt(receipt, request);
+  assertInstallReplay(structuredClone(receipt), receipt, 'installed\n');
+  for (const mutate of [
+    (v) => { v.authority_fence = 2; }, (v) => { v.receipt.rt_op_id = 'other'; },
+    (v) => { v.receipt.default_workspace.workspace_id = 'other'; },
+    (v) => { v.receipt.install_commands = []; },
+    (v) => { v.receipt.install_commands[0].index = 1; },
+    (v) => { v.receipt.install_commands[0].exit_code = 1; },
+    (v) => { v.receipt.install_commands[0].stdout_sha256 = 'raw output'; },
+    (v) => { v.extra = true; },
+  ]) {
+    const changed = structuredClone(receipt);
+    mutate(changed);
+    assert.throws(() => assertInstallReceipt(changed, request));
+    assert.throws(() => assertInstallReplay(changed, receipt, 'installed\n'));
+  }
+  for (const marker of ['', 'installed', 'installed\ninstalled\n']) {
+    assert.throws(() => assertInstallReplay(receipt, receipt, marker));
+  }
 });
