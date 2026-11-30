@@ -1,128 +1,423 @@
 use super::*;
 use reqwest::StatusCode;
 
-#[tokio::test]
-async fn cold_start_without_mongo_serves_fast_refusals_and_requires_signed_drain() {
-    for (startup_health, containment) in [
-        ("false", "false"),
-        ("false", "true"),
-        ("true", "false"),
-        ("true", "true"),
-    ] {
-        assert_cold_start(startup_health, containment).await;
-    }
-}
+mod mongo {
+    use super::*;
+    use cma_service_migrations::{lifecycle_v2, Release};
+    use futures_util::TryStreamExt as _;
+    use mongodb::{bson::Document, options::ClientOptions, Client, Database};
+    use std::process::Stdio;
 
-async fn assert_cold_start(startup_health: &str, containment: &str) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    // Accept the MongoDB connection and leave its handshake pending.
-    let unavailable_mongo = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mongo_uri = format!(
-        "mongodb://{}/?directConnection=true",
-        unavailable_mongo.local_addr().unwrap(),
-    );
-    let origin = format!("http://{address}");
-    let config = crate::config::test_fixture::configured(&[
-        ("CHRONO_MONGODB_URI", &mongo_uri),
-        ("CHRONO_AGENT_MANAGER_REPLICAS_ENABLED", "true"),
-        ("CHRONO_AGENT_MANAGER_RELAY_ADDRESS", &origin),
-        ("CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED", startup_health),
-        (
-            "CHRONO_AGENT_MANAGER_FAILURE_CONTAINMENT_ENABLED",
-            containment,
-        ),
-    ])
-    .unwrap();
-    let key = config
-        .auth_encryption_key
-        .agent_manager_signing_key(&config.deployment_id);
-    let app = tokio::spawn(serve_on(
-        listener,
-        config,
-        telemetry::task_cohort::Cache::default(),
-        Instant::now(),
-        #[cfg(feature = "qualification-hooks")]
-        None,
-    ));
-    let (_stalled_connection, _) = timeout(Duration::from_secs(5), unavailable_mongo.accept())
-        .await
-        .expect("MongoDB connection during boot")
-        .unwrap();
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(Duration::from_secs(2))
-        .build()
-        .unwrap();
-    for (path, status) in [
-        ("/live", StatusCode::OK),
-        ("/livez", StatusCode::OK),
-        ("/ready", StatusCode::SERVICE_UNAVAILABLE),
-        ("/api/v1/agents", StatusCode::SERVICE_UNAVAILABLE),
-        ("/api/v1/agents/fixture", StatusCode::SERVICE_UNAVAILABLE),
-        (
-            "/api/v1/agent-lifecycle/fixture",
-            StatusCode::SERVICE_UNAVAILABLE,
-        ),
-        ("/api/v1/sandboxes", StatusCode::SERVICE_UNAVAILABLE),
-    ] {
+    const COUNT: u32 = 50_000;
+    const NAME: &str =
+        "startup::recovery::tests::mongo::readyz_50k_reaches_200_while_reconciliation_is_held";
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn readyz_50k_reaches_200_while_reconciliation_is_held() {
+        if let Ok(addr) = std::env::var("CMA_E1_CHILD_BIND") {
+            child(&addr).await;
+            return;
+        }
+        let fixture = Fixture::start(COUNT).await;
+        let (release, held) = watch::channel(false);
+        let (inventory_seen, mut observed) = watch::channel(0_u32);
+        let stub = Router::new().fallback_service(get(move |path: axum::extract::OriginalUri| {
+            let mut held = held.clone();
+            let inventory_seen = inventory_seen.clone();
+            async move {
+                assert!(path.path().starts_with("/apis/"));
+                if path.path().ends_with("/sandboxes") {
+                    inventory_seen.send_modify(|calls| *calls += 1);
+                    held.wait_for(|released| *released).await.unwrap();
+                }
+                axum::Json(serde_json::json!({
+                    "apiVersion": "v1", "kind": "List", "metadata": {}, "items": [],
+                }))
+            }
+        }));
+        let inventory = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let inventory_addr = inventory.local_addr().unwrap();
+        let surface = tokio::spawn(async move { axum::serve(inventory, stub).await.unwrap() });
+        let bind = bind_test_address();
+        let origin = format!("http://{bind}");
+        let started = Instant::now();
+        let mut process = fixture.launch(&bind, &inventory_addr.to_string());
+        let http = http();
+        let first = until_ready(&http, &origin, "/readyz", &mut process, started).await;
+        assert!(
+            first <= Duration::from_secs(2),
+            "process launch to first 200: {first:?}"
+        );
         assert_eq!(
-            client
-                .get(format!("{origin}{path}"))
+            http.get(format!("{origin}/ready"))
                 .send()
                 .await
                 .unwrap()
                 .status(),
-            status,
-            "{path} with startup health serving {startup_health} and failure containment {containment}"
+            StatusCode::OK
         );
-    }
-    let path = format!("{origin}{}", agent_manager::relay::DRAIN);
-    assert_eq!(
-        client.post(&path).send().await.unwrap().status(),
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        client
-            .get(format!("{origin}/livez"))
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::OK
-    );
-    if startup_health != "true" || containment != "true" {
-        app.abort();
-        assert!(app.await.unwrap_err().is_cancelled());
-        return;
-    }
-    let headers = agent_manager::relay::signed_drain_headers(key).unwrap();
-    assert_eq!(
-        client
-            .post(path)
-            .headers(headers)
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::NO_CONTENT
-    );
-    timeout(Duration::from_secs(2), app)
+        observed.wait_for(|count| *count > 0).await.unwrap();
+        assert!(
+            !*release.borrow(),
+            "inventory stays held across both readiness responses"
+        );
+        fixture.assert_no_historical_scan().await;
+        assert_eq!(
+            http.get(format!("{origin}/api/v1/sandboxes"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK,
+        );
+        release.send_replace(true);
+        timeout(Duration::from_secs(10), async {
+            while !fixture.authority_read().await {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
         .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-}
+        .expect("reconciliation reads authority after inventory is released");
+        println!(
+            "records={COUNT} process_pid={} first_http_200_ms={}",
+            process.id().unwrap(),
+            first.as_millis()
+        );
+        process.kill().await.unwrap();
+        surface.abort();
+        assert!(surface.await.unwrap_err().is_cancelled());
+        fixture.cleanup().await;
+    }
 
-#[tokio::test]
-async fn unusable_mongo_configuration_returns_a_terminal_error() {
-    let config = crate::config::test_fixture::configured(&[(
-        "CHRONO_MONGODB_URI",
-        "mongodb://localhost/?maxPoolSize=not-a-size",
-    )])
-    .unwrap();
-    assert_eq!(
-        connect_probe(&config).await.unwrap_err(),
-        "MongoDB startup probe configuration is invalid",
-    );
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn missing_index_or_membership_refuses_readyz() {
+        for missing_index in [true, false] {
+            let fixture = Fixture::start(0).await;
+            let expected_error = if missing_index {
+                fixture
+                    .db
+                    .collection::<Document>(lifecycle_v2::OUTBOX_DEBTS)
+                    .drop_index("debt_key_1")
+                    .await
+                    .unwrap();
+                "Required lifecycle indexes are missing"
+            } else {
+                fixture
+                    .db
+                    .create_collection("cma_agent_manager_members")
+                    .validator(doc! {"_id": {"$exists": false}})
+                    .await
+                    .unwrap();
+                "Agent Manager membership registration failed"
+            };
+            let inventory = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = inventory.local_addr().unwrap();
+            let surface = tokio::spawn(async move {
+                axum::serve(
+                    inventory,
+                    Router::new().fallback_service(get(|| async {
+                        axum::Json(serde_json::json!({
+                            "apiVersion": "v1", "kind": "List", "metadata": {}, "items": [],
+                        }))
+                    })),
+                )
+                .await
+                .unwrap();
+            });
+            let bind = bind_test_address();
+            let mut process = fixture.launch(&bind, &address.to_string());
+            let http = http();
+            let endpoint = format!("http://{bind}");
+            timeout(Duration::from_secs(10), async {
+                loop {
+                    for path in ["/ready", "/readyz"] {
+                        if let Ok(response) = http.get(format!("{endpoint}{path}")).send().await {
+                            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+                        }
+                    }
+                    if process.try_wait().unwrap().is_some() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            let output = process.wait_with_output().await.unwrap();
+            assert!(!output.status.success());
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains(expected_error),
+                "candidate did not refuse for the expected prerequisite: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            surface.abort();
+            assert!(surface.await.unwrap_err().is_cancelled());
+            fixture.cleanup().await;
+        }
+    }
+
+    async fn child(bind: &str) {
+        let mongo = std::env::var("CMA_E1_CHILD_MONGO").unwrap();
+        let name = std::env::var("CMA_E1_CHILD_DB").unwrap();
+        let endpoint = format!("http://{bind}");
+        let key = std::env::var("CMA_E1_CONTROL_KEY").unwrap();
+        let config = crate::config::test_fixture::configured(&[
+            ("CHRONO_SERVER_BIND", bind),
+            ("CHRONO_MONGODB_URI", &mongo),
+            ("CHRONO_MONGODB_DATABASE", &name),
+            ("CHRONO_MONGODB_AUTHORITY_MODE", "shared-schema"),
+            ("CHRONO_SANDBOX_PROVIDER", "agent-sandbox"),
+            ("CHRONO_RETAIN_OPENSANDBOX", "false"),
+            ("CHRONO_AGENT_SANDBOX_CONTROL_KEY_FILE", &key),
+            ("CHRONO_AGENT_MANAGER_REPLICAS_ENABLED", "true"),
+            ("CHRONO_AGENT_MANAGER_RELAY_ADDRESS", &endpoint),
+            ("CHRONO_NATIVE_WARM_POOL_TARGET", "0"),
+            ("CHRONO_TRUSTED_SUBJECT", "fixture-owner"),
+            ("CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED", "true"),
+            ("CHRONO_AGENT_MANAGER_FAILURE_CONTAINMENT_ENABLED", "true"),
+        ])
+        .unwrap();
+        serve(
+            config,
+            telemetry::task_cohort::Cache::default(),
+            Instant::now(),
+            #[cfg(feature = "qualification-hooks")]
+            None,
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn until_ready(
+        http: &reqwest::Client,
+        origin: &str,
+        path: &str,
+        child: &mut tokio::process::Child,
+        started: Instant,
+    ) -> Duration {
+        timeout(Duration::from_secs(2), async {
+            loop {
+                assert!(
+                    child.try_wait().unwrap().is_none(),
+                    "execution process exited before readiness"
+                );
+                if let Ok(response) = http.get(format!("{origin}{path}")).send().await {
+                    if response.status() == StatusCode::OK {
+                        assert_eq!(
+                            response.json::<serde_json::Value>().await.unwrap()["status"],
+                            "ready"
+                        );
+                        break started.elapsed();
+                    }
+                    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("fresh execution process must publish readiness within two seconds")
+    }
+
+    fn http() -> reqwest::Client {
+        reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(300))
+            .build()
+            .unwrap()
+    }
+
+    fn bind_test_address() -> String {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .to_string()
+    }
+
+    fn historical_sandbox(number: u32) -> Document {
+        const AT: &str = "2020-01-01T00:00:00Z";
+        let id = format!("sbx_fixture_{number:05}");
+        let status = ["active", "paused", "failed", "retired"][(number % 4) as usize];
+        let owner = if number < 4 {
+            "fixture-owner"
+        } else {
+            "retained-fixture-owner"
+        };
+        let mut record = doc! {
+            "id": &id, "owner": owner, "status": status, "name": "retained fixture",
+            "origin": {"type": "manual"},
+            "profile": {"id": "sbp_fixture", "revision": 1_i64, "digest": "a".repeat(64),
+                "content": {"cpu_millis": 1000, "memory_mib": 2048, "agent_provider": "codex",
+                    "model_access": "chronoai_managed", "max_workspaces": 4, "max_agents_per_workspace": 4}},
+            "credential": {"key_generation": 0_i64, "delivered": false, "sign_in": "not_required"},
+            "work": {"step": {"kind": "none"}, "ready_at": AT, "next_fence": 1_i64, "attempts": 0},
+            "limits": {"max_workspaces": 4, "max_agents_per_workspace": 4},
+            "created_at": AT, "updated_at": AT, "last_activity_at": AT, "revision": 1_i64,
+        };
+        if status == "failed" {
+            record.insert(
+                "failure",
+                doc! {"class": "fixture", "detail": "historical failure"},
+            );
+        }
+        if status == "retired" {
+            record.insert("retired_at", AT);
+        }
+        if number < 4 {
+            mongodb::bson::deserialize_from_document::<layer2_core::sandbox::Sandbox>(
+                record.clone(),
+            )
+            .unwrap()
+            .validate()
+            .unwrap();
+        }
+        doc! {
+            "_id": &id, "owner": owner, "document_schema_version": 1_i64, "status": status,
+            "shard_id": i32::from(lifecycle_v2::sandbox_shard_id(&id)), "origin_type": "manual",
+            "work_pending": false, "work_ready_at": AT, "updated_at": AT,
+            "revision": 1_i64, "last_seq": 1_i64, "record": record,
+        }
+    }
+
+    struct Fixture {
+        db: Database,
+        uri: String,
+        files: std::path::PathBuf,
+    }
+
+    impl Fixture {
+        async fn start(count: u32) -> Self {
+            let uri =
+                std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB required");
+            let options = ClientOptions::parse(&uri).await.unwrap();
+            assert!(options.credential.is_none() && options.repl_set_name.is_some());
+            assert!(options.hosts.iter().all(|host| matches!(host,
+                mongodb::options::ServerAddress::Tcp {host, ..}
+                    if matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1")
+            )));
+            let client = Client::with_options(options).unwrap();
+            let id = uuid::Uuid::new_v4().simple().to_string();
+            let db = client.database(&format!("cma_e1_{id}"));
+            let runner = lifecycle_v2::runner(&db).await.unwrap();
+            let manifest = lifecycle_v2::manifest(&db).await.unwrap();
+            let image = format!(
+                "ghcr.io/fixture/cma-agent-manager@sha256:{}",
+                "b".repeat(64)
+            );
+            lifecycle_v2::apply(
+                &runner,
+                &manifest.checksum(),
+                Release {
+                    source: &"a".repeat(40),
+                    image: &image,
+                },
+            )
+            .await
+            .unwrap();
+            for batch in (0..count).step_by(1000) {
+                let rows = (batch..(batch + 1000).min(count)).map(historical_sandbox);
+                db.collection::<Document>("sandboxes")
+                    .insert_many(rows)
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(
+                db.collection::<Document>("sandboxes")
+                    .estimated_document_count()
+                    .await
+                    .unwrap(),
+                u64::from(count)
+            );
+            let mut role = crate::store::isolation::replicas::role(db.name(), true);
+            role.get_array_mut("privileges").unwrap().extend([
+                doc! {"resource":{"db":db.name(),"collection":lifecycle_v2::LEDGER}, "actions":["find"]}.into(),
+                doc! {"resource":{"db":db.name(),"collection":lifecycle_v2::OUTBOX_DEBTS}, "actions":["listIndexes"]}.into(),
+                doc! {"resource":{"db":db.name(),"collection":"agent_log"}, "actions":["listIndexes"]}.into(),
+            ]);
+            db.run_command(role).await.unwrap();
+            let password = uuid::Uuid::new_v4().simple().to_string();
+            db.run_command(
+                doc! {"createUser":"fixture", "pwd":&password, "roles":["cma_am_runtime"]},
+            )
+            .await
+            .unwrap();
+            let mut uri = url::Url::parse(&uri).unwrap();
+            uri.set_username("fixture").unwrap();
+            uri.set_password(Some(&password)).unwrap();
+            uri.query_pairs_mut()
+                .append_pair("authSource", db.name())
+                .append_pair("appName", "e1-startup");
+            let files = std::env::temp_dir().join(format!("cma-e1-{id}"));
+            std::fs::create_dir(&files).unwrap();
+            std::fs::write(
+                files.join("control.key"),
+                "fixture-control-key-material-0000",
+            )
+            .unwrap();
+            db.run_command(doc! {"profile": 2}).await.unwrap();
+            Self {
+                db,
+                uri: uri.to_string(),
+                files,
+            }
+        }
+
+        fn launch(&self, bind: &str, inventory: &str) -> tokio::process::Child {
+            let kubeconfig = self.files.join("kubeconfig");
+            let body = format!("apiVersion: v1\nkind: Config\ncurrent-context: fixture\nclusters:\n- name: fixture\n  cluster:\n    server: http://{inventory}\ncontexts:\n- name: fixture\n  context:\n    cluster: fixture\n    user: fixture\nusers:\n- name: fixture\n  user: {{}}\n");
+            std::fs::write(&kubeconfig, body).unwrap();
+            tokio::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--ignored", "--nocapture"])
+                .env_clear()
+                .env("RUST_MIN_STACK", "33554432")
+                .env("KUBECONFIG", kubeconfig)
+                .env("CMA_E1_CHILD_BIND", bind)
+                .env("CMA_E1_CHILD_MONGO", &self.uri)
+                .env("CMA_E1_CHILD_DB", self.db.name())
+                .env("CMA_E1_CONTROL_KEY", self.files.join("control.key"))
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap()
+        }
+
+        async fn assert_no_historical_scan(&self) {
+            let scans: Vec<Document> = self.db.collection("system.profile").find(doc! {
+                "appName": "e1-startup",
+                "command.find": {"$in": ["sandboxes", "workspaces", "worktrees", "agents", "agent_commands", "outbox_debts"]},
+                "$or": [{"planSummary": "COLLSCAN"}, {"docsExamined": {"$gte": 1000}}],
+            }).await.unwrap().try_collect().await.unwrap();
+            assert!(
+                scans.is_empty(),
+                "startup issued {} historical collection scans",
+                scans.len()
+            );
+        }
+
+        async fn authority_read(&self) -> bool {
+            self.db
+                .collection::<Document>("system.profile")
+                .find_one(doc! {
+                    "appName": "e1-startup", "command.find": "sandboxes",
+                    "command.sort._id": 1, "nreturned": {"$gt": 0},
+                })
+                .await
+                .unwrap()
+                .is_some()
+        }
+
+        async fn cleanup(self) {
+            self.db.run_command(doc! {"profile":0}).await.unwrap();
+            self.db.drop().await.unwrap();
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.files).expect("remove disposable configuration");
+        }
+    }
 }

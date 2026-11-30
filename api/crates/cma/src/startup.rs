@@ -9,6 +9,7 @@ use std::{
     future::{Future, IntoFuture},
     net::SocketAddr,
     pin::Pin,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -72,6 +73,13 @@ async fn serve_inner(
         config.features.runtime_image_origin_enabled,
     );
     let recorder = telemetry::install()?;
+    let started_at = telemetry::timestamp() - startup_started.elapsed().as_secs_f64();
+    metrics::gauge!("cma_startup_process_timestamp_seconds").set(started_at);
+    tracing::info!(
+        process_id = std::process::id(),
+        started_at,
+        "Agent Manager startup entered"
+    );
     let task_cohorts = telemetry::task_cohort::Cache::default();
     let _metrics_server =
         telemetry::server::Server::start(config.metrics_bind, recorder, task_cohorts.clone())
@@ -86,13 +94,14 @@ async fn serve_inner(
     .await
 }
 
-async fn warm_pools(
-    composition: &ControlPlaneComposition,
-    admission: Option<&Admission>,
+async fn start_pool_recovery(
+    pointer: Option<Arc<crate::runtime_pointer::RuntimePointerController>>,
+    pools: Arc<NativeWarmPools>,
+    admission: &Admission,
     shutdown: &mut ShutdownCoordinator,
-) -> Result<(watch::Sender<bool>, WarmPoolStartup), String> {
-    let (writer_ready, booting) = watch::channel(false);
-    if let Some(controller) = &composition.runtime_pointer {
+) -> Result<(), String> {
+    if let Some(controller) = pointer {
+        let (writer_ready, booting) = watch::channel(false);
         controller.register_boot().await?;
         shutdown.push(
             "runtime_pointer_heartbeat",
@@ -104,16 +113,18 @@ async fn warm_pools(
                 .await
                 .map_err(|error| error.to_string())?;
         }
+        let outcome = pointer_pool_startup(&controller, Some(admission)).await?;
+        if !matches!(outcome, WarmPoolStartup::Stopping) && !admission.is_draining() {
+            writer_ready.send_replace(true);
+            shutdown.push(
+                "runtime_pointer_reconciliation",
+                controller.spawn(shutdown.subscribe()),
+            );
+        }
+    } else {
+        fixed_pool_startup(&pools, Some(admission)).await?;
     }
-    if admission.is_some_and(Admission::is_draining) {
-        crate::warm_pools::telemetry::startup("stopped");
-        return Ok((writer_ready, WarmPoolStartup::Stopping));
-    }
-    let result = match &composition.runtime_pointer {
-        Some(controller) => pointer_pool_startup(controller, admission).await,
-        None => fixed_pool_startup(&composition.native_warm_pools, admission).await,
-    };
-    result.map(|result| (writer_ready, result))
+    Ok(())
 }
 
 pub(crate) async fn pointer_pool_startup(
@@ -192,20 +203,6 @@ async fn bind(address: SocketAddr) -> Result<TcpListener, String> {
         .map_err(|error| format!("cannot bind {address}: {error}"))
 }
 
-async fn initialize_sandboxes(
-    composition: &ControlPlaneComposition,
-    admission: Option<&Admission>,
-) -> Result<(), String> {
-    observe(
-        "sandbox_initialization",
-        composition
-            .sandbox_lifecycle
-            .initialize(|| admission.is_some_and(Admission::is_draining)),
-        |_| None,
-    )
-    .await
-}
-
 fn listening(config: &Config) {
     tracing::info!(
         target: "cma",
@@ -221,35 +218,6 @@ fn serving_entry(startup_started: Instant) {
     tracing::info!(target: "cma_startup", parent: None,
         phase = "serving_entry", elapsed_ms = startup_started.elapsed().as_millis(),
         timing_basis = "serve_entry", outcome = "ok", "API startup serving entry");
-}
-
-async fn activate_and_start_workers(
-    composition: ControlPlaneComposition,
-    shutdown: &mut ShutdownCoordinator,
-    admission: Option<&Admission>,
-    writer_ready: watch::Sender<bool>,
-) -> Result<(), String> {
-    let workers = Phase::new("worker_start");
-    if let Some(manager) = &composition.agent_manager {
-        if let Err(error) = manager.activate().await {
-            workers.finish("error", None);
-            return Err(error);
-        }
-    }
-    if admission.is_some_and(Admission::is_draining) {
-        workers.finish("stopped", None);
-        return Ok(());
-    }
-    writer_ready.send_replace(true);
-    if let Some(controller) = composition.runtime_pointer.clone() {
-        shutdown.push(
-            "runtime_pointer_reconciliation",
-            controller.spawn(shutdown.subscribe()),
-        );
-    }
-    start_workers(composition, shutdown);
-    workers.finish("ok", None);
-    Ok(())
 }
 
 fn start_workers(composition: ControlPlaneComposition, shutdown: &mut ShutdownCoordinator) {

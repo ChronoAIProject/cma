@@ -1,8 +1,10 @@
 //! Coalesce connectivity loss into the existing readiness monitor.
 use mongodb::{
+    bson::{doc, Document},
     error::{Error, ErrorKind},
     event::{sdam::SdamEvent, EventHandler},
-    options::ClientOptions,
+    options::{ClientOptions, ReadConcern, ReadPreference},
+    Database,
 };
 use std::{
     sync::{Arc, Mutex, Weak},
@@ -17,6 +19,7 @@ struct State {
     observation: Mutex<Observation>,
     probe: Notify,
     database: Option<mongodb::Database>,
+    initial_check: Option<crate::health::CompletedCheck>,
     fatal: tokio::sync::watch::Sender<bool>,
 }
 
@@ -24,7 +27,6 @@ struct State {
 struct Observation {
     checked: Option<Instant>,
     lost: Option<Instant>,
-    typed_outage: bool,
     startup_io_failure: bool,
     manager: Weak<crate::agent_manager::AgentManager>,
 }
@@ -35,6 +37,7 @@ impl Default for State {
             observation: Mutex::default(),
             probe: Notify::new(),
             database: None,
+            initial_check: None,
             fatal: tokio::sync::watch::channel(false).0,
         }
     }
@@ -46,11 +49,24 @@ tokio::task_local! {
 }
 
 impl Dependency {
-    pub(super) fn with_database(database: mongodb::Database) -> Self {
+    pub(super) fn with_database(
+        database: Database,
+        initial_check: crate::health::CompletedCheck,
+    ) -> Self {
+        let started = initial_check.started;
         Self(Arc::new(State {
             database: Some(database),
+            initial_check: Some(initial_check),
+            observation: Mutex::new(Observation {
+                checked: Some(started),
+                ..Observation::default()
+            }),
             ..State::default()
         }))
+    }
+
+    pub(crate) fn initial_check(&self) -> Option<crate::health::CompletedCheck> {
+        self.0.initial_check.clone()
     }
 
     pub(crate) fn readiness_database() -> Option<mongodb::Database> {
@@ -92,7 +108,6 @@ impl Dependency {
     pub(crate) fn connectivity_lost(&self) {
         let mut observation = self.0.observation.lock().unwrap();
         observation.lost = Some(Instant::now());
-        observation.typed_outage = true;
         if let Some(manager) = observation.manager.upgrade() {
             manager.coordinator.hold_new_ownership(true);
         }
@@ -138,12 +153,7 @@ impl Dependency {
         }
         if available {
             observation.lost = None;
-            observation.typed_outage = false;
         }
-    }
-
-    pub(super) fn waiting_for_connectivity(&self) -> bool {
-        self.0.observation.lock().unwrap().typed_outage
     }
 
     pub(crate) fn incompatible(&self) {
@@ -167,6 +177,78 @@ impl Dependency {
         let state = self.0.observation.lock().unwrap();
         state.startup_io_failure && !*self.0.fatal.borrow()
     }
+}
+
+pub(super) async fn verify_lifecycle_schema(db: &Database) -> Result<(), String> {
+    use cma_service_migrations::{indexes, inspect, lifecycle_v2 as migration};
+
+    let manifest = migration::manifest(db).await?;
+    let ledger = db.collection::<Document>(migration::LEDGER);
+    let common = doc! {
+        "schema": 1,
+        "service": migration::SERVICE,
+        "migration": migration::MIGRATION_ID,
+        "checksum": manifest.checksum(),
+    };
+    let mut completion_filter = common.clone();
+    completion_filter.extend(doc! {
+        "_id": format!("completed:{}", migration::MIGRATION_ID),
+        "kind": "completion",
+    });
+    let complete = ledger
+        .find_one(completion_filter)
+        .selection_criteria(ReadPreference::Primary.into())
+        .read_concern(ReadConcern::majority())
+        .max_time(Duration::from_secs(2))
+        .await
+        .map_err(|error| startup_read_error(&error))?
+        .ok_or("Lifecycle migration completion is missing")?;
+    let attempt = complete
+        .get_str("attempt")
+        .map_err(|_| "Invalid migration attempt")?;
+    let fence = complete
+        .get_i64("fence")
+        .map_err(|_| "Invalid migration fence")?;
+    if attempt.is_empty() || fence <= 0 {
+        return Err("Invalid lifecycle migration completion".into());
+    }
+    let mut attempt_filter = common;
+    attempt_filter
+        .extend(doc! {"_id": attempt, "kind": "attempt", "outcome": "completed", "fence": fence});
+    if ledger
+        .find_one(attempt_filter)
+        .selection_criteria(ReadPreference::Primary.into())
+        .read_concern(ReadConcern::majority())
+        .max_time(Duration::from_secs(2))
+        .await
+        .map_err(|error| startup_read_error(&error))?
+        .is_none()
+    {
+        return Err("Lifecycle migration attempt receipt is missing".into());
+    }
+
+    let indexes_ready = inspect(async {
+        indexes(
+            db,
+            migration::OUTBOX_DEBTS,
+            migration::outbox_debt_indexes(),
+        )
+        .await
+        .map_err(|error| startup_read_error(&error))?;
+        indexes(db, "agent_log", vec![migration::agent_log_sequence_index()])
+            .await
+            .map_err(|error| startup_read_error(&error))
+    })
+    .await?;
+    if !indexes_ready {
+        return Err("Required lifecycle indexes are missing".into());
+    }
+    Ok(())
+}
+
+fn startup_read_error(error: &Error) -> &'static str {
+    observe_mongo_startup_error(error);
+    "Lifecycle migration or index verification failed"
 }
 
 impl Observation {

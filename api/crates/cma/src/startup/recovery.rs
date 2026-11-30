@@ -118,19 +118,6 @@ async fn supervise(
     startup_started: Instant,
     #[cfg(feature = "qualification-hooks")] qualification: Option<crate::qualification::Options>,
 ) -> Result<(), String> {
-    if !recovery_enabled(config) {
-        return generation::serve(
-            config,
-            gate,
-            task_cohorts,
-            None,
-            startup_started,
-            #[cfg(feature = "qualification-hooks")]
-            qualification,
-        )
-        .await
-        .map(|_| ());
-    }
     let topology = Dependency::default();
     let database = tokio::select! {
         biased;
@@ -142,7 +129,7 @@ async fn supervise(
     let probe = StartupProbe { database, topology };
     let mut number = 0;
     let mut backoff = FIRST_BACKOFF;
-    while await_mongo(&probe, gate, number).await? {
+    while let Some(check) = await_mongo(&probe, gate, number + 1).await? {
         number += 1;
         tracing::info!(
             generation = number,
@@ -153,19 +140,26 @@ async fn supervise(
             config,
             gate,
             task_cohorts,
-            Some(&probe),
-            startup_started,
+            &probe,
+            generation::Attempt {
+                check,
+                number,
+                started: startup_started,
+            },
             #[cfg(feature = "qualification-hooks")]
             qualification.clone(),
         )
         .await;
         match result? {
             generation::Outcome::Stopped => return Ok(()),
-            generation::Outcome::Retry => {
+            generation::Outcome::Retry if recovery_enabled(config) => {
                 if !retry_delay(gate, backoff).await {
                     break;
                 }
                 backoff = (backoff * 2).min(MAX_BACKOFF);
+            }
+            generation::Outcome::Retry => {
+                return Err("MongoDB became unavailable during startup".into())
             }
         }
     }
@@ -188,11 +182,12 @@ struct StartupProbe {
 }
 
 enum Probe {
-    Available,
+    Available(crate::health::CompletedCheck),
     Temporary,
 }
 
 async fn check_primary(probe: &mongodb::Database) -> Result<Probe, String> {
+    let started = Clock::now();
     // Server selection has its own deadline. An unanswered command is
     // abandoned as unclassified so it cannot cause endless cold-start retries.
     match timeout(
@@ -203,24 +198,37 @@ async fn check_primary(probe: &mongodb::Database) -> Result<Probe, String> {
     )
     .await
     {
-        Ok(Ok(_)) => Ok(Probe::Available),
+        Ok(Ok(_)) => Ok(Probe::Available(crate::health::CompletedCheck::success(
+            started,
+        ))),
         Ok(Err(error)) if dependency::temporary(&error) => Ok(Probe::Temporary),
         _ => Err("MongoDB startup probe did not establish a usable dependency".into()),
     }
 }
 
-async fn await_mongo(probe: &StartupProbe, gate: &Gate, generation: u64) -> Result<bool, String> {
+async fn await_mongo(
+    probe: &StartupProbe,
+    gate: &Gate,
+    generation: u64,
+) -> Result<Option<crate::health::CompletedCheck>, String> {
     let mut backoff = FIRST_BACKOFF;
     let started = Clock::now();
     loop {
         let check = tokio::select! {
             biased;
-            () = gate.stopped() => return Ok(false),
+            () = gate.stopped() => return Ok(None),
             () = probe.topology.failed() => return Err("MongoDB startup topology is incompatible".into()),
             check = check_primary(&probe.database) => check?,
         };
-        if matches!(check, Probe::Available) {
-            return Ok(true);
+        if let Probe::Available(check) = check {
+            tracing::info!(
+                generation,
+                phase = "mongo_ping",
+                elapsed_ms = started.elapsed().as_millis(),
+                process_id = std::process::id(),
+                "Agent Manager startup prerequisite confirmed"
+            );
+            return Ok(Some(check));
         }
         tracing::info!(
             generation,
@@ -230,20 +238,37 @@ async fn await_mongo(probe: &StartupProbe, gate: &Gate, generation: u64) -> Resu
             "Agent Manager waiting for MongoDB"
         );
         if !retry_delay(gate, backoff).await {
-            return Ok(false);
+            return Ok(None);
         }
         backoff = (backoff * 2).min(MAX_BACKOFF);
     }
 }
 
 async fn retry_delay(gate: &Gate, backoff: Duration) -> bool {
-    let random = uuid::Uuid::new_v4().as_u128() as u64;
-    let jitter = Duration::from_millis(random % (backoff.as_millis() as u64 / 4));
     tokio::select! {
         biased;
         () = gate.stopped() => false,
-        () = tokio::time::sleep((backoff + jitter).min(MAX_BACKOFF)) => true,
+        () = tokio::time::sleep(backoff) => true,
     }
+}
+
+fn first_ready(startup: Option<(u64, Instant)>, observed: &std::sync::atomic::AtomicBool) {
+    let Some((generation, started)) = startup else {
+        return;
+    };
+    if observed.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+
+    metrics::histogram!("cma_startup_ready_seconds", "outcome" => "http_200")
+        .record(started.elapsed().as_secs_f64());
+    tracing::info!(
+        generation,
+        process_id = std::process::id(),
+        phase = "first_ready_200",
+        elapsed_ms = started.elapsed().as_millis(),
+        "Agent Manager produced its first readiness response"
+    );
 }
 
 #[cfg(test)]

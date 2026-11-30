@@ -134,6 +134,7 @@ async fn unanswered_checks_are_single_flight_bounded_cancelled_and_recover() {
 #[tokio::test(start_paused = true)]
 async fn stale_success_fails_closed_even_if_the_monitor_stops() {
     let (_sender, state) = watch::channel(Some(CompletedCheck {
+        started: Instant::now(),
         completed: Instant::now(),
         checked_at: "2026-11-05T00:00:00Z".into(),
         duration_ms: 5,
@@ -148,6 +149,7 @@ async fn stale_success_fails_closed_even_if_the_monitor_stops() {
             diagnostics: None,
             backend_free: true,
             runtime_release: None,
+            startup_check: None,
         }),
     ];
     for app in &apps {
