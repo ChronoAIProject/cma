@@ -202,7 +202,7 @@ async fn qualify_bounded(path: &Path, config: &RuntimeConfig) -> Result<()> {
             .map_err(|_| invalid())?,
         MutationEntry::New
     ) || archive
-        .retain_bounded_retirement_evidence(&source, store_id.clone(), mutation.clone())
+        .prepare_bounded_retirement_evidence(&source, store_id.clone(), mutation.clone())
         .await
         .is_ok()
     {
@@ -221,8 +221,12 @@ async fn qualify_bounded(path: &Path, config: &RuntimeConfig) -> Result<()> {
         )
         .await?
         .map_err(|_| invalid())?;
-    let reference: BoundedReceiptReference = archive
-        .retain_bounded_retirement_evidence(&source, store_id, mutation.clone())
+    let prepared = archive
+        .prepare_bounded_retirement_evidence(&source, store_id, mutation.clone())
+        .await?;
+    let reference: BoundedReceiptReference = prepared.reference().clone();
+    archive
+        .publish_bounded_retirement_evidence(prepared)
         .await?;
     archive.close().await?;
     source.close().await?;

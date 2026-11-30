@@ -24,13 +24,27 @@ pub(crate) struct BoundedReceiptReference {
     pub(crate) sha256: String,
 }
 
+/// A publication prepared from a verified live receipt. Its reference can be
+/// durably recorded by the caller before the archive transaction starts.
+pub(crate) struct PreparedBoundedReceipt {
+    reference: BoundedReceiptReference,
+    mutation: Mutation,
+    payload: Vec<u8>,
+}
+
+impl PreparedBoundedReceipt {
+    pub(crate) fn reference(&self) -> &BoundedReceiptReference {
+        &self.reference
+    }
+}
+
 impl Archive {
-    pub(crate) async fn retain_bounded_retirement_evidence(
+    pub(crate) async fn prepare_bounded_retirement_evidence(
         &self,
         source: &Ledger,
         store_id: String,
         mutation: Mutation,
-    ) -> Result<BoundedReceiptReference> {
+    ) -> Result<PreparedBoundedReceipt> {
         self.verify()?;
         if self.version != Version::Bounded {
             return Err(invalid());
@@ -46,7 +60,28 @@ impl Archive {
             active_revision: evidence.active_revision(),
             sha256: hash(&payload),
         };
-        let expected = reference.clone();
+        Ok(PreparedBoundedReceipt {
+            reference,
+            mutation,
+            payload,
+        })
+    }
+
+    /// The caller persists the prepared reference before invoking publication.
+    /// If the reply is lost, read back using that reference even after eviction.
+    pub(crate) async fn publish_bounded_retirement_evidence(
+        &self,
+        prepared: PreparedBoundedReceipt,
+    ) -> Result<()> {
+        self.verify()?;
+        let PreparedBoundedReceipt {
+            reference: expected,
+            mutation,
+            payload,
+        } = prepared;
+        if self.version != Version::Bounded || expected.archive_id != self.archive_id {
+            return Err(invalid());
+        }
         let directory = self.path.clone();
         self.storage
             .call(move |db| {
@@ -76,7 +111,7 @@ impl Archive {
             })
             .await?;
         self.verify()?;
-        Ok(reference)
+        Ok(())
     }
 
     pub(crate) async fn read_bounded_retirement_evidence(

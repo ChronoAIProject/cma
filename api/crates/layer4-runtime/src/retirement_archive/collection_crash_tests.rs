@@ -192,7 +192,7 @@ async fn verify_retirement_after_ring_trim(awaiting_ack: bool) {
     .await
     .unwrap();
     assert!(bounded_archive
-        .retain_bounded_retirement_evidence(&runtime, store_id.clone(), pending.clone())
+        .prepare_bounded_retirement_evidence(&runtime, store_id.clone(), pending.clone())
         .await
         .is_err());
     let mut retained = None;
@@ -213,7 +213,7 @@ async fn verify_retirement_after_ring_trim(awaiting_ack: bool) {
         ));
         if fence == 1 {
             assert!(bounded_archive
-                .retain_bounded_retirement_evidence(&runtime, store_id.clone(), synthetic_purge(1))
+                .prepare_bounded_retirement_evidence(&runtime, store_id.clone(), synthetic_purge(1))
                 .await
                 .is_err());
         }
@@ -228,8 +228,13 @@ async fn verify_retirement_after_ring_trim(awaiting_ack: bool) {
             .unwrap()
             .unwrap();
         if fence == 1 {
-            let reference = bounded_archive
-                .retain_bounded_retirement_evidence(&runtime, store_id.clone(), synthetic_purge(1))
+            let prepared = bounded_archive
+                .prepare_bounded_retirement_evidence(&runtime, store_id.clone(), synthetic_purge(1))
+                .await
+                .unwrap();
+            let reference = prepared.reference().clone();
+            bounded_archive
+                .publish_bounded_retirement_evidence(prepared)
                 .await
                 .unwrap();
             let evidence = bounded_archive
