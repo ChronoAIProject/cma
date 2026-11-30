@@ -82,6 +82,37 @@ fn unknown_descriptor_version_refuses_before_archive_open_or_installation_effect
 }
 
 #[tokio::test]
+async fn retirement_descriptor_reopens_with_its_exact_predecessor_binding() {
+    use sha2::{Digest, Sha256};
+
+    let fixture = Fixture::new();
+    let ledger = fixture.ledger(true).await.unwrap();
+    Arc::try_unwrap(ledger).ok().unwrap().close().await.unwrap();
+    let manifest = fixture
+        .config
+        .state_root
+        .join("mutation-ledger-v2.current.json");
+    let live = std::fs::read_to_string(&manifest).unwrap();
+    let prior = live.replacen("\"version\":4", "\"version\":2", 1);
+    assert_ne!(live, prior);
+    std::fs::write(&manifest, &prior).unwrap();
+    let archive = fixture.descriptor();
+    fixture.publish(&archive);
+
+    let mut converted: serde_json::Value = serde_json::from_str(&live).unwrap();
+    converted["predecessor"] = serde_json::json!({
+        "generation": fixture.config.generation,
+        "database_sha256": format!("{:x}", Sha256::digest(b"retained database")),
+    });
+    std::fs::write(&manifest, serde_json::to_vec(&converted).unwrap()).unwrap();
+    installation_marker(&fixture.config).unwrap();
+
+    converted["store"] = serde_json::Value::String(uuid::Uuid::nil().to_string());
+    std::fs::write(&manifest, serde_json::to_vec(&converted).unwrap()).unwrap();
+    assert!(installation_marker(&fixture.config).is_err());
+}
+
+#[tokio::test]
 async fn collection_reader_requires_v2_and_rechecks_pending_intent_after_startup() {
     use crate::ledger_reclamation::CollectionEvidence;
     use layer3_adapter::runtime_ledger_collection::CollectionGroup;
