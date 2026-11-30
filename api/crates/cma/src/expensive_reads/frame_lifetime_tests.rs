@@ -2,6 +2,7 @@ use super::*;
 
 fn frame_budget() -> Arc<ReadBudget> {
     Arc::new(ReadBudget {
+        policy: None,
         observations: Arc::new(Semaphore::new(2)),
         reports: Arc::new(Semaphore::new(2)),
         retain_frames: true,
@@ -219,4 +220,48 @@ async fn disabled_policy_preserves_body_owned_permit_compatibility() {
     drop(body);
     assert_eq!(budget.slots.available_permits(), 1);
     assert_eq!(frame, "payload");
+}
+
+#[tokio::test]
+async fn policy_flip_preserves_the_original_frame_permit() {
+    use cma_runtime_policy::{
+        RegistryV1, Revision, RuntimeSwitchKey, Scope, SnapshotCell, SnapshotVersion,
+        ValidatedSnapshot,
+    };
+    let scope = Scope::AgentManager;
+    let policy = Arc::new(SnapshotCell::platform(scope));
+    let epoch = uuid::Uuid::new_v4();
+    let install = |revision, enabled| {
+        let mut values = RegistryV1::defaults(scope);
+        values.insert(RuntimeSwitchKey::ReadFrameBudget, enabled);
+        let snapshot = ValidatedSnapshot::from_effective(
+            SnapshotVersion::v1(epoch, Revision::new(revision).unwrap()),
+            scope,
+            values,
+        )
+        .unwrap();
+        policy
+            .install(snapshot, std::time::Instant::now(), Duration::ZERO)
+            .unwrap();
+    };
+    let budget = frame_budget().with_policy(policy.clone());
+    let router = protected(
+        Router::new().route(HISTORY, get(|| async { "payload" })),
+        budget.clone(),
+    );
+    let fetch = || request(&router, Method::GET, URL);
+    let collect = |response: Response| to_bytes(response.into_body(), 8);
+    install(0, false);
+    let initial = collect(fetch().await).await.unwrap();
+    assert_eq!(budget.slots.available_permits(), 1);
+    install(1, true);
+    let held = collect(fetch().await).await.unwrap();
+    assert_eq!(held, initial);
+    assert_eq!(budget.slots.available_permits(), 0);
+    install(2, false);
+    assert_eq!(fetch().await.status(), StatusCode::TOO_MANY_REQUESTS);
+    drop(held);
+    let after = collect(fetch().await).await.unwrap();
+    assert_eq!(after, initial);
+    assert_eq!(budget.slots.available_permits(), 1);
 }
