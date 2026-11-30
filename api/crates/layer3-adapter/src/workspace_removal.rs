@@ -21,6 +21,19 @@ pub struct WorkspaceRemovalSupport {
 impl WorkspaceRemovalSupport {
     pub fn validate_for(&self, request: &RuntimeStatusRequest) -> Result<()> {
         self.runtime.validate_for(request)?;
+        self.require_protocol()
+    }
+
+    /// A restore still needs durable authority for this exact runtime and boot.
+    pub fn ready_runtime(&self) -> Result<&RuntimeStatus> {
+        self.require_protocol()?;
+        if !self.runtime.is_process_ready() {
+            return Err(invalid());
+        }
+        Ok(&self.runtime)
+    }
+
+    fn require_protocol(&self) -> Result<()> {
         if self.protocol_version != WORKSPACE_REMOVAL_PROTOCOL {
             return Err(invalid());
         }
@@ -39,9 +52,7 @@ pub struct WorkspaceRemovalRequest {
 impl WorkspaceRemovalRequest {
     pub fn validate(&self) -> Result<()> {
         self.runtime.validate_for(&self.runtime_request())?;
-        if !self.runtime.installation_ready
-            || !self.runtime.credential_ready
-            || self.runtime.restore_pending
+        if !self.runtime.is_process_ready()
             || !self.request.has_valid_sha256()
             || self.request.operation_id
                 != format!("workspace:{}:remove:v1", self.request.workspace_id)

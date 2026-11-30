@@ -2312,6 +2312,7 @@ dependencies = [
  "num-rational",
  "quick-xml",
  "ring",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",

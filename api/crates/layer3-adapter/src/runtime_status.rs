@@ -97,7 +97,7 @@ impl RuntimeStatus {
             home_identity: self.home_identity.clone(),
         };
         self.validate_for(&runtime)?;
-        if !self.installation_ready || !self.credential_ready || self.restore_pending {
+        if !self.is_process_ready() {
             return Err(AdapterError::Unavailable(
                 "agent_process_restart_runtime_unready".into(),
             ));
@@ -106,6 +106,10 @@ impl RuntimeStatus {
             runtime,
             boot_id: self.boot_id.clone(),
         })
+    }
+
+    pub(crate) fn is_process_ready(&self) -> bool {
+        self.installation_ready && self.credential_ready && !self.restore_pending
     }
 
     pub fn validate_for(&self, request: &RuntimeStatusRequest) -> Result<()> {

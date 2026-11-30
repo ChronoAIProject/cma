@@ -93,6 +93,30 @@ fn protocol_or_job_specific_removal_ids_cannot_claim_support_or_current_proof() 
         protocol_version: WORKSPACE_REMOVAL_PROTOCOL,
     };
     support.validate_for(&request.runtime_request()).unwrap();
+    assert_eq!(support.ready_runtime().unwrap(), &request.runtime);
     support.protocol_version = 0;
     assert!(support.validate_for(&request.runtime_request()).is_err());
+    assert!(support.ready_runtime().is_err());
+}
+
+#[test]
+fn advertised_removal_protocol_still_requires_a_ready_process() {
+    let runtime = request().runtime;
+    for (installed, credential, restore_pending) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, true),
+    ] {
+        let support = WorkspaceRemovalSupport {
+            protocol_version: WORKSPACE_REMOVAL_PROTOCOL,
+            runtime: RuntimeStatus {
+                installation_ready: installed,
+                credential_ready: credential,
+                restore_pending,
+                agent_processes: 0,
+                ..runtime.clone()
+            },
+        };
+        assert!(support.ready_runtime().is_err());
+    }
 }

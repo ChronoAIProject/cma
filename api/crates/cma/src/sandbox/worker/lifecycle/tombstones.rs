@@ -44,18 +44,15 @@ impl SandboxWorker {
                 .workspace_removal_support(&runtime)
                 .await
                 .map_err(adapter_failure)?;
-            if support.protocol_version != layer3_adapter::WORKSPACE_REMOVAL_PROTOCOL
-                || !support.runtime.installation_ready
-                || !support.runtime.credential_ready
-                || support.runtime.restore_pending
-                || !sandbox
-                    .runtime_process_matches(&support.runtime)
-                    .map_err(|_| held())?
+            let observed = support.ready_runtime().map_err(|_| held())?;
+            if !sandbox
+                .runtime_process_matches(observed)
+                .map_err(|_| held())?
                 || sandbox
                     .runtime
                     .as_ref()
                     .and_then(|binding| binding.boot_id.as_ref())
-                    != Some(&support.runtime.boot_id)
+                    != Some(&observed.boot_id)
             {
                 return Err(held());
             }
