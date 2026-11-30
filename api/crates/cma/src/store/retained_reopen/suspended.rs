@@ -288,6 +288,7 @@ async fn apply(
     };
     let session = settle_reopen_agents(
         store,
+        parent,
         &current.retained.agents,
         &settlement.agents,
         &loss,
