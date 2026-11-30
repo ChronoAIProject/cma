@@ -16,7 +16,7 @@ async fn stage_reply(recorder: &DurableAgentUpdateRecorder, id: &AgentId) -> Age
             id,
             1,
             &mut assembly,
-            retained(1, Some(message_chunk("reply", REPLY))),
+            &retained(1, Some(message_chunk("reply", REPLY))),
             NOW.into(),
         )
         .await
@@ -78,7 +78,7 @@ async fn prepublication_failure_recovers_original_turn_after_connection_publicat
 
     assert!(matches!(
         recorder
-            .record_output(id, 1, &mut assembly, terminal.clone(), NOW.into())
+            .record_output(id, 1, &mut assembly, &terminal, NOW.into())
             .await,
         Err(AgentConversationError::Unavailable(detail))
             if detail.contains("simulated Agent log adoption preflight failure")
@@ -97,7 +97,7 @@ async fn prepublication_failure_recovers_original_turn_after_connection_publicat
     assert_eq!(advanced.checkpoint.unwrap().output.unwrap().cursor, 1);
 
     let recovered = recorder
-        .record_output(id, 1, &mut assembly, terminal.clone(), NOW.into())
+        .record_output(id, 1, &mut assembly, &terminal, NOW.into())
         .await
         .expect("a failed preflight must allow exact retry on the same active turn");
     assert_eq!(recovered.committed.as_ref(), Some(&receipt.source));
@@ -109,7 +109,7 @@ async fn prepublication_failure_recovers_original_turn_after_connection_publicat
         Some(&receipt.source)
     );
     let replay = recorder
-        .record_output(id, 1, &mut assembly, terminal.clone(), NOW.into())
+        .record_output(id, 1, &mut assembly, &terminal, NOW.into())
         .await
         .unwrap();
     assert_eq!(replay.committed.as_ref(), Some(&receipt.source));
@@ -140,7 +140,7 @@ async fn ambiguous_commit_recovers_original_turn_receipt_after_next_turn_starts(
 
     assert!(matches!(
         recorder
-            .record_output(id, 1, &mut assembly, terminal.clone(), NOW.into())
+            .record_output(id, 1, &mut assembly, &terminal, NOW.into())
             .await,
         Err(AgentConversationError::Unavailable(detail))
             if detail.contains("simulated lost commit reply")
@@ -175,12 +175,12 @@ async fn ambiguous_commit_recovers_original_turn_receipt_after_next_turn_starts(
     altered_receipt.source.payload_sha256 = "a".repeat(64);
     assert!(matches!(
         recorder
-            .record_output(id, 1, &mut assembly, altered, NOW.into())
+            .record_output(id, 1, &mut assembly, &altered, NOW.into())
             .await,
         Err(AgentConversationError::InvalidState(_))
     ));
     let replay = recorder
-        .record_output(id, 1, &mut assembly, terminal.clone(), NOW.into())
+        .record_output(id, 1, &mut assembly, &terminal, NOW.into())
         .await
         .expect("the durable receipt must acknowledge the original turn after the head advances");
     assert_eq!(replay.committed.as_ref(), Some(&receipt.source));
@@ -211,7 +211,7 @@ async fn prepublication_retry_cannot_apply_to_a_successor_turn() {
     let terminal = retained(2, Some(identity_terminal(&working)));
     assert!(matches!(
         recorder
-            .record_output(id, 1, &mut assembly, terminal.clone(), NOW.into())
+            .record_output(id, 1, &mut assembly, &terminal, NOW.into())
             .await,
         Err(AgentConversationError::Unavailable(detail)) if detail.contains("preflight failure")
     ));
@@ -221,7 +221,7 @@ async fn prepublication_retry_cannot_apply_to_a_successor_turn() {
             id,
             1,
             &mut AgentMessageAssembly::default(),
-            turn_ended(),
+            &turn_ended(),
             NOW.into(),
         )
         .await
@@ -237,7 +237,7 @@ async fn prepublication_retry_cannot_apply_to_a_successor_turn() {
 
     assert!(matches!(
         recorder
-            .record_output(id, 1, &mut assembly, terminal, NOW.into())
+            .record_output(id, 1, &mut assembly, &terminal, NOW.into())
             .await,
         Err(AgentConversationError::InvalidState(_))
     ));
@@ -264,7 +264,7 @@ async fn prepublication_retry_cannot_apply_after_generation_replacement() {
     let terminal = retained(2, Some(identity_terminal(&working)));
     assert!(matches!(
         recorder
-            .record_output(id, 1, &mut assembly, terminal.clone(), NOW.into())
+            .record_output(id, 1, &mut assembly, &terminal, NOW.into())
             .await,
         Err(AgentConversationError::Unavailable(detail)) if detail.contains("preflight failure")
     ));
@@ -277,7 +277,7 @@ async fn prepublication_retry_cannot_apply_after_generation_replacement() {
 
     assert_eq!(
         recorder
-            .record_output(id, 1, &mut assembly, terminal, NOW.into())
+            .record_output(id, 1, &mut assembly, &terminal, NOW.into())
             .await,
         Err(AgentConversationError::StaleGeneration)
     );
@@ -303,14 +303,14 @@ async fn prepublication_failure_preserves_an_earlier_ambiguous_anchor() {
     let terminal = retained(2, Some(identity_terminal(&working)));
     assert!(matches!(
         recorder
-            .record_output(id, 1, &mut assembly, terminal.clone(), NOW.into())
+            .record_output(id, 1, &mut assembly, &terminal, NOW.into())
             .await,
         Err(AgentConversationError::Unavailable(detail)) if detail.contains("unresolved commit")
     ));
     *fault.publication_error.lock().unwrap() = Some(prepublication_failure());
     assert!(matches!(
         recorder
-            .record_output(id, 1, &mut assembly, terminal.clone(), NOW.into())
+            .record_output(id, 1, &mut assembly, &terminal, NOW.into())
             .await,
         Err(AgentConversationError::Unavailable(detail)) if detail.contains("preflight failure")
     ));
@@ -319,7 +319,7 @@ async fn prepublication_failure_preserves_an_earlier_ambiguous_anchor() {
     let logs = store.agent_log(id, 0, 200).await.unwrap();
 
     assert!(matches!(
-        recorder.record_output(id, 1, &mut assembly, terminal, NOW.into()).await,
+        recorder.record_output(id, 1, &mut assembly, &terminal, NOW.into()).await,
         Err(AgentConversationError::Unavailable(detail))
             if detail.contains("no longer the current checkpoint")
     ));

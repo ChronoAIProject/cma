@@ -256,6 +256,11 @@ impl ConversationUpdate {
         }
     }
 
+    /// Borrow the delivery receipt even through an immutable outer envelope.
+    pub fn delivery_receipt(&self) -> Option<&crate::RuntimeOutputReceipt> {
+        self.delivery().receipt
+    }
+
     /// Borrow a domain effect without separating it from its storage owner.
     pub fn effect(&self) -> &Self {
         match self {

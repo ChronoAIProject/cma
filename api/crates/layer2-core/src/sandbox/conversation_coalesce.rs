@@ -116,11 +116,10 @@ impl RecordInput<'_> {
     ) -> (
         Option<&RuntimeOutputSource>,
         Option<&layer3_adapter::ConversationUpdate>,
-        bool,
     ) {
         match self {
             Self::Update(update, _) => super::output::update_parts(update),
-            Self::Flush(source) => (Some(source), None, false),
+            Self::Flush(source) => (Some(source), None),
         }
     }
     pub fn coalesce(&self) -> bool {
