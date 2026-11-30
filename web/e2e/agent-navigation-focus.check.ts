@@ -69,5 +69,64 @@ for (const width of [390, 1600]) {
       }
       expect(boundary.errors).toEqual([]);
     });
+
+    test(`LOCAL Files notice dismissal keeps focus at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      const boundary = new LocalStartup();
+      await boundary.route(page, baseURL!);
+      let unavailable = true;
+      await page.route('**/api/v1/agents/agt_contract/files/tree?*', (route) =>
+        unavailable
+          ? route.fulfill({
+              status: 409,
+              json: { code: 'file_runtime_not_ready', detail: 'The Agent runtime is not ready.' },
+            })
+          : route.fallback(),
+      );
+      const sha256 = 'a'.repeat(64);
+      await page.route('**/api/v1/agents/agt_contract/files/content?*', (route) => {
+        const path = new URL(route.request().url()).searchParams.get('path');
+        return route.fulfill({ json: { path, size_bytes: 0, sha256, content_base64: '' } });
+      });
+      await page.route('**/api/v1/agents/agt_contract/files', (route) => {
+        expect(route.request().method()).toBe('POST');
+        const { path, directory } = route.request().postDataJSON();
+        expect(path).toMatch(/(?:^|\/)notes\.txt$/);
+        expect(directory).toBe(false);
+        return route.fulfill({ json: { path, size_bytes: 0, sha256 } });
+      });
+      await layout(page, width, theme);
+      await page.goto('/agents/agt_contract');
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+      const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
+      await computer.getByRole('tab', { name: 'Files', exact: true }).click();
+      const alert = computer
+        .getByRole('alert')
+        .filter({ hasText: 'The Agent runtime is not ready.' });
+      const refresh = computer.getByRole('button', { name: 'Refresh files' });
+      await alert.getByRole('button', { name: 'Dismiss' }).press('Enter');
+      await expect(alert).toHaveCount(0);
+      await expect(refresh).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(computer.getByRole('button', { name: 'Sandbox root /home/' })).toBeFocused();
+
+      unavailable = false;
+      await refresh.press('Enter');
+      const create = computer.getByRole('button', { name: 'New file' });
+      await create.press('Enter');
+      const input = computer.getByRole('textbox', { name: 'File name' });
+      await input.fill('notes.txt');
+      await input.press('Enter');
+      const notice = computer.getByRole('status').filter({ hasText: 'File created.' });
+      await notice.getByRole('button', { name: 'Dismiss' }).press('Space');
+      await expect(notice).toHaveCount(0);
+      await expect(refresh).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(create).toBeFocused();
+      expect(boundary.errors).toEqual([]);
+    });
   }
 }
