@@ -8,7 +8,7 @@ use kube::{
 use crate::HomeVolumeAttachment;
 
 use super::{
-    api_error, model, rejected, retirement_inventory::owners, spare_inventory::CLAIM_UID_LABEL,
+    api_error, model, rejected, retirement_inventory::{associated, owners}, spare_inventory::CLAIM_UID_LABEL,
     unavailable, AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolCleanup,
     NativePoolMember, Result, API_VERSION, OWNER_LABEL,
 };
@@ -204,10 +204,18 @@ impl AgentSandboxPools {
             {
                 return Err(unavailable("native member Pods remain present"));
             }
-            for owner in owners(&pod) {
-                if owner.kind != "Sandbox" || !owner.api_version.starts_with("agents.x-k8s.io/") {
-                    continue;
-                }
+            let mut sandbox_owners = owners(&pod)
+                .iter()
+                .filter(|owner| {
+                    owner.kind == "Sandbox" && owner.api_version.starts_with("agents.x-k8s.io/")
+                })
+                .peekable();
+            // A late member may lose its Sandbox owner reference before its
+            // identity reaches the cleanup plan. Pool evidence still blocks.
+            if sandbox_owners.peek().is_none() && associated(&pod, &original.request.pool) {
+                return Err(unavailable("native Pod parent finality remains uncertain"));
+            }
+            for owner in sandbox_owners {
                 if member_names.contains(owner.name.as_str()) {
                     return Err(unavailable("native member Pods remain present"));
                 }

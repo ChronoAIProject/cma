@@ -254,3 +254,40 @@ async fn cleanup_blocks_orphans_with_matching_or_ambiguous_evidence() {
         .await
         .is_err());
 }
+
+#[tokio::test]
+async fn cleanup_waits_for_a_late_pool_pod_without_a_sandbox_owner_reference() {
+    let fixture = Fixture::new().await;
+    let claim = super::home_tests::assigned(&fixture).await;
+    let pool = &claim.request.pool;
+    let original = NativePoolCleanup {
+        request: claim.request.clone(),
+        claim: Some(claim.clone()),
+        members: vec![],
+    };
+    let pool_member = format!("{}-late1", pool.name);
+    let pool_labels = json!({"cma/pool-config":&pool.config_sha256[..52]});
+    for (name, labels) in [
+        (pool_member.as_str(), pool_labels.clone()),
+        (pool_member.as_str(), json!({})),
+        ("renamed-late-pod", pool_labels),
+    ] {
+        let mut pod = orphan(name, "late-uid", labels);
+        pod["metadata"]
+            .as_object_mut()
+            .unwrap()
+            .remove("ownerReferences");
+        let path = format!("{PODS}/{name}");
+        fixture.state.lock().unwrap().rows.insert(path.clone(), pod);
+        let result = fixture.client.cleanup_pods_absent(&original).await;
+        assert!(
+            matches!(
+                result,
+                Err(crate::AdapterError::Unavailable(message))
+                    if message == "native Pod parent finality remains uncertain"
+            ),
+            "{name} unexpectedly cleared finality"
+        );
+        fixture.state.lock().unwrap().rows.remove(&path);
+    }
+}
