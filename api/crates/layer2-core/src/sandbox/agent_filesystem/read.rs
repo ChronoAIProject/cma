@@ -9,6 +9,8 @@ impl AgentFileService {
             adapter: self.adapter.clone(),
             task_experience: self.task_experience.clone(),
             read_timings: enabled,
+            computer_recovery: self.computer_recovery,
+            recovery_desktop_admitted: self.recovery_desktop_admitted,
             environment_cache: self.environment_cache.clone(),
         })
     }

@@ -54,13 +54,29 @@ impl MongoSandboxStore {
         self.agent_manager_instance.as_deref()
     }
 
+    #[cfg(test)]
     pub(crate) async fn enable_agent_ownership(
-        mut self,
+        self,
         instance: String,
     ) -> Result<Self, OwnershipError> {
-        self.agent_ownership = Some(std::sync::Arc::new(
-            MongoAgentOwnership::open(&self.client, &self.agents.namespace().db).await?,
-        ));
+        self.enable_agent_ownership_with_admission(instance, false)
+            .await
+    }
+
+    pub(crate) async fn enable_agent_ownership_with_admission(
+        mut self,
+        instance: String,
+        member_write_admission: bool,
+    ) -> Result<Self, OwnershipError> {
+        let mut ownership =
+            MongoAgentOwnership::open(&self.client, &self.agents.namespace().db).await?;
+        ownership.startup_document_containment = self.startup_document_containment;
+        if member_write_admission {
+            ownership.admission = Some(std::sync::Arc::new(
+                super::admission::MemberAdmission::new(instance.clone()),
+            ));
+        }
+        self.agent_ownership = Some(std::sync::Arc::new(ownership));
         self.agent_manager_instance = Some(instance);
         Ok(self)
     }

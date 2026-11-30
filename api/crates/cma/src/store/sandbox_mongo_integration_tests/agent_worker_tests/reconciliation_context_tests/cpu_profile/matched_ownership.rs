@@ -207,6 +207,7 @@ async fn matched_live_ownership_profile() {
         let timings = TimingMeter::default();
         let name = format!("cma_matched_{}", uuid::Uuid::new_v4().simple());
         let client = measured_client(&uri, &meter, &timings).await;
+        crate::store::schema::floor_indexes::prepare_test_database(&client.database(&name)).await;
         let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
         let agents = population::seed(&fixture).await;
         let mut managers = Vec::new();

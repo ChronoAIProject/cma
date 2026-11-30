@@ -88,6 +88,7 @@ pub(super) fn store_error(error: SandboxStoreError) -> AgentServiceError {
         SandboxStoreError::AgentLimitReached { limit, live } => {
             AgentServiceError::LimitReached { limit, live }
         }
+        SandboxStoreError::FirstMessageAttributionInvalid => AgentServiceError::Forbidden,
         SandboxStoreError::AgentCreationConflict => AgentServiceError::CreationConflict,
         SandboxStoreError::AgentLogCapacityExceeded => AgentServiceError::LogCapacityExceeded,
         SandboxStoreError::Budget(reason) => AgentServiceError::Budget(reason),

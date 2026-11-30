@@ -1,4 +1,4 @@
-import { useAccessSummaries } from './useAccessSummaries';
+import { useAccessSummaries, type AccessSummaries } from './useAccessSummaries';
 import { useCallback, useMemo, useState } from 'react';
 import { type AccessibleSandboxSummary } from '@cma/client';
 import type { ResourceViewsClient } from './client';
@@ -114,6 +114,11 @@ function SandboxTreePage({
             </p>
           ) : (
             <div>
+              {accessSummaries.pending ? (
+                <p className="sr-only" role="status">
+                  Checking Sandbox access…
+                </p>
+              ) : null}
               {groups.map(({ id, label, items }) => (
                 <SandboxGroup
                   key={id}
@@ -173,7 +178,7 @@ function SandboxGroup({
   readonly items: readonly AccessibleSandboxSummary[];
   readonly client: ResourceViewsClient;
   readonly route: AppRoute;
-  readonly accessSummaries: ReadonlyMap<string, import('./accessSummary').AccessSummary>;
+  readonly accessSummaries: AccessSummaries;
   readonly onNavigate: (route: AppRoute) => void;
   readonly onAccessChanged: () => void;
   readonly statusFilter: string;
@@ -194,7 +199,12 @@ function SandboxGroup({
         <span className="resource-tree__count">{items.length}</span>
       </button>
       {open ? (
-        <div role="tree" aria-label={`${label} sandboxes`} onKeyDown={keyboardNavigation}>
+        <div
+          role="tree"
+          aria-label={`${label} sandboxes`}
+          aria-busy={accessSummaries.pending || undefined}
+          onKeyDown={keyboardNavigation}
+        >
           {items.map((sandbox) => (
             <SandboxBranch
               key={sandbox.id}

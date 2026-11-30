@@ -82,13 +82,21 @@ for (const outcome of ['delivered', 'cancelled'] as const) {
         );
         fixture.append({ type: 'message', role: 'user', content: input });
         fixture.append({ type: 'message', role: 'assistant', content: 'The build finished.' });
-      }
-      // A nonterminal read can defer the next command read by ten seconds.
-      await page.clock.runFor(12_000);
-      if (outcome === 'delivered') {
+        await page.clock.runFor(12_000);
         await expect(page.getByText('The build finished.', { exact: true })).toBeVisible();
+        await expect(recover).toHaveCount(0);
+      } else {
+        // The next command poll is scheduled after the async read settles.
+        await expect
+          .poll(
+            async () => {
+              await page.clock.runFor(1_000);
+              return recover.count();
+            },
+            { intervals: [100] },
+          )
+          .toBe(0);
       }
-      await expect(recover).toHaveCount(0);
       await expect(row).toHaveCount(0);
       await page.clock.resume();
       await expect(composer).toHaveValue('Keep the draft');

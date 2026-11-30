@@ -1,4 +1,4 @@
-//! Readiness gates local startup; CMA reachability is diagnostic only.
+//! Readiness tracks local startup and required runtime capabilities.
 use crate::records::RecordClient;
 use axum::{
     extract::State,
@@ -16,6 +16,9 @@ use std::{
 };
 use tokio::sync::Notify;
 
+mod persistent_store;
+use persistent_store::PersistentStore;
+
 #[derive(Clone, Default)]
 pub struct Readiness {
     inner: Arc<Inner>,
@@ -25,6 +28,7 @@ struct Inner {
     keys_loaded: AtomicBool,
     registry_loaded: AtomicBool,
     cma_reachable: AtomicBool,
+    persistent_store: PersistentStore,
     draining: AtomicBool,
     routed_recovery_failed: AtomicBool,
     replica_required: AtomicBool,
@@ -48,6 +52,7 @@ impl Readiness {
                 keys_loaded: true.into(),
                 registry_loaded: true.into(),
                 cma_reachable: false.into(),
+                persistent_store: PersistentStore::default(),
                 draining: false.into(),
                 routed_recovery_failed: false.into(),
                 replica_required: false.into(),
@@ -97,6 +102,9 @@ impl Readiness {
         {
             reasons.push("replica_membership_unavailable");
         }
+        if !self.inner.persistent_store.ready() {
+            reasons.push("persistent_store_unavailable");
+        }
         if self.inner.routed_recovery_failed.load(Ordering::Acquire) {
             reasons.push("routed_recovery_failed");
         }
@@ -131,8 +139,32 @@ impl Readiness {
             }
         }))
     }
+
+    pub(crate) fn start_probes(
+        &self,
+        records: Arc<RecordClient>,
+        replicas_enabled: bool,
+    ) -> (ReachabilityProbe, Option<ReachabilityProbe>) {
+        // Replica membership already owns the storage readiness gate in that mode.
+        let store = if replicas_enabled {
+            None
+        } else {
+            records.database().map(|database| {
+                self.inner.persistent_store.require();
+                let readiness = self.clone();
+                ReachabilityProbe(tokio::spawn(async move {
+                    readiness
+                        .inner
+                        .persistent_store
+                        .monitor(|| crate::records::mongo::check_readiness(&database))
+                        .await;
+                }))
+            })
+        };
+        (self.start_probe(records), store)
+    }
 }
-/// Own the probe with the server lifetime; shutdown never leaves a background writer.
+/// Own a background probe with the server lifetime.
 pub struct ReachabilityProbe(tokio::task::JoinHandle<()>);
 impl Drop for ReachabilityProbe {
     fn drop(&mut self) {

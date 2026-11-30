@@ -5,7 +5,7 @@ use layer2_core::{Authorization, Caller, Capability};
 use layer3_adapter::{ContentBlock, ContentChunk, ConversationUpdate, SessionUpdate};
 use std::sync::Arc;
 
-struct Authority;
+pub(super) struct Authority;
 
 #[async_trait::async_trait]
 impl OrganizationAuthority for Authority {
@@ -29,6 +29,16 @@ impl OrganizationAuthority for Authority {
 
 #[async_trait::async_trait]
 impl AgentCommandAdmissionAuthority for Authority {
+    async fn control_receipt_authority(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+        owner: &ResourceOwner,
+    ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
+        self.command_admission_authority(context, credential, owner)
+            .await
+    }
+
     async fn command_admission_authority(
         &self,
         _: &CallerContext,

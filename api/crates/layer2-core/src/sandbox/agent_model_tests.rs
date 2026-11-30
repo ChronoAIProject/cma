@@ -155,4 +155,29 @@ fn only_workspace_wait_claims_have_a_shorter_maximum_lease() {
     add.claim("worker-a".into(), NOW, standard_expiry.into())
         .unwrap();
     assert_eq!(add.lease.unwrap().expires_at, standard_expiry);
+
+    let mut fence = AgentWorkState::new(AgentWorkStep::FenceInteraction, NOW.into());
+    fence
+        .claim("worker-a".into(), NOW, standard_expiry.into())
+        .unwrap();
+    assert_eq!(fence.lease.as_ref().unwrap().expires_at, wait_expiry);
+
+    let interaction_expiry = "2026-09-05T00:02:30Z";
+    for step in [
+        AgentWorkStep::PublishConnection,
+        AgentWorkStep::DispatchFirstMessage,
+    ] {
+        let mut bounded = AgentWorkState::new(step, NOW.into());
+        bounded
+            .claim("worker-a".into(), NOW, standard_expiry.into())
+            .unwrap();
+        assert_eq!(
+            bounded.lease.as_ref().unwrap().expires_at,
+            interaction_expiry,
+            "{step:?} must cap leases at 150s"
+        );
+        let mut shorter = AgentWorkState::new(step, NOW.into());
+        shorter.claim("worker-a".into(), NOW, LATER.into()).unwrap();
+        assert_eq!(shorter.lease.unwrap().expires_at, LATER);
+    }
 }

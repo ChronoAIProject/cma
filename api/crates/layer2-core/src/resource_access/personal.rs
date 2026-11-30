@@ -1,6 +1,6 @@
 use crate::Caller;
 
-use super::*;
+use super::{agent_projection::AgentProjectionOwner, *};
 
 impl ResourceAccessService {
     /// Compatibility boundaries remain personal-only, but still read the actual
@@ -12,9 +12,30 @@ impl ResourceAccessService {
         target: &ResourceTarget,
         capability: ResourceCapability,
     ) -> Result<AuthorizedResource, ResourceAccessError> {
+        self.authorize_personal_initial(caller, target, capability, None)
+            .await
+    }
+
+    pub(crate) async fn authorize_personal_initial(
+        &self,
+        caller: &Caller,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        runtime: Option<crate::RuntimeCapability>,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
         self.require_account_available(&caller.subject, false)
             .await?;
-        let snapshot = self.store.resource_access_snapshot(target).await?;
+        let snapshot = self
+            .opening_snapshot(
+                target,
+                runtime.map(|runtime| AgentProjectionOwner {
+                    caller,
+                    context: None,
+                    capability,
+                    runtime,
+                }),
+            )
+            .await?;
         let ResourceOwner::Person { subject } = snapshot.scope(target)?.owner else {
             return Err(AccessError::NotFound.into());
         };
@@ -52,7 +73,7 @@ impl ResourceAccessService {
         capability: ResourceCapability,
     ) -> Result<ResourceAccessSnapshot, ResourceAccessError> {
         authorized.decision.require(capability)?;
-        let current = self.store.resource_access_snapshot(target).await?;
+        let current = self.read_snapshot(target).await?;
         self.validate_current_read_snapshot(authorized, target, capability, &current)
             .await?;
         Ok(current)
@@ -104,5 +125,51 @@ impl ResourceAccessService {
             .await?;
         self.require_owner_available(&authorized.snapshot.scope(target)?.owner, false)
             .await
+    }
+}
+
+impl ResourceAccessService {
+    pub(crate) async fn computer_recovery_snapshot(
+        &self,
+        requester: &crate::sandbox::agent_access_tool::AgentAccessRequester,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessError> {
+        let target = ResourceTarget::Agent {
+            agent_id: requester.agent_id.clone(),
+        };
+        self.require_account_available(&requester.owner, false)
+            .await?;
+        if let Some(policy) = &self.execution {
+            policy
+                .require_active()
+                .await
+                .map_err(super::execution::access_error)?;
+        }
+        let snapshot = self.store.resource_access_snapshot(&target).await?;
+        let scope = snapshot.scope(&target)?;
+        let sandbox = &snapshot.lineage.sandbox;
+        let agent = snapshot
+            .lineage
+            .agent
+            .as_ref()
+            .ok_or(AccessError::NotFound)?;
+        if scope.owner
+            != (ResourceOwner::Person {
+                subject: requester.owner.clone(),
+            })
+            || requester.creation.owner != scope.owner
+            || sandbox.id != requester.sandbox_id
+            || sandbox.created_at != requester.creation.sandbox_created_at
+            || sandbox.runtime.as_ref() != Some(&requester.runtime)
+            || agent.id != requester.creation.agent_id
+            || agent.created_at != requester.creation.agent_created_at
+            || agent.creation_fingerprint != requester.creation.creation_fingerprint
+            || agent.workspace_id != requester.creation.workspace_id
+            || agent.worktree_id != requester.creation.worktree_id
+            || agent.conversation.conversation_id.as_deref() != Some(&requester.conversation)
+            || agent.conversation.runtime_generation != requester.runtime.provision_generation
+        {
+            return Err(AccessError::NotFound.into());
+        }
+        Ok(snapshot)
     }
 }

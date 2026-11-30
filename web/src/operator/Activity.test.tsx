@@ -325,4 +325,136 @@ describe('Activity summary pages', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Page 1 · 0 records · Last page');
     await waitFor(() => expect(client.admin.listActivitySummary).toHaveBeenCalledTimes(3));
   });
+
+  it('preserves inverted date range values, blocks submission with an alert, and applies once corrected', async () => {
+    const client = operatorClient();
+    client.admin.listActivitySummary
+      .mockResolvedValueOnce({ items: [row('existing-record')], next: null })
+      .mockResolvedValueOnce({ items: [row('window-record')], next: null });
+    const user = userEvent.setup();
+    render(<Activity client={client} />);
+    await screen.findByText('existing-record');
+    expect(client.admin.listActivitySummary).toHaveBeenCalledTimes(1);
+
+    const from = screen.getByLabelText('Recorded from (SGT)');
+    const before = screen.getByLabelText('Recorded before (SGT)');
+    const apply = screen.getByRole('button', { name: 'Apply filters' });
+    const message = 'Recorded from must be earlier than Recorded before.';
+
+    fireEvent.change(from, { target: { value: '2026-11-30T00:00' } });
+    fireEvent.change(before, { target: { value: '2026-11-29T00:00' } });
+
+    expect(from).toHaveValue('2026-11-30T00:00');
+    expect(before).toHaveValue('2026-11-29T00:00');
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    for (const input of [from, before]) {
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+      expect(input).toHaveAccessibleDescription(message);
+    }
+
+    await user.click(apply);
+    expect(client.admin.listActivitySummary).toHaveBeenCalledTimes(1);
+    expect(from).toHaveValue('2026-11-30T00:00');
+    expect(before).toHaveValue('2026-11-29T00:00');
+    expect(from).toHaveFocus();
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByText('existing-record')).toBeVisible();
+
+    fireEvent.change(before, { target: { value: '2026-12-01T00:00' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    for (const input of [from, before]) {
+      expect(input).toHaveAttribute('aria-invalid', 'false');
+      expect(input).not.toHaveAttribute('aria-describedby');
+    }
+
+    await user.click(apply);
+    await screen.findByText('window-record');
+    expect(client.admin.listActivitySummary).toHaveBeenCalledTimes(2);
+    expect(client.admin.listActivitySummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        cursor: undefined,
+        recordedFrom: '2026-11-30T00:00:00+08:00',
+        recordedBefore: '2026-12-01T00:00:00+08:00',
+      }),
+    );
+  });
+
+  it('rejects equal date boundaries locally and accepts a one-minute later end boundary', async () => {
+    const client = operatorClient();
+    client.admin.listActivitySummary
+      .mockResolvedValueOnce({ items: [row('existing-record')], next: null })
+      .mockResolvedValueOnce({ items: [row('minute-record')], next: null });
+    const user = userEvent.setup();
+    render(<Activity client={client} />);
+    await screen.findByText('existing-record');
+
+    const from = screen.getByLabelText('Recorded from (SGT)');
+    const before = screen.getByLabelText('Recorded before (SGT)');
+    const apply = screen.getByRole('button', { name: 'Apply filters' });
+    const message = 'Recorded from must be earlier than Recorded before.';
+
+    fireEvent.change(from, { target: { value: '2026-11-29T10:00' } });
+    fireEvent.change(before, { target: { value: '2026-11-29T10:00' } });
+    await user.click(apply);
+
+    expect(client.admin.listActivitySummary).toHaveBeenCalledTimes(1);
+    expect(from).toHaveValue('2026-11-29T10:00');
+    expect(before).toHaveValue('2026-11-29T10:00');
+    expect(from).toHaveFocus();
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    for (const input of [from, before]) {
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+      expect(input).toHaveAccessibleDescription(message);
+    }
+    expect(screen.getByText('existing-record')).toBeVisible();
+
+    fireEvent.change(before, { target: { value: '2026-11-29T10:01' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    for (const input of [from, before]) {
+      expect(input).toHaveAttribute('aria-invalid', 'false');
+      expect(input).not.toHaveAttribute('aria-describedby');
+    }
+
+    await user.click(apply);
+    await screen.findByText('minute-record');
+    expect(client.admin.listActivitySummary).toHaveBeenCalledTimes(2);
+    expect(client.admin.listActivitySummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        cursor: undefined,
+        recordedFrom: '2026-11-29T10:00:00+08:00',
+        recordedBefore: '2026-11-29T10:01:00+08:00',
+      }),
+    );
+  });
+
+  it('clears date-range validation when one bound is cleared for an open-ended filter', async () => {
+    const client = operatorClient();
+    client.admin.listActivitySummary
+      .mockResolvedValueOnce({ items: [row('initial')], next: null })
+      .mockResolvedValueOnce({ items: [row('open-ended')], next: null });
+    const user = userEvent.setup();
+    render(<Activity client={client} />);
+    await screen.findByText('initial');
+
+    const from = screen.getByLabelText('Recorded from (SGT)');
+    const before = screen.getByLabelText('Recorded before (SGT)');
+    fireEvent.change(from, { target: { value: '2026-11-30T00:00' } });
+    fireEvent.change(before, { target: { value: '2026-11-29T00:00' } });
+    expect(screen.getByRole('alert')).toBeVisible();
+
+    fireEvent.change(before, { target: { value: '' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(from).toHaveAttribute('aria-invalid', 'false');
+    expect(before).toHaveAttribute('aria-invalid', 'false');
+
+    await user.click(screen.getByRole('button', { name: 'Apply filters' }));
+    await screen.findByText('open-ended');
+    expect(client.admin.listActivitySummary).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        cursor: undefined,
+        recordedFrom: '2026-11-30T00:00:00+08:00',
+        recordedBefore: undefined,
+      }),
+    );
+  });
 });

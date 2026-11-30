@@ -292,11 +292,14 @@ export async function errorFromResponse(
   let raw: unknown;
   try {
     raw = JSON.parse(text);
-  } catch (cause) {
-    return new ProtocolError(
-      `HTTP ${String(response.status)} did not carry a machine-readable problem document`,
-      { cause },
-    );
+  } catch {
+    const { status } = response;
+    const message = `HTTP ${String(status)} did not carry a machine-readable problem document`;
+    // Proxy error bodies and parse diagnostics can contain private upstream data.
+    if ([429, 502, 503, 504].includes(status)) {
+      return new ApiError(status, message, undefined, requestId, retryAfterMilliseconds(response));
+    }
+    return new ProtocolError(message);
   }
   return errorFromBody(response, raw, requestId);
 }
