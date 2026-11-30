@@ -305,6 +305,22 @@ async fn replaced_verified_database_never_publishes_or_consumes_its_proof() {
     }
 }
 
+pub(super) fn make_historical_schema(database: &rusqlite::Connection) {
+    database
+        .execute_batch(
+            "PRAGMA auto_vacuum=NONE; VACUUM;
+         DROP TABLE mutation_receipts; DROP TABLE mutation_origins; DROP TABLE mutation_scopes;
+         CREATE TABLE cleanup_budget (
+    scope BLOB NOT NULL CHECK(length(scope) = 8),
+    resource TEXT NOT NULL CHECK(length(resource) BETWEEN 1 AND 65536),
+    available INTEGER NOT NULL CHECK(available IN (0,1)),
+    PRIMARY KEY(scope, resource)
+) STRICT, WITHOUT ROWID;
+         PRAGMA user_version=2;",
+        )
+        .unwrap();
+}
+
 #[tokio::test]
 async fn v4_ring_migration_keeps_authority_after_interrupted_conversion() {
     for step in [
@@ -344,18 +360,10 @@ async fn v4_ring_migration_keeps_authority_after_interrupted_conversion() {
                 .unwrap()
         };
         assert_eq!(read_fence(&database), u64::MAX.to_be_bytes());
+        make_historical_schema(&database);
         database
             .execute_batch(
-                "PRAGMA auto_vacuum=NONE; VACUUM;
-             DROP TABLE mutation_receipts; DROP TABLE mutation_origins; DROP TABLE mutation_scopes;
-             CREATE TABLE cleanup_budget (
-    scope BLOB NOT NULL CHECK(length(scope) = 8),
-    resource TEXT NOT NULL CHECK(length(resource) BETWEEN 1 AND 65536),
-    available INTEGER NOT NULL CHECK(available IN (0,1)),
-    PRIMARY KEY(scope, resource)
-) STRICT, WITHOUT ROWID;
-             PRAGMA user_version=2;
-             CREATE TABLE free_pages (payload BLOB);
+                "CREATE TABLE free_pages (payload BLOB);
              INSERT INTO free_pages VALUES (zeroblob(524288)); DROP TABLE free_pages;",
             )
             .unwrap();

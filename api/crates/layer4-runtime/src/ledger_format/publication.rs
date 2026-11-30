@@ -2,10 +2,8 @@
 //! No-intent initial staging recovery is separately bounded in aborted.
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
 use super::{
-    descriptor::{ConversionIntent, Descriptor},
+    descriptor::{ConversionIntent, Descriptor, LEGACY_VERSION},
     hold_at, hold_io, io, BARRIER, DATABASE, LOCK, MANIFEST, STAGE, TEMP,
 };
 use crate::config::RuntimeConfig;
@@ -19,43 +17,12 @@ const CONVERSION_TEMP: &str = ".mutation-ledger-ring.current.tmp";
 const CONVERSION_INTENT_TEMP: &str = ".mutation-ledger-ring.conversion.tmp";
 pub(super) const PREDECESSOR: &str = ".mutation-ledger-ring.predecessor";
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct FreshIntent {
-    version: u8,
-    pub(super) target: Descriptor,
-    database_sha256: String,
-}
-
-impl FreshIntent {
-    pub(super) fn read(config: &RuntimeConfig) -> Result<Self> {
-        let bytes = io::read(&config.state_root.join(INTENT))?;
-        let intent: Self =
-            serde_json::from_slice(&bytes).map_err(|_| hold_at("publication.intent_decode"))?;
-        Descriptor::decode(config, &intent.target.bytes()?)?;
-        if intent.version != 1
-            || intent.target.version != super::descriptor::LIVE_VERSION
-            || intent.target.predecessor.is_some()
-            || intent.bytes()? != bytes
-        {
-            return Err(hold_at("publication.intent_version"));
-        }
-        Ok(intent)
-    }
-
-    pub(super) fn bytes(&self) -> Result<Vec<u8>> {
-        serde_json::to_vec(self).map_err(|_| hold_at("publication.intent_encode"))
-    }
-}
+pub(super) use super::descriptor::FreshIntent;
 
 pub(super) fn begin(config: &RuntimeConfig, descriptor: &Descriptor) -> Result<()> {
     let stage = config.state_root.join(STAGE);
     let proof = fresh_database(config, descriptor, &stage)?;
-    let intent = FreshIntent {
-        version: 1,
-        target: descriptor.clone(),
-        database_sha256: proof.sha256_at(&stage)?,
-    };
+    let intent = FreshIntent::sealed(descriptor.clone(), proof.sha256_at(&stage)?);
     crate::fs_durability::sync_tree(&stage)
         .map_err(|error| hold_io("publication.stage_sync", "sync_stage_tree", error))?;
     proof.verify_at(&stage)?;
@@ -138,8 +105,10 @@ fn verify(
         .state_root
         .join(if staged { STAGE } else { DATABASE });
     let writer = fresh_database(config, descriptor, &database)?;
-    if writer.sha256_at(&database)? != intent.database_sha256 {
-        return Err(hold_at("publication.intent_database_digest"));
+    if let Some(digest) = intent.database_sha256() {
+        if writer.sha256_at(&database)? != digest {
+            return Err(hold_at("publication.intent_database_digest"));
+        }
     }
     Ok((database, writer))
 }
@@ -150,8 +119,12 @@ fn fresh_database(
     directory: &Path,
 ) -> Result<crate::ledger_storage::ClosedInspection> {
     crate::ledger_storage::inspect_closed(directory, |db| {
-        Ledger::verify_fresh_publication(db, config, &descriptor.store)?;
-        crate::ledger_storage::require_incremental(db)
+        if descriptor.version == LEGACY_VERSION {
+            descriptor.verify_historical_fresh(db)
+        } else {
+            Ledger::verify_fresh_publication(db, config, &descriptor.store)?;
+            crate::ledger_storage::require_incremental(db)
+        }
     })
     .map_err(|_| hold_at("publication.intent_database"))
 }

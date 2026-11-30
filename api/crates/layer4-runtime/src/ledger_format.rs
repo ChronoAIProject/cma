@@ -214,11 +214,11 @@ impl Selection {
                 Some(Publication::Conversion) => {
                     publication::resume_conversion(config, &descriptor)?
                 }
-                None if descriptor.version != LIVE_VERSION => {
-                    descriptor = prepare_conversion(config, descriptor).await?;
-                    publication::resume_conversion(config, &descriptor)?;
-                }
                 None => {}
+            }
+            if descriptor.version != LIVE_VERSION {
+                descriptor = prepare_conversion(config, descriptor).await?;
+                publication::resume_conversion(config, &descriptor)?;
             }
             (descriptor, writer)
         } else if self.fresh {
