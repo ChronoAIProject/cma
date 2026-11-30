@@ -196,6 +196,7 @@ fn tombstone<'a>(home: &str, path: &'a str) -> crate::Result<Tombstone<'a>> {
 #[cfg(test)]
 mod tests {
     use super::super::{lifecycle_tests, state};
+    use crate::hosted::{HostedBackend, HostedMutation, HostedMutationReceipt};
     use crate::wire::{v4, FencedRequest};
     use crate::{AdapterError, RuntimeCredential, SandboxAdapter};
 
@@ -204,13 +205,20 @@ mod tests {
         let (adapter, backend, handle, receiver) = lifecycle_tests::fixture().await;
         backend.record_credential_requests();
         let bootstrap = lifecycle_tests::bootstrap_request(&receiver, "fixture-initial-credential");
-        adapter
+        let first = adapter
             .bootstrap_runtime(&handle, &bootstrap)
             .await
             .unwrap();
         assert_eq!(
             backend.bootstrap_requests(),
-            vec![(handle.clone(), bootstrap)]
+            vec![(handle.clone(), bootstrap.clone())]
+        );
+        assert_eq!(
+            backend
+                .exchange_mutation(&handle, &HostedMutation::Bootstrap(bootstrap))
+                .await
+                .unwrap(),
+            HostedMutationReceipt::Bootstrap(first)
         );
 
         let mut rotation = FencedRequest::new_v4(

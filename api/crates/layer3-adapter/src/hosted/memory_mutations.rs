@@ -1,9 +1,68 @@
 use super::state::{self, require_credential, runtime_home, safe_identity, safe_name};
-use super::{process, MemoryRuntime};
+use super::{
+    process, HostedBackend, HostedMutation, HostedMutationReceipt, InMemoryHostedBackend,
+    MemoryRuntime,
+};
 use crate::wire::v4::{
     self, AgentResourcePlan, InstallSkillPayload, InstallSkillReceipt, PreparedAgentResources,
 };
-use crate::{AdapterError, AgentHomePlan};
+use crate::{AdapterError, AgentHomePlan, RuntimeHandle};
+
+impl InMemoryHostedBackend {
+    /// Route fixture wrappers through the same admission and effect as the typed methods.
+    pub(super) async fn dispatch_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &HostedMutation,
+    ) -> crate::Result<HostedMutationReceipt> {
+        match request {
+            HostedMutation::Bootstrap(request) => self
+                .bootstrap_runtime(handle, request)
+                .await
+                .map(HostedMutationReceipt::Bootstrap),
+            HostedMutation::InitializeWorkspace(request) => self
+                .initialize_workspace(handle, request)
+                .await
+                .map(HostedMutationReceipt::InitializeWorkspace),
+            HostedMutation::RemoveWorkspace(request) => self
+                .remove_workspace(handle, request)
+                .await
+                .map(HostedMutationReceipt::RemoveWorkspace),
+            HostedMutation::OpenComplete(request) => self
+                .open_agent_complete(handle, request)
+                .await
+                .map(HostedMutationReceipt::OpenComplete),
+            HostedMutation::PurgeSlot(request) => self
+                .purge_agent_slot(handle, request)
+                .await
+                .map(HostedMutationReceipt::PurgeSlot),
+            HostedMutation::RestoreAndReopen(request) => self
+                .restore_and_reopen_batch(handle, request)
+                .await
+                .map(HostedMutationReceipt::RestoreAndReopen),
+            HostedMutation::PrepareResources(request) => self
+                .prepare_agent_resources(handle, request)
+                .await
+                .map(HostedMutationReceipt::PrepareResources),
+            HostedMutation::Restart(request) => self
+                .restart_agent(handle, request)
+                .await
+                .map(HostedMutationReceipt::Restart),
+            HostedMutation::Stop(request) => self
+                .stop_agent(handle, request)
+                .await
+                .map(HostedMutationReceipt::Stop),
+            HostedMutation::InstallSkill(request) => self
+                .install_skill(handle, request)
+                .await
+                .map(HostedMutationReceipt::InstallSkill),
+            HostedMutation::RotateCredential(request) => self
+                .rotate_credential(handle, request)
+                .await
+                .map(HostedMutationReceipt::RotateCredential),
+        }
+    }
+}
 
 pub(super) fn plan_resources(
     runtime: &MemoryRuntime,
