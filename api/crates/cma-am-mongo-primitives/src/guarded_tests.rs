@@ -58,10 +58,19 @@ fn stored_fences_use_nonnegative_bson_integers() {
 async fn fixture() -> Option<(Collection<Document>, ClientSession)> {
     let uri = match std::env::var("CHRONO_TEST_MONGODB_URI") {
         Ok(uri) => uri,
-        Err(std::env::VarError::NotPresent) => {
-            eprintln!("set CHRONO_TEST_MONGODB_URI to exercise a disposable replica set");
+        Err(std::env::VarError::NotPresent)
+            if std::env::var("CMA_SKIP_GUARDED_MONGO_TESTS")
+                .ok()
+                .as_deref()
+                == Some("1") =>
+        {
+            eprintln!("skipping live guarded writes test via CMA_SKIP_GUARDED_MONGO_TESTS=1");
             return None;
         }
+        Err(std::env::VarError::NotPresent) => panic!(
+            "set CHRONO_TEST_MONGODB_URI to a disposable replica set, or explicitly opt out \
+             with CMA_SKIP_GUARDED_MONGO_TESTS=1 for a run without MongoDB"
+        ),
         Err(error) => panic!("invalid CHRONO_TEST_MONGODB_URI: {error}"),
     };
     let client = Client::with_uri_str(uri).await.expect("test MongoDB URI");
