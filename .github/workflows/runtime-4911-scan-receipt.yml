@@ -1,0 +1,125 @@
+name: Runtime 4911 scan receipts
+
+on:
+  push:
+    branches:
+      - tl/4306/image-scan-4911
+    paths:
+      - .github/workflows/runtime-4911-scan-receipt.yml
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Scan ${{ matrix.component }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: runtime
+            target: default-runtime
+            image: cma-runtime
+            desktop: 0
+          - component: runtime-omarchy
+            target: supervised-omarchy
+            image: cma-runtime-omarchy
+            desktop: 1
+    env:
+      REVISION: e6898bf30b8706da0bd625bc8e512fdb093cca67
+      CD_COMPONENT: ${{ matrix.component }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ env.REVISION }}
+          persist-credentials: false
+      - name: Verify exact source and reserve disposable runner space
+        run: |
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          test "$(git hash-object api/crates/layer4-runtime/Dockerfile)" = "$(git rev-parse HEAD:api/crates/layer4-runtime/Dockerfile)"
+          test "$GITHUB_ACTIONS" = true
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          df -h /
+      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e
+        with:
+          cache-binary: false
+      - name: Set build inputs
+        id: inputs
+        run: |
+          python3 .github/scripts/os_refresh_key.py "$CD_COMPONENT" api/crates/layer4-runtime/Dockerfile "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          printf 'version=git-%s\n' "${REVISION:0:12}" >> "$GITHUB_OUTPUT"
+      - name: Build the exact PR Runtime
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          context: .
+          file: api/crates/layer4-runtime/Dockerfile
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          push: false
+          load: true
+          outputs: type=docker,rewrite-timestamp=true
+          tags: ${{ matrix.image }}:ci
+          build-args: |
+            CHRONO_BUILD=${{ steps.inputs.outputs.version }}
+            CHRONO_BUILD_SHA=${{ env.REVISION }}
+            OS_SECURITY_REFRESH=${{ steps.inputs.outputs.value }}
+            OMARCHY_CMA_BASE=runtime-tools
+            RUNTIME_DESKTOP=${{ matrix.desktop }}
+            SOURCE_DATE_EPOCH=0
+          cache-from: type=gha,version=2,scope=${{ matrix.component }}
+      - name: Release disposable build cache
+        run: docker buildx prune --all --force
+      - name: Install pinned scanner
+        timeout-minutes: 8
+        run: |
+          bash .github/scripts/staging_cd_transport.sh
+          bash .github/scripts/install-image-gitleaks.sh
+      - name: Export immutable image and retain scanner receipts
+        timeout-minutes: 45
+        run: |
+          python3 -B .github/scripts/export-ci-native-image.py "$CD_COMPONENT" "$REVISION" "$RUNNER_TEMP/export"
+          mkdir -p "$RUNNER_TEMP/receipt" "$RUNNER_TEMP/scan-work"
+          cp "$RUNNER_TEMP/export/metadata.json" "$RUNNER_TEMP/receipt/image-identity.json"
+          python3 -B - <<'PY'
+          import os
+          import json
+          from pathlib import Path
+          import shutil
+          import sys
+
+          sys.path.insert(0, str(Path(".github/scripts").resolve()))
+          from ci_image_secret_scan import scan
+          from image_secret_gate import ScanRefusal
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          receipt = root / "receipt"
+          work = root / "scan-work"
+          result = {"component": os.environ["CD_COMPONENT"], "revision": os.environ["REVISION"], "outcome": "error"}
+          try:
+              scan(result["component"], root / "export", result["revision"], work)
+              result["outcome"] = "passed"
+          except ScanRefusal as error:
+              result["outcome"] = error.outcome
+              if isinstance(error.evidence, dict):
+                  (receipt / "redacted-refusal.json").write_text(json.dumps(error.evidence, indent=2) + "\n")
+              if error.package_report is not None:
+                  (receipt / "package-report.json").write_text(json.dumps(error.package_report, indent=2) + "\n")
+              raise
+          finally:
+              (receipt / "outcome.json").write_text(json.dumps(result, indent=2) + "\n")
+              for source, name in (("scan/REPORT.json", "detector-report.json"),
+                                   ("scan-runtime-hygiene.json", "runtime-hygiene.json")):
+                  if (work / source).is_file():
+                      shutil.copyfile(work / source, receipt / name)
+          PY
+      - name: Upload redacted scan evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runtime-4911-${{ matrix.component }}-scan
+          path: ${{ runner.temp }}/receipt/*.json
+          if-no-files-found: error
+          retention-days: 7
