@@ -423,6 +423,7 @@ async fn historical_fresh_intent_rejects_foreign_or_nonfresh_store() {
         "UPDATE metadata SET store_id=zeroblob(16)",
         "UPDATE metadata SET generation=x'0000000000000002'",
         "CREATE TABLE unexpected (value INTEGER)",
+        "CREATE TABLE sqlitefixture (value INTEGER)",
         "UPDATE accounting SET revision=1",
         "INSERT INTO cleanup_budget VALUES(x'0000000000000001','resource',1)",
     ] {
