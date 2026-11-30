@@ -4,9 +4,8 @@ use tokio::sync::oneshot;
 use tower_http::{catch_panic::CatchPanicLayer, limit::RequestBodyLimitLayer};
 
 use crate::{
-    connections, console, delivery, http, ingress, interactions, media, providers,
-    router_with_state, service_auth, telegram, telemetry, tools, turns, Config,
-    REQUEST_BODY_LIMIT_BYTES,
+    connections, console, delivery, http, ingress, interactions, media, router_with_state,
+    service_auth, telegram, telemetry, tools, turns, Config, REQUEST_BODY_LIMIT_BYTES,
 };
 
 /// Compose CMAEG from `config` and run it until a process termination signal arrives.
@@ -49,11 +48,8 @@ pub(crate) async fn serve(
     let console_sessions = console::prepare_sessions(&config.console, &records).await?;
     // Install before constructing instrumented pools and queues.
     let metrics = telemetry::install()?;
-    let providers = Arc::new(
-        providers::ProviderClient::from_config(&config)?
-            .with_service_auth(service_auth)
-            .with_worker_credentials(records.worker_credentials()),
-    );
+    let (providers, runtime_switch_worker) =
+        crate::runtime_policy::providers(&config, service_auth, records.worker_credentials())?;
     let resource_connections = connections::relay_resources::ResourceConnections::new(
         creator_auth.clone(),
         &config.management.nyxid_base_url,
@@ -450,6 +446,7 @@ pub(crate) async fn serve(
             _ = shutdown::wait_for_shutdown_signal() => drain_control.start(),
             _ = drain_control.requested() => {}
         }
+        drop(runtime_switch_worker);
         let deadline = shutdown::Drain {
             tracker,
             drain_timeout: config.turns.drain,

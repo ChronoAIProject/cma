@@ -7,6 +7,7 @@ use crate::{
 use cmaeg_core::{
     channel::ChannelDefinition,
     ids::{ChannelId, RecordId},
+    problem::{Problem, ProblemCode},
     seal::{ChannelPointer, MasterKeyRing},
     ValidationError,
 };
@@ -102,12 +103,31 @@ pub(crate) struct CachedResponse {
 }
 
 impl ManagementState {
-    pub(crate) fn allows_new_outbound_messages(&self) -> bool {
-        self.providers
-            .runtime_policy_for_operation()
-            .map_or(self.outbound_messages_writes_enabled, |policy| {
-                policy.allows_new_outbound()
-            })
+    pub(crate) fn outbound_admission(&self) -> Result<(), Problem> {
+        use cma_runtime_policy::{Freshness, RuntimeSwitchKey};
+        if let Some(policy) = self.providers.runtime_policy_for_operation() {
+            if policy.allows_new_outbound() {
+                return Ok(());
+            }
+            // The shared policy uses the registry default when cold. A
+            // previously confirmed OFF can keep the existing refusal.
+            if policy.freshness() == Freshness::ColdFallback
+                || policy.enabled(RuntimeSwitchKey::OutboundMessages) == Some(true)
+            {
+                return Err(Problem::new(
+                    ProblemCode::Internal,
+                    503,
+                    "outbound_messages_policy_unavailable",
+                ));
+            }
+        } else if self.outbound_messages_writes_enabled {
+            return Ok(());
+        }
+        Err(Problem::new(
+            ProblemCode::Forbidden,
+            403,
+            "outbound_messages_writes_disabled",
+        ))
     }
 
     pub(crate) fn telegram_member_join_authoring(&self) -> bool {

@@ -29,14 +29,13 @@ async fn outbound_policy_flips_keep_prepared_replay_and_committed_send() {
     );
     let caller = owner();
     let prepare = |key| outbound::prepare(&f.state, &caller, &f.channel, key, request());
-
     assert_eq!(
         prepare("cold")
             .await
             .err()
             .expect("outbound admission should be refused")
             .status,
-        403
+        503
     );
     install(0, false, Duration::ZERO);
     assert_eq!(
@@ -57,7 +56,7 @@ async fn outbound_policy_flips_keep_prepared_replay_and_committed_send() {
             .err()
             .expect("outbound admission should be refused")
             .status,
-        403
+        503
     );
     assert_eq!(
         prepare("send").await.unwrap().delivery_id,
@@ -75,7 +74,7 @@ async fn outbound_policy_flips_keep_prepared_replay_and_committed_send() {
         .err()
         .expect("outbound admission should be refused")
         .status,
-        403
+        503
     );
     assert_eq!(f.probe.calls.load(Ordering::SeqCst), 0);
     install(3, true, Duration::ZERO);

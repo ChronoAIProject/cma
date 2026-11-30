@@ -3,6 +3,109 @@ use layer2_core::sandbox::HierarchyReadError;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn runtime_policy_refreshes_two_manager_cells_after_a_majority_change() {
+    use crate::{
+        runtime_policy::Refresh,
+        shutdown::ShutdownCoordinator,
+        store::runtime_switches::{schema, MongoRuntimeSwitchStore, SeedPlan},
+    };
+    use cma_runtime_policy::{
+        Freshness, RegistryV1, RuntimePolicyReader, RuntimeSwitchKey, Scope, SnapshotCell,
+    };
+    use layer2_core::runtime_switches::{
+        ChangeCommand, ChangeId, ReasonCode, RuntimeSwitchService,
+    };
+    use std::time::{Duration, Instant};
+    use uuid::Uuid;
+
+    let (client, name) = database("runtime_switch_refresh").await;
+    let db = client.database(&name);
+    let config =
+        crate::config::configured_fixture(&[("CHRONO_RUNTIME_SWITCH_SOURCE", "platform")]).unwrap();
+    let primary = config.runtime_policy();
+    let peer = Arc::new(SnapshotCell::platform(Scope::AgentManager));
+    assert!(Arc::ptr_eq(&primary, &config.clone().runtime_policy()));
+    assert!(Refresh::compose(db.clone(), primary.clone(), false)
+        .await
+        .is_err());
+    while schema::apply_next(&db).await.unwrap() {}
+    let (_, primary_refresh) = Refresh::compose(db.clone(), primary.clone(), false)
+        .await
+        .unwrap();
+    let (_, peer_refresh) = Refresh::compose(db.clone(), peer.clone(), false)
+        .await
+        .unwrap();
+    let mut workers = ShutdownCoordinator::new();
+    primary_refresh.unwrap().spawn(&mut workers);
+    peer_refresh.unwrap().spawn(&mut workers);
+    assert_eq!(
+        peer.for_operation(Instant::now()).freshness(),
+        Freshness::ColdFallback
+    );
+
+    let store = Arc::new(MongoRuntimeSwitchStore::connect(db.clone()).await.unwrap());
+    let operator = Caller::new(
+        SubjectId::new("switch-operator"),
+        Authorization::new([Capability::ConfigurePlatform]),
+    );
+    let epoch = Uuid::new_v4();
+    let seed = SeedPlan::dry_run(&[RegistryV1::defaults(Scope::AgentManager)])
+        .unwrap()
+        .initialize(
+            &store,
+            ChangeId {
+                epoch,
+                operation_id: Uuid::new_v4(),
+            },
+            operator.subject.clone(),
+        )
+        .await
+        .unwrap();
+    let service = RuntimeSwitchService::new(store, primary.clone()).with_writes_enabled(true);
+    let key = RuntimeSwitchKey::GatewayContextRetry;
+    let changed = service
+        .change(
+            &operator,
+            ChangeCommand {
+                expected_epoch: epoch,
+                expected_revision: seed.version.revision,
+                operation_id: Uuid::new_v4(),
+                set: [(key, true)].into_iter().collect(),
+                reset_keys: Vec::new(),
+                reason_code: ReasonCode::Configure,
+                issue_number: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        primary.for_operation(Instant::now()).enabled(key),
+        Some(true)
+    );
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let policy = peer.for_operation(Instant::now());
+            if policy.version() == Some(&changed.version) {
+                assert_eq!(policy.enabled(key), Some(true));
+                assert_eq!(policy.freshness(), Freshness::Fresh);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    for cell in [&primary, &peer] {
+        let projection = cell.event_gateway_projection(Instant::now()).unwrap();
+        assert_eq!(projection.version, changed.version);
+    }
+    assert_eq!(workers.drain().await, 0);
+    db.drop().await.unwrap();
+    client.shutdown().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn projected_agents_keep_detail_parity_without_unused_payload_bytes() {
     let (admin, name) = database("sandbox_agent_projection_bytes").await;
     let trace = Arc::new(meter::Meter::default());
@@ -85,11 +188,24 @@ async fn projection_omits_conversation_checks_only_for_sandbox_details() {
         )
         .await
         .unwrap();
+    use cma_runtime_policy::{RuntimePolicyReader, RuntimeSwitchKey, Scope, SnapshotCell};
     for hierarchy_mode in 0..3 {
-        for projected in [false, true] {
-            let configured = mode(&store, hierarchy_mode).with_sandbox_agent_projection(projected);
-            let reader = service(configured.clone());
-            let detail = reader.sandbox(&caller, &record.sandbox.id).await;
+        let policy = Arc::new(SnapshotCell::platform(Scope::AgentManager));
+        let epoch = uuid::Uuid::new_v4();
+        let configured = mode(&store, hierarchy_mode).with_runtime_policy(policy.clone());
+        let reader = service(configured.clone());
+        for (revision, projected) in [(1, false), (2, true), (3, false)] {
+            crate::runtime_policy::install_test_policy(
+                &policy,
+                epoch,
+                revision,
+                [(RuntimeSwitchKey::SandboxAgentProjection, projected)],
+            );
+            let observed = policy.for_operation(std::time::Instant::now());
+            let detail = reader
+                .with_detail_policy(&observed)
+                .sandbox(&caller, &record.sandbox.id)
+                .await;
             if projected {
                 assert_eq!(detail.unwrap(), expected);
             } else {
