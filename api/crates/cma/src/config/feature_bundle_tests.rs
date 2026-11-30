@@ -4,11 +4,33 @@ use layer2_core::SandboxId;
 const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
 const INGRESS: &str = "CHRONO_ACTIVITY_INGRESS_AUDIT_ENABLED";
 const INCREMENTAL_TEXT: &str = "CHRONO_AGENT_INCREMENTAL_TEXT_ENABLED";
+const IDLE_PACING: &str = "CHRONO_AGENT_RECONCILIATION_IDLE_PACING_ENABLED";
 const SUBJECT: &str = "CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT";
 const MACHINE: &str = "CHRONO_MANAGED_MACHINE_RUNTIME_UPDATES";
 
 fn string_setting(key: &str, value: &str) -> String {
     format!("{key}={}", serde_json::to_string(value).unwrap())
+}
+
+#[test]
+fn idle_reconciliation_pacing_is_independent_and_defaults_off() {
+    assert!(
+        !configured(&[])
+            .unwrap()
+            .features
+            .pace_idle_agent_reconciliation
+    );
+    let bundle = format!("{IDLE_PACING}=true");
+    let flags = configured(&[(BUNDLE, &bundle)]).unwrap().features;
+    assert!(flags.pace_idle_agent_reconciliation);
+    assert!(!flags.event_driven_reconciliation);
+    assert!(
+        !configured(&[(BUNDLE, &bundle), (IDLE_PACING, "false")])
+            .unwrap()
+            .features
+            .pace_idle_agent_reconciliation
+    );
+    assert!(configured(&[(IDLE_PACING, "TRUE")]).is_err());
 }
 
 #[test]
