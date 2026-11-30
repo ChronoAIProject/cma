@@ -15,6 +15,10 @@ export CARGO_INCREMENTAL=0
 export CARGO_TARGET_DIR="$evidence/target"
 export CHRONO_BUILD="git-${source_sha:0:12}"
 export CHRONO_BUILD_SHA="$source_sha"
+# Native dependencies can embed __DATE__ and __TIME__. Give both builds the
+# same source-derived clock while retaining the full binary digest comparison.
+SOURCE_DATE_EPOCH=$(git show -s --format=%ct "$source_sha")
+export SOURCE_DATE_EPOCH
 
 cd "$repo/api"
 rust_version=$(rustc --version)
@@ -106,6 +110,7 @@ python3 /elf-diff.py "$evidence/warm.cma" "$binary" "$(dirname "$result")/elf-di
 
 python3 - "$evidence" "$result" "$source_sha" "$rust_version" <<'PY'
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -143,6 +148,7 @@ fresh = sorted({artifact["package"] for artifact in comparison["artifacts"]["edi
 result.write_text(json.dumps({
     "source_sha": sys.argv[3],
     "rustc": sys.argv[4],
+    "source_date_epoch": int(os.environ["SOURCE_DATE_EPOCH"]),
     "seconds": {phase: float((evidence / f"{phase}.seconds").read_text()) for phase in ("seed", "warm", "clean")},
     "rebuilt_workspace_packages": rebuild,
     "fresh_workspace_packages": fresh,
