@@ -323,21 +323,27 @@ async fn bounded_retirement_evidence_binds_archive_bytes_after_receipt_eviction(
                 .await
                 .unwrap();
             assert_eq!(proof.receipt(), &complete(1));
+            assert_eq!(
+                proof.active_revision(),
+                u64::try_from(before.revision).unwrap()
+            );
             assert_eq!(ledger.snapshot().await.unwrap(), before);
-            archived = Some(proof.encode().unwrap());
+            archived = Some((proof.active_revision(), proof.encode().unwrap()));
         }
     }
     assert!(ledger
         .read_bounded_retirement_evidence(store.clone(), original.clone())
         .await
         .is_err());
+    let (revision, bytes) = archived.unwrap();
+    assert!(u64::try_from(ledger.snapshot().await.unwrap().revision).unwrap() > revision);
     ledger.close().await.unwrap();
 
-    let bytes = archived.unwrap();
     let fingerprint = format!("{:x}", Sha256::digest(&bytes));
     let proof = BoundedRetirementEvidence::decode_verified(&bytes, &fingerprint, &store, &original)
         .unwrap();
     assert_eq!(proof.receipt(), &complete(1));
+    assert_eq!(proof.active_revision(), revision);
     assert!(BoundedRetirementEvidence::decode_verified(
         &bytes,
         &fingerprint,

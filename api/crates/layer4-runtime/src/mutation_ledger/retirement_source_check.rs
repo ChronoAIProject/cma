@@ -94,6 +94,7 @@ pub(crate) struct BoundedRetirementEvidence {
     scope: String,
     originating_fence: u64,
     observed_fence: u64,
+    active_revision: u64,
     terminal_rank: u64,
     fingerprint: [u8; 32],
     generation: u64,
@@ -104,6 +105,10 @@ pub(crate) struct BoundedRetirementEvidence {
 impl BoundedRetirementEvidence {
     pub(crate) fn receipt(&self) -> &PurgeAgentSlotReceipt {
         &self.receipt
+    }
+
+    pub(crate) fn active_revision(&self) -> u64 {
+        self.active_revision
     }
 
     pub(crate) fn encode(&self) -> Result<Vec<u8>> {
@@ -148,6 +153,7 @@ impl BoundedRetirementEvidence {
             || self.observed_fence < self.originating_fence
             || self.generation == 0
             || self.terminal_rank == 0
+            || self.active_revision == 0
             || self.boot_id.as_deref() != boot_id
         {
             return Err(invalid());
@@ -177,11 +183,12 @@ impl Ledger {
                 let tx = db.transaction().map_err(|_| invalid())?;
                 schema::verify_schema(&tx).map_err(|_| invalid())?;
                 let store = uuid::Uuid::parse_str(&store_id).map_err(|_| invalid())?;
-                let (fence_bytes, rank, outcome): (Vec<u8>, i64, Vec<u8>) = tx
+                let (fence_bytes, revision, rank, outcome): (Vec<u8>, i64, i64, Vec<u8>) = tx
                     .query_row(
-                        "SELECT s.current_fence,r.terminal_rank,r.outcome
+                        "SELECT s.current_fence,a.revision,r.terminal_rank,r.outcome
                      FROM mutation_receipts AS r JOIN mutation_scopes AS s USING (scope)
                      JOIN metadata AS m ON m.singleton=1
+                     JOIN accounting AS a ON a.singleton=1
                      WHERE m.store_id=? AND m.generation=? AND r.scope=? AND r.operation=?
                          AND r.origin=? AND r.action=? AND r.fingerprint=?
                          AND r.generation=? AND r.boot_id IS ? AND r.state=2",
@@ -196,7 +203,7 @@ impl Ledger {
                             generation.as_slice(),
                             boot_id,
                         ],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                     )
                     .map_err(|_| invalid())?;
                 let MutationOutcome::Completed { receipt } =
@@ -210,6 +217,7 @@ impl Ledger {
                     scope,
                     originating_fence: mutation.originating_fence,
                     observed_fence: fence::decode(&fence_bytes)?,
+                    active_revision: u64::try_from(revision).map_err(|_| invalid())?,
                     terminal_rank: u64::try_from(rank).map_err(|_| invalid())?,
                     fingerprint: mutation.fingerprint,
                     generation: runtime_generation,
