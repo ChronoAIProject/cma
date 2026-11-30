@@ -1,0 +1,173 @@
+import { expect, test, type Locator } from '@playwright/test';
+import type { SandboxUsageEvent } from '@cma/client';
+import { setupUsageRedesign } from './redesign-usage.fixture';
+
+const sandboxId = 'sbx-redesign-0';
+const allocation = { running: true, cpu_millis: 2000, memory_mib: 4096, disk_gib: 20 };
+const interval: SandboxUsageEvent = {
+  transaction_id: 'cma-usage:example:1',
+  revision: 1,
+  source_seq: 1,
+  kind: 'checkpoint',
+  started_at: 1_700_000_000,
+  ended_at: 1_700_003_600,
+  status: 'active',
+  allocation,
+  next_allocation: allocation,
+  quantity: {
+    uptime_seconds: 3600,
+    cpu_core_hours: 2,
+    memory_gib_hours: 4,
+    disk_gib_hours: 20,
+    cpu_millis_seconds: 7_200_000,
+    memory_mib_seconds: 14_745_600,
+    disk_gib_seconds: 72_000,
+  },
+};
+
+async function expectDetailFits(dialog: Locator, detail: Locator) {
+  await expect
+    .soft(dialog.locator('.modal__body'))
+    .toHaveJSProperty(
+      'scrollWidth',
+      await dialog.locator('.modal__body').evaluate((body) => body.clientWidth),
+    );
+  expect
+    .soft(
+      await detail.evaluate((node) => {
+        const bounds = node.getBoundingClientRect();
+        return Array.from(node.children).every((child) => {
+          const box = child.getBoundingClientRect();
+          return box.left >= bounds.left && box.right <= bounds.right;
+        });
+      }),
+    )
+    .toBe(true);
+}
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL Usage lifecycle history fits and recovers at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      const { boundary } = await setupUsageRedesign(page, baseURL!, { theme });
+      let response: 'empty' | 'unavailable' | 'timeout' | 'populated' = 'empty';
+      let releaseRequest!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        releaseRequest = resolve;
+      });
+      const requests: string[] = [];
+      await page.route('**/api/v1/usage/sandboxes/*/events**', async (route) => {
+        requests.push(new URL(route.request().url()).pathname);
+        if (response === 'unavailable')
+          return route.fulfill({ status: 503, json: { status: 503, title: 'Unavailable' } });
+        if (response === 'timeout') return route.abort('timedout');
+        if (response === 'populated') await pending;
+        return route.fulfill({
+          json: { items: response === 'empty' ? [] : [interval], next: null },
+        });
+      });
+
+      await page.goto('/usage');
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      const dialog = page.getByRole('dialog', { name: 'Your usage' });
+      await dialog.getByRole('button', { name: 'Example environment', exact: true }).click();
+      const detail = dialog.getByRole('region', { name: 'Sandbox usage details' });
+      const toggle = detail.getByRole('button', { name: 'Lifecycle history' });
+      const history = detail.getByRole('region', { name: 'Sandbox usage history' });
+      const close = history.getByRole('button', { name: 'Close history' });
+      const empty = history.getByText('No usage intervals recorded.');
+
+      async function openHistory() {
+        await toggle.press('Enter');
+        await expect.soft(toggle).toHaveAttribute('aria-expanded', 'true', { timeout: 500 });
+      }
+
+      async function closeHistory() {
+        await close.press('Enter');
+        await expect(history).toHaveCount(0);
+        await expect.soft(toggle).toBeFocused({ timeout: 500 });
+        await expect.soft(toggle).toHaveAttribute('aria-expanded', 'false', { timeout: 500 });
+        expect.soft(await toggle.evaluate((node) => node.matches(':focus-visible'))).toBe(true);
+        for (const key of ['Tab', 'Shift+Tab']) {
+          await page.keyboard.press(key);
+          expect
+            .soft(await dialog.evaluate((node) => node.contains(document.activeElement)))
+            .toBe(true);
+        }
+      }
+
+      await openHistory();
+      await expect(empty).toBeVisible();
+      await expect
+        .poll(() =>
+          empty.evaluate((node) => {
+            const message = document.createRange();
+            message.selectNodeContents(node);
+            const text = message.getBoundingClientRect();
+            for (
+              let parent: HTMLElement | SVGElement | null = node;
+              parent;
+              parent = parent.parentElement
+            ) {
+              if (getComputedStyle(parent).overflowX === 'visible') continue;
+              const left = parent.getBoundingClientRect().left + parent.clientLeft;
+              if (text.left < left - 1 || text.right > left + parent.clientWidth + 1) return false;
+            }
+            return text.left >= 0 && text.right <= document.documentElement.clientWidth;
+          }),
+        )
+        .toBe(true);
+      await expectDetailFits(dialog, detail);
+      await history.screenshot({ path: info.outputPath('history-empty.png') });
+      await closeHistory();
+
+      response = 'unavailable';
+      await openHistory();
+      const error = history.getByRole('alert');
+      await expect(error).toContainText('History unavailable');
+      await expect(history.getByRole('button', { name: 'Retry history' })).toBeVisible();
+      await expect.soft(empty).toHaveCount(0, { timeout: 500 });
+      await expectDetailFits(dialog, detail);
+      await history.screenshot({ path: info.outputPath('history-unavailable.png') });
+      await closeHistory();
+
+      response = 'timeout';
+      await openHistory();
+      await expect(error).toContainText('History unavailable');
+      await expect.soft(empty).toHaveCount(0, { timeout: 500 });
+      response = 'populated';
+      await history.getByRole('button', { name: 'Retry history' }).press('Enter');
+      try {
+        await expect(close).toBeFocused();
+        await expect(history.getByRole('status')).toHaveText('Loading Usage intervals');
+        await expect(error).toHaveCount(0);
+        await expect(empty).toHaveCount(0);
+      } finally {
+        releaseRequest();
+      }
+      await expect(history.getByRole('cell', { name: 'Checkpoint' })).toBeVisible();
+      await expectDetailFits(dialog, detail);
+      const table = history.getByRole('region', { name: 'Usage intervals' });
+      if (width === 390) {
+        expect(
+          await table.evaluate((node) => {
+            node.scrollLeft = node.scrollWidth;
+            return node.scrollLeft;
+          }),
+        ).toBeGreaterThan(0);
+        await table.evaluate((node) => {
+          node.scrollLeft = 0;
+        });
+      }
+      await history.screenshot({ path: info.outputPath('history-populated.png') });
+      expect(requests).toEqual(Array(4).fill(`/api/v1/usage/sandboxes/${sandboxId}/events`));
+      expect(boundary.errors).toEqual([]);
+      expect(boundary.unexpected).toEqual([]);
+      expect(boundary.writes).toEqual([]);
+    });
+  }
+}

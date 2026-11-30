@@ -206,7 +206,7 @@ test('LOCAL account Usage preserves the Agent, owner scope, focus and browser hi
   expect(metrics.creates).toHaveLength(1);
   await dialog.getByRole('button', { name: 'Research Sandbox', exact: true }).click();
   await dialog.getByRole('button', { name: 'Lifecycle history', exact: true }).click();
-  await expect(dialog.getByRole('table', { name: 'Usage intervals' })).toBeVisible();
+  await expect(dialog.getByText('No usage intervals recorded.', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Close usage details' }).click();
   for (const theme of ['light', 'dark', 'system']) {
     await page.emulateMedia({ colorScheme: theme === 'dark' ? 'dark' : 'light' });
