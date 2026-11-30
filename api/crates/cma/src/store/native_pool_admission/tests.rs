@@ -6,7 +6,7 @@ use crate::warm_pools::PoolTargetStore;
 use layer2_core::sandbox::store::{
     ClaimedWork, SandboxStore, SandboxStoreError, SandboxWorkerStore, WorkAuthority,
 };
-use layer2_core::sandbox::{SandboxStatus, SandboxWorkState, SandboxWorkStep};
+use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxWorkState, SandboxWorkStep};
 use std::sync::Arc;
 
 #[path = "allocation_retry_tests.rs"]
@@ -30,6 +30,23 @@ fn allocation(binding: &NativePoolBinding) -> NativePoolAllocation<'_> {
         generation: 1,
         config_sha256: &binding.config_sha256,
     }
+}
+
+async fn claim_provisioning(store: &crate::store::MongoSandboxStore) -> Sandbox {
+    let mut sandbox = sandbox("sbx_pool_admission");
+    sandbox.status = SandboxStatus::Provisioning;
+    sandbox.credential.key_generation = 0;
+    sandbox.credential.delivered = false;
+    sandbox.credential.current = None;
+    let now = layer2_core::now_rfc3339();
+    sandbox.work = SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, now.clone());
+    let id = sandbox.id.clone();
+    store.create_sandbox(sandbox).await.unwrap();
+    store
+        .claim_sandbox_work(&id, "worker", now, work_lease_deadline())
+        .await
+        .unwrap()
+        .unwrap()
 }
 
 #[tokio::test]
@@ -154,20 +171,7 @@ async fn native_pool_admission_uses_the_worker_publication_session() {
         .with_renewable_work(true);
     let writer =
         MongoNativePoolAdmission::for_sandbox_store(&store, "fixture", "ns", "deployment").unwrap();
-    let mut sandbox = sandbox("sbx_pool_admission");
-    sandbox.status = SandboxStatus::Provisioning;
-    sandbox.credential.key_generation = 0;
-    sandbox.credential.delivered = false;
-    sandbox.credential.current = None;
-    let now = layer2_core::now_rfc3339();
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, now.clone());
-    let id = sandbox.id.clone();
-    store.create_sandbox(sandbox).await.unwrap();
-    let claimed = store
-        .claim_sandbox_work(&id, "worker", now, work_lease_deadline())
-        .await
-        .unwrap()
-        .unwrap();
+    let claimed = claim_provisioning(&store).await;
     let binding = binding();
     let allocation = NativePoolAllocation {
         sandbox_id: &claimed.id.0,
