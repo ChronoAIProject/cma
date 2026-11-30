@@ -85,6 +85,15 @@ impl MongoSandboxStore {
     }
 }
 
+pub(super) fn command_requires_review(
+    command: &AdmittedAgentCommand,
+    row: &mongodb::bson::Document,
+) -> bool {
+    !command.status.is_terminal()
+        && command.work.dispatch.is_some()
+        && reconcile_park::requires_review(row)
+}
+
 #[async_trait::async_trait]
 impl AgentCommandStore for MongoSandboxStore {
     async fn reserve_interrupting_message(
@@ -376,9 +385,7 @@ impl AgentCommandStore for MongoSandboxStore {
         row.as_ref()
             .map(|row| {
                 let command = records::read(row)?;
-                let needs_review = !command.status.is_terminal()
-                    && command.work.dispatch.is_some()
-                    && reconcile_park::requires_review(row);
+                let needs_review = command_requires_review(&command, row);
                 Ok((command, needs_review))
             })
             .transpose()
