@@ -441,7 +441,13 @@ pub(in crate::store) async fn assert_lost_commit_ack(
         .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
         .await
         .unwrap();
-    assert!(released.get_i64("count").unwrap() > armed.get_i64("count").unwrap());
+    let count = |result: &Document| {
+        result
+            .get_i64("count")
+            .or_else(|_| result.get_i32("count").map(i64::from))
+            .unwrap()
+    };
+    assert!(count(&released) > count(&armed));
     crate::store::test_visibility::majority_barrier(db.client(), db.name()).await;
     let recovered = test_post(replay, key, body).await;
     assert_eq!(recovered.0, StatusCode::ACCEPTED, "{:?}", recovered.1);

@@ -202,7 +202,7 @@ async fn quota_preflight_preserves_replay_and_existing_targets_without_preparati
         .lease()
         .unwrap();
     operations.succeed(&lease, "fixture-agent").await.unwrap();
-    let mut workspace = workspace;
+    let mut workspace = store.get_workspace(&workspace.id).await.unwrap().unwrap();
     workspace.status = WorkspaceStatus::Preparing;
     workspace.revision += 1;
     store
