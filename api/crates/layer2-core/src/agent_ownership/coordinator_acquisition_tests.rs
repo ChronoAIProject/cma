@@ -184,10 +184,15 @@ async fn acquisition_defers_under_contention_and_does_not_spend_capacity_on_a_re
     let manager = coordinator().await;
     let id = AgentId("agt_test".into());
     let other = AgentId("agt_other".into());
-    let lock = manager.acquisition.lock().await;
+    let lock = manager.acquisition.write().await;
     assert!(manager.acquire(&id).await.unwrap().is_none());
     assert!(manager.owned.lock().unwrap().is_empty());
     drop(lock);
+
+    let agent_lock = manager.agent_acquisitions.try_lock(&id).unwrap();
+    assert!(manager.acquire(&id).await.unwrap().is_none());
+    assert!(manager.owned.lock().unwrap().is_empty());
+    drop(agent_lock);
 
     manager.skipped_heartbeats.store(1, Ordering::Release);
     assert!(manager.acquire(&id).await.unwrap().is_none());
@@ -325,4 +330,123 @@ async fn membership_loss_stops_new_acquisition_without_dropping_existing_custody
             retained.token
         );
     }
+}
+
+struct BlockingFirstAgentStore {
+    inner: Arc<MemoryOwnershipStore>,
+    blocked_agent: AgentId,
+    entered: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
+#[async_trait::async_trait]
+impl OwnershipStore for BlockingFirstAgentStore {
+    async fn register(
+        &self,
+        member: Member,
+    ) -> Result<crate::agent_ownership::Membership, OwnershipError> {
+        self.inner.register(member).await
+    }
+    async fn heartbeat(
+        &self,
+        id: &str,
+        draining: bool,
+    ) -> Result<crate::agent_ownership::Membership, OwnershipError> {
+        self.inner.heartbeat(id, draining).await
+    }
+    async fn membership(&self) -> Result<crate::agent_ownership::Membership, OwnershipError> {
+        self.inner.membership().await
+    }
+    async fn owner(&self, id: &AgentId) -> Result<Option<OwnershipLease>, OwnershipError> {
+        self.inner.owner(id).await
+    }
+    async fn has_owner_history(&self, id: &AgentId) -> Result<bool, OwnershipError> {
+        self.inner.has_owner_history(id).await
+    }
+    async fn acquire(
+        &self,
+        id: &AgentId,
+        instance: &str,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        if *id == self.blocked_agent {
+            self.entered.notify_one();
+            self.release.notified().await;
+        }
+        self.inner.acquire(id, instance).await
+    }
+    async fn renew(&self, token: &OwnershipToken) -> Result<OwnershipLease, OwnershipError> {
+        self.inner.renew(token).await
+    }
+    async fn release(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
+        self.inner.release(token).await
+    }
+    async fn record_receiver_failure(
+        &self,
+        token: &OwnershipToken,
+        failure: crate::agent_ownership::OwnershipFailure,
+    ) -> Result<(), OwnershipError> {
+        self.inner.record_receiver_failure(token, failure).await
+    }
+    async fn check(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
+        self.inner.check(token).await
+    }
+}
+
+#[tokio::test]
+async fn distinct_agents_acquire_concurrently_without_blocking_each_other_and_fire_wake() {
+    let agent_a = AgentId("agt_slow".into());
+    let agent_b = AgentId("agt_fast".into());
+    let store = Arc::new(BlockingFirstAgentStore {
+        inner: Arc::new(MemoryOwnershipStore::default()),
+        blocked_agent: agent_a.clone(),
+        entered: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+    });
+    let manager = OwnershipCoordinator::register_with_policy(
+        store.clone(),
+        Member {
+            instance_id: "owner".into(),
+            protocol: PROTOCOL_VERSION,
+            relay_address: "http://owner.invalid".into(),
+            expires_at_ms: 30_000,
+            draining: false,
+            owned_agents: 0,
+            max_owned_agents: 4,
+        },
+        false,
+        MaintenancePolicy::ContainFailures,
+    )
+    .await
+    .unwrap();
+    let woken = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let woken_sink = Arc::clone(&woken);
+    manager.install_acquired_wake(Arc::new(move |id| {
+        woken_sink.lock().unwrap().push(id.clone());
+    }));
+
+    let task_a = tokio::spawn({
+        let manager = Arc::clone(&manager);
+        let agent_a = agent_a.clone();
+        async move { manager.acquire(&agent_a).await }
+    });
+    store.entered.notified().await;
+
+    // A second attempt for the SAME agent defers while A is in flight...
+    assert!(manager.acquire(&agent_a).await.unwrap().is_none());
+    // ...while a DISTINCT agent acquires immediately without blocking on A!
+    let authority_b = tokio::time::timeout(Duration::from_secs(1), manager.acquire(&agent_b))
+        .await
+        .expect("distinct agent acquisition must not wait for unrelated agent")
+        .unwrap()
+        .expect("agent B must acquire immediately");
+    assert_eq!(authority_b.token.agent_id, agent_b);
+    assert_eq!(
+        woken.lock().unwrap().as_slice(),
+        std::slice::from_ref(&agent_b)
+    );
+
+    store.release.notify_one();
+    let authority_a = task_a.await.unwrap().unwrap().unwrap();
+    assert_eq!(authority_a.token.agent_id, agent_a);
+    assert_eq!(woken.lock().unwrap().as_slice(), &[agent_b, agent_a]);
 }

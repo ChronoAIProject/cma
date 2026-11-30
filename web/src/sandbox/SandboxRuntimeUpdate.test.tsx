@@ -15,6 +15,7 @@ const available: Update = {
   canUpdate: true,
   schedule: { timezone: 'Asia/Singapore', localTime: '02:00' },
   preservesHome: true,
+  automaticUpdateEligible: true,
 };
 const props = () => ({
   client: agentClient(),

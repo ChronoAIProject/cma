@@ -1,9 +1,19 @@
 //! Deduplicate identifiers before fetching complete parent records.
 use super::*;
+use crate::store::resource_access::snapshot_lineage::LineageCollections;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::store) fn plan(
     store: &MongoSandboxStore,
+    agents: &[Agent],
+    captured: bool,
+) -> Vec<Document> {
+    plan_from(store.into(), store.resource_shares.name(), agents, captured)
+}
+
+pub(super) fn plan_from(
+    store: LineageCollections<'_>,
+    shares_collection: &str,
     agents: &[Agent],
     captured: bool,
 ) -> Vec<Document> {
@@ -28,22 +38,22 @@ pub(in crate::store) fn plan(
         (
             "worktree",
             ids(agents.iter().map(|a| a.worktree_id.as_str())),
-            &store.worktrees,
+            store.worktrees,
         ),
         (
             "workspace",
             ids(agents.iter().map(|a| a.workspace_id.as_str())),
-            &store.workspaces,
+            store.workspaces,
         ),
         (
             "sandbox",
             ids(agents.iter().map(|a| a.sandbox_id.as_str())),
-            &store.sandboxes,
+            store.sandboxes,
         ),
         (
             "policy",
             ids(agents.iter().map(|a| a.sandbox_id.as_str())),
-            &store.resource_policies,
+            store.resource_policies,
         ),
     ] {
         let mut branch = selection(filter, limit);
@@ -75,7 +85,7 @@ pub(in crate::store) fn plan(
         limit * (MAX_ACTIVE_RESOURCE_SHARES + 1),
     );
     shares.extend(frame("share"));
-    pipeline.push(doc! {"$unionWith":{"coll":store.resource_shares.name(),"pipeline":shares}});
+    pipeline.push(doc! {"$unionWith":{"coll":shares_collection,"pipeline":shares}});
     pipeline
 }
 

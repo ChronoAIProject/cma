@@ -155,6 +155,15 @@ impl TransportAuthority for Authority {
         result.map_err(|_| stale())
     }
 
+    fn observe_settlement_failure(
+        &self,
+        receiver: &str,
+        failure: OwnershipFailure,
+        kind: ReceiverSettlementFailure,
+    ) {
+        self.log_receiver_settlement_failure(receiver, failure, kind);
+    }
+
     async fn record_failure(&self, failure: OwnershipFailure) {
         if let Some(evidence) = self.retry_evidence.get() {
             evidence.record_unknown(self.owner(), failure);
@@ -258,6 +267,7 @@ impl Authority {
             .iter()
             .map(|(identity, receiver)| (identity.clone(), receiver.clone()))
             .collect();
+        let mut first_error = None;
         for (identity, receiver) in receivers {
             let result = if self.policy == super::MaintenancePolicy::ContainFailures {
                 let custody = if after_local_drain {
@@ -303,7 +313,7 @@ impl Authority {
                 }
                 Err(error) => {
                     self.log_receiver_cleanup_failure(&identity, after_local_drain, &error);
-                    return Err(error);
+                    first_error.get_or_insert(error);
                 }
                 Ok(ReceiverCleanup::NoReceiver) => {
                     let error = if self.policy == super::MaintenancePolicy::ContainFailures {
@@ -314,11 +324,11 @@ impl Authority {
                         unsettled()
                     };
                     self.log_receiver_cleanup_failure(&identity, after_local_drain, &error);
-                    return Err(error);
+                    first_error.get_or_insert(error);
                 }
             }
         }
-        Ok(())
+        first_error.map_or(Ok(()), Err)
     }
 }
 

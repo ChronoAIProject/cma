@@ -14,6 +14,10 @@ impl MongoSandboxStore {
     ) -> Self {
         let database = client.database(name);
         Self {
+            retirement_stop_wake_enabled: false,
+            missing_runtime_stop_enabled: false,
+            retirement_wake_subjects: majority_collection(&database, store::auth::SUBJECTS),
+            retirement_wake_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),
             creation_writer_epoch: None,
             usage_capture: None,
             initial_settings,
@@ -31,9 +35,9 @@ impl MongoSandboxStore {
             renewable_work: false,
             workspace_authority_retry: false,
             segment_adoption_enabled: false,
-            onboarding_command_admission: false,
             bounded_approval_reads: false,
             runtime_loss_bounded_proof_enabled: false,
+            startup_document_containment: false,
             bounded_close_retries: false,
             retry_single_marker_enabled: false,
             retry_audits: Default::default(),
@@ -124,8 +128,10 @@ impl MongoSandboxStore {
             managed_runtime_version: None,
             default_pool_holds: Default::default(),
             runtime_image_origin_enabled: false,
+            fresh_machine_image_origin_enabled: false,
             managed_machine_updates: Default::default(),
             desktop_verified_runtime_image: None,
+            prepared_guidance: crate::agent_lifecycle::guidance::managed_v3(),
             released_lanes: None,
             managed_machine_runtime_version: None,
             released: None,

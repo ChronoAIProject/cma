@@ -206,6 +206,7 @@ async fn owned_discovery_claims_a_real_segmented_agent_after_restart() {
 async fn owned_discovery_pages_past_a_full_peer_page_without_starving_local_work() {
     let (client, name) = database("owned_discovery_pages").await;
     let off = MongoSandboxStore::open(&client, &name).await.unwrap();
+    crate::store::schema::floor_indexes::prepare_test_database(&client.database(&name)).await;
     let mut peers = Vec::new();
     for index in 0..101 {
         peers.push(ready_conversation_fixture(&off, &format!("a_peer_{index:03}")).await);

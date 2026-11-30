@@ -152,6 +152,8 @@ function EventGatewayBody({
     href: homeHref,
     onSelect: showChannels,
   };
+  const welcome = !creating && !current;
+  const welcomeError = welcome && !channels.value ? channels.error : undefined;
   const sidebar = (
     <section className="gateway-sidebar" aria-label="Channels">
       <div className="gateway-sidebar__heading">
@@ -166,8 +168,7 @@ function EventGatewayBody({
           <IconRefreshOutline16 />
         </button>
       </div>
-      {/* The welcome surface shows loading; the rail retains failures. */}
-      <PageStatus error={channels.error} retry={refresh} />
+      <PageStatus error={welcomeError ? undefined : channels.error} retry={refresh} />
       {channels.value && items.length === 0 ? (
         <p className="gateway-sidebar__empty">No channels yet.</p>
       ) : null}
@@ -290,7 +291,11 @@ function EventGatewayBody({
           />
         </section>
       ))}
-      {!creating && !current ? (
+      {welcomeError ? (
+        <div className="gateway-empty">
+          <PageStatus busy={channels.busy} error={welcomeError} retry={refresh} />
+        </div>
+      ) : welcome ? (
         <GatewayWelcome
           kind="channel"
           onCreate={canCreate ? startCreate : undefined}

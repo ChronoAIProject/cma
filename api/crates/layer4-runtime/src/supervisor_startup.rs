@@ -118,6 +118,16 @@ impl Supervisor {
         Self::from_prepared(config, writer_boundary, prepared, None, None)
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_ready_desktop_for_test(mut self: Arc<Self>, token: String) -> Arc<Self> {
+        let inner = Arc::get_mut(&mut self).expect("unique supervisor fixture");
+        inner.config.machine_included = true;
+        inner.desktop_process = Some(crate::desktop_process::DesktopSession::Legacy(Box::new(
+            crate::desktop_process::legacy::LegacyDesktop::ready_for_test(token),
+        )));
+        self
+    }
+
     fn from_prepared(
         config: RuntimeConfig,
         writer_boundary: SupervisorBoundary,

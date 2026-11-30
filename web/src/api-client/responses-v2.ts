@@ -19,7 +19,11 @@ import * as queuedCancellation from './responses-v2/queued-cancellation.js';
 import * as queuedInput from './responses-v2/queued-input.js';
 import type { V2QueuedInputRequest } from './responses-v2/queued-input-types.js';
 import type { V2QueuedCancellationRequest } from './responses-v2/queued-cancellation-types.js';
-import { v2CommandStatus, type V2ResponseControlRequest } from './responses-v2/controls-types.js';
+import {
+  v2CommandStatus,
+  type V2ControlReceiptRequest,
+  type V2ResponseControlRequest,
+} from './responses-v2/controls-types.js';
 import type { CommandOptions } from './resources.js';
 import {
   v2Capabilities,
@@ -83,6 +87,15 @@ export class ResponsesV2 {
     options: CommandOptions,
   ) {
     return controls.submitControl(this.config, agentId, responseId, body, options);
+  }
+  /** Observe the receipt for the original cancellation. A miss is indeterminate. */
+  lookupControlReceipt(
+    agentId: string,
+    responseId: string,
+    body: V2ControlReceiptRequest,
+    options: CommandOptions,
+  ) {
+    return controls.lookupControlReceipt(this.config, agentId, responseId, body, options);
   }
   /** Cancel the exact active turn and admit a distinct next response atomically. */
   interruptWithInput(

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Cma, UsageMetricRow } from '@cma/client';
 import { UsageReportProgress } from './UsageReportProgress';
 import { useWarmUsageRanges } from './warmRanges';
@@ -13,6 +13,7 @@ import { UsageAllocationOverview } from './UsageAllocationOverview';
 import { MetricTable } from './MetricTable';
 import { MetricsNotice } from './MetricsNotice';
 import { useUsageReport, useUsageVisible } from './useReport';
+import { clearReportOwner } from './reportCache';
 import {
   UsageReportOwnerContext,
   anonymousReportOwner,
@@ -93,7 +94,24 @@ function MetricsDashboardContent({
   const [metric, setMetric] = useState<Metric>('cpu');
   const [allocationMetric, setAllocationMetric] = useState<Metric>('cpu');
   const [detail, setDetail] = useState<{ report: string; sandbox: string }>();
+  const dashboardRef = useRef<HTMLDivElement>(null);
+  const detailTriggerRef = useRef<HTMLElement | null>(null);
   const [blocked, setBlocked] = useState<{ report: string; failure: MetricsFailure }>();
+  const closeDetail = useCallback(() => {
+    const sandboxId = detail?.sandbox;
+    const trigger = detailTriggerRef.current;
+    detailTriggerRef.current = null;
+    setDetail(undefined);
+    const target = trigger?.isConnected
+      ? trigger
+      : sandboxId === undefined
+        ? null
+        : (Array.from(
+            dashboardRef.current?.querySelectorAll<HTMLElement>('[data-usage-sandbox-trigger]') ??
+              [],
+          ).find((element) => element.dataset.usageSandboxTrigger === sandboxId) ?? null);
+    target?.focus({ preventScroll: true });
+  }, [detail?.sandbox]);
   const preview = state.report ? undefined : state.fallback;
   const displayedReport = state.report ?? preview?.report;
   const reportId = displayedReport?.report_id;
@@ -107,11 +125,21 @@ function MetricsDashboardContent({
   const initialCharts = initial?.charts;
   const onFailure = useCallback(
     (failure: MetricsFailure) => {
-      if (reportId) setBlocked({ report: reportId, failure });
+      if (failure.signInRequired) {
+        clearReportOwner(api, principal.cacheKey, failure);
+      } else if (reportId) {
+        setBlocked({ report: reportId, failure });
+      }
     },
-    [reportId],
+    [api, principal.cacheKey, reportId],
   );
   const failure = blocked?.report === reportId ? blocked?.failure : undefined;
+  if (state.error?.signInRequired)
+    return (
+      <div className="usage-metrics" data-usage-state="error">
+        <MetricsNotice failure={state.error} onRetry={state.refresh} />
+      </div>
+    );
   const report = !failure ? displayedReport : undefined;
   const safeActions = actions
     ? (row: UsageMetricRow) => actions(row, state.busy || state.stale || !!state.error || !!preview)
@@ -151,6 +179,7 @@ function MetricsDashboardContent({
   );
   return (
     <div
+      ref={dashboardRef}
       className="usage-metrics"
       aria-label={admin ? 'Operations resource dashboard' : 'Your usage resources'}
       data-usage-requested-range={effectiveSelection.range}
@@ -267,7 +296,10 @@ function MetricsDashboardContent({
                     : 'asc',
               })
             }
-            onDetail={(row) => setDetail({ report: report.report_id, sandbox: row.sandbox_id })}
+            onDetail={(row, trigger) => {
+              detailTriggerRef.current = trigger ?? null;
+              setDetail({ report: report.report_id, sandbox: row.sandbox_id });
+            }}
             onFailure={onFailure}
             actions={safeActions}
           />
@@ -282,7 +314,7 @@ function MetricsDashboardContent({
               measured={measured}
               active={visible}
               admin={admin}
-              onClose={() => setDetail(undefined)}
+              onClose={closeDetail}
               onOwner={(owner) => onSelection({ ...selection, owner, sandbox: '', agent: '' })}
               onFailure={onFailure}
               actions={safeActions}

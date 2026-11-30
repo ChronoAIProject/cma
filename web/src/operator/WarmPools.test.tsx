@@ -268,7 +268,7 @@ describe('native warm pool operations', () => {
     const summary = await screen.findByText('Previous runtime pools (1)');
     await user.click(summary);
     const previous = within(
-      screen.getByRole('table', { name: 'Previous runtime pools' }),
+      screen.getByRole('table', { name: 'Shared desktop runtime previous pools' }),
     ).getByRole('row', { name: /Warm pool/ });
     expect(previous).toHaveTextContent(oldImage);
     expect(within(previous).queryByRole('button', { name: 'Update target' })).toBeNull();

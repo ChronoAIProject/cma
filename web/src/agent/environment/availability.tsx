@@ -3,6 +3,7 @@ import { ApiError, type AgentEnvironment, type EnvironmentFeature } from '@cma/c
 import type { AgentFilesClient } from '../../api/agentFiles';
 import { useAuthorizedRead } from '../../resources/useAuthorizedRead';
 import type { useAgentAccess } from '../../resources/agentAccess';
+import { Alert } from '../../ui/Alert';
 import { Button } from '../../ui/Button';
 import { ComputerToolsHelp } from './ComputerToolsHelp';
 
@@ -12,31 +13,56 @@ export function useAgentEnvironment(
   active: boolean,
   subject?: string,
   runtimeVersion?: string,
+  recovery = false,
+  authEpoch?: number,
 ) {
   const scope = useMemo(
-    () => ({ client, agentId, subject, runtimeVersion }),
-    [client, agentId, subject, runtimeVersion],
+    () => ({ client, agentId, subject, runtimeVersion, authEpoch }),
+    [client, agentId, subject, runtimeVersion, authEpoch],
   );
-  const observationScope = useMemo(() => ({ scope, active }), [scope, active]);
-  const observed = useRef<{ scope: typeof observationScope; value: AgentEnvironment }>(undefined);
+  const observationScope = useMemo(() => ({ scope, active, recovery }), [scope, active, recovery]);
+  const observed = useRef<{
+    scope: typeof observationScope;
+    value: AgentEnvironment;
+    scheduledPendingRefresh: boolean;
+  }>(undefined);
   const read = useMemo(() => {
     const { scope: current, active: enabled } = observationScope;
     if (!enabled || !current.client?.environment) return undefined;
     return async (signal: AbortSignal) => {
       try {
-        const response = await current.client!.environment!(current.agentId, { signal });
+        const response = observationScope.recovery
+          ? await current.client!.environment!(current.agentId, { signal }, true)
+          : await current.client!.environment!(current.agentId, { signal });
         signal.throwIfAborted();
         if (response.agent_id !== current.agentId)
           throw new Error('Agent environment identity changed.');
         const previous =
-          observed.current?.scope === observationScope ? observed.current.value : undefined;
-        const value = retainBrowserObservation(response, previous);
-        observed.current = { scope: observationScope, value };
+          observed.current?.scope === observationScope ? observed.current : undefined;
+        const value = retainBrowserObservation(response, previous?.value);
         const accessDeadline = value.access_revalidate_at;
+        const pending =
+          response.browser.reason === 'observation_pending' ||
+          response.control.reason === 'observation_pending';
+        const alreadyScheduled =
+          previous?.scheduledPendingRefresh &&
+          previous.value.runtime_incarnation === response.runtime_incarnation &&
+          previous.value.policy_revision === response.policy_revision;
+        // A recovery probe can succeed while the separate Screen cache is cold.
+        // Use its original refresh hint once while the observation is pending.
+        const refreshAt =
+          accessDeadline !== undefined && (!value.recovery || (pending && !alreadyScheduled))
+            ? value.revalidate_at
+            : undefined;
+        observed.current = {
+          scope: observationScope,
+          value,
+          scheduledPendingRefresh: pending && Boolean(alreadyScheduled || refreshAt),
+        };
         return {
           value,
           revalidateAt: accessDeadline === undefined ? value.revalidate_at : accessDeadline,
-          refreshAt: accessDeadline === undefined ? undefined : value.revalidate_at,
+          refreshAt,
         };
       } catch (error) {
         signal.throwIfAborted();
@@ -161,6 +187,22 @@ export function FileAvailability({
   return <p role="status">File access is unavailable for this Agent.</p>;
 }
 
+function hasScreenAvailabilityRetry(feature: EnvironmentFeature): boolean {
+  return (
+    feature.state === 'temporarily_unavailable' &&
+    feature.reason !== 'browser_paused' &&
+    feature.reason !== 'browser_disconnected'
+  );
+}
+
+export function showScreenReconnect(feature?: EnvironmentFeature): boolean {
+  if (!feature) return true;
+  return (
+    feature.state === 'available' ||
+    (feature.state === 'temporarily_unavailable' && !hasScreenAvailabilityRetry(feature))
+  );
+}
+
 export function FeatureAvailability({
   name,
   feature,
@@ -189,6 +231,22 @@ export function FeatureAvailability({
     );
   if (name === 'Browser' && feature.reason === 'browser_disconnected')
     return <p role="status">Browser disconnected.</p>;
+  if (name === 'Browser' && hasScreenAvailabilityRetry(feature))
+    return (
+      <div className="agent-computer__guidance">
+        <Alert
+          tone="info"
+          title="Live screen is temporarily unavailable."
+          actions={
+            onRetry && (
+              <Button size="sm" variant="primary" onClick={onRetry}>
+                Try again
+              </Button>
+            )
+          }
+        />
+      </div>
+    );
   if (feature.state === 'not_enabled' && (name === 'Browser' || name === 'Files'))
     return (
       <div className="agent-computer__guidance">
@@ -226,7 +284,7 @@ export function FeatureAvailability({
     unsupported: `${display} is not supported by this environment.`,
     not_enabled: `${display} is not enabled for this environment.`,
     forbidden: `${display} access is not permitted.`,
-    temporarily_unavailable: `${display} is temporarily unavailable. Try again.`,
+    temporarily_unavailable: `${display} is temporarily unavailable.`,
   }[feature.state];
   return (
     <>
