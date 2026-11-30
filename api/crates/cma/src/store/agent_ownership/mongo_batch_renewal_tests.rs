@@ -667,6 +667,13 @@ async fn containment_and_default_both_use_bulk_renewal() {
         }
         let hints = coordinator.maintain().await.unwrap();
         assert_eq!(hints.len(), 4);
+        let membership = store.membership().await.unwrap();
+        // At least one hint must move an Agent the former placement would keep.
+        assert!(hints.iter().any(|authority| {
+            candidates(&authority.token.agent_id, &membership, Some(INSTANCE)).unwrap()[0]
+                .instance_id
+                == INSTANCE
+        }));
         for authority in hints {
             assert!(authority.is_current());
             let target = authority
