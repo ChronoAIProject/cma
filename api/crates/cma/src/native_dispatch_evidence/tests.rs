@@ -12,9 +12,21 @@ fn patch_evidence() -> Value {
         "spec":{"replicas":0},
     });
     request.sort_all_objects();
+    let expected_metadata = json!({
+        "name":"pool", "namespace":"fixture", "labels":{"cma/control-plane":"fixture"},
+        "annotations":{"cma/pool-config":"fixture"},
+    });
+    let mut response_metadata = expected_metadata.clone();
+    response_metadata["uid"] = json!("same-uid");
+    response_metadata["resourceVersion"] = json!("101");
+    response_metadata["annotations"]
+        .as_object_mut()
+        .unwrap()
+        .extend(annotations.as_object().unwrap().clone());
     let response = json!({
-        "metadata": {"name":"pool","namespace":"fixture","uid":"same-uid","resourceVersion":"101","annotations":annotations},
-        "spec": {"replicas":0, "template":"fixture"},
+        "apiVersion":"extensions.agents.x-k8s.io/v1beta1", "kind":"SandboxWarmPool",
+        "metadata":response_metadata,
+        "spec":{"replicas":0, "template":"fixture"},
     });
     let collection = format!("{PROVIDER_PATH}fixture/sandboxwarmpools");
     let path = format!("{collection}/pool");
@@ -24,7 +36,7 @@ fn patch_evidence() -> Value {
             "requests":[{
                 "sequence":1,"audit_id":audit_id,"method":"PATCH","path":path,"name":"pool",
                 "request_digest":layer3_adapter::provider_request_digest(&request).unwrap(),
-                "receiver_uid":"same-uid","receiver_version":"100","marker":{"id":marker,"checkpoint":"100"}
+                "receiver_uid":"same-uid","receiver_version":"100","marker":{"id":marker,"checkpoint":"100","patch_identity":expected_metadata}
             }]},
         "completions":[{
             "scope":scope,"auditID":audit_id,"stage":"ResponseComplete","user":{"username":"fixture"},
@@ -101,4 +113,87 @@ fn refuses_predecessor_change_and_duplicate_markers() {
         .unwrap()
         .push(request);
     assert!(read(&changed).is_err());
+}
+
+fn create_evidence() -> Value {
+    let mut evidence = patch_evidence();
+    let entry = &mut evidence["dispatch_audit"]["requests"][0];
+    let collection = format!("{PROVIDER_PATH}fixture/sandboxclaims");
+    let mut request = json!({
+        "apiVersion":"extensions.agents.x-k8s.io/v1beta1","kind":"SandboxClaim",
+        "metadata":{"name":"claim","namespace":"fixture",
+            "labels":{"cma/control-plane":"fixture"},
+            "annotations":{(DISPATCH_MARKER_ANNOTATION):entry["marker"]["id"]}},
+        "spec":{"warmPoolRef":{"name":"pool"}},
+    });
+    request.sort_all_objects();
+    let mut response = request.clone();
+    response["metadata"]["uid"] = json!("new-claim");
+    response["metadata"]["resourceVersion"] = json!("101");
+    entry["name"] = json!("claim");
+    entry["method"] = json!("POST");
+    entry["path"] = json!(collection);
+    entry["receiver_uid"] = Value::Null;
+    entry["receiver_version"] = Value::Null;
+    entry["request_digest"] = json!(layer3_adapter::provider_request_digest(&request).unwrap());
+    entry["marker"]
+        .as_object_mut()
+        .unwrap()
+        .remove("patch_identity");
+    let audit = &mut evidence["completions"][0];
+    audit["verb"] = json!("create");
+    audit["requestURI"] = json!(collection);
+    audit["requestObject"] = request;
+    audit["responseStatus"]["code"] = json!(201);
+    audit["responseObject"] = response.clone();
+    let watch = &mut evidence["watches"][0];
+    watch["path"] = json!(collection);
+    watch["name"] = json!("claim");
+    watch["events"] = json!([{"type":"ADDED","object":response}]);
+    evidence
+}
+
+#[test]
+fn refuses_observed_resources_the_live_adapter_would_not_own() {
+    for evidence in [create_evidence(), patch_evidence()] {
+        assert_eq!(read(&evidence), Ok(1));
+        for observation in [
+            "/completions/0/responseObject",
+            "/watches/0/events/0/object",
+        ] {
+            let mut missing_labels = evidence.clone();
+            missing_labels.pointer_mut(observation).unwrap()["metadata"]
+                .as_object_mut()
+                .unwrap()
+                .remove("labels");
+            assert!(
+                read(&missing_labels).is_err(),
+                "{observation} missing ownership"
+            );
+
+            for (field, invalid) in [
+                ("labels", json!({"cma/control-plane":"another-deployment"})),
+                (
+                    "ownerReferences",
+                    json!([{"apiVersion":"v1","kind":"ConfigMap",
+                    "name":"unexpected","uid":"owner"}]),
+                ),
+                ("deletionTimestamp", json!("2026-01-01T00:00:00Z")),
+            ] {
+                let mut changed = evidence.clone();
+                changed.pointer_mut(observation).unwrap()["metadata"][field] = invalid;
+                assert!(read(&changed).is_err(), "{observation} {field}");
+            }
+        }
+    }
+}
+
+#[test]
+fn holds_legacy_marked_patch_without_pre_dispatch_identity() {
+    let mut evidence = patch_evidence();
+    evidence["dispatch_audit"]["requests"][0]["marker"]
+        .as_object_mut()
+        .unwrap()
+        .remove("patch_identity");
+    assert!(read(&evidence).is_err());
 }
