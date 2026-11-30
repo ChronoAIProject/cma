@@ -39,6 +39,10 @@ async fn refusal_and_recovery_logs_correlate_with_original_operations() {
             .with_writer(move || writer.clone())
             .finish(),
     );
+    // With a single registered dispatch, tracing can cache a callsite's
+    // interest from a parallel test's thread, where this subscriber is absent.
+    // Keep a second dispatch registered so callsite registration considers both.
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
 
     for (nonce, recovering, message) in [
         ('1', false, "Sandbox lifecycle creation refusal committed"),
@@ -87,7 +91,7 @@ async fn refusal_and_recovery_logs_correlate_with_original_operations() {
             .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
             .filter(|row| row["fields"]["message"] == message)
             .collect();
-        assert_eq!(events.len(), 1, "{captured}");
+        assert_eq!(events.len(), 1, "expected {message}: {captured}");
         let fields = &events[0]["fields"];
         assert_eq!(
             fields["operation_id_sha256"],
