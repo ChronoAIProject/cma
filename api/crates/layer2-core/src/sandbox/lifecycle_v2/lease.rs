@@ -2,6 +2,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::operation_keys::DeterministicKeyTree;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MajorOpKind {
@@ -55,6 +57,9 @@ pub struct ActiveOpLease {
     pub op_id: String,
     pub op_kind: MajorOpKind,
     pub op_fence: u64,
+    /// Original fence for effect keys. It is recorded on the first takeover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    admitted_fence: Option<u64>,
     pub owner_member: String,
     pub lease_until_ms: i64,
     pub deadline_at_ms: i64,
@@ -79,34 +84,66 @@ impl ActiveOpLease {
         {
             return None;
         }
-        let op_fence = previous.map_or(0, |lease| lease.op_fence).checked_add(1)?;
-        // The durable fence is stored as a signed integer.
-        i64::try_from(op_fence).ok()?;
-        let lease_ms = i64::try_from(Self::LEASE_DURATION.as_millis()).ok()?;
+        let op_fence = next_fence(previous.map_or(0, |lease| lease.op_fence))?;
         let budget_ms = i64::try_from(op_kind.hard_deadline().as_millis()).ok()?;
         Some(Self {
             op_id,
             op_kind,
             op_fence,
+            admitted_fence: None,
             owner_member,
-            lease_until_ms: admitted_at_ms.checked_add(lease_ms)?,
+            lease_until_ms: Self::lease_expiry(admitted_at_ms)?,
             deadline_at_ms: admitted_at_ms.checked_add(budget_ms)?,
             phase: OpExecPhase::Executing,
         })
     }
 
-    /// Prepare the same operation for a renewal or authorized ownership
-    /// transfer. The store must verify the existing lease and custody before
-    /// committing the change. An expired deadline still permits fenced cleanup.
-    pub fn with_custody(&self, owner_member: String, now_ms: i64) -> Option<Self> {
-        if owner_member.is_empty() {
+    /// Renew the exact incumbent lease. Commit with the incumbent, operation,
+    /// status, fence and live expiry predicates in the same transaction.
+    pub fn renew(&self, now_ms: i64) -> Option<Self> {
+        let lease_until_ms = Self::lease_expiry(now_ms)?;
+        if now_ms >= self.lease_until_ms || lease_until_ms < self.lease_until_ms {
             return None;
         }
-        let lease_ms = i64::try_from(Self::LEASE_DURATION.as_millis()).ok()?;
         Some(Self {
-            owner_member,
-            lease_until_ms: now_ms.checked_add(lease_ms)?,
+            lease_until_ms,
             ..self.clone()
         })
     }
+
+    /// Advance the write fence for proven expiry, death or authorized handoff.
+    /// Commit once against the exact incumbent lease and status. Keep the
+    /// original deadline even when the successor can only perform cleanup.
+    pub fn take_over(&self, owner_member: String, now_ms: i64) -> Option<Self> {
+        if owner_member.is_empty() || owner_member == self.owner_member {
+            return None;
+        }
+        Some(Self {
+            op_fence: next_fence(self.op_fence)?,
+            admitted_fence: Some(self.admitted_fence.unwrap_or(self.op_fence)),
+            owner_member,
+            lease_until_ms: Self::lease_expiry(now_ms)?,
+            ..self.clone()
+        })
+    }
+
+    /// Derive the same effect identities across renewal, takeover and replay.
+    pub fn effect_keys(&self, resource_id: impl Into<String>) -> DeterministicKeyTree {
+        DeterministicKeyTree::new(
+            resource_id,
+            &self.op_id,
+            self.admitted_fence.unwrap_or(self.op_fence),
+        )
+    }
+
+    fn lease_expiry(now_ms: i64) -> Option<i64> {
+        let lease_ms = i64::try_from(Self::LEASE_DURATION.as_millis()).ok()?;
+        now_ms.checked_add(lease_ms)
+    }
+}
+
+fn next_fence(previous: u64) -> Option<u64> {
+    // The durable fence is stored as a signed integer.
+    let next = i64::try_from(previous).ok()?.checked_add(1)?;
+    u64::try_from(next).ok()
 }
