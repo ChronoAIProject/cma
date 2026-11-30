@@ -17,6 +17,13 @@ use super::{
 
 pub const DISPATCH_MARKER_ANNOTATION: &str = "cma/native-dispatch-marker";
 
+fn dispatch_id(permit: &str, action: &str, sequence: i64) -> String {
+    // Audit-ID requires UUID syntax. The permit already scopes this sequence
+    // to one admitted dispatch generation.
+    let name = format!("cma-native-pool-dispatch:{action}:{sequence}:{permit}");
+    Uuid::new_v5(&Uuid::NAMESPACE_OID, name.as_bytes()).to_string()
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NativePoolAuditMode {
     Audit,
@@ -128,7 +135,7 @@ impl DispatchAudit {
         Self {
             admission,
             permit: permit.into(),
-            writer: Uuid::new_v4().to_string(),
+            writer: dispatch_id(permit, "writer", 0),
             sequence: 0,
             store_failed: false,
             mode,
@@ -144,8 +151,13 @@ impl DispatchAudit {
     ) -> Result<kube::Result<DynamicObject>> {
         let mut body: Value = serde_json::from_slice(request.body())
             .map_err(|_| rejected("native pool audit request body is invalid"))?;
+        let sequence = self
+            .sequence
+            .checked_add(1)
+            .ok_or_else(|| rejected("native pool dispatch sequence exhausted"))?;
         let marker = if self.mode == NativePoolAuditMode::Marker {
-            let mut marker = mark_dispatch(api, name, request.method(), &mut body).await?;
+            let id = dispatch_id(&self.permit, "marker", sequence);
+            let mut marker = mark_dispatch(api, name, request.method(), &mut body, id).await?;
             if let Some(desired) = desired_patch {
                 marker.patch_identity = Some(desired.metadata.clone());
                 marker.patch_spec = desired.data.get("spec").cloned();
@@ -160,8 +172,8 @@ impl DispatchAudit {
                 .map_err(|_| rejected("marked native pool request cannot be encoded"))?;
         }
         let descriptor = NativePoolAuditRequest {
-            sequence: self.sequence + 1,
-            audit_id: Uuid::new_v4().to_string(),
+            sequence,
+            audit_id: dispatch_id(&self.permit, "audit", sequence),
             method: request.method().to_string(),
             path: request.uri().path().into(),
             name: name.into(),
@@ -214,6 +226,7 @@ async fn mark_dispatch(
     name: &str,
     method: &Method,
     body: &mut Value,
+    id: String,
 ) -> Result<NativePoolDispatchMarker> {
     let checkpoint = if *method == Method::PATCH {
         body.pointer("/metadata/resourceVersion")
@@ -241,7 +254,6 @@ async fn mark_dispatch(
         .or_insert_with(|| serde_json::json!({}))
         .as_object_mut()
         .ok_or_else(|| rejected("native pool request annotations are invalid"))?;
-    let id = Uuid::new_v4().to_string();
     if annotations
         .insert(DISPATCH_MARKER_ANNOTATION.into(), Value::String(id.clone()))
         .is_some()
@@ -321,5 +333,20 @@ impl DispatchOutcome {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dispatch_id_preserves_the_permit_sequence_and_action() {
+        let id = dispatch_id("permit-fence-1", "audit", 1);
+        Uuid::parse_str(&id).unwrap();
+        assert_eq!(id, dispatch_id("permit-fence-1", "audit", 1));
+        assert_ne!(id, dispatch_id("permit-fence-2", "audit", 1));
+        assert_ne!(id, dispatch_id("permit-fence-1", "audit", 2));
+        assert_ne!(id, dispatch_id("permit-fence-1", "marker", 1));
     }
 }

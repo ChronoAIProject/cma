@@ -28,15 +28,9 @@ use crate::hosted::{
     InMemoryHostedBackend,
 };
 use crate::{
-    AdapterCapabilities, AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest,
-    AgentHomeRequest, AgentLaunch, AgentOpenRequest, AgentSlot, CheckpointHoldReceipt,
-    CheckpointHoldRequest, CheckpointReceipt, CheckpointRequest, CheckpointWriterResumeReceipt,
-    CheckpointWriterResumeRequest, ConversationChannel, ConversationSnapshot, ConversationUpdate,
-    CredentialFrame, InstallReceipt, InstallRequest, ResourceReading, RestoreBootstrapReceipt,
-    RestoreBootstrapRequest, RestoreRequest, RuntimeAdoptionRequest, RuntimeHandle,
-    RuntimeObservation, RuntimeProvisionRequest, SandboxAdapter, SandboxSpec, SetupReceipt,
-    WorkspaceReceipt, WorkspaceRemoveRequest, WorkspaceRequest, WorkspaceSetupRequest,
-    WorktreeReceipt, WorktreeRef, WorktreeRequest,
+    wire::v4, AdapterCapabilities, AgentHomePlan, AgentHomeRequest, AgentLaunch, AgentOpenRequest,
+    AgentSlot, ConversationChannel, ConversationUpdate, ResourceReading, RuntimeAdoptionRequest,
+    RuntimeHandle, RuntimeObservation, RuntimeProvisionRequest, SandboxAdapter, SandboxSpec,
 };
 
 mod adapter;
