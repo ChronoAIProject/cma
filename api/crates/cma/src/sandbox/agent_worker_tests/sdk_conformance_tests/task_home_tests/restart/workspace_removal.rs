@@ -139,7 +139,7 @@ async fn exercise_workspace_removal(segmented: bool) {
             &agent.id,
             1,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(ContentChunk::new(
+            &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(ContentChunk::new(
                 ContentBlock::from("partial streamed reply"),
             ))),
             layer2_core::now_rfc3339(),

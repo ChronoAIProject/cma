@@ -115,7 +115,7 @@ async fn sixty_four_mib_terminal_settlement_measures_trusted_and_full_fallback_t
         trace.lock().unwrap().enabled = true;
         isolated_test(async {
             let start=std::time::Instant::now();
-            let outcome=recorder.record_update(&agent.id,1,&mut AgentMessageAssembly::default(),update,layer2_core::now_rfc3339()).await.unwrap();
+            let outcome=recorder.record_update(&agent.id,1,&mut AgentMessageAssembly::default(),&update,layer2_core::now_rfc3339()).await.unwrap();
             let elapsed=start.elapsed();
             assert!(outcome.turn_closed);
             let scans=snapshot(ScanCaller::Checkpoint,true);
