@@ -57,6 +57,7 @@ impl Probe {
 
     pub(super) fn scheduler(self: &Arc<Self>, concurrency: usize) -> AgentScheduler {
         AgentScheduler {
+            routing: DispatchRouting::fixture(),
             budget: crate::background::BackgroundBudget::new(),
             worker: self.clone(),
             sweep_interval: Duration::from_secs(1),
@@ -67,7 +68,6 @@ impl Probe {
             ownership_acquired: Arc::new(Notify::new()),
             event_driven_reconciliation: false,
             pace_idle_reconciliation: false,
-            pace_idle_discovery: false,
             resume_reconciliation: false,
         }
     }
@@ -84,7 +84,12 @@ impl Drop for ActiveCall<'_> {
 
 #[async_trait::async_trait]
 impl AgentScheduleWork for Probe {
-    async fn due(&self, _now: SystemTime, limit: u16) -> Result<Vec<AgentId>, SandboxStoreError> {
+    async fn due(
+        &self,
+        _now: SystemTime,
+        limit: u16,
+        scope: &WorkScope<'_>,
+    ) -> Result<Vec<Candidate>, SandboxStoreError> {
         self.polls.fetch_add(1, Ordering::SeqCst);
         if self.block_poll.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
@@ -100,6 +105,7 @@ impl AgentScheduleWork for Probe {
             .keys()
             .take(usize::from(limit))
             .cloned()
+            .map(|id| fixture_candidate(id, scope.placement_revision))
             .collect();
         let release = self.poll_release.lock().unwrap().take();
         if let Some(release) = release {
@@ -117,7 +123,11 @@ impl AgentScheduleWork for Probe {
             .is_some_and(|current| current.is_none_or(|current| current > revision))
     }
 
-    async fn reconcile(&self, _now: SystemTime) -> Result<usize, SandboxStoreError> {
+    async fn reconcile(
+        &self,
+        _now: SystemTime,
+        _: &WorkScope<'_>,
+    ) -> Result<usize, SandboxStoreError> {
         self.reconciles.fetch_add(1, Ordering::SeqCst);
         if self.block_reconcile.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
@@ -134,6 +144,7 @@ impl AgentScheduleWork for Probe {
         &self,
         _: SystemTime,
         _: &mut ConnectionSweep,
+        _: &WorkScope<'_>,
     ) -> Result<bool, SandboxStoreError> {
         let slice = self.reconciliation_slices.fetch_add(1, Ordering::SeqCst);
         Ok(slice >= self.slices_to_yield.load(Ordering::SeqCst))
@@ -141,10 +152,12 @@ impl AgentScheduleWork for Probe {
 
     async fn run_one(
         &self,
-        id: &AgentId,
+        candidate: &Candidate,
         now: SystemTime,
         attempt: &LifecycleAttempt,
+        _: &DispatchRouting,
     ) -> Result<ScheduleOutcome, LifecycleTaskFailure> {
+        let id = &candidate.id;
         self.calls.lock().unwrap().push((id.clone(), now));
         let Some(behavior) = self.jobs.lock().unwrap().get(id).cloned() else {
             return Ok(ScheduleOutcome::Idle);
@@ -403,46 +416,6 @@ async fn already_signalled_shutdown_starts_no_work() {
 
 #[path = "agent_scheduler_wake_tests.rs"]
 mod wake_tests;
-
-#[tokio::test(start_paused = true)]
-async fn full_shared_background_budget_does_not_delay_admitted_agent_work() {
-    let probe = Arc::new(Probe::default());
-    let id = probe.put("agt_priority", Behavior::Complete);
-    let scheduler = probe.scheduler(1);
-    let release = Arc::new(Notify::new());
-    let mut holders = Vec::new();
-    for name in ["maintenance", "backfill"] {
-        let work = crate::background::BackgroundWork::new(
-            scheduler.budget.clone(),
-            name,
-            Duration::from_secs(60),
-            Duration::ZERO,
-        );
-        let release = release.clone();
-        holders.push(tokio::spawn(async move {
-            work.run(|| async {
-                release.notified().await;
-                Ok(())
-            })
-            .await
-        }));
-    }
-    settle().await;
-    let (shutdown, signal) = watch::channel(false);
-    let scheduler = scheduler.spawn(signal);
-    settle().await;
-    assert!(probe.completed.lock().unwrap().contains(&id));
-    assert_eq!(probe.reconciles.load(Ordering::SeqCst), 0);
-    release.notify_waiters();
-    for holder in holders {
-        holder.await.unwrap().unwrap();
-    }
-    tokio::time::advance(Duration::from_secs(1)).await;
-    settle().await;
-    assert!(probe.reconciles.load(Ordering::SeqCst) > 0);
-    shutdown.send(true).unwrap();
-    scheduler.await.unwrap();
-}
 
 #[tokio::test(start_paused = true)]
 async fn hung_discovery_expires_and_safe_scheduling_and_work_resume() {

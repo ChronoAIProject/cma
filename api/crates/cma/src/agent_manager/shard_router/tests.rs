@@ -1,0 +1,304 @@
+use std::time::Duration;
+
+use layer2_core::agent_ownership::{ScopedCandidate, ScopedCursor, PROTOCOL_VERSION};
+
+use super::*;
+
+fn member(id: &str) -> Member {
+    Member {
+        instance_id: id.into(),
+        protocol: PROTOCOL_VERSION,
+        relay_address: "http://example.invalid".into(),
+        expires_at_ms: 10_000,
+        draining: false,
+        owned_agents: 0,
+        max_owned_agents: 10,
+    }
+}
+
+fn sample(
+    started: Instant,
+    sequence: u64,
+    routing_generation: u64,
+    members: Vec<Member>,
+) -> MembershipUpdate {
+    MembershipUpdate::Confirmed(ConfirmedMembership {
+        sequence,
+        routing_generation,
+        membership: Membership { now_ms: 1, members },
+        sample_started_at: started,
+        valid_until: started + Duration::from_secs(8),
+    })
+}
+
+#[test]
+fn jump_matches_reference_vectors() {
+    for (bucket, slots) in [
+        (0, [0, 0, 0]),
+        (1, [0, 0, 6]),
+        (67, [0, 2, 2]),
+        (294, [0, 1, 5]),
+        (511, [0, 0, 3]),
+        (1018, [0, 1, 1]),
+        (1023, [0, 1, 4]),
+    ] {
+        for (members, slot) in [1, 3, 8].into_iter().zip(slots) {
+            assert_eq!(jump_bucket(bucket, members), slot);
+        }
+    }
+}
+
+#[test]
+fn all_1024_buckets_partition_identically_under_member_permutation() {
+    let now = Instant::now();
+    for member_count in [1, 3, 8] {
+        let members: Vec<_> = (0..member_count)
+            .map(|index| member(&format!("member-{index}")))
+            .collect();
+        let mut reversed = members.clone();
+        reversed.reverse();
+        let mut bucket_counts = [0; BUCKETS];
+        for (rank, local) in members.iter().enumerate() {
+            let router = ShardRouter::new(local.instance_id.clone());
+            let first = router.replace_membership(&sample(now, 1, 1, members.clone()), now);
+            assert!(first.unwrap().wake_local_lanes);
+            let view = router.snapshot(now).unwrap();
+            assert_eq!(view.is_rank_zero(), rank == 0);
+            for bucket in view.my_assigned_buckets() {
+                bucket_counts[usize::from(*bucket)] += 1;
+                assert_eq!(view.owner_of(*bucket), Some(local));
+            }
+            assert_eq!(view.owner_of(SHARD_BUCKET_COUNT), None);
+            let change = router
+                .replace_membership(&sample(now, 2, 1, reversed.clone()), now)
+                .unwrap();
+            assert_eq!(change, PlacementChange::default());
+            let refreshed = router.snapshot(now).unwrap();
+            assert_eq!(view.my_assigned_buckets(), refreshed.my_assigned_buckets());
+            assert_eq!(view.placement_revision(), refreshed.placement_revision());
+        }
+        assert_eq!(bucket_counts, [1; BUCKETS]);
+    }
+}
+
+#[test]
+fn expired_and_draining_members_own_no_buckets() {
+    let now = Instant::now();
+    let router = ShardRouter::new("draining".into());
+    let mut expired = member("expired");
+    expired.expires_at_ms = 1;
+    let mut draining = member("draining");
+    draining.draining = true;
+    let mut live = member("live");
+    live.expires_at_ms = 11;
+    router
+        .replace_membership(
+            &sample(now, 1, 1, vec![expired, draining, live.clone()]),
+            now,
+        )
+        .unwrap();
+    let view = router.snapshot(now).unwrap();
+    assert!(view.my_assigned_buckets().is_empty());
+    assert!(!view.is_rank_zero());
+    assert!(view.work_scope().is_none());
+    assert_eq!(view.valid_until(), now + Duration::from_millis(10));
+    assert!((0..SHARD_BUCKET_COUNT).all(|bucket| view.owner_of(bucket) == Some(&live)));
+    assert!(router.snapshot(view.valid_until()).is_none());
+    assert!(!router.is_local(&SandboxId("sbx-fixture".into()), now));
+}
+
+#[test]
+fn empty_membership_has_no_leader_and_invalid_publication_withdraws() {
+    let now = Instant::now();
+    let router = ShardRouter::new("a".into());
+    assert!(router.snapshot(now).is_none());
+    router
+        .replace_membership(&sample(now, 1, 1, vec![]), now)
+        .unwrap();
+    let empty = router.snapshot(now).unwrap();
+    assert!(empty.owner_of(0).is_none());
+    assert!(!empty.is_rank_zero());
+    assert!(empty.my_assigned_buckets().is_empty());
+
+    router
+        .replace_membership(&sample(now, 2, 2, vec![member("a")]), now)
+        .unwrap();
+    let duplicate = sample(now, 3, 3, vec![member("a"), member("a")]);
+    assert!(matches!(
+        router.replace_membership(&duplicate, now),
+        Err(OwnershipError::Invalid(_))
+    ));
+    assert!(router.snapshot(now).is_none());
+    assert!(matches!(
+        router.replace_membership(&sample(now, 2, 2, vec![member("a")]), now),
+        Err(OwnershipError::Stale)
+    ));
+}
+
+fn current_candidate(view: &ShardView) -> ScopedCandidate<u64> {
+    ScopedCandidate {
+        id: 42,
+        sandbox_id: SandboxId("sbx-e2-rebalance-0731".into()),
+        shard_id: 4,
+        placement_revision: view.placement_revision(),
+    }
+}
+
+#[tokio::test]
+async fn coalesced_topology_changes_discard_old_work_and_wake_current_scope() {
+    let now = Instant::now();
+    let router = ShardRouter::new("a".into());
+    let (publisher, subscriber) = tokio::sync::watch::channel(sample(now, 1, 1, vec![member("a")]));
+    router
+        .replace_membership(&subscriber.borrow(), now)
+        .unwrap();
+    let first = router.snapshot(now).unwrap();
+    let candidate = current_candidate(&first);
+    let cursor = ScopedCursor {
+        placement_revision: first.placement_revision(),
+        after: candidate.id,
+    };
+    let scope = first.work_scope().unwrap();
+    assert!(scope.accepts(&candidate));
+    assert!(scope.accepts_cursor(&cursor));
+    assert_eq!(jump_bucket(4, 2), 1);
+
+    publisher.send_replace(sample(now, 2, 2, vec![member("b"), member("a")]));
+    publisher.send_replace(sample(now, 3, 3, vec![member("a")]));
+
+    let change = router
+        .replace_membership(&subscriber.borrow(), now)
+        .unwrap();
+    let last = router.snapshot(now).unwrap();
+    assert_eq!(last.owner_of(4), first.owner_of(4));
+    assert_eq!(last.sample_sequence(), 3);
+    let scope = last.work_scope().unwrap();
+    assert!(!scope.accepts(&candidate));
+    assert!(!scope.accepts_cursor(&cursor));
+    assert!(change.revised);
+    assert!(change.wake_local_lanes);
+}
+
+#[test]
+fn coalesced_withdrawal_discards_old_work_and_wakes_regained_buckets() {
+    let now = Instant::now();
+    let router = ShardRouter::new("a".into());
+    let (publisher, subscriber) = tokio::sync::watch::channel(sample(now, 1, 1, vec![member("a")]));
+    router
+        .replace_membership(&subscriber.borrow(), now)
+        .unwrap();
+    let first = router.snapshot(now).unwrap();
+    let candidate = current_candidate(&first);
+    publisher.send_replace(MembershipUpdate::Unavailable {
+        sequence: 2,
+        routing_generation: 2,
+    });
+    publisher.send_replace(sample(now, 3, 3, vec![member("a")]));
+
+    let change = router
+        .replace_membership(&subscriber.borrow(), now)
+        .unwrap();
+    assert!(change.revised);
+    assert!(change.wake_local_lanes);
+    assert!(!router
+        .snapshot(now)
+        .unwrap()
+        .work_scope()
+        .unwrap()
+        .accepts(&candidate));
+}
+
+#[test]
+fn coalesced_freshness_renewals_keep_cursor_and_skip_rebalance_wake() {
+    let now = Instant::now();
+    let router = ShardRouter::new("a".into());
+    let (publisher, subscriber) = tokio::sync::watch::channel(sample(now, 1, 1, vec![member("a")]));
+    router
+        .replace_membership(&subscriber.borrow(), now)
+        .unwrap();
+    let first = router.snapshot(now).unwrap();
+    let candidate = current_candidate(&first);
+    let cursor = ScopedCursor {
+        placement_revision: first.placement_revision(),
+        after: candidate.id,
+    };
+    let mut full = member("a");
+    full.owned_agents = full.max_owned_agents;
+    publisher.send_replace(sample(now, 2, 1, vec![full.clone()]));
+    let later = now + Duration::from_secs(1);
+    publisher.send_replace(sample(later, 3, 1, vec![full]));
+
+    let change = router
+        .replace_membership(&subscriber.borrow(), later)
+        .unwrap();
+    let fresh = router.snapshot(later).unwrap();
+    assert_eq!(change, PlacementChange::default());
+    assert_eq!(fresh.sample_sequence(), 3);
+    assert!(fresh.valid_until() > first.valid_until());
+    let scope = fresh.work_scope().unwrap();
+    assert!(scope.accepts(&candidate));
+    assert!(scope.accepts_cursor(&cursor));
+}
+
+mod mongo {
+    use super::*;
+    use crate::store::{
+        agent_ownership::MongoAgentOwnership,
+        sandbox_maintenance::mongo_integration_tests::database,
+    };
+    use layer2_core::{
+        agent_ownership::{AgentPlacementTarget, OwnershipStore},
+        AgentId,
+    };
+    use mongodb::bson::{doc, Document};
+
+    #[tokio::test]
+    #[ignore = "requires the disposable Mongo replica-set runner"]
+    async fn same_parent_agents_use_one_placement_for_acquisition_and_retry() {
+        let (client, name, _store) = database().await;
+        let database = client.database(&name);
+        let store = MongoAgentOwnership::open(&client, &name).await.unwrap();
+        for id in ["a", "b"] {
+            store.register(member(id)).await.unwrap();
+        }
+        let parent = SandboxId("sbx-e2-rebalance-0731".into());
+        let shard = sandbox_shard_id(parent.as_str());
+        assert_eq!(shard, 4);
+        let agents = database.collection::<Document>("agents");
+        for id in ["agt_e2_first", "agt_e2_second"] {
+            agents
+                .insert_one(doc! {
+                    "_id": id,
+                    "sandbox_id": parent.as_str(),
+                    "creation_key": id,
+                    "record": {"sandbox_id": parent.as_str()},
+                    "shard_id": i32::from(shard),
+                })
+                .await
+                .unwrap();
+            let target = AgentPlacementTarget {
+                agent_id: AgentId(id.into()),
+                sandbox_id: parent.clone(),
+            };
+            assert!(store.acquire(&target, "a").await.unwrap().is_none());
+            let first = store.acquire(&target, "b").await.unwrap().unwrap();
+            assert_eq!(first.token.instance_id, "b");
+            let repeated = store.acquire(&target, "b").await.unwrap().unwrap();
+            assert_eq!(repeated.token, first.token);
+            let wrong = AgentPlacementTarget {
+                sandbox_id: SandboxId("sbx-e2-16".into()),
+                ..target.clone()
+            };
+            assert_eq!(store.acquire(&wrong, "b").await, Err(OwnershipError::Stale));
+            assert_eq!(
+                store.owner(&target.agent_id).await.unwrap().unwrap().token,
+                first.token
+            );
+            store.release(&first.token).await.unwrap();
+            let next = store.acquire(&target, "b").await.unwrap().unwrap();
+            assert_eq!(next.token.epoch, first.token.epoch + 1);
+            assert_eq!(next.token.instance_id, "b");
+        }
+        database.drop().await.unwrap();
+    }
+}
