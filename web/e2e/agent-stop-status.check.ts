@@ -121,7 +121,7 @@ for (const viewportWidth of [390, 1600]) {
         await page.clock.fastForward(1_001);
         await expect(retrying).toHaveCount(1);
         await expect(waiting).toHaveCount(0);
-        expect(posts).toHaveLength(2);
+        await expect.poll(() => posts.length).toBe(2);
         expect(posts[0]!.path).toContain('/responses/resp_followup/controls');
         expect(posts[0]!.key).toBeTruthy();
         expect(JSON.parse(posts[0]!.body!)).toMatchObject({

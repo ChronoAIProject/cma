@@ -244,6 +244,10 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
       expected_agent_revision: 10,
       command: { type: 'cancel' },
     });
+    expect(fixture.controlReceiptReads.length).toBeGreaterThanOrEqual(2);
+    for (const lookup of fixture.controlReceiptReads) {
+      expect(lookup).toEqual({ ...fixture.writes[0], path: `${fixture.writes[0]!.path}/lookup` });
+    }
     expect(fixture.reads).toContain('/api/v2/commands/cmd_control');
     await expect.poll(() => fixture.streams.size).toBe(1);
     fixture.append({ type: 'turn_cancelled', turn_sequence: 1 });
