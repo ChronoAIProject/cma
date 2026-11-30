@@ -154,3 +154,85 @@ fn settled_status_preserves_the_last_lease_fence() {
     assert_eq!(sandbox.status, SandboxStatus::Paused);
     assert_eq!(to_value(sandbox).unwrap(), document);
 }
+
+#[test]
+fn successor_advances_the_last_fence_and_starts_a_new_budget() {
+    use MajorOpKind::{PauseSandbox, ReviveSandbox};
+    let first =
+        ActiveOpLease::successor(None, "pause".into(), PauseSandbox, "a".into(), 10_000).unwrap();
+    let next = ActiveOpLease::successor(
+        Some(&first),
+        "revive".into(),
+        ReviveSandbox,
+        "b".into(),
+        45_000,
+    )
+    .unwrap();
+    assert_eq!(first.op_fence, 1);
+    assert_eq!(next.op_fence, 2);
+    assert_eq!(next.lease_until_ms, 50_000);
+    assert_eq!(next.deadline_at_ms, 135_000);
+    assert_eq!(next.phase, OpExecPhase::Executing);
+    assert!(ActiveOpLease::successor(
+        Some(&first),
+        "pause".into(),
+        PauseSandbox,
+        "a".into(),
+        45_000,
+    )
+    .is_none());
+}
+
+#[test]
+fn custody_transfer_keeps_the_original_deadline_fence_and_phase() {
+    let mut operation = ActiveOpLease::successor(
+        None,
+        "pause".into(),
+        MajorOpKind::PauseSandbox,
+        "member-a".into(),
+        20_000,
+    )
+    .unwrap();
+    operation.phase = OpExecPhase::FencingRollback;
+    let renewed = operation.with_custody("member-a".into(), 45_000).unwrap();
+    let taken_over = renewed.with_custody("member-b".into(), 51_000).unwrap();
+    assert_eq!(taken_over.lease_until_ms, 56_000);
+    assert_eq!(taken_over.owner_member, "member-b");
+    assert_eq!(taken_over.deadline_at_ms, 50_000);
+    assert_eq!(
+        taken_over,
+        ActiveOpLease {
+            owner_member: "member-b".into(),
+            lease_until_ms: 56_000,
+            ..operation
+        }
+    );
+}
+
+#[test]
+fn invalid_successor_or_renewal_never_wraps_fence_or_clocks() {
+    use MajorOpKind::PauseSandbox;
+    let mut previous =
+        ActiveOpLease::successor(None, "pause".into(), PauseSandbox, "a".into(), 0).unwrap();
+    for max_fence in [i64::MAX as u64, u64::MAX] {
+        previous.op_fence = max_fence;
+        assert!(ActiveOpLease::successor(
+            Some(&previous),
+            "next".into(),
+            PauseSandbox,
+            "a".into(),
+            1
+        )
+        .is_none());
+    }
+    assert!(ActiveOpLease::successor(
+        None,
+        "pause".into(),
+        PauseSandbox,
+        "a".into(),
+        i64::MAX - 5000
+    )
+    .is_none());
+    assert!(previous.with_custody("b".into(), i64::MAX).is_none());
+    assert!(previous.with_custody(String::new(), 0).is_none());
+}
