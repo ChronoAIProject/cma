@@ -61,6 +61,11 @@ export function useMessageFeedback(
   useEffect(() => {
     if (!supported) return;
     let reading: AbortController | undefined;
+    let leftForeground = document.visibilityState !== 'visible';
+    let refreshQueued = false;
+    const leaveForeground = () => {
+      leftForeground = true;
+    };
     const read = {
       blocked: false,
       waitingForWrites: false,
@@ -77,7 +82,7 @@ export function useMessageFeedback(
         reading = request;
         void client.readMessageFeedback!(agentId, { signal: request.signal })
           .then((items) => {
-            if (request.signal.aborted || active.current !== scope) return;
+            if (request.signal.aborted || active.current !== scope || refreshQueued) return;
             const rows: Record<string, FeedbackRow> = Object.fromEntries(
               items.map((item) => [item.message_id, { vote: item.vote }]),
             );
@@ -110,7 +115,7 @@ export function useMessageFeedback(
             });
           })
           .catch((cause: unknown) => {
-            if (request.signal.aborted || active.current !== scope) return;
+            if (request.signal.aborted || active.current !== scope || refreshQueued) return;
             setState({
               scope,
               ready: false,
@@ -121,21 +126,37 @@ export function useMessageFeedback(
           })
           .finally(() => {
             reading = undefined;
-            read.blocked = false;
+            if (request.signal.aborted || active.current !== scope) return;
+            if (refreshQueued) {
+              refreshQueued = false;
+              read.reload();
+            } else {
+              read.blocked = false;
+            }
           });
       },
     };
     const foreground = () => {
-      if (document.visibilityState === 'visible') read.reload();
+      if (document.visibilityState !== 'visible') {
+        leaveForeground();
+        return;
+      }
+      // A new return can invalidate an in-flight snapshot. The visibility
+      // and focus notifications for that same return share one refresh.
+      if (reading && leftForeground) refreshQueued = true;
+      leftForeground = false;
+      read.reload();
     };
     refresh.current = read;
     read.reload();
     document.addEventListener('visibilitychange', foreground);
+    window.addEventListener('blur', leaveForeground);
     window.addEventListener('focus', foreground);
     return () => {
       refresh.current = null;
       reading?.abort();
       document.removeEventListener('visibilitychange', foreground);
+      window.removeEventListener('blur', leaveForeground);
       window.removeEventListener('focus', foreground);
     };
   }, [scope, supported, client, agentId, viewerId]);
