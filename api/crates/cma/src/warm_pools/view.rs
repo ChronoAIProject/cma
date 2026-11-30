@@ -10,7 +10,11 @@ impl PoolTarget {
             && self.reconciliation_failure.is_none()
     }
 
-    pub fn view(
+    pub fn view(&self, live: Option<&NativePoolStatus>, available: bool) -> WarmPoolView {
+        self.view_with_retirement_absence(live, available, false)
+    }
+
+    pub fn view_with_retirement_absence(
         &self,
         live: Option<&NativePoolStatus>,
         available: bool,

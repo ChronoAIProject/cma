@@ -236,14 +236,19 @@ async fn absent_pool_requires_applied_drain_revision_from_store() {
     let retiring = store.begin_retirement(&old).await.unwrap();
     let previous_apply = store.find(&old.id).await.unwrap().unwrap();
     assert_eq!(previous_apply.applied_revision, old.revision);
-    assert_eq!(previous_apply.view(None, true, true).status, "pending");
+    assert_eq!(
+        previous_apply
+            .view_with_retirement_absence(None, true, true)
+            .status,
+        "pending"
+    );
 
     store.finish(&retiring, true).await.unwrap();
     let applied = store.find(&old.id).await.unwrap().unwrap();
     assert_eq!(applied.binding, old.binding);
     assert_eq!(applied.applied_revision, retiring.revision);
-    assert_eq!(applied.view(None, true, false).status, "pending");
-    let absent = applied.view(None, true, true);
+    assert_eq!(applied.view(None, true).status, "pending");
+    let absent = applied.view_with_retirement_absence(None, true, true);
     assert_eq!(absent.status, "disabled");
     assert_eq!(absent.retirement_status.as_deref(), Some("drained"));
     assert_eq!(absent.provider_target_replicas, Some(0));

@@ -35,7 +35,7 @@ fn readiness_requires_original_binding_and_observed_current_target() {
             original.target_replicas = desired;
             live.desired_replicas = desired;
             live.ready_replicas = ready;
-            let view = original.view(Some(&live), true, false);
+            let view = original.view(Some(&live), true);
             assert_eq!(
                 view.status, status,
                 "machine={machine}, target={desired}, ready={ready}"
@@ -50,34 +50,34 @@ fn readiness_requires_original_binding_and_observed_current_target() {
         live.desired_replicas = 2;
         live.ready_replicas = 2;
         original.applied_revision = 0;
-        let unapplied = original.view(Some(&live), true, false);
+        let unapplied = original.view(Some(&live), true);
         assert_eq!(unapplied.status, "pending");
         assert_eq!(unapplied.ready_replicas, Some(2));
         original.applied_revision = original.revision;
 
         live.binding.uid = "replacement".into();
-        let replaced = original.view(Some(&live), true, false);
+        let replaced = original.view(Some(&live), true);
         assert_eq!(replaced.status, "pending");
         assert!(!replaced.observed);
         assert_eq!(replaced.ready_replicas, None);
         live.binding = original.binding.clone().unwrap();
 
         live.observed = false;
-        let stale = original.view(Some(&live), true, false);
+        let stale = original.view(Some(&live), true);
         assert_eq!(stale.status, "pending");
         assert!(!stale.observed);
         assert_eq!(stale.ready_replicas, None);
         live.observed = true;
 
         live.desired_replicas = 3;
-        let different_target = original.view(Some(&live), true, false);
+        let different_target = original.view(Some(&live), true);
         assert_eq!(different_target.status, "pending");
         assert!(!different_target.observed);
         assert_eq!(different_target.ready_replicas, None);
         assert_eq!(different_target.provider_target_replicas, Some(3));
         assert_eq!(different_target.retirement_status, None);
 
-        let unavailable = original.view(None, false, false);
+        let unavailable = original.view(None, false);
         assert_eq!(unavailable.status, "unavailable");
         assert!(!unavailable.observed);
         assert_eq!(unavailable.ready_replicas, None);
@@ -104,7 +104,7 @@ fn desktop_retirement_reports_provider_target_until_drain_is_confirmed() {
     };
     desktop.binding = Some(live.binding.clone());
 
-    let pending = desktop.view(Some(&live), true, false);
+    let pending = desktop.view(Some(&live), true);
     assert_eq!(pending.target_replicas, 0);
     assert_eq!(pending.provider_target_replicas, Some(2));
     assert_eq!(pending.retirement_status.as_deref(), Some("pending"));
@@ -112,20 +112,17 @@ fn desktop_retirement_reports_provider_target_until_drain_is_confirmed() {
     live.desired_replicas = 0;
     live.ready_replicas = 0;
     assert_eq!(
-        desktop
-            .view(Some(&live), true, false)
-            .retirement_status
-            .as_deref(),
+        desktop.view(Some(&live), true).retirement_status.as_deref(),
         Some("pending")
     );
 
     desktop.applied_revision = desktop.revision;
-    let drained = desktop.view(Some(&live), true, false);
+    let drained = desktop.view(Some(&live), true);
     assert_eq!(drained.provider_target_replicas, Some(0));
     assert_eq!(drained.retirement_status.as_deref(), Some("drained"));
 
     desktop.error = Some("retirement reconciliation will retry".into());
-    let held = desktop.view(Some(&live), true, false);
+    let held = desktop.view(Some(&live), true);
     assert_eq!(held.retirement_status.as_deref(), Some("drained"));
     assert_eq!(held.status, "unavailable");
     assert_eq!(held.error, desktop.error);
@@ -133,7 +130,7 @@ fn desktop_retirement_reports_provider_target_until_drain_is_confirmed() {
     assert_eq!(held.ready_replicas, Some(0));
     assert_eq!(
         desktop
-            .view(Some(&live), false, false)
+            .view(Some(&live), false)
             .retirement_status
             .as_deref(),
         Some("pending")
@@ -141,15 +138,12 @@ fn desktop_retirement_reports_provider_target_until_drain_is_confirmed() {
 
     live.ready_replicas = 1;
     assert_eq!(
-        desktop
-            .view(Some(&live), true, false)
-            .retirement_status
-            .as_deref(),
+        desktop.view(Some(&live), true).retirement_status.as_deref(),
         Some("pending")
     );
     live.ready_replicas = 0;
     live.binding.uid = "replacement".into();
-    let replaced = desktop.view(Some(&live), true, false);
+    let replaced = desktop.view(Some(&live), true);
     assert_eq!(replaced.provider_target_replicas, None);
     assert_eq!(replaced.retirement_status.as_deref(), Some("pending"));
 }
@@ -168,7 +162,7 @@ fn absent_retiring_pool_shows_zero_only_with_clean_applied_revision_and_provider
     retiring.retiring = true;
     retiring.target_replicas = 0;
     retiring.applied_revision = retiring.revision;
-    let drained = retiring.view(None, true, true);
+    let drained = retiring.view_with_retirement_absence(None, true, true);
     assert_eq!(drained.status, "disabled");
     assert_eq!(drained.retirement_status.as_deref(), Some("drained"));
     assert_eq!(drained.provider_target_replicas, Some(0));
@@ -183,9 +177,9 @@ fn absent_retiring_pool_shows_zero_only_with_clean_applied_revision_and_provider
     };
     replacement.binding.uid = "replacement".into();
     for view in [
-        retiring.view(None, true, false),
-        retiring.view(None, false, true),
-        retiring.view(Some(&replacement), true, true),
+        retiring.view(None, true),
+        retiring.view_with_retirement_absence(None, false, true),
+        retiring.view_with_retirement_absence(Some(&replacement), true, true),
     ] {
         assert_eq!(view.retirement_status.as_deref(), Some("pending"));
         assert_eq!(view.provider_target_replicas, None);
@@ -200,13 +194,25 @@ fn absent_retiring_pool_shows_zero_only_with_clean_applied_revision_and_provider
             observed_at_ms: 1,
             retry_after_ms: 15_001,
         });
-    assert!(!retiring.view(None, true, true).observed);
+    assert!(
+        !retiring
+            .view_with_retirement_absence(None, true, true)
+            .observed
+    );
     retiring.reconciliation_failure = None;
     retiring.error = Some("retirement will retry".into());
-    assert!(!retiring.view(None, true, true).observed);
+    assert!(
+        !retiring
+            .view_with_retirement_absence(None, true, true)
+            .observed
+    );
     retiring.error = None;
     retiring.revision += 1;
-    assert!(!retiring.view(None, true, true).observed);
+    assert!(
+        !retiring
+            .view_with_retirement_absence(None, true, true)
+            .observed
+    );
 }
 
 #[test]
@@ -354,7 +360,7 @@ fn pending_retirement_deferrals_stay_pending_instead_of_unavailable_or_drained()
                 retry_after_ms: 15_001,
             });
         for observed in [Some(&live), None] {
-            let view = retiring.view(observed, true, false);
+            let view = retiring.view(observed, true);
             assert_eq!(view.status, "pending", "reason={}", failure.reason);
             assert_eq!(
                 view.retirement_status.as_deref(),

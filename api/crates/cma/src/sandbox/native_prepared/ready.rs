@@ -110,6 +110,7 @@ fn category(error: &AdapterError) -> &'static str {
         AdapterError::Rejected(_) => "rejected",
         AdapterError::AdmittedSandboxSpecDrift => "admitted_sandbox_spec_drift",
         AdapterError::NativePoolConfigurationDrift => "native_pool_configuration_drift",
+        AdapterError::NativePoolBindingUidMismatch => "native_pool_binding_uid_mismatch",
         AdapterError::NativePoolDefinitionAbsent { .. } => "native_pool_definition_absent",
         AdapterError::AccessRevoked => "access_revoked",
         AdapterError::SkillUpgradeRefused(_) => "skill_upgrade_refused",

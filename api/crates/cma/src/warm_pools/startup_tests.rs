@@ -172,9 +172,9 @@ async fn empty_startup_requires_opt_in_exact_admission_and_fresh_durable_target(
     assert_eq!(stored.target_replicas, 2);
     assert_eq!(stored.binding, original.binding);
     assert_eq!(stored.revision, original.revision);
-    assert_eq!(stored.view(Some(&ready), true, false).status, "pending");
+    assert_eq!(stored.view(Some(&ready), true).status, "pending");
     assert!(stored
-        .view(Some(&ready), true, false)
+        .view(Some(&ready), true)
         .error
         .unwrap()
         .contains("degraded"));
@@ -358,7 +358,7 @@ async fn empty_startup_requires_opt_in_exact_admission_and_fresh_durable_target(
             observed == 2
         );
         assert_eq!(
-            original.view(Some(&status), true, false).status,
+            original.view(Some(&status), true).status,
             if observed == 2 { "ready" } else { "pending" }
         );
     }

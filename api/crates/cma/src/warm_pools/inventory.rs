@@ -179,7 +179,11 @@ impl NativeWarmPools {
             {
                 continue;
             }
-            let mut view = target.view(status, available, absent.contains(target.id.as_str()));
+            let mut view = target.view_with_retirement_absence(
+                status,
+                available,
+                absent.contains(target.id.as_str()),
+            );
             view.current_runtime = current;
             items.push(view);
         }
