@@ -1,9 +1,9 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { SandboxStatus } from '@cma/client';
+import type { AdminSandboxDetail, SandboxStatus } from '@cma/client';
 import { SandboxDetail } from './SandboxDetail';
-import { detail, operatorClient } from './testFixtures';
+import { detail, now, operatorClient } from './testFixtures';
 
 const alwaysOnLabel = 'Keep this Sandbox running when automatic pause is enabled';
 
@@ -105,5 +105,110 @@ describe('SandboxDetail Always on control', () => {
       'Automatic pause no longer applies to a retired Sandbox.',
     );
     expect(client.admin.setSandboxAlwaysOn).not.toHaveBeenCalled();
+  });
+});
+
+describe('SandboxDetail lifecycle status presentation', () => {
+  it.each(['image_rotation', 'revive'] as const)(
+    'shows Runtime update needs attention for parked %s instead of raw status',
+    async (purpose) => {
+      const client = operatorClient();
+      const status = purpose === 'revive' ? 'reviving' : 'rotating';
+      const parked: AdminSandboxDetail = {
+        ...detail,
+        sandbox: { ...detail.sandbox, status },
+        lifecycle: {
+          pause: { allowed: false },
+          revive: { allowed: false },
+          operation: { purpose, phase: 'conversation_reopen', started_at: now },
+          result: {
+            state: 'failed',
+            code: 'runtime_update_parked',
+            started_at: now,
+            continuing: false,
+            actions: ['observe'],
+          },
+        },
+      };
+      client.admin.readSandbox.mockResolvedValue(parked);
+
+      render(<SandboxDetail client={client} id={detail.sandbox.id} onClose={vi.fn()} />);
+
+      const badge = await screen.findByText('Runtime update needs attention');
+      expect(badge).toBeVisible();
+      expect(badge.closest('.badge')).toHaveAttribute('data-tone', 'error');
+      expect(screen.queryByText('Updating runtime')).not.toBeInTheDocument();
+      expect(screen.queryByText(status)).not.toBeInTheDocument();
+    },
+  );
+
+  it('recognizes legacy failed runtime_update on rotating details as parked', async () => {
+    const client = operatorClient();
+    const legacyParked: AdminSandboxDetail = {
+      ...detail,
+      sandbox: { ...detail.sandbox, status: 'rotating' },
+      lifecycle: {
+        pause: { allowed: false },
+        revive: { allowed: false },
+        operation: { purpose: 'image_rotation', phase: 'conversation_reopen', started_at: now },
+      },
+      runtime_update: {
+        current_version: 'runtime-1',
+        latest_version: 'runtime-2',
+        update_available: true,
+        state: 'failed',
+        can_update: true,
+        started_at: now,
+        schedule: { timezone: 'Asia/Singapore', local_time: '02:00' },
+        preserves_home: true,
+      },
+    };
+    client.admin.readSandbox.mockResolvedValue(legacyParked);
+
+    render(<SandboxDetail client={client} id={detail.sandbox.id} onClose={vi.fn()} />);
+
+    const badge = await screen.findByText('Runtime update needs attention');
+    expect(badge.closest('.badge')).toHaveAttribute('data-tone', 'error');
+    expect(screen.queryByText('Updating runtime')).not.toBeInTheDocument();
+  });
+
+  it('shows canonical badges for active update, live, and failed sandboxes', async () => {
+    const client = operatorClient();
+    client.admin.readSandbox
+      .mockResolvedValueOnce({
+        ...detail,
+        sandbox: { ...detail.sandbox, status: 'rotating' },
+        lifecycle: {
+          pause: { allowed: false },
+          revive: { allowed: false },
+          operation: { purpose: 'image_rotation', phase: 'runtime_provisioning', started_at: now },
+          result: {
+            state: 'in_progress',
+            started_at: now,
+            continuing: true,
+            actions: ['observe'],
+          },
+        },
+      })
+      .mockResolvedValueOnce(sandboxDetailWith('active'))
+      .mockResolvedValueOnce(sandboxDetailWith('failed'));
+
+    const user = userEvent.setup();
+    render(<SandboxDetail client={client} id={detail.sandbox.id} onClose={vi.fn()} />);
+
+    expect((await screen.findByText('Updating runtime')).closest('.badge')).toHaveAttribute(
+      'data-tone',
+      'active',
+    );
+    await user.click(screen.getByRole('button', { name: 'Refresh details' }));
+    expect((await screen.findByText('Live')).closest('.badge')).toHaveAttribute(
+      'data-tone',
+      'neutral',
+    );
+    await user.click(screen.getByRole('button', { name: 'Refresh details' }));
+    expect((await screen.findByText('Needs attention')).closest('.badge')).toHaveAttribute(
+      'data-tone',
+      'error',
+    );
   });
 });

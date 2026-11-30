@@ -22,6 +22,7 @@ export function MetricTable({
   admin,
   active,
   measured,
+  reportStale = false,
   allocationMetric,
   onAllocationMetricChange,
   initialPage,
@@ -38,6 +39,7 @@ export function MetricTable({
   readonly admin: boolean;
   readonly active: boolean;
   readonly measured: boolean;
+  readonly reportStale?: boolean;
   readonly allocationMetric: Metric;
   readonly onAllocationMetricChange: (metric: Metric) => void;
   readonly initialPage?: UsageMetricPage;
@@ -58,12 +60,22 @@ export function MetricTable({
     update: (previous: readonly (string | undefined)[]) => readonly (string | undefined)[],
   ) => setPaging({ key: pageKey, cursors: update(cursors) });
   const cursor = cursors[cursors.length - 1];
+  const [visibility, setVisibility] = useState({ active, seenActive: active, reopened: false });
+  const reopened =
+    visibility.active === active
+      ? visibility.reopened
+      : visibility.reopened || (active && visibility.seenActive);
+  if (visibility.active !== active) {
+    setVisibility({ active, seenActive: visibility.seenActive || active, reopened });
+  }
   const load = useCallback(
     (signal: AbortSignal) => api.sandboxes(reportId, { signal, limit: 50, cursor, sort, order }),
     [api, reportId, cursor, sort, order],
   );
-  const records = useUsageRead(load, active && !(cursor === undefined && initialPage), api);
-  const page = cursor === undefined && initialPage ? initialPage : records.data;
+  const useInitialPage = cursor === undefined && initialPage !== undefined && !reopened;
+  const records = useUsageRead(load, active && !useInitialPage, api);
+  const page = useInitialPage ? initialPage : records.data;
+  const rowStale = reportStale || records.revalidating;
   useEffect(() => {
     if (records.error && invalidatesUsageReport(records.error)) onFailure(records.error);
   }, [records.error, onFailure]);
@@ -153,6 +165,7 @@ export function MetricTable({
             row={row}
             admin={admin}
             measured={measured}
+            reportStale={rowStale}
             onDetail={onDetail}
             actions={actions}
           />

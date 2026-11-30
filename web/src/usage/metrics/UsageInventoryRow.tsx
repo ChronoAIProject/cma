@@ -1,26 +1,30 @@
 import { useState, type ReactNode } from 'react';
 import type { UsageMetricRow } from '@cma/client';
-import { StatusBadge } from '../../ui/Badge';
+import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
 import { TableCell } from '../../ui/Table';
 import { UsageIdentity } from './UsageIdentity';
 import { AllocationCoverageStatus } from './AllocationCoverageStatus';
+import { usageRowStatusPresentation } from './lifecyclePresentation';
 import { displayQuantity, metricTime, metricValue, type Metric } from './model';
 
 export function UsageInventoryRow({
   row,
   admin,
   measured,
+  reportStale = false,
   onDetail,
   actions,
 }: {
   readonly row: UsageMetricRow;
   readonly admin: boolean;
   readonly measured: boolean;
+  readonly reportStale?: boolean;
   readonly onDetail: (row: UsageMetricRow, trigger?: HTMLElement | null) => void;
   readonly actions?: (row: UsageMetricRow) => ReactNode;
 }) {
   const [metadataOpen, setMetadataOpen] = useState(false);
+  const statusPresentation = usageRowStatusPresentation(row, { reportStale });
   return (
     <tr>
       <TableCell>
@@ -34,7 +38,9 @@ export function UsageInventoryRow({
           >
             {row.name || 'Unnamed Sandbox'}
           </Button>
-          <StatusBadge status={row.status} />
+          <Badge tone={statusPresentation.tone} wrap>
+            {statusPresentation.label}
+          </Badge>
         </div>
         <div className="usage-inventory-secondary">
           {admin && (
