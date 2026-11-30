@@ -309,13 +309,25 @@ impl<'a> FencedTimeoutGuard<'a> {
         };
         let mut rollback = ctx.clone();
         rollback.lease.phase = OpExecPhase::FencingRollback;
+        let action = rollback.quiescence_key();
+        tracing::debug!(
+            action_key = %action.as_str(),
+            write_fence = rollback.lease.op_fence,
+            owner_epoch = rollback.owner_epoch,
+            runtime_generation = rollback.runtime_generation,
+            ?cause,
+            "Rollback fence confirmed"
+        );
         let Some(proof) = fence_and_confirm(&rollback).await? else {
+            tracing::debug!(action_key = %action.as_str(), "Rollback awaits quiescence");
             return Ok(Outcome::AwaitingQuiescence);
         };
         if !proof.matches(&rollback) {
             return Err(ExecError::MismatchedProof);
         }
-        Ok(outcome(commit_r(proof, cause).await?, Outcome::RolledBack))
+        let terminal = outcome(commit_r(proof, cause).await?, Outcome::RolledBack);
+        tracing::debug!(action_key = %action.as_str(), ?terminal, "Rollback publication resolved");
+        Ok(terminal)
     }
 }
 
