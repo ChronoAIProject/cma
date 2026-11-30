@@ -1,5 +1,45 @@
 use super::*;
+use crate::wire::v4::{
+    OpenAgentCompleteRequest, OpenAgentCompleteResponse, OPEN_AGENT_COMPLETE_PATH,
+};
 use tokio::io::AsyncRead;
+
+fn is_open_complete(request: &str) -> bool {
+    request
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        == Some(OPEN_AGENT_COMPLETE_PATH)
+}
+
+fn open_complete_receipt(request: &str) -> OpenAgentCompleteResponse {
+    use crate::wire::v4::{OpenAgentCompleteReceipt, PreparedAgentResources};
+    let (_, body) = request.split_once("\r\n\r\n").unwrap();
+    let request: OpenAgentCompleteRequest = serde_json::from_str(body).unwrap();
+    let plan = request.request.resources;
+    let slot = plan.agent_id.as_str();
+    FencedReceipt::new(
+        request.authority_fence,
+        OpenAgentCompleteReceipt {
+            rt_op_id: request.request.rt_op_id,
+            conversation_id: crate::ConversationId::new(format!("conversation-{slot}")),
+            resources: PreparedAgentResources {
+                worktree_path: format!(
+                    "/home/cma/{}/.worktrees/{}",
+                    plan.worktree.workspace, plan.worktree.name
+                ),
+                branch: format!("cma/{}", plan.worktree.name),
+                base_commit: if super::super::super::super::reply::valid_git_commit(&plan.base) {
+                    plan.base
+                } else {
+                    "b".repeat(40)
+                },
+                home: format!("/home/cma/.cma/agents/{slot}/home"),
+                agent_id: plan.agent_id,
+            },
+        },
+    )
+}
 
 pub(super) async fn serve_open_replay(
     listener: &tokio::net::TcpListener,
@@ -90,7 +130,12 @@ pub(super) async fn serve_runtime(
         } {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        match state.fault.swap(0, Ordering::SeqCst) {
+        let fault = if ownership_request && matches!(state.fault.load(Ordering::SeqCst), 1 | 7) {
+            0
+        } else {
+            state.fault.swap(0, Ordering::SeqCst)
+        };
+        match fault {
             1 => return,
             2 => {
                 let _ = stream
@@ -119,7 +164,7 @@ pub(super) async fn serve_runtime(
             6 => {
                 let body =
                     serde_json::to_string(&ResponseFrame::Failure(crate::wire::WireFailure {
-                        operation: crate::wire::WireOperation::Install,
+                        operation: crate::wire::WireOperation::RuntimeStatus,
                         code: "mismatched".into(),
                         detail: "wrong operation".into(),
                         retryable: false,
@@ -137,13 +182,10 @@ pub(super) async fn serve_runtime(
                 continue;
             }
             7 => {
-                let mut response: ResponseFrame =
-                    serde_json::from_str(&persistent_response(&request)).unwrap();
-                let ResponseFrame::OpenAgent(ref mut receipt) = response else {
-                    panic!("invalid Open receipt fixture requires an actual Open");
-                };
+                assert!(is_open_complete(&request), "fault 7 requires OpenComplete");
+                let mut receipt = open_complete_receipt(&request);
                 receipt.authority_fence += 1;
-                let body = serde_json::to_string(&response).unwrap();
+                let body = serde_json::to_string(&receipt).unwrap();
                 let _ = stream
                     .write_all(
                         format!(
@@ -276,7 +318,9 @@ pub(super) async fn serve_runtime(
             }
         } else {
             let mut content_type = "application/json";
-            let body = if request.starts_with("POST /runtime/control ") {
+            let body = if is_open_complete(&request) {
+                serde_json::to_string(&open_complete_receipt(&request)).unwrap()
+            } else if request.starts_with("POST /runtime/control ") {
                 if matches!(mode, Mode::WireError) {
                     serde_json::to_string(&ResponseFrame::Failure(crate::wire::WireFailure {
                         operation: crate::wire::WireOperation::Resources,
@@ -423,17 +467,6 @@ async fn read_request(stream: &mut (impl AsyncRead + Unpin)) -> Option<String> {
 fn persistent_response(request: &str) -> String {
     let (_, body) = request.split_once("\r\n\r\n").unwrap();
     let response = match serde_json::from_str::<RequestFrame>(body).unwrap() {
-        RequestFrame::OpenAgent(request) => {
-            let launch = request.request;
-            ResponseFrame::OpenAgent(FencedReceipt::new(request.authority_fence, AgentOpenReceipt {
-                operation_id: launch.operation_id,
-                request_sha256: launch.request_sha256,
-                agent_id: launch.agent_id,
-                cwd: launch.cwd,
-                home: launch.home,
-                conversation_id: None,
-            }))
-        },
         RequestFrame::CloseAgent(request) => ResponseFrame::CloseAgent(FencedReceipt::new(
             request.authority_fence,
             crate::wire::AgentCloseReceipt {
@@ -442,11 +475,6 @@ fn persistent_response(request: &str) -> String {
                 agent_id: request.request.agent_id,
             },
         )),
-        RequestFrame::Install(request) => ResponseFrame::Install(crate::InstallReceipt {
-            operation_id: request.operation_id,
-            request_sha256: request.request_sha256,
-            commands: vec![],
-        }),
         RequestFrame::RuntimeStatus(request) => ResponseFrame::RuntimeStatus(serde_json::from_value(json!({
             "sandbox_id":request.sandbox_id,"generation":request.generation,"home_identity":request.home_identity,
             "boot_id":"a".repeat(32),"installation_ready":true,"credential_ready":false,"restore_pending":false,"agent_processes":0
