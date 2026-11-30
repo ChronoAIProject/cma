@@ -21,6 +21,7 @@ pub(super) fn protected_setup_failure(error: AdapterError, phase: &'static str) 
         | AdapterError::NativePoolDrainUnrecordedClaim
         | AdapterError::NativePoolDrainAttachedMember
         | AdapterError::NativePoolConfigurationDrift
+        | AdapterError::DesktopStarting
         | AdapterError::DesktopFailed => AdapterError::Rejected,
         AdapterError::OperationIdentityConflict(_) => AdapterError::OperationIdentityConflict,
         AdapterError::RuntimeLedgerHold(_) => AdapterError::RuntimeLedgerHold,

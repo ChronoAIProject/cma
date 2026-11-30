@@ -271,6 +271,7 @@ fn terminal(error: &layer3_adapter::AdapterError) -> bool {
         | NativePoolDrainUnrecordedClaim
         | NativePoolDrainAttachedMember
         | NativePoolConfigurationDrift
+        | DesktopStarting
         | DesktopFailed => true,
         PromptNotWritten(_)
         | InputAuthorityUnavailable(_)

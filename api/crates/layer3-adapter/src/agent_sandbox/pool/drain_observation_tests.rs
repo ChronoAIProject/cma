@@ -236,3 +236,28 @@ async fn drain_requires_exact_named_pool_absence() {
     );
     no_writes(&fixture);
 }
+
+#[tokio::test]
+async fn zero_spares_requires_valid_durable_template_identity() {
+    let fixture = Fixture::new().await;
+    let binding = fixture.client.configure(&spec(), 0).await.unwrap().binding;
+    fixture.client.begin_retirement(&binding).await.unwrap();
+    zero(&fixture, &binding);
+    for wrong in [
+        NativePoolBinding {
+            template_name: "wrong-template".into(),
+            ..binding.clone()
+        },
+        NativePoolBinding {
+            template_uid: String::new(),
+            ..binding.clone()
+        },
+    ] {
+        assert!(fixture
+            .client
+            .request_spare_drain(&wrong, &[], &[])
+            .await
+            .is_err());
+    }
+    no_writes(&fixture);
+}

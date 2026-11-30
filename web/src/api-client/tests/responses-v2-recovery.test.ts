@@ -43,7 +43,10 @@ describe('Responses v2 admitted stream recovery', () => {
     );
     await expect(
       t.client.responsesV2.create(request, { onEvent: t.onEvent, onRecovery }),
-    ).rejects.toMatchObject({ code: 'response_review_required' });
+    ).rejects.toMatchObject({
+      code: 'response_review_required',
+      message: 'Needs review. Contact your CMA administrator about this response.',
+    });
     expect(t.onEvent.mock.calls.map(([event]) => event)).toEqual([events()[0], error]);
     expect(onRecovery).not.toHaveBeenCalled();
     expect(methods(t.fetch)).toEqual(['POST']);
@@ -185,15 +188,25 @@ describe('Responses v2 admitted stream recovery', () => {
     expect(t.onEvent.mock.calls.map(([event]) => event)).toEqual(events());
   });
 
-  it.each([401, 403, 404])('propagates HTTP %s after authorization changes', async (status) => {
+  it.each([
+    [401, 'resource_not_found', 'refused'],
+    [403, 'resource_not_found', 'refused'],
+    [404, 'resource_not_found', 'refused'],
+    [
+      409,
+      'response_review_required',
+      'Needs review. Contact your CMA administrator about this response.',
+    ],
+  ])('stops replay after HTTP %s with %s', async (status, code, message) => {
     const t = harness();
+    const onRecovery = vi.fn();
     t.fetch.mockResolvedValueOnce(prefix()).mockResolvedValueOnce(
       json(
         {
           error: {
             type: 'invalid_request_error',
-            code: 'resource_not_found',
-            message: 'refused',
+            code,
+            message,
             param: null,
           },
         },
@@ -201,9 +214,13 @@ describe('Responses v2 admitted stream recovery', () => {
       ),
     );
     await expect(
-      t.client.responsesV2.create(request, { onEvent: t.onEvent }),
-    ).rejects.toMatchObject({ status });
+      t.client.responsesV2.create(request, { onEvent: t.onEvent, onRecovery }),
+    ).rejects.toMatchObject({ status, code, message, isRetryable: false });
     expect(methods(t.fetch)).toEqual(['POST', 'GET']);
+    expect(String(t.fetch.mock.calls[1]![0])).toBe(
+      `https://cma.example/api/v2/responses/${responseId}/events?starting_after=4`,
+    );
+    expect(onRecovery).toHaveBeenCalledTimes(1);
   });
 
   it.each<Record<string, string>>([

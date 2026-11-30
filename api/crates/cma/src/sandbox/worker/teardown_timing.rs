@@ -75,6 +75,7 @@ pub(super) fn adapter_outcome(error: &AdapterError) -> &'static str {
         | AdapterError::NativePoolDrainUnrecordedClaim
         | AdapterError::NativePoolDrainAttachedMember
         | AdapterError::NativePoolConfigurationDrift
+        | AdapterError::DesktopStarting
         | AdapterError::DesktopFailed
         | AdapterError::SkillUpgradeRefused(_)
         | AdapterError::OperationIdentityConflict(_)

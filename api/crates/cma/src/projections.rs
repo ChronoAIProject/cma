@@ -305,6 +305,7 @@ impl AgentHistoryExporter for AdapterAgentHistoryExporter {
                     | AdapterError::NativePoolDrainUnrecordedClaim
                     | AdapterError::NativePoolDrainAttachedMember
                     | AdapterError::NativePoolConfigurationDrift
+                    | AdapterError::DesktopStarting
                     | AdapterError::DesktopFailed
                     | AdapterError::AccessRevoked
                     | AdapterError::SkillUpgradeRefused(_)
@@ -377,6 +378,7 @@ fn resource_failure(sandbox_id: &str, error: AdapterError) -> SandboxResourceRea
         | AdapterError::NativePoolDrainUnrecordedClaim
         | AdapterError::NativePoolDrainAttachedMember
         | AdapterError::NativePoolConfigurationDrift
+        | AdapterError::DesktopStarting
         | AdapterError::DesktopFailed
         | AdapterError::AccessRevoked
         | AdapterError::SkillUpgradeRefused(_)

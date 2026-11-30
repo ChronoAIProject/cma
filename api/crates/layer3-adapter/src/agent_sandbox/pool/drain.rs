@@ -71,7 +71,17 @@ impl AgentSandboxPools {
         adopted_claims: &[NativePoolClaim],
         terminal_claim_uids: &BTreeSet<String>,
     ) -> Result<NativePoolDrainStatus> {
-        let pool = self.read_spare_drain_pool(binding).await?;
+        // Confirmation also relies on the recorded template identity, even
+        // when the original template no longer exists in the provider.
+        if binding.config_sha256.get(..48).is_none_or(|prefix| {
+            binding.template_name.strip_prefix("cma-template-") != Some(prefix)
+        }) || !super::super::model::dns_label(&binding.template_uid)
+        {
+            return Err(rejected(
+                "native spare drain binding has another template authority",
+            ));
+        }
+        let pool = self.read_retirement_pool(binding).await?;
         let mut deleted_pool = false;
         if let Some(pool) = pool {
             retirement_marker(&pool)?;

@@ -8,8 +8,7 @@ use super::{
         assignment_names, has_spare_dependents, prove_detached_from_pool, prove_unclaimed_spare,
     },
     AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest,
-    NativePoolDrainStatus, NativePoolHomeOrigin, Result, API_VERSION, DIGEST_ANNOTATION,
-    NATIVE_HOME_ANNOTATION, OWNER_LABEL,
+    NativePoolDrainStatus, NativePoolHomeOrigin, Result, NATIVE_HOME_ANNOTATION, OWNER_LABEL,
 };
 use crate::{AdapterError, HomeVolumeAttachment};
 use kube::{api::DynamicObject, ResourceExt};
@@ -45,7 +44,7 @@ impl AgentSandboxPools {
         let Some(status) = status else {
             return Ok(None);
         };
-        let current = self.read_spare_drain_pool(binding).await?;
+        let current = self.read_retirement_pool(binding).await?;
         let Some(current) = current else {
             return Ok(Some(NativePoolDrainStatus::Pending));
         };
@@ -65,48 +64,6 @@ impl AgentSandboxPools {
             return Ok(Some(NativePoolDrainStatus::Pending));
         }
         Ok(Some(status))
-    }
-
-    // The marked, read-only observation uses the original pool metadata.
-    // The later mutation path still verifies the complete pool and template.
-    pub(super) async fn read_spare_drain_pool(
-        &self,
-        binding: &NativePoolBinding,
-    ) -> Result<Option<DynamicObject>> {
-        let digest = model::policy_digest(
-            &self.config.namespace,
-            &self.config.deployment,
-            &binding.pod_policy,
-            &binding.spec,
-        )?;
-        if binding.config_sha256 != digest
-            || binding.name != model::pool_name(&digest)
-            || binding.template_name != format!("cma-template-{}", &digest[..48])
-            || ![&binding.uid, &binding.template_uid]
-                .into_iter()
-                .all(|uid| super::super::model::dns_label(uid))
-        {
-            return Err(rejected("native retirement binding has another authority"));
-        }
-        let pool = self.get_original_retirement_pool(binding).await?;
-        if let Some(pool) = &pool {
-            if pool.uid().as_deref() != Some(binding.uid.as_str()) {
-                return Err(AdapterError::NativePoolBindingUidMismatch);
-            }
-            if pool.name_any() != binding.name
-                || pool.namespace().as_deref() != Some(self.config.namespace.as_str())
-                || pool.types.as_ref().is_none_or(|types| {
-                    types.api_version != API_VERSION || types.kind != "SandboxWarmPool"
-                })
-                || pool.labels().get(OWNER_LABEL) != Some(&self.config.deployment)
-                || pool.annotations().get(DIGEST_ANNOTATION) != Some(&binding.config_sha256)
-                || pool.resource_version().as_deref().is_none_or(str::is_empty)
-                || !super::retirement_inventory::owners(pool).is_empty()
-            {
-                return Err(rejected("native retirement pool metadata changed"));
-            }
-        }
-        Ok(pool)
     }
 
     fn observe_home_origins(

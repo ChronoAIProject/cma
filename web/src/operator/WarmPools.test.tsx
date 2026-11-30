@@ -61,6 +61,7 @@ describe('native warm pool operations', () => {
           image: oldImage,
           target_replicas: 0,
           ready_replicas: 0,
+          provider_target_replicas: 0,
           status: 'disabled',
         },
       ],
@@ -72,7 +73,7 @@ describe('native warm pool operations', () => {
     });
     render(<WarmPools client={client} />);
     await screen.findByText('Default configuration');
-    const summary = screen.getByText('Previous runtime pools (1)');
+    const summary = screen.getByText('Retained previous templates (1)');
     expect(summary.closest('details')).not.toHaveAttribute('open');
     const cards = screen.getAllByRole('row', { name: /Warm pool/ });
     expect(cards[0]).toBeVisible();
@@ -87,7 +88,10 @@ describe('native warm pool operations', () => {
     expect(
       within(previous).queryByRole('button', { name: 'Update target' }),
     ).not.toBeInTheDocument();
-    expect(within(previous).getByRole('button', { name: 'Disable pool' })).toBeDisabled();
+    expect(
+      within(previous).queryByRole('button', { name: 'Disable pool' }),
+    ).not.toBeInTheDocument();
+    expect(within(previous).getByText('Drained')).toBeVisible();
     expect(client.admin.resizeWarmPool).not.toHaveBeenCalled();
   });
 
@@ -123,8 +127,9 @@ describe('native warm pool operations', () => {
       target_replicas: 0,
     });
     await waitFor(() =>
-      expect(within(card).getByRole('button', { name: 'Disable pool' })).toBeDisabled(),
+      expect(within(card).queryByRole('button', { name: 'Disable pool' })).not.toBeInTheDocument(),
     );
+    expect(within(card).getByText('Retiring')).toBeVisible();
     expect(history).toHaveAttribute('open');
     expect(cell(card, 'Ready')).toHaveTextContent('2');
     expect(
@@ -254,6 +259,7 @@ describe('native warm pool operations', () => {
           image: oldImage,
           target_replicas: 0,
           ready_replicas: 0,
+          provider_target_replicas: 0,
           status: 'disabled',
         },
       ],
@@ -265,11 +271,12 @@ describe('native warm pool operations', () => {
       ...config,
     });
     render(<WarmPools client={client} />);
-    const summary = await screen.findByText('Previous runtime pools (1)');
+    const summary = await screen.findByText('Retained previous templates (1)');
     await user.click(summary);
     const previous = within(
-      screen.getByRole('table', { name: 'Shared desktop runtime previous pools' }),
+      screen.getByRole('table', { name: 'Shared desktop runtime retained previous templates' }),
     ).getByRole('row', { name: /Warm pool/ });
+    expect(previous).toBeVisible();
     expect(previous).toHaveTextContent(oldImage);
     expect(within(previous).queryByRole('button', { name: 'Update target' })).toBeNull();
     if (config.machine_image) {
