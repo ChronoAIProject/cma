@@ -1,6 +1,8 @@
 use super::*;
 mod canary_and_candidate_tests;
 mod machine;
+mod standard_size;
+mod unsettled_subreason;
 use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
 
 impl MongoNativeWarmPools {
@@ -71,13 +73,14 @@ async fn activation_is_immutable_and_old_process_cannot_retire_new_release() {
         drain_homes_only(vec![])
     );
     let current = store.find("current").await.unwrap().unwrap();
+    let old_uri = &old.plan.spec.image.uri;
     assert!(store
-        .retirement_homes(&current, &old.plan.spec.image.uri)
+        .retirement_homes(&current, old_uri)
         .await
         .unwrap()
         .is_none());
     assert!(store
-        .retirement_drain_homes(&current, &old.plan.spec.image.uri)
+        .retirement_drain_homes(&current, old_uri)
         .await
         .unwrap()
         .is_none());
@@ -185,11 +188,7 @@ async fn fresh_scan_blocks_old_runtime_and_late_allocations_and_corrupt_authorit
     // A native-pool Sandbox still running the retiring pool's image blocks definition removal.
     let doc = crate::store::sandboxes::sandbox_document(&native_sandbox, 0).unwrap();
     sandboxes.insert_one(doc).await.unwrap();
-    assert!(store
-        .retirement_homes(&old, &image)
-        .await
-        .unwrap()
-        .is_none());
+    assert_eq!(store.retirement_homes(&old, &image).await.unwrap(), None);
     sandboxes.delete_many(doc! {}).await.unwrap();
     assert_eq!(
         store.retirement_homes(&old, &image).await.unwrap(),
@@ -202,11 +201,7 @@ async fn fresh_scan_blocks_old_runtime_and_late_allocations_and_corrupt_authorit
     sandbox.runtime = None;
     let doc = crate::store::sandboxes::sandbox_document(&sandbox, 0).unwrap();
     sandboxes.insert_one(doc).await.unwrap();
-    assert!(store
-        .retirement_homes(&old, &image)
-        .await
-        .unwrap()
-        .is_none());
+    assert_eq!(store.retirement_homes(&old, &image).await.unwrap(), None);
     sandboxes
         .update_one(
             doc! {"_id":sandbox.id.as_str()},
@@ -461,15 +456,15 @@ async fn drain_blocks_unowned_prepared_and_legacy_warm_allocations_before_their_
         .unwrap()
         .unwrap();
     assert!(unowned.home.is_none());
-    assert!(store
-        .retirement_drain_homes(&old, &image)
-        .await
-        .unwrap()
-        .is_none());
+    let empty = drain_homes_only(vec![]);
+    assert_eq!(
+        store.retirement_drain_homes(&old, &image).await.unwrap(),
+        None
+    );
     prepared.delete_many(doc! {}).await.unwrap();
     assert_eq!(
         store.retirement_drain_homes(&old, &image).await.unwrap(),
-        drain_homes_only(vec![])
+        empty
     );
     let legacy = db.collection::<Document>("warm_sandboxes");
     let mut warm =
@@ -478,11 +473,10 @@ async fn drain_blocks_unowned_prepared_and_legacy_warm_allocations_before_their_
         .insert_one(crate::store::warm_sandboxes::document(&warm).unwrap())
         .await
         .unwrap();
-    assert!(store
-        .retirement_drain_homes(&old, &image)
-        .await
-        .unwrap()
-        .is_none());
+    assert_eq!(
+        store.retirement_drain_homes(&old, &image).await.unwrap(),
+        None
+    );
     warm.state = layer2_core::sandbox::WarmSandboxState::Retired;
     legacy
         .replace_one(
@@ -493,7 +487,7 @@ async fn drain_blocks_unowned_prepared_and_legacy_warm_allocations_before_their_
         .unwrap();
     assert_eq!(
         store.retirement_drain_homes(&old, &image).await.unwrap(),
-        drain_homes_only(vec![])
+        empty
     );
     db.drop().await.unwrap();
 }

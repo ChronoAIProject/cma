@@ -114,6 +114,9 @@ fn main() {
 #[tokio::main]
 async fn run() {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
+    if store::native_cold_pool_retirements::rollback::command(&arguments).await {
+        return;
+    }
     if arguments
         .first()
         .is_some_and(|command| command == native_dispatch_evidence::COMMAND)

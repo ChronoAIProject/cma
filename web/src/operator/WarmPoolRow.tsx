@@ -12,6 +12,7 @@ import { FailureNotice } from './records';
 import { isDrainedHistoricalPool, WarmPoolDiagnostics } from './WarmPoolDiagnostics';
 import { validPoolNumber } from './WarmPoolFields';
 import { WarmPoolImage } from './WarmPoolImage';
+import { warmPoolIdentity, warmPoolImageContext, warmPoolSizeLabel } from './warmPoolLabels';
 
 const STATUS = {
   pending: { label: 'Pending', tone: 'active' },
@@ -51,6 +52,7 @@ export function WarmPoolRow({
   defaultConfiguration = false,
   matchingSize = false,
   runtimeVersion,
+  disambiguator,
   onChanged,
 }: {
   readonly client: OperatorClient;
@@ -60,6 +62,7 @@ export function WarmPoolRow({
   readonly defaultConfiguration?: boolean;
   readonly matchingSize?: boolean;
   readonly runtimeVersion?: string | undefined;
+  readonly disambiguator?: string | undefined;
   readonly onChanged: (pool: WarmPoolView) => void;
 }) {
   const [target, setTarget] = useState(String(pool.target_replicas));
@@ -122,7 +125,9 @@ export function WarmPoolRow({
   }
   const ready = pool.observed ? pool.ready_replicas : null;
   const pending = ready === null ? null : Math.max(0, pool.target_replicas - ready);
-  const label = `${String(pool.cpu_millis)} millicores / ${String(pool.memory_mib)} MiB`;
+  const label = warmPoolSizeLabel(pool);
+  const poolLabel = warmPoolIdentity(pool, runtimeVersion, disambiguator);
+  const imageContext = warmPoolImageContext(pool, disambiguator);
   const status = STATUS[pool.status];
   const retiringAtZero = previousRuntime && pool.target_replicas === 0;
   const note =
@@ -137,7 +142,9 @@ export function WarmPoolRow({
       <tr aria-label={`Warm pool ${label}`}>
         <TableCell>
           <span className="warm-pool-size">{label}</span>
-          {previousRuntime ? <WarmPoolImage image={pool.image} version={runtimeVersion} /> : null}
+          {previousRuntime ? (
+            <WarmPoolImage image={pool.image} version={runtimeVersion} context={imageContext} />
+          ) : null}
           {currentDefault ? (
             <span className="warm-pool-tag">Used for new default-size Agents</span>
           ) : null}
@@ -147,11 +154,13 @@ export function WarmPoolRow({
           {matchingSize ? <span className="warm-pool-tag">For matching size</span> : null}
           {pool.config_sha256 ? (
             <details className="warm-pool-config">
-              <summary>Pool configuration</summary>
+              <summary aria-label={`Pool configuration — ${poolLabel}`}>Pool configuration</summary>
               <code className="warm-pool-reference">{pool.config_sha256}</code>
             </details>
           ) : null}
-          {pool.reconciliation_failure === undefined ? <WarmPoolDiagnostics pool={pool} /> : null}
+          {pool.reconciliation_failure === undefined ? (
+            <WarmPoolDiagnostics pool={pool} poolLabel={poolLabel} />
+          ) : null}
         </TableCell>
         <TableCell>
           <Badge tone={status.tone}>{status.label}</Badge>
@@ -229,7 +238,7 @@ export function WarmPoolRow({
               </p>
             ) : null}
             {pool.reconciliation_failure !== undefined ? (
-              <WarmPoolDiagnostics pool={pool} defaultOpen />
+              <WarmPoolDiagnostics pool={pool} poolLabel={poolLabel} defaultOpen />
             ) : null}
             <FailureNotice failure={failure} />
             {needsReview ? (

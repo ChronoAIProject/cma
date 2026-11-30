@@ -168,11 +168,6 @@ pub fn apply_sandbox_runtime_loss(
         if let Some(outcome) = precheck_agent_recovery(current, agent, request)? {
             return Ok(SandboxRuntimeLossApplication::Complete(outcome));
         }
-        if request.native_retirement_finality && !retirement_debt_is_local(agent) {
-            return Ok(SandboxRuntimeLossApplication::Complete(
-                SandboxRuntimeLossOutcome::NotEligible,
-            ));
-        }
         if !agent.status.is_live() {
             continue;
         }
@@ -322,20 +317,60 @@ fn validate_agent_identity<'a>(
     Ok(())
 }
 
+#[doc(hidden)]
+pub fn is_native_retirement_sandbox(sandbox: &Sandbox) -> bool {
+    sandbox
+        .runtime
+        .as_ref()
+        .is_some_and(|binding| binding.runtime_id.starts_with("agent-sandbox:"))
+        || sandbox
+            .lifecycle
+            .suspended_runtime
+            .as_deref()
+            .is_some_and(|binding| binding.runtime_id.starts_with("agent-sandbox:"))
+        || sandbox
+            .lifecycle
+            .home
+            .as_ref()
+            .is_some_and(|home| home.request.policy.is_native_vct())
+}
+
+fn non_native_retirement_restart_eligible(
+    sandbox: &Sandbox,
+    request: &SandboxRuntimeLossRequest,
+) -> bool {
+    sandbox.status == SandboxStatus::Retiring
+        && sandbox.work.step == super::super::SandboxWorkStep::StopAgents
+        && !request.native_retirement_finality
+        && !request.retain_runtime
+        && !is_native_retirement_sandbox(sandbox)
+        && sandbox.lifecycle.suspended_runtime.is_none()
+        && sandbox.runtime.as_ref().is_some_and(|binding| {
+            binding.boot_id.is_some()
+                && binding
+                    .provision_generation
+                    .is_some_and(|generation| generation > 0)
+        })
+}
+
 fn precheck_agent_recovery(
     sandbox: &Sandbox,
     agent: &Agent,
     request: &SandboxRuntimeLossRequest,
 ) -> Result<Option<SandboxRuntimeLossOutcome>, SandboxStoreError> {
-    if sandbox.status == SandboxStatus::Retiring
-        && !request.native_retirement_finality
-        && matches!(
+    if sandbox.status == SandboxStatus::Retiring {
+        if matches!(
             agent.work.step,
             crate::sandbox::AgentWorkStep::RestartConversation
                 | crate::sandbox::AgentWorkStep::RestartTeardown
-        )
-    {
-        return Ok(Some(SandboxRuntimeLossOutcome::NotEligible));
+        ) && !request.native_retirement_finality
+            && !non_native_retirement_restart_eligible(sandbox, request)
+        {
+            return Ok(Some(SandboxRuntimeLossOutcome::NotEligible));
+        }
+        if !retirement_debt_is_local(agent) {
+            return Ok(Some(SandboxRuntimeLossOutcome::NotEligible));
+        }
     }
     let updated_at = seconds_from_rfc3339(&agent.updated_at)
         .ok_or_else(|| corrupt("stored Agent update time is invalid"))?;

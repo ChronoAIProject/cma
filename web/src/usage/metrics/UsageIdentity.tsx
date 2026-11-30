@@ -10,11 +10,14 @@ export function compactIdentity(value: string): string {
 export function UsageIdentity({
   value,
   label,
+  context,
 }: {
   readonly value: string;
   readonly label: string;
+  readonly context?: string;
 }) {
   const [feedback, setFeedback] = useState('');
+  const copyLabel = context ? `Copy ${label} for ${context}` : `Copy ${label}`;
   return (
     <div className="usage-identity">
       <code title={value} tabIndex={0} aria-label={`${label}: ${value}`}>
@@ -23,8 +26,8 @@ export function UsageIdentity({
       <Button
         size="sm"
         icon={<IconCopyOutline16 />}
-        aria-label={`Copy ${label}`}
-        title={`Copy ${label}`}
+        aria-label={copyLabel}
+        title={copyLabel}
         onClick={() => {
           void Promise.resolve()
             .then(() => navigator.clipboard.writeText(value))
