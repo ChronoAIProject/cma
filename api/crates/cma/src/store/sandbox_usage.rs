@@ -241,11 +241,14 @@ pub(super) async fn record_collections(
         .map(read_state)
         .transpose()
         .map_err(TransactionEventError::Domain)?;
-    if previous
-        .as_ref()
-        .is_some_and(|state| state.owner != sandbox.owner)
-    {
-        return Err(TransactionEventError::Domain(SandboxStoreError::Conflict));
+    if let Some(previous) = &previous {
+        let created_at =
+            layer2_core::sandbox_usage::timestamp(&sandbox.created_at).map_err(|error| {
+                TransactionEventError::Domain(SandboxStoreError::Corrupt(error.to_string()))
+            })?;
+        if previous.owner != sandbox.owner || previous.created_at != created_at {
+            return Err(TransactionEventError::Domain(SandboxStoreError::Conflict));
+        }
     }
     // Compare the usage watermark with the aggregate BEFORE this write. Legacy
     // replicas can mutate it during the first rolling overlap; their missing
