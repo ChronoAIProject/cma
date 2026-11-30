@@ -53,9 +53,11 @@ export function SandboxRuntimeUpdate({
   busy,
   onAccepted,
   sandboxStatus,
+  parkedConversation = false,
   technicalDetails = 'inline',
 }: {
   readonly sandboxStatus?: SandboxDetail['status'];
+  readonly parkedConversation?: boolean;
   readonly technicalDetails?: 'inline' | 'disclosure';
   readonly client: CmaWebClient;
   readonly sandboxId: string;
@@ -83,13 +85,24 @@ export function SandboxRuntimeUpdate({
     command.intent !== undefined && !command.intent.receipt && !command.intent.refused;
   const submitting = command.busy;
   const state = current.state;
+  const parked = parkedConversation && state === 'failed';
+  const recoveryConflict = parked ? command.intent?.recoveryConflict : undefined;
+  const requesting = submitting && !parked;
+  const unconfirmed = unresolved && !parked;
   const unavailableUpdate = state === 'available' && !current.canUpdate;
-  const copy = unavailableUpdate
+  const copy = parked
     ? {
-        title: 'Runtime update unavailable',
-        detail: 'A newer managed runtime version is available.',
+        title: 'Runtime update paused',
+        detail: current.preservesHome
+          ? 'The update stopped while reopening your conversation. Your home and conversation history are retained. New turns are paused.'
+          : 'The update stopped while reopening your conversation. New turns are paused.',
       }
-    : statusCopy[state];
+    : unavailableUpdate
+      ? {
+          title: 'Runtime update unavailable',
+          detail: 'A newer managed runtime version is available.',
+        }
+      : statusCopy[state];
   const lifecycle = runtimeLifecycleNotice(sandboxStatus, current, stale);
   const blockedReason =
     sandboxStatus === 'failed' && unavailableUpdate
@@ -97,25 +110,29 @@ export function SandboxRuntimeUpdate({
       : current.blockedReason;
   const title =
     lifecycle?.title ??
-    (submitting
+    (requesting
       ? 'Requesting runtime update'
-      : unresolved
+      : unconfirmed
         ? 'Runtime update unconfirmed'
         : copy.title);
   const complete = !unresolved && state === 'up_to_date' && current.completedAt !== undefined;
-  const animate = submitting || state === 'updating';
-  const message = !submitting ? command.intent?.message : undefined;
+  const animate = requesting || state === 'updating';
+  const message = recoveryConflict
+    ? 'Recovery could not start. Contact your deployment operator if retry keeps failing.'
+    : !submitting
+      ? command.intent?.message
+      : undefined;
   const target = unresolved ? command.intent?.target : current.targetVersion;
   const unavailable = client.updateSandboxRuntime === undefined || stale || busy || submitting;
   const failure =
-    state === 'failed' && !unresolved && !submitting && !stale && !busy
+    state === 'failed' && !parked && !unresolved && !submitting && !stale && !busy
       ? failedUpdateMessage(current, current.canUpdate && !unavailable)
       : undefined;
 
   return (
     <section className="sandbox-page__band" aria-label="Runtime">
       <h2>Runtime</h2>
-      <div className="sandbox-recovery" data-state={submitting ? 'requesting' : state}>
+      <div className="sandbox-recovery" data-state={requesting ? 'requesting' : state}>
         <div className="sandbox-recovery__icon" aria-hidden="true">
           <StateDot
             size={10}
@@ -142,14 +159,17 @@ export function SandboxRuntimeUpdate({
           {lifecycle || !failure ? (
             <p key={title} className="sandbox-recovery__stage">
               {lifecycle?.detail ??
-                (submitting
+                (requesting
                   ? 'Saving your update request.'
-                  : unresolved
+                  : unconfirmed
                     ? 'The result of your update request has not been confirmed.'
                     : copy.detail)}
             </p>
           ) : null}
-          {current.preservesHome && sandboxStatus !== 'retired' && sandboxStatus !== 'retiring' ? (
+          {!parked &&
+          current.preservesHome &&
+          sandboxStatus !== 'retired' &&
+          sandboxStatus !== 'retiring' ? (
             <p>Your existing home disk, files and conversations are preserved.</p>
           ) : null}
           <Presence>{failure ? <p role="alert">{failure}</p> : null}</Presence>
@@ -173,12 +193,18 @@ export function SandboxRuntimeUpdate({
             sandboxId={sandboxId}
             update={current}
             target={target}
+            recoveryRequestId={recoveryConflict?.requestId}
             sandboxStatus={sandboxStatus}
             copyable
           />
         </details>
       ) : (
-        <SandboxRuntimeFacts update={current} target={target} sandboxStatus={sandboxStatus} />
+        <SandboxRuntimeFacts
+          update={current}
+          target={target}
+          recoveryRequestId={recoveryConflict?.requestId}
+          sandboxStatus={sandboxStatus}
+        />
       )}
       {unresolved ? (
         <Button disabled={unavailable} onClick={command.retry}>
@@ -193,6 +219,7 @@ export function SandboxRuntimeUpdate({
               state === 'failed'
                 ? (current.targetVersion ?? current.latestVersion)
                 : current.latestVersion,
+              parked,
             )
           }
         >
