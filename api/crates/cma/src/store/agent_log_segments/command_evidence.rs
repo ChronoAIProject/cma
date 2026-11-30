@@ -6,7 +6,11 @@ use super::{
     projection::{self, EvidenceRecord},
     read_format, read_head, Head, EVIDENCE,
 };
-use crate::store::{agent_log_integrity::TransactionLogError, sandbox_mongo::MongoSandboxStore};
+use crate::store::{
+    agent_log_integrity::TransactionLogError,
+    sandbox_mongo::MongoSandboxStore,
+    task_audit::{measure_evidence_read, EvidenceRead},
+};
 use layer2_core::sandbox::{
     agent_io::{AdmittedAgentCommand, AgentCommand, CertifiedCommandSource, CommandEvidence},
     Agent, AgentLogKind, AgentLogProjectionState,
@@ -208,14 +212,16 @@ async fn pending_approval(
     turn: u64,
     session: &mut ClientSession,
 ) -> Result<Option<(String, u64)>> {
-    let Some(row) = collection(store, EVIDENCE)
+    let evidence = collection(store, EVIDENCE);
+    let query = evidence
         .find_one(doc! {
             "agent_id": &head.agent_id, "incarnation": &head.incarnation,
             "evidence_generation": &head.evidence_generation, "kind": "approval",
             "record.epoch": turn as i64, "record.request_sequence": {"$gt": 0_i64},
         })
         .sort(doc! {"record.request_sequence":1,"entity_key":1})
-        .session(&mut *session)
+        .session(&mut *session);
+    let Some(row) = measure_evidence_read(EvidenceRead::SegmentedPoint, query)
         .await
         .map_err(TransactionLogError::Driver)?
     else {

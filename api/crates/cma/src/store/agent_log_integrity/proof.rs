@@ -1,6 +1,7 @@
 //! Bounded trusted-prefix checks and fail-closed invalidation.
 use super::*;
 use crate::store::agent_log_segments::capture::preview_budget::PreviewBudget;
+use crate::store::task_audit::{measure_evidence_read, EvidenceRead};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 
 pub(super) async fn validate_summary(
@@ -275,8 +276,7 @@ pub(super) async fn point_read(
     } else {
         find
     };
-    let raw = find
-        .session(session)
+    let raw = measure_evidence_read(EvidenceRead::LegacyIntegrityPoint, find.session(session))
         .await
         .map_err(TransactionLogError::Driver)?;
     if let Some(raw) = &raw {
