@@ -60,7 +60,7 @@ function MetricsDashboardContent({
   readonly onSelection: (value: Selection) => void;
   readonly active?: boolean;
   readonly measured?: boolean;
-  readonly actions?: (row: UsageMetricRow, disabled: boolean) => ReactNode;
+  readonly actions?: (row: UsageMetricRow, disabled: boolean, identity?: string) => ReactNode;
   readonly agentPicker?: (draft: Selection, update: (value: Selection) => void) => ReactNode;
 }) {
   const effectiveSelection = useMemo(
@@ -143,7 +143,7 @@ function MetricsDashboardContent({
   const report = !failure ? displayedReport : undefined;
   const reportStale = state.stale || Boolean(preview) || Boolean(state.error);
   const safeActions = actions
-    ? (row: UsageMetricRow) => actions(row, state.busy || reportStale)
+    ? (row: UsageMetricRow, identity?: string) => actions(row, state.busy || reportStale, identity)
     : undefined;
   const resourceDetails = report && (
     <>

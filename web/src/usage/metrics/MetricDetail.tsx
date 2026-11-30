@@ -12,6 +12,7 @@ import { usageRowStatusPresentation } from './lifecyclePresentation';
 import { useUsageRead } from './useReport';
 import { metricLabels, type MetricsClient } from './model';
 import { invalidatesUsageReport, type MetricsFailure } from './failure';
+import { sandboxRowIdentity } from './sandboxRowIdentity';
 
 export function MetricDetail({
   api,
@@ -38,7 +39,7 @@ export function MetricDetail({
   readonly onClose: () => void;
   readonly onOwner?: (owner: string) => void;
   readonly onFailure: (failure: MetricsFailure) => void;
-  readonly actions?: (row: UsageMetricRow) => ReactNode;
+  readonly actions?: (row: UsageMetricRow, identity?: string) => ReactNode;
 }) {
   const [showHistory, setShowHistory] = useState(false);
   const historyToggle = useRef<HTMLButtonElement>(null);
@@ -110,7 +111,7 @@ export function MetricDetail({
               View this owner's usage
             </Button>
           )}
-          {actions?.(detail.data.row)}
+          {actions?.(detail.data.row, sandboxRowIdentity(detail.data.row))}
           {measured ? (
             <div className="usage-metric-cards">
               {(['cpu', 'memory', 'disk'] as const).map((metric) => (
