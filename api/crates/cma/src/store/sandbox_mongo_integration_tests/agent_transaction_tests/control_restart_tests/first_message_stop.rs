@@ -10,6 +10,19 @@ struct ClosedProcess {
     observations: AtomicUsize,
 }
 
+pub(in crate::store::sandbox_mongo_integration_tests) fn restart_with_close_proof(
+    store: Arc<MongoSandboxStore>,
+    source: AgentRestartSource,
+) -> Arc<AgentRestartService> {
+    AgentRestartService::new(
+        store,
+        Arc::new(ClosedProcess {
+            source,
+            observations: AtomicUsize::new(0),
+        }),
+    )
+}
+
 #[async_trait::async_trait]
 impl AgentRestartObservation for ClosedProcess {
     async fn prove_closed(
