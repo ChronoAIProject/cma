@@ -7,28 +7,28 @@ use crate::mutation_ledger::{
 };
 use layer3_adapter::wire::v4::PurgeAgentSlotReceipt;
 
-fn purge(fence: u64) -> Mutation {
+fn purge(slot: &str, fence: u64) -> Mutation {
     Mutation {
         scope: MutationScope::AgentSlot {
             workspace: "workspace".into(),
-            slot: "retired-slot".into(),
+            slot: slot.into(),
         },
         action: "purge_agent_slot",
-        rt_op_id: format!("{:x}", Sha256::digest(format!("purge-{fence}"))),
+        rt_op_id: format!("{:x}", Sha256::digest(format!("purge-{slot}-{fence}"))),
         originating_fence: fence,
-        fingerprint: Sha256::digest(format!("purge-request-{fence}")).into(),
+        fingerprint: Sha256::digest(format!("purge-request-{slot}-{fence}")).into(),
         descendants: Descendants::Preserve,
         lifetime: MutationLifetime::Home,
         historical_workspace: Some("workspace".into()),
-        historical_worktree: Some("retired-slot".into()),
+        historical_worktree: Some(slot.into()),
     }
 }
 
-async fn complete_purge(source: &Ledger, fence: u64) {
-    let mutation = purge(fence);
+async fn complete_purge(source: &Ledger, slot: &str, fence: u64) {
+    let mutation = purge(slot, fence);
     let receipt = PurgeAgentSlotReceipt {
         rt_op_id: mutation.rt_op_id.clone(),
-        slot: AgentSlot::new("retired-slot"),
+        slot: AgentSlot::new(slot),
     };
     let permit = source
         .admit_mutation(fence, mutation)
@@ -59,9 +59,9 @@ async fn bounded_retirement_publication_lost_reply_recovers_pinned_reference() {
         .await
         .unwrap();
     let store = source.store_id().await.unwrap();
-    complete_purge(&source, 1).await;
+    complete_purge(&source, "retired-slot", 1).await;
     let original = source
-        .read_bounded_retirement_evidence(store.clone(), purge(1))
+        .read_bounded_retirement_evidence(store.clone(), purge("retired-slot", 1))
         .await
         .unwrap();
     let original_bytes = original.encode().unwrap();
@@ -84,7 +84,7 @@ async fn bounded_retirement_publication_lost_reply_recovers_pinned_reference() {
             .unwrap();
     assert_eq!(reference.archive_id, fixture.id);
     assert_eq!(reference.store_id, store);
-    assert_eq!(reference.operation_id, purge(1).rt_op_id);
+    assert_eq!(reference.operation_id, purge("retired-slot", 1).rt_op_id);
     assert_eq!(reference.active_revision, original.active_revision());
     assert_eq!(reference.sha256, digest_bytes(&original_bytes));
 
@@ -101,15 +101,15 @@ async fn bounded_retirement_publication_lost_reply_recovers_pinned_reference() {
     )
     .await
     .unwrap();
-    complete_purge(&source, 2).await;
+    complete_purge(&source, "unrelated-slot", 1).await;
     let fresh = source
-        .read_bounded_retirement_evidence(store.clone(), purge(1))
+        .read_bounded_retirement_evidence(store.clone(), purge("retired-slot", 1))
         .await
         .unwrap();
     assert!(fresh.active_revision() > reference.active_revision);
     assert_ne!(fresh.encode().unwrap(), original_bytes);
     let conflicting = archive
-        .prepare_bounded_retirement_evidence(&source, store.clone(), purge(1))
+        .prepare_bounded_retirement_evidence(&source, store.clone(), purge("retired-slot", 1))
         .await
         .unwrap();
     assert!(archive
@@ -118,7 +118,7 @@ async fn bounded_retirement_publication_lost_reply_recovers_pinned_reference() {
         .is_err());
     assert_eq!(
         archive
-            .read_bounded_retirement_evidence(reference.clone(), purge(1))
+            .read_bounded_retirement_evidence(reference.clone(), purge("retired-slot", 1))
             .await
             .unwrap()
             .encode()
@@ -126,14 +126,14 @@ async fn bounded_retirement_publication_lost_reply_recovers_pinned_reference() {
         original_bytes
     );
     assert!(archive
-        .prepare_bounded_retirement_evidence(&source, store.clone(), purge(999))
+        .prepare_bounded_retirement_evidence(&source, store.clone(), purge("retired-slot", 999))
         .await
         .is_err());
-    for fence in 3..=257 {
-        complete_purge(&source, fence).await;
+    for fence in 2..=257 {
+        complete_purge(&source, "retired-slot", fence).await;
     }
     assert!(source
-        .read_bounded_retirement_evidence(store, purge(1))
+        .read_bounded_retirement_evidence(store, purge("retired-slot", 1))
         .await
         .is_err());
     source.close().await.unwrap();
@@ -151,7 +151,7 @@ async fn bounded_retirement_publication_lost_reply_recovers_pinned_reference() {
     .unwrap();
     assert_eq!(
         archive
-            .read_bounded_retirement_evidence(reference.clone(), purge(1))
+            .read_bounded_retirement_evidence(reference.clone(), purge("retired-slot", 1))
             .await
             .unwrap(),
         original
@@ -159,17 +159,17 @@ async fn bounded_retirement_publication_lost_reply_recovers_pinned_reference() {
     let mut changed = reference.clone();
     changed.sha256 = "f".repeat(64);
     assert!(archive
-        .read_bounded_retirement_evidence(changed, purge(1))
+        .read_bounded_retirement_evidence(changed, purge("retired-slot", 1))
         .await
         .is_err());
     let mut changed = reference.clone();
     changed.archive_id = uuid::Uuid::new_v4().to_string();
     assert!(archive
-        .read_bounded_retirement_evidence(changed, purge(1))
+        .read_bounded_retirement_evidence(changed, purge("retired-slot", 1))
         .await
         .is_err());
     assert!(archive
-        .read_bounded_retirement_evidence(reference, purge(2))
+        .read_bounded_retirement_evidence(reference, purge("retired-slot", 2))
         .await
         .is_err());
     archive.close().await.unwrap();
@@ -210,7 +210,7 @@ fn bounded_publication_crash_helper() {
                 .prepare_bounded_retirement_evidence(
                     &source,
                     source.store_id().await.unwrap(),
-                    purge(1),
+                    purge("retired-slot", 1),
                 )
                 .await
                 .unwrap();
