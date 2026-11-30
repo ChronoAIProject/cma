@@ -4,13 +4,17 @@ use super::fenced_timeout::{Confirmed, ExecError, OperationContext, Outcome};
 use super::SandboxWorker;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::store::MongoSandboxStore;
-use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
+use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxLifecycleOperation, SandboxStatus, SandboxWorkStep};
 use layer2_core::{rfc3339_at, SandboxId};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
+use tokio::sync::Mutex as AsyncMutex;
+
+const SWEEP_PAGES: usize = 4;
+type SandboxDuePage = DuePage<SandboxId, (i64, SandboxId)>;
 
 #[async_trait::async_trait]
 pub(crate) trait SandboxReceiverCustody: Send + Sync {
@@ -25,7 +29,12 @@ pub(crate) trait SandboxReceiverCustody: Send + Sync {
 
 #[async_trait::async_trait]
 pub(super) trait ScopedSandboxOperations: Send + Sync {
-    fn store(&self) -> &MongoSandboxStore;
+    async fn next_due_page(
+        &self,
+        routing: &DispatchRouting,
+        revision: u64,
+        now_ms: i64,
+    ) -> Result<Option<SandboxDuePage>, SandboxStoreError>;
 
     async fn claim_in(
         &self,
@@ -44,14 +53,52 @@ struct RegisteredSandboxOperations<C, E> {
     store: Arc<MongoSandboxStore>,
     custody: C,
     effects: E,
+    cursor: AsyncMutex<Option<ScopedCursor<(i64, SandboxId)>>>,
 }
 
 #[async_trait::async_trait]
 impl<C: SandboxReceiverCustody, E: SandboxOperationEffects> ScopedSandboxOperations
     for RegisteredSandboxOperations<C, E>
 {
-    fn store(&self) -> &MongoSandboxStore {
-        &self.store
+    async fn next_due_page(
+        &self,
+        routing: &DispatchRouting,
+        revision: u64,
+        now_ms: i64,
+    ) -> Result<Option<SandboxDuePage>, SandboxStoreError> {
+        // Share only discovery state across sweeps. Claims and effects run
+        // independently once each sweep has reserved its page.
+        let mut cursor = self.cursor.lock().await;
+        let Some(view) = routing.snapshot(tokio::time::Instant::now()) else {
+            return Ok(None);
+        };
+        let Some(scope) = view
+            .work_scope()
+            .filter(|scope| scope.placement_revision == revision)
+        else {
+            return Ok(None);
+        };
+        let after = cursor
+            .as_ref()
+            .filter(|cursor| scope.accepts_cursor(cursor));
+        let page = self
+            .store
+            .due_sandbox_operations(&scope, now_ms, after, super::WORK_BATCH_SIZE)
+            .await?;
+        if !routing
+            .snapshot(tokio::time::Instant::now())
+            .is_some_and(|view| {
+                view.work_scope()
+                    .is_some_and(|scope| scope.placement_revision == revision)
+            })
+        {
+            return Ok(None);
+        }
+        *cursor = page.next.as_ref().map(|next| ScopedCursor {
+            placement_revision: next.placement_revision,
+            after: next.after.clone(),
+        });
+        Ok(Some(page))
     }
 
     async fn claim_in(
@@ -156,6 +203,116 @@ fn concurrent_sweeps_reserve_each_sandbox_once() {
     assert!(inflight.reserve(&first).is_some());
 }
 
+#[cfg(test)]
+mod paging_tests {
+    use super::*;
+    use crate::sandbox::worker::fenced_timeout::{OperationResource, QuiescenceTarget};
+    use crate::sandbox::worker_tests::harness::Harness;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    #[derive(Default)]
+    struct Pages {
+        scanned: AtomicUsize,
+        refused: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl ScopedSandboxOperations for Pages {
+        async fn next_due_page(
+            &self,
+            _: &DispatchRouting,
+            revision: u64,
+            _: i64,
+        ) -> Result<Option<SandboxDuePage>, SandboxStoreError> {
+            let page = self.scanned.fetch_add(1, Ordering::Relaxed);
+            let (ids, next) = match page {
+                0 => (
+                    (0..crate::sandbox::worker::WORK_BATCH_SIZE)
+                        .map(|i| format!("sandbox-unavailable-{i:02}"))
+                        .collect(),
+                    Some(ScopedCursor {
+                        placement_revision: revision,
+                        after: (1, SandboxId("sandbox-unavailable-49".into())),
+                    }),
+                ),
+                1 => (vec!["sandbox-ready".into()], None),
+                _ => panic!("sweep continued after the final page"),
+            };
+            let candidates = ids
+                .into_iter()
+                .map(|id| ScopedCandidate {
+                    shard_id: layer2_core::sandbox_shard_id(&id),
+                    sandbox_id: SandboxId(id.clone()),
+                    id: SandboxId(id),
+                    placement_revision: revision,
+                })
+                .collect();
+            Ok(Some(DuePage { candidates, next }))
+        }
+
+        async fn claim_in(
+            &self,
+            scope: &WorkScope<'_>,
+            candidate: &ScopedCandidate<SandboxId>,
+        ) -> Result<Option<OperationContext>, SandboxStoreError> {
+            if candidate.id.as_str() != "sandbox-ready" {
+                self.refused.fetch_add(1, Ordering::Relaxed);
+                return Ok(None);
+            }
+            Ok(Some(OperationContext {
+                sandbox_id: candidate.id.clone(),
+                resource: OperationResource::Sandbox,
+                lease: ActiveOpLease::successor(
+                    None,
+                    "fixture-revive".into(),
+                    MajorOpKind::ReviveSandbox,
+                    scope.member_instance_id.into(),
+                    1,
+                )
+                .unwrap(),
+                owner_epoch: 1,
+                runtime_generation: 1,
+                attempt: 0,
+                quiescence_target: QuiescenceTarget::Allocation {
+                    allocation_id: "fixture-allocation".into(),
+                    claim: None,
+                    controller: None,
+                },
+            }))
+        }
+
+        async fn execute_claimed(
+            &self,
+            _: &SandboxWorker,
+            claim: &OperationContext,
+        ) -> Result<Outcome, SandboxStoreError> {
+            assert_eq!(claim.sandbox_id.as_str(), "sandbox-ready");
+            Ok(Outcome::Published)
+        }
+    }
+
+    #[tokio::test]
+    async fn unavailable_first_page_does_not_hide_claimable_sandbox() {
+        let worker = Harness::new(Vec::new(), 0, Duration::ZERO).await.worker;
+        let pages = Arc::new(Pages::default());
+        assert!(worker.scoped_operations.set(pages.clone()).is_ok());
+        assert_eq!(
+            worker
+                .run_due_in(SystemTime::now(), &DispatchRouting::fixture())
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(pages.scanned.load(Ordering::Relaxed), 2);
+        assert_eq!(
+            pages.refused.load(Ordering::Relaxed),
+            usize::from(super::super::WORK_BATCH_SIZE)
+        );
+    }
+}
+
 pub(super) fn can_follow(sandbox: &Sandbox) -> bool {
     (sandbox.status == SandboxStatus::CredentialRotating
         && matches!(
@@ -210,6 +367,7 @@ impl SandboxWorker {
                 store,
                 custody,
                 effects,
+                cursor: AsyncMutex::default(),
             }))
             .map_err(|_| {
                 SandboxStoreError::InvalidTransaction(
@@ -245,53 +403,61 @@ impl SandboxWorker {
             ))?;
         let mut completed = 0;
         let mut first_error = None;
-        let page = work
-            .store()
-            .due_sandbox_operations(&scope, millis, None, super::WORK_BATCH_SIZE)
-            .await?;
-        for candidate in page.candidates {
-            // Parallel sweeps can discover the same still-valid local lease.
-            let Some(_slot) = self.scoped_inflight.reserve(&candidate.id) else {
-                continue;
-            };
-            let Some(current) = routing.snapshot(tokio::time::Instant::now()) else {
-                return first_error.map_or(Ok(completed), Err);
-            };
-            let Some(current_scope) = current
-                .work_scope()
-                .filter(|scope| scope.accepts(&candidate))
+        for _ in 0..SWEEP_PAGES {
+            let Some(page) = work
+                .next_due_page(routing, scope.placement_revision, millis)
+                .await?
             else {
-                return first_error.map_or(Ok(completed), Err);
+                break;
             };
-            let claim = match work.claim_in(&current_scope, &candidate).await {
-                Ok(Some(claim)) => claim,
-                Ok(None) => continue,
-                Err(error) => {
-                    first_error.get_or_insert(error);
+            let has_next = page.next.is_some();
+            for candidate in page.candidates {
+                // Parallel sweeps can discover the same still-valid local lease.
+                let Some(_slot) = self.scoped_inflight.reserve(&candidate.id) else {
+                    continue;
+                };
+                let Some(current) = routing.snapshot(tokio::time::Instant::now()) else {
+                    return first_error.map_or(Ok(completed), Err);
+                };
+                let Some(current_scope) = current
+                    .work_scope()
+                    .filter(|scope| scope.accepts(&candidate))
+                else {
+                    return first_error.map_or(Ok(completed), Err);
+                };
+                let claim = match work.claim_in(&current_scope, &candidate).await {
+                    Ok(Some(claim)) => claim,
+                    Ok(None) => continue,
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                        continue;
+                    }
+                };
+                if claim.sandbox_id != candidate.id
+                    || claim.lease.owner_member != current_scope.member_instance_id
+                {
+                    first_error.get_or_insert(SandboxStoreError::Corrupt(
+                        "Sandbox claim returned another resource or custodian".into(),
+                    ));
                     continue;
                 }
-            };
-            if claim.sandbox_id != candidate.id
-                || claim.lease.owner_member != current_scope.member_instance_id
-            {
-                first_error.get_or_insert(SandboxStoreError::Corrupt(
-                    "Sandbox claim returned another resource or custodian".into(),
-                ));
-                continue;
-            }
-            if !routing
-                .snapshot(tokio::time::Instant::now())
-                .and_then(|view| view.work_scope().map(|scope| scope.accepts(&candidate)))
-                .unwrap_or(false)
-            {
-                return first_error.map_or(Ok(completed), Err);
-            }
-            match work.execute_claimed(self, &claim).await {
-                Ok(Outcome::Superseded | Outcome::StaleFence) => {}
-                Ok(_) => completed += 1,
-                Err(error) => {
-                    first_error.get_or_insert(error);
+                if !routing
+                    .snapshot(tokio::time::Instant::now())
+                    .and_then(|view| view.work_scope().map(|scope| scope.accepts(&candidate)))
+                    .unwrap_or(false)
+                {
+                    return first_error.map_or(Ok(completed), Err);
                 }
+                match work.execute_claimed(self, &claim).await {
+                    Ok(Outcome::Superseded | Outcome::StaleFence) => {}
+                    Ok(_) => completed += 1,
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                    }
+                }
+            }
+            if !has_next {
+                break;
             }
         }
         first_error.map_or(Ok(completed), Err)
