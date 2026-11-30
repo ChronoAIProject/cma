@@ -317,27 +317,78 @@ async fn retired_sandbox_with_hold_or_live_runtime_rereads_and_clears_hold() {
 #[tokio::test(start_paused = true)]
 async fn runtime_policy_toggles_hold_reporting_without_changing_protection() {
     use cma_runtime_policy::{RuntimeSwitchKey::SandboxBindingHoldMetrics, Scope, SnapshotCell};
-    use std::sync::Arc;
+    use metrics::{
+        Counter, Gauge, Histogram, Key, KeyName, Metadata, Recorder, SharedString, Unit,
+    };
+    use metrics_exporter_prometheus::PrometheusRecorder;
+    use std::{cell::Cell, sync::Arc};
 
-    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
-    let handle = recorder.handle();
-    let _recording = metrics::set_default_local_recorder(&recorder);
+    struct FlipOnReport<'a> {
+        recorder: PrometheusRecorder,
+        flip: &'a dyn Fn(i64, bool),
+        next: Cell<Option<(i64, bool)>>,
+    }
+    impl Recorder for FlipOnReport<'_> {
+        fn describe_counter(&self, key: KeyName, unit: Option<Unit>, desc: SharedString) {
+            self.recorder.describe_counter(key, unit, desc);
+        }
+        fn describe_gauge(&self, key: KeyName, unit: Option<Unit>, desc: SharedString) {
+            self.recorder.describe_gauge(key, unit, desc);
+        }
+        fn describe_histogram(&self, key: KeyName, unit: Option<Unit>, desc: SharedString) {
+            self.recorder.describe_histogram(key, unit, desc);
+        }
+        fn register_counter(&self, key: &Key, metadata: &Metadata<'_>) -> Counter {
+            self.recorder.register_counter(key, metadata)
+        }
+        fn register_gauge(&self, key: &Key, metadata: &Metadata<'_>) -> Gauge {
+            // The report has captured its policy by the time it emits availability.
+            let pending = (key.name() == "cma_sandbox_binding_holds_metrics_available")
+                .then(|| self.next.take())
+                .flatten();
+            if let Some((revision, enabled)) = pending {
+                (self.flip)(revision, enabled);
+            }
+            self.recorder.register_gauge(key, metadata)
+        }
+        fn register_histogram(&self, key: &Key, metadata: &Metadata<'_>) -> Histogram {
+            self.recorder.register_histogram(key, metadata)
+        }
+    }
+
     let policy = Arc::new(SnapshotCell::platform(Scope::AgentManager));
     let epoch = uuid::Uuid::new_v4();
-    let (store, reconciler) = setup(1, Duration::ZERO).await;
-    let reconciler = reconciler.with_runtime_policy(policy.clone());
-    let id = SandboxId("sbx_000".into());
-    for (revision, enabled) in [(1, false), (2, true), (3, false)] {
+    let flip = |revision, enabled| {
         crate::runtime_policy::install_test_policy(
             &policy,
             epoch,
             revision,
             [(SandboxBindingHoldMetrics, enabled)],
         );
-        if revision == 1 {
-            store.fail("get", "sbx_000", Failure::Unavailable);
-        }
+    };
+    let recorder = FlipOnReport {
+        recorder: metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder(),
+        flip: &flip,
+        next: Cell::new(None),
+    };
+    let handle = recorder.recorder.handle();
+    let _recording = metrics::set_default_local_recorder(&recorder);
+    let (store, reconciler) = setup(1, Duration::ZERO).await;
+    let reconciler = reconciler.with_runtime_policy(policy.clone());
+    let id = SandboxId("sbx_000".into());
+    store.fail("get", "sbx_000", Failure::Unavailable);
+    flip(1, false);
+    for (index, (enabled, next)) in [
+        (false, Some((2, true))),
+        (true, Some((3, false))),
+        (false, None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        recorder.next.set(next);
         complete(&reconciler).await;
+        assert!(recorder.next.get().is_none());
         assert!(reconciler.binding_is_held(&id));
         assert_eq!(
             store.keys("get"),
@@ -352,7 +403,7 @@ async fn runtime_policy_toggles_hold_reporting_without_changing_protection() {
                 .any(|line| line
                     == format!("cma_sandbox_binding_holds_metrics_available {available}"))
         );
-        if revision == 1 {
+        if index == 0 {
             assert!(!metrics.contains("cma_sandbox_binding_holds_local"));
         } else {
             assert!(metrics

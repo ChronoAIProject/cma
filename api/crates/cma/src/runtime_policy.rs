@@ -106,18 +106,66 @@ mod tests {
 
     #[test]
     fn environment_policy_captures_actual_configuration_without_expiry() {
-        let manager_keys = RuntimeSwitchKey::ALL
-            .into_iter()
-            .filter(|key| key.spec().owner == Scope::AgentManager)
-            .collect::<Vec<_>>();
-        assert_eq!(manager_keys.len(), 10);
-        for changed in std::iter::once(None).chain(manager_keys.iter().copied().map(Some)) {
-            let overrides = changed.map(|key| {
-                (
-                    key.spec().name,
-                    if key.spec().default { "false" } else { "true" },
-                )
-            });
+        use cma_runtime_policy::RegistryV1;
+        use RuntimeSwitchKey::*;
+        let cases = [
+            (
+                ActivityReadSampling,
+                "CHRONO_ACTIVITY_OPERATIONAL_READ_SAMPLING_ENABLED",
+                false,
+            ),
+            (
+                AgentFileReadTimings,
+                "CHRONO_AGENT_FILE_READ_TIMINGS_ENABLED",
+                false,
+            ),
+            (
+                ManagerContextDiagnostics,
+                "CHRONO_CMAEG_CONTEXT_DIAGNOSTICS_ENABLED",
+                false,
+            ),
+            (
+                ObservationOpenTrace,
+                "CHRONO_OBSERVATION_OPEN_TRACE_ENABLED",
+                false,
+            ),
+            (ReadFrameBudget, "CHRONO_READ_FRAME_BUDGET_ENABLED", false),
+            (
+                SandboxAgentProjection,
+                "CHRONO_SANDBOX_AGENT_PROJECTION_ENABLED",
+                false,
+            ),
+            (
+                SandboxBindingHoldMetrics,
+                "CHRONO_SANDBOX_BINDING_HOLD_METRICS_ENABLED",
+                false,
+            ),
+            (
+                SandboxDetailEnrichmentConcurrent,
+                "CHRONO_SANDBOX_DETAIL_ENRICHMENT_CONCURRENT_ENABLED",
+                false,
+            ),
+            (
+                SandboxDetailTimings,
+                "CHRONO_SANDBOX_DETAIL_TIMINGS_ENABLED",
+                true,
+            ),
+            (SilentSignIn, "CHRONO_SILENT_SIGN_IN_ENABLED", false),
+        ];
+        assert_eq!(
+            cases.map(|(key, _, _)| key),
+            RegistryV1::keys(Scope::AgentManager)
+                .filter(|key| key.spec().owner == Scope::AgentManager)
+                .collect::<Vec<_>>()
+                .as_slice()
+        );
+        for changed in
+            std::iter::once(None).chain(cases.iter().flat_map(|&(key, name, _)| {
+                [false, true].map(|enabled| Some((key, name, enabled)))
+            }))
+        {
+            let overrides =
+                changed.map(|(_, name, enabled)| (name, if enabled { "true" } else { "false" }));
             let config = crate::config::configured_fixture(overrides.as_slice()).unwrap();
             let cell = config.runtime_policy();
             assert!(Arc::ptr_eq(&cell, &config.clone().runtime_policy()));
@@ -128,13 +176,11 @@ mod tests {
                 policy.freshness(),
                 cma_runtime_policy::Freshness::Environment
             );
-            for &key in &manager_keys {
-                assert_eq!(
-                    policy.enabled(key),
-                    Some(key.spec().default ^ (changed == Some(key))),
-                    "{}",
-                    key.spec().name
-                );
+            for (key, name, default) in cases {
+                let expected = changed
+                    .filter(|(changed, _, _)| *changed == key)
+                    .map_or(default, |(_, _, enabled)| enabled);
+                assert_eq!(policy.enabled(key), Some(expected), "{name}");
             }
             assert!(!config.runtime_switch_writes);
         }

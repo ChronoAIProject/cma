@@ -1,21 +1,43 @@
-use cma_runtime_policy::{Freshness, RuntimeSwitchKey, Scope, SourceMode};
+use cma_runtime_policy::{Freshness, RegistryV1, RuntimeSwitchKey, Scope, SourceMode};
 use std::{
     process::Command,
     time::{Duration, Instant},
 };
 
 const PROBE: &str = "CMAEG_TEST_RUNTIME_POLICY_ENV";
+const CASES: [(RuntimeSwitchKey, &str, bool); 3] = [
+    (
+        RuntimeSwitchKey::GatewayContextDiagnostics,
+        "CMAEG_CONTEXT_DIAGNOSTICS_ENABLED",
+        false,
+    ),
+    (
+        RuntimeSwitchKey::GatewayContextRetry,
+        "CMAEG_CONTEXT_RETRY_ENABLED",
+        false,
+    ),
+    (
+        RuntimeSwitchKey::OutboundMessages,
+        "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED",
+        true,
+    ),
+];
 
 #[test]
 fn environment_policy_preserves_all_gateway_defaults_and_explicit_overrides() {
     use base64::Engine as _;
-    let keys = RuntimeSwitchKey::ALL
-        .into_iter()
-        .filter(|key| key.spec().owner == Scope::EventGateway)
-        .collect::<Vec<_>>();
-    assert_eq!(keys.len(), 3);
+    assert_eq!(
+        CASES.map(|(key, _, _)| key),
+        RegistryV1::keys(Scope::EventGateway)
+            .collect::<Vec<_>>()
+            .as_slice()
+    );
     let key = base64::engine::general_purpose::STANDARD_NO_PAD.encode([1; 32]);
-    for changed in std::iter::once(None).chain(keys.iter().copied().map(Some)) {
+    for changed in std::iter::once(None).chain(
+        CASES
+            .into_iter()
+            .flat_map(|(_, name, _)| [false, true].map(|enabled| Some((name, enabled)))),
+    ) {
         let mut child = Command::new(std::env::current_exe().unwrap());
         child
             .env_clear()
@@ -25,7 +47,7 @@ fn environment_policy_preserves_all_gateway_defaults_and_explicit_overrides() {
                 "--ignored",
                 "--nocapture",
             ])
-            .env(PROBE, changed.map_or("defaults", |key| key.spec().name))
+            .env(PROBE, changed.map_or("defaults", |(name, _)| name))
             .env("CMAEG_MASTER_KEYS", format!("1:{key}"))
             .env("CMAEG_PUBLIC_URL", "https://gateway.example.test")
             .env("CMAEG_CMA_BASE_URL", "https://manager.example.test")
@@ -34,8 +56,8 @@ fn environment_policy_preserves_all_gateway_defaults_and_explicit_overrides() {
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
             child.env("LLVM_PROFILE_FILE", profile);
         }
-        if let Some(key) = changed {
-            child.env(key.spec().name, (!key.spec().default).to_string());
+        if let Some((name, enabled)) = changed {
+            child.env(name, enabled.to_string());
         }
         let result = child.output().unwrap();
         let stdout = String::from_utf8_lossy(&result.stdout);
@@ -58,21 +80,20 @@ fn gateway_environment_probe() {
     let policy = provider.runtime_policy_for_operation().unwrap();
     assert_eq!(policy.source(), SourceMode::Environment);
     assert_eq!(policy.freshness(), Freshness::Environment);
-    for key in RuntimeSwitchKey::ALL
-        .into_iter()
-        .filter(|key| key.spec().owner == Scope::EventGateway)
-    {
-        assert_eq!(
-            policy.enabled(key),
-            Some(key.spec().default ^ (changed == key.spec().name)),
-            "{}",
-            key.spec().name
-        );
+    let expected = |name, default| {
+        if changed == name {
+            std::env::var(name).unwrap().parse::<bool>().unwrap()
+        } else {
+            default
+        }
+    };
+    for (key, name, default) in CASES {
+        assert_eq!(policy.enabled(key), Some(expected(name, default)), "{name}");
     }
-    let outbound = changed != RuntimeSwitchKey::OutboundMessages.spec().name;
+    let outbound = expected("CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED", true);
     assert_eq!(policy.allows_new_outbound(), outbound);
     assert_eq!(policy.source_age(), None);
-    let diagnostics = changed == RuntimeSwitchKey::GatewayContextDiagnostics.spec().name;
+    let diagnostics = expected("CMAEG_CONTEXT_DIAGNOSTICS_ENABLED", false);
     let cell = super::environment(&config, diagnostics).unwrap();
     use cma_runtime_policy::RuntimePolicyReader as _;
     assert_eq!(
