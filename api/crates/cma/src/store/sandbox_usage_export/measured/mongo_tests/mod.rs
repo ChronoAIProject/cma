@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::sandbox_usage_export::FrozenUsageEvent;
 use crate::store::{sandbox_metric_bindings, usage_reports};
 use futures_util::TryStreamExt;
 use layer2_core::{
@@ -142,7 +143,7 @@ impl Fixture {
     }
     async fn lease(&self) -> MeasuredLease {
         self.store
-            .claim_measured(&keys::stream("fixture", &self.stream.id))
+            .claim_measured(&keys::stream(&self.stream.namespace, &self.stream.id))
             .await
             .unwrap()
             .unwrap()
@@ -255,6 +256,71 @@ impl Fixture {
             })
             .collect()
     }
+}
+
+pub(in crate::store::sandbox_usage_export) async fn shadow_correction(
+    store: CaptureStore,
+    db: Database,
+    stream: Stream,
+) {
+    let minute = stream.capture_start;
+    let key = keys::prefix("authority", &stream.namespace);
+    store
+        .collection(INVENTORY)
+        .insert_one(
+            document(
+                &key,
+                &Authority {
+                    namespace: stream.namespace.clone(),
+                    owner_issuer: stream.owner_issuer.clone(),
+                    capture_start: minute,
+                    after: None,
+                },
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    db.collection::<Document>(usage_reports::CONTROL)
+        .insert_one(doc! {
+            "_id": "observer", "document_schema_version": 1_i64, "revision": 1_i64,
+            "control_write_fence": 0_i64,
+        })
+        .await
+        .unwrap();
+    store.discover_measured().await.unwrap();
+    let f = Fixture {
+        store,
+        db,
+        stream,
+        minute,
+    };
+    f.bind().await;
+    for usage in [0.0, 30.0] {
+        let lease = f.lease().await;
+        let publication = f
+            .input(&lease)
+            .await
+            .freeze(f.samples(usage), true)
+            .unwrap();
+        assert!(f
+            .store
+            .publish_measured(&lease, &publication)
+            .await
+            .unwrap());
+        f.store.release_measured(&lease).await.unwrap();
+    }
+    let rows = f.rows(OUTBOX).await;
+    let candidate = rows
+        .iter()
+        .map(|row| FrozenUsageEvent::read(row).unwrap())
+        .find(|event| {
+            let payload: serde_json::Value = serde_json::from_slice(&event.payload).unwrap();
+            payload["kind"] == "correction"
+        })
+        .unwrap();
+    let corrected: serde_json::Value = serde_json::from_slice(&candidate.payload).unwrap();
+    assert_eq!(corrected["owner_ref"]["subject"], f.stream.owner);
 }
 fn binding_document(b: &Binding) -> Document {
     doc! {"_id":&b.id,"document_schema_version":1_i64,"revision":b.revision as i64,"sandbox_id":&b.sandbox_id,"owner":&b.owner_subject,
