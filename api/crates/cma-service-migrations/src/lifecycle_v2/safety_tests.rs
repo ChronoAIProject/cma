@@ -317,7 +317,7 @@ async fn forward_cutover_preserves_wave_one_receipts_and_repairs_bound_home_debt
         let key = debt_key(id, HOME_STORAGE_RELEASE, 7);
         let debt = debts
             .iter()
-            .find(|row| row.get_str("_id") == Ok(key.as_str()))
+            .find(|row| row.get_str("_id").ok() == Some(key.as_str()))
             .unwrap();
         assert_eq!(debt.get_document("payload").unwrap(), &payload);
     }
