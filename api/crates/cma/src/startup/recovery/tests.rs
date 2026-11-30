@@ -347,19 +347,7 @@ pub(super) mod mongo {
                     .unwrap(),
                 u64::from(count)
             );
-            let mut role = crate::store::isolation::replicas::role(db.name(), true);
-            if omit_ledger {
-                role.get_array_mut("privileges").unwrap().retain(|entry| {
-                    entry
-                        .as_document()
-                        .unwrap()
-                        .get_document("resource")
-                        .unwrap()
-                        .get_str("collection")
-                        .unwrap()
-                        != lifecycle_v2::LEDGER
-                });
-            }
+            let role = generation::tests::test_runtime_role(db.name(), omit_ledger);
             db.run_command(role).await.unwrap();
             let password = uuid::Uuid::new_v4().simple().to_string();
             db.run_command(

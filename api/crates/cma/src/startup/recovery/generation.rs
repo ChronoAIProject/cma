@@ -496,4 +496,4 @@ fn retry_if_temporary(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

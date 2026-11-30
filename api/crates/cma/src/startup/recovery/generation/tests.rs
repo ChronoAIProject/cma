@@ -399,3 +399,51 @@ async fn assert_contained_sigterm(release: bool) {
         assert_eq!(elapsed, PRESTOP_LIMIT);
     }
 }
+
+pub(in crate::startup::recovery) fn test_runtime_role(
+    database: &str,
+    omit_ledger: bool,
+) -> mongodb::bson::Document {
+    use cma_service_migrations::lifecycle_v2 as migration;
+
+    use mongodb::bson::Document;
+
+    fn collection(grant: &Document) -> Option<&str> {
+        grant
+            .get_document("resource")
+            .ok()?
+            .get_str("collection")
+            .ok()
+    }
+    let mut role = crate::store::isolation::replicas::role(database, true);
+    let privileges = role.get_array_mut("privileges").unwrap();
+    for (namespace, required) in [
+        (migration::LEDGER, "find"),
+        (migration::OUTBOX_DEBTS, "listIndexes"),
+        ("agent_log", "listIndexes"),
+    ] {
+        assert!(
+            privileges.iter().any(|entry| {
+                let grant = entry.as_document().unwrap();
+                let actions = grant.get_array("actions").unwrap();
+                collection(grant) == Some(namespace)
+                    && actions
+                        .iter()
+                        .any(|action| action.as_str() == Some(required))
+            }),
+            "generated runtime role must grant {required} on {namespace}"
+        );
+    }
+    if omit_ledger {
+        privileges.retain_mut(|entry| {
+            let grant = entry.as_document_mut().unwrap();
+            if collection(grant) != Some(migration::LEDGER) {
+                return true;
+            }
+            let actions = grant.get_array_mut("actions").unwrap();
+            actions.retain(|action| action.as_str() != Some("find"));
+            !actions.is_empty()
+        });
+    }
+    role
+}
