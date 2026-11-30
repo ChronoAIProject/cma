@@ -321,3 +321,30 @@ impl OwnerQuery {
         .validate(true)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_filter_keeps_canonical_query_order_and_rejects_retired_values() {
+        let input: ReportInput = serde_json::from_str(
+            r#"{"filters":{"statuses":["failed","active","retired","paused","active"]}}"#,
+        )
+        .unwrap();
+        let query = input.validate(1_800_000_000).unwrap();
+        assert_eq!(
+            query.filters.statuses,
+            [
+                Status::Active,
+                Status::Paused,
+                Status::Retired,
+                Status::Failed
+            ],
+        );
+        for retired in ["installing", "credential_rotating"] {
+            let input = serde_json::json!({"filters": {"statuses": [retired]}});
+            assert!(serde_json::from_value::<ReportInput>(input).is_err());
+        }
+    }
+}
