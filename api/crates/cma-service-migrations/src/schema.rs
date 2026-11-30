@@ -27,7 +27,7 @@ pub async fn describe(future: impl std::future::Future<Output = Result<()>>) -> 
 pub fn describing() -> bool {
     DEFINITION.try_with(|_| ()).is_ok()
 }
-fn record(descriptor: Document) -> mongodb::error::Result<()> {
+pub(super) fn record(descriptor: Document) -> mongodb::error::Result<()> {
     let bytes =
         mongodb::bson::serialize_to_vec(&descriptor).map_err(mongodb::error::Error::custom)?;
     DEFINITION.with(|digest| {
