@@ -42,7 +42,9 @@ for (const theme of ['light', 'dark'] as const) {
       );
       await row.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath('sandbox-id.png') });
-      await row.getByRole('button', { name: 'Copy Sandbox ID', exact: true }).click();
+      await row
+        .getByRole('button', { name: `Copy Sandbox ID for ${sandboxName}`, exact: true })
+        .click();
       await expect(row.getByRole('status')).toHaveText('Sandbox ID copied');
       const copied = await page.evaluate(() => sessionStorage.getItem('copied-sandbox-id'));
       expect(copied).toBe(sandboxId);

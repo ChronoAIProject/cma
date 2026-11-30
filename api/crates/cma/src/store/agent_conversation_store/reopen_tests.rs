@@ -164,7 +164,7 @@ async fn run_case(count: usize, park: bool, machine: bool) {
         if park {
             assert_eq!(
                 recorder
-                    .record_reopen_update(&agent.id, &guard, &mut assembly, output(3), at.clone())
+                    .record_reopen_update(&agent.id, &guard, &mut assembly, &output(3), at.clone())
                     .await,
                 Err(AgentConversationError::ReopenOutputDiscontinuity)
             );
@@ -174,12 +174,12 @@ async fn run_case(count: usize, park: bool, machine: bool) {
                 .unwrap()
                 .is_none());
             recorder
-                .record_reopen_update(&agent.id, &guard, &mut assembly, output(1), at.clone())
+                .record_reopen_update(&agent.id, &guard, &mut assembly, &output(1), at.clone())
                 .await
                 .unwrap();
             assert_eq!(
                 recorder
-                    .record_reopen_update(&agent.id, &guard, &mut assembly, output(3), at.clone())
+                    .record_reopen_update(&agent.id, &guard, &mut assembly, &output(3), at.clone())
                     .await,
                 Err(AgentConversationError::ReopenOutputDiscontinuity)
             );
@@ -206,7 +206,7 @@ async fn run_case(count: usize, park: bool, machine: bool) {
             .await
             .unwrap();
         recorder
-            .record_reopen_update(&agent.id, &guard, &mut assembly, output(1), at.clone())
+            .record_reopen_update(&agent.id, &guard, &mut assembly, &output(1), at.clone())
             .await
             .unwrap();
         assert!(store
@@ -251,7 +251,7 @@ async fn run_case(count: usize, park: bool, machine: bool) {
                 &agent.id,
                 &guard,
                 &mut AgentMessageAssembly::default(),
-                output_with_ack(2, sender),
+                &output_with_ack(2, sender),
                 at.clone(),
             )
             .await;
@@ -294,7 +294,7 @@ async fn run_case(count: usize, park: bool, machine: bool) {
         let mut obsolete = guard.clone();
         obsolete.sandbox.lease.as_mut().unwrap().fence += 1;
         assert!(recorder
-            .record_reopen_update(&agent.id, &obsolete, &mut assembly, output(1), at.clone())
+            .record_reopen_update(&agent.id, &obsolete, &mut assembly, &output(1), at.clone())
             .await
             .is_err());
         assert_eq!(
@@ -306,7 +306,7 @@ async fn run_case(count: usize, park: bool, machine: bool) {
                 &agent.id,
                 &guard,
                 &mut AgentMessageAssembly::default(),
-                output(1),
+                &output(1),
                 at.clone(),
             )
             .await
@@ -376,7 +376,7 @@ async fn run_case(count: usize, park: bool, machine: bool) {
                 &agent.id,
                 2,
                 &mut AgentMessageAssembly::default(),
-                output(2),
+                &output(2),
                 at.clone(),
             ),
         )

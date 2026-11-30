@@ -39,6 +39,7 @@ export interface OperatorClient {
     | 'listWarmPools'
     | 'configureWarmPool'
     | 'resizeWarmPool'
+    | 'reconcileWarmPool'
   >;
   listPublicProfiles(
     kind: ProfileKind,

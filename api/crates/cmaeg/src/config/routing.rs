@@ -29,6 +29,8 @@ const MAX_NON_HUMAN_PROVIDERS: usize = 8;
 pub struct RoutingConfig {
     /// Keep enabled while any durably admitted target still needs recovery.
     pub recovery_enabled: bool,
+    /// Pace historical work in the recovery scanner without partition leases.
+    pub legacy_recovery_pacing_enabled: bool,
     /// Collect bounded first-write observations for routed events.
     pub provider_start_measurement_enabled: bool,
     /// Reader-first writer gate for immutable self-service Custom selection.
@@ -82,6 +84,7 @@ pub(super) fn config_from_env(providers: &ProviderRegistry) -> Result<RoutingCon
         media_continuations_enabled: write_flag("CMAEG_MEDIA_CONTINUATIONS_ENABLED")?,
         accepted_answer_receipts_enabled: write_flag("CMAEG_ACCEPTED_ANSWER_RECEIPTS_ENABLED")?,
         recovery_enabled: write_flag(CMAEG_ROUTED_RECOVERY_ENABLED)?,
+        legacy_recovery_pacing_enabled: write_flag("CMAEG_LEGACY_ROUTED_RECOVERY_PACING_ENABLED")?,
         provider_start_measurement_enabled: write_flag("CMAEG_PROVIDER_START_MEASUREMENT_ENABLED")?,
         admission_enabled: write_flag(CMAEG_ROUTED_ADMISSION_ENABLED)?,
         execution_records: execution_records(
@@ -115,6 +118,7 @@ impl RoutingConfig {
         if !self.recovery_enabled
             && (self.custom_durable_execution_enabled
                 || self.admission_enabled
+                || self.legacy_recovery_pacing_enabled
                 || self.provider_start_measurement_enabled
                 || self.quoted_context_enabled
                 || self.media_continuations_enabled
@@ -250,7 +254,6 @@ pub(super) fn discord_received_reactions() -> Result<bool, super::ConfigError> {
     write_flag("CMAEG_NATIVE_DISCORD_RECEIVED_REACTIONS_ENABLED")
 }
 
-/// The GitHub write flag, shared by the server and the offline importer.
 /// Reader-first authoring gate. Unset is off unless the gate has graduated
 /// (see `super::graduated`); an explicit `false` always turns it off.
 pub(super) fn write_flag(name: &str) -> Result<bool, super::ConfigError> {
@@ -261,6 +264,16 @@ pub(super) fn write_flag(name: &str) -> Result<bool, super::ConfigError> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn legacy_recovery_pacing_is_opt_in_and_requires_recovery() {
+        let mut config = RoutingConfig::default();
+        assert!(!config.legacy_recovery_pacing_enabled);
+        config.legacy_recovery_pacing_enabled = true;
+        assert!(config.validate().is_err());
+        config.recovery_enabled = true;
+        assert!(config.validate().is_ok());
+    }
 
     #[test]
     fn provider_start_measurement_requires_the_durable_reader() {

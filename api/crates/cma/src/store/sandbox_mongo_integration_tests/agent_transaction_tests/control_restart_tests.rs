@@ -13,6 +13,10 @@ mod cancellation;
 pub(in crate::store::sandbox_mongo_integration_tests) mod first_message_stop;
 mod publication_tests;
 mod retiring_runtime;
+mod retiring_runtime_capture;
+mod retiring_runtime_missing;
+mod retiring_runtime_non_native;
+mod retiring_runtime_non_native_delete;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]

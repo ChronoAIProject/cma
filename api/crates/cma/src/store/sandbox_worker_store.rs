@@ -55,6 +55,13 @@ impl SandboxWorkerStore for MongoSandboxStore {
         .await
     }
 
+    async fn runtime_loss_image(
+        &self,
+        sandbox: &layer2_core::sandbox::Sandbox,
+    ) -> Result<Option<String>, SandboxStoreError> {
+        super::sandbox_reconciliation::runtime_loss_image(self, sandbox).await
+    }
+
     async fn due_sandbox_work(
         &self,
         now: &str,
@@ -319,12 +326,14 @@ async fn purge_in_transaction(
         })?;
     let aggregate = store
         .sandboxes
-        .find_one(crate::store::work_schema::query(doc! {
-            "_id": id.as_str(),
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "revision": signed(expected_revision, "sandbox purge revision")
-                .map_err(|_| PurgeError::Conflict)?,
-        }))
+        .find_one(crate::store::work_schema::query(
+            super::account_erasure::sandbox_claims::without_claim(doc! {
+                "_id": id.as_str(),
+                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                "revision": signed(expected_revision, "sandbox purge revision")
+                    .map_err(|_| PurgeError::Conflict)?,
+            }),
+        ))
         .session(&mut *session)
         .await
         .map_err(PurgeError::Driver)?;
@@ -461,11 +470,11 @@ async fn purge_in_transaction(
         .sandboxes
         .delete_one(crate::store::work_schema::query(
             super::work_publication::sandbox(
-                doc! {
+                super::account_erasure::sandbox_claims::without_claim(doc! {
                     "_id": id.as_str(),
                     "revision": signed(expected_revision, "sandbox purge revision")
                         .map_err(|_| PurgeError::Conflict)?,
-                },
+                }),
                 id.as_str(),
             )
             .map_err(|_| PurgeError::Conflict)?,

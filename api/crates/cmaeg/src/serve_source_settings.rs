@@ -3,46 +3,38 @@ use crate::{http::ManagementState, Config};
 use std::sync::Arc;
 
 pub(super) fn lark_issuance(config: &Config, state: &ManagementState) -> (bool, bool) {
-    let admitted = config.native_lark_intake_enabled && state.native_lark_admission_enabled;
+    let admitted = state.native_lark_admission_enabled;
     (
-        admitted && config.native_lark_controls_enabled,
+        admitted,
         admitted && config.native_lark_thread_start_enabled,
     )
 }
 
 /// Keep native card/effect client construction and its issuance gates together.
 pub(super) fn lark_effects(
-    config: &Config,
     controls: bool,
 ) -> Result<Arc<crate::tools::NativeLarkEffectsClient>, crate::ConfigError> {
     Ok(Arc::new(
         crate::tools::NativeLarkEffectsClient::new(
             crate::native_lark::Client::production()?,
-            config.native_lark_message_effects_enabled,
-            config.native_lark_received_reactions_enabled,
+            true,
+            true,
         )
-        .with_controls(controls, config.native_lark_forms_enabled),
+        .with_controls(controls, true),
     ))
 }
 
-/// Build only enabled native history readers; preserve startup failure on invalid clients.
-pub(super) fn lark_history(
-    enabled: bool,
-    mixed_media: bool,
-) -> Result<
+/// Build the native history reader; preserve startup failure on invalid clients.
+pub(super) fn lark_history() -> Result<
     Option<Arc<crate::tools::NativeLarkConversationHistory>>,
     Box<dyn std::error::Error + Send + Sync>,
 > {
-    Ok(enabled
-        .then(|| {
-            crate::native_lark::Client::history_reader().map(|api| {
-                Arc::new(crate::tools::NativeLarkConversationHistory::new(
-                    api,
-                    mixed_media,
-                ))
-            })
-        })
-        .transpose()?)
+    Ok(Some(Arc::new(
+        crate::tools::NativeLarkConversationHistory::new(
+            crate::native_lark::Client::history_reader()?,
+            true,
+        ),
+    )))
 }
 
 pub(super) fn discord_history(
@@ -70,11 +62,7 @@ pub(super) async fn configure(
         && config.routing.recovery_enabled
         && config.routing.admission_enabled;
     state.relay_raw_verification_writes_enabled = config.relay_raw_verification_writes_enabled;
-    state.lark_resource_writes_enabled = config.lark_resource_writes_enabled;
     state.managed_telegram_setup_enabled = config.managed_telegram_setup_enabled;
-    state.native_lark_intake_enabled = config.native_lark_intake_enabled;
-    state.native_lark_controls_enabled = config.native_lark_controls_enabled;
-    state.native_lark_forms_enabled = config.native_lark_forms_enabled;
     state.native_lark_writes_enabled = config.native_lark_writes_enabled;
     state.native_lark_admission_enabled =
         config.routing.admission_enabled && config.routing.recovery_enabled;
@@ -91,7 +79,6 @@ pub(super) async fn configure(
     state.native_whatsapp_groups_writes_enabled = config.native_whatsapp_groups_writes_enabled;
     state.native_whatsapp_admission_enabled =
         config.routing.admission_enabled && config.routing.recovery_enabled;
-    state.lark_message_effects_writes_enabled = config.lark_message_effects_writes_enabled;
     state.native_discord_writes_enabled = config.native_discord_writes_enabled;
     state.native_telegram_member_joins_enabled = config.native_telegram_member_joins_enabled;
     state.relay_telegram_member_joins_enabled = config.relay_telegram_member_joins_enabled;
@@ -111,8 +98,6 @@ pub(super) async fn configure(
         && state.native_telegram_topic_lifecycle_enabled;
     state.native_discord_thread_lifecycle_enabled =
         config.native_discord_thread_lifecycle_enabled && state.records.thread_fences_ready().await;
-    state.native_lark_conversation_history_enabled =
-        config.native_lark_conversation_history_enabled;
     state.native_discord_conversation_history_enabled =
         config.native_discord_conversation_history_enabled;
     state.native_discord_reactions_enabled = config.native_discord_reactions_enabled;
@@ -145,14 +130,12 @@ impl crate::delivery::relay_client::RelayClient {
         thread_start: bool,
     ) -> Self {
         self.with_native_lark_outbound_media(config.native_lark_outbound_media_enabled)
-            .with_native_lark_sticker_replies(config.native_lark_sticker_replies_enabled)
-            .with_native_lark_effects(config.native_lark_message_effects_enabled)
-            .with_native_lark_controls(controls, config.native_lark_forms_enabled)
-            .with_native_lark_media_controls(config.native_lark_media_controls_enabled)
-            .with_native_lark_multi_image_controls(config.native_lark_multi_image_controls_enabled)
-            .with_native_lark_media_card_replacements(
-                config.native_lark_media_card_replacements_enabled,
-            )
+            .with_native_lark_sticker_replies(true)
+            .with_native_lark_effects(true)
+            .with_native_lark_controls(controls, true)
+            .with_native_lark_media_controls(true)
+            .with_native_lark_multi_image_controls(true)
+            .with_native_lark_media_card_replacements(true)
             .with_native_lark_thread_start(thread_start)
     }
 
@@ -206,9 +189,9 @@ impl crate::ingress::IngressState {
         self.native_telegram_member_joins_enabled = config.native_telegram_member_joins_enabled;
         self.relay_telegram_member_joins_enabled = config.relay_telegram_member_joins_enabled;
         self.with_media_enabled(config.media.enabled)
-            .with_native_lark_intake(config.native_lark_intake_enabled)
-            .with_native_lark_media(config.native_lark_media_enabled)
-            .with_native_lark_stickers(config.native_lark_stickers_enabled)
+            .with_native_lark_intake(true)
+            .with_native_lark_media(true)
+            .with_native_lark_stickers(true)
             .with_whatsapp_message_events(config.native_whatsapp_message_events_enabled)
             .with_whatsapp_media(config.native_whatsapp_media_enabled)
             .with_whatsapp_groups(config.native_whatsapp_groups_enabled)

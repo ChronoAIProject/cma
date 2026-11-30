@@ -125,7 +125,7 @@ async fn end(f: &Fixture, reason: TurnStopReason) {
             &AgentId("agt_fixture".into()),
             1,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::TurnEnded(PromptResponse::new(reason)),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(reason)),
             layer2_core::now_rfc3339(),
         )
         .await

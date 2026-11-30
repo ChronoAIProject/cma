@@ -143,24 +143,20 @@ impl Readiness {
     pub(crate) fn start_probes(
         &self,
         records: Arc<RecordClient>,
-        replicas_enabled: bool,
     ) -> (ReachabilityProbe, Option<ReachabilityProbe>) {
-        // Replica membership already owns the storage readiness gate in that mode.
-        let store = if replicas_enabled {
-            None
-        } else {
-            records.database().map(|database| {
-                self.inner.persistent_store.require();
-                let readiness = self.clone();
-                ReachabilityProbe(tokio::spawn(async move {
-                    readiness
-                        .inner
-                        .persistent_store
-                        .monitor(|| crate::records::mongo::check_readiness(&database))
-                        .await;
-                }))
-            })
-        };
+        // Membership renewals use separate collections and cannot establish
+        // that the Gateway can read its channel records.
+        let store = records.database().map(|database| {
+            self.inner.persistent_store.require();
+            let readiness = self.clone();
+            ReachabilityProbe(tokio::spawn(async move {
+                readiness
+                    .inner
+                    .persistent_store
+                    .monitor(|| crate::records::mongo::check_readiness(&database))
+                    .await;
+            }))
+        });
         (self.start_probe(records), store)
     }
 }

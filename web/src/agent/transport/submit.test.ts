@@ -187,7 +187,7 @@ it('settles explicit invalid-input refusal so an edited draft can become a new i
   );
 });
 
-function admissionConflict(code = 'agent_command_admission_conflict') {
+function admissionConflict(code = 'agent_command_admission_conflict', status = 409) {
   return new Response(
     JSON.stringify({
       error: {
@@ -198,7 +198,7 @@ function admissionConflict(code = 'agent_command_admission_conflict') {
       },
     }),
     {
-      status: 409,
+      status,
       headers: { 'content-type': 'application/json' },
     },
   );
@@ -264,7 +264,7 @@ it('retains an unresolved intent across a conflict and repeated receipt misses',
 it('resubmits the original input after a confirmed abort and a receipt miss', async () => {
   const fetch = vi
     .fn<typeof globalThis.fetch>()
-    .mockResolvedValueOnce(admissionConflict('agent_command_admission_aborted'))
+    .mockResolvedValueOnce(admissionConflict('agent_command_admission_aborted', 503))
     .mockResolvedValueOnce(Response.json(null))
     .mockResolvedValueOnce(acceptedResponse());
   const sdk = createClient({ fetch });

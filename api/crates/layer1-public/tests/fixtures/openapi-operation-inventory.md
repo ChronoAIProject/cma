@@ -149,6 +149,7 @@ returns 409, including changing an omitted default into an explicit reference.
 | `GET /api/v1/admin/warm-pools` | - | - | 200 WarmPoolList |
 | `POST /api/v1/admin/warm-pools` | ConfigureWarmPoolBody; key | - | 202 WarmPoolView |
 | `PUT /api/v1/admin/warm-pools/{id}` | ResizeWarmPoolBody | - | 202 WarmPoolView |
+| `POST /api/v1/admin/warm-pools/{id}/reconcile` | ReconcileWarmPoolBody | - | 202 WarmPoolView |
 
 All admission endpoints require `ConfigurePlatform`. `AdmissionView` is
 `{revision, operator_stop, last_change, writes_available}`; GET returns
@@ -290,6 +291,7 @@ Directory creation uses `directory: true`. File operations do not require an
 | `GET /api/v1/agents/{id}/files/download` | - | path* | 200 application/octet-stream |
 | `POST /api/v1/agents/{id}/files` | WriteFileRequest | - | 200 FileMutationView |
 | `DELETE /api/v1/agents/{id}/files` | - | path*, recursive | 200 FileMutationView |
+| `POST /api/v1/agents/{id}/files/rename` | RenameFileRequest | - | 200 FileRenameView |
 
 `GET /api/v1/agents/{id}/environment` returns a read-only capability observation
 under current `view_details` authority. It contains `agent_id`, `policy_revision`,

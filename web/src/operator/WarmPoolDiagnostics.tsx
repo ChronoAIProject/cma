@@ -1,5 +1,6 @@
 import type { WarmPoolView } from '@cma/client';
 import { Timestamp } from './records';
+import { warmPoolIdentity } from './warmPoolLabels';
 
 const RETIREMENT_STATUS = {
   pending: 'Pending',
@@ -43,16 +44,19 @@ function EpochTimestamp({ ms }: { readonly ms: number }) {
 
 export function WarmPoolDiagnostics({
   pool,
+  poolLabel,
   defaultOpen = false,
 }: {
   readonly pool: WarmPoolView;
+  readonly poolLabel?: string | undefined;
   readonly defaultOpen?: boolean;
 }) {
   if (!hasWarmPoolDiagnostics(pool)) return null;
   const failure = pool.reconciliation_failure;
+  const resolvedLabel = poolLabel ?? warmPoolIdentity(pool);
   return (
     <details className="warm-pool-config" open={defaultOpen || undefined}>
-      <summary>Pool diagnostics</summary>
+      <summary aria-label={`Pool diagnostics — ${resolvedLabel}`}>Pool diagnostics</summary>
       <dl className="warm-pool-diagnostics">
         {pool.resource_name ? (
           <>
@@ -78,6 +82,14 @@ export function WarmPoolDiagnostics({
             <dd>
               <code>{failure.reason}</code>
             </dd>
+            {failure.subreason ? (
+              <>
+                <dt>Subreason</dt>
+                <dd>
+                  <code>{failure.subreason}</code>
+                </dd>
+              </>
+            ) : null}
             <dt>Observed</dt>
             <dd>
               <EpochTimestamp ms={failure.observed_at_ms} />

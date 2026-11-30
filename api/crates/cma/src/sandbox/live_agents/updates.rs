@@ -148,7 +148,7 @@ async fn record_received(
     pending: &mut Option<layer3_adapter::RuntimeOutputReceipt>,
 ) -> Result<(), AgentConversationError> {
     let observation = TerminalObservation::dequeue(&update);
-    if !matches!(update, ConversationUpdate::RuntimeOutput { .. }) && pending.is_some() {
+    if update.delivery_receipt().is_none() && pending.is_some() {
         let started = observation.as_ref().map(|trace| {
             trace.phase(Stage::PrefixFlushStarted, Outcome::Pending, None);
             tokio::time::Instant::now()
@@ -188,16 +188,13 @@ async fn process_update(
     if let Some(trace) = &observation {
         trace.phase(Stage::TerminalRecordStarted, Outcome::Pending, None);
     }
-    let receipt = match &update {
-        ConversationUpdate::RuntimeOutput { receipt, .. } => Some(receipt),
-        _ => None,
-    };
+    let receipt = update.delivery_receipt();
     loop {
         let attempt = recorder.record_output(
             agent_id,
             runtime_generation,
             assembly,
-            update.clone(),
+            &update,
             now_rfc3339(),
         );
         let recording = async {
