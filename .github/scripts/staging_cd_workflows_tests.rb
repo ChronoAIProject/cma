@@ -340,7 +340,7 @@ class StagingWorkflowTest < Minitest::Test
     assert_equal 'cma-staging-web-release', raw.dig('concurrency', 'group')
     refute raw.key?('secrets')
     refute raw.key?('environment')
-    assert_equal 'raw', protected_job['needs']
+    assert_equal %w[raw verify_controller], protected_job['needs']
     assert_equal 'cma-staging-deploy-set', protected_job.dig('concurrency', 'group')
     assert_equal '${{ needs.raw.outputs.artifact }}', protected_job.dig('with', 'archive')
     assert epoch.fetch('jobs').values.none? { |job| job.key?('concurrency') }
@@ -370,11 +370,11 @@ class StagingWorkflowTest < Minitest::Test
 
   def test_prepared_web_retry_uses_the_checked_controller
     staging = workflow('staging-cd').fetch('jobs')
-    web = staging.fetch('protected_web')
-    check = staging.fetch('verify_web_controller')
-    assert_equal web['if'], check['if']
-    assert_includes web.fetch('needs'), 'verify_web_controller'
-    assert_equal '${{ needs.verify_web_controller.outputs.revision }}', web.dig('with', 'infra_ref')
+    web = workflow('staging-web-continuity').fetch('jobs')
+    check = web.fetch('verify_controller')
+    assert_equal 'verify_controller', web.dig('raw', 'needs')
+    assert_includes web.fetch('protected').fetch('needs'), 'verify_controller'
+    assert_equal '${{ needs.verify_controller.outputs.revision }}', web.dig('protected', 'with', 'infra_ref')
     assert_equal ['CMA_INFRA_APP_PRIVATE_KEY'], check.fetch('secrets').keys
     %w[am eg].each do |component|
       assert_equal '${{ needs.infrastructure.outputs.revision }}',
@@ -450,8 +450,7 @@ class StagingWorkflowTest < Minitest::Test
     %w[staging-cd staging-release staging-promote redeploy-staging].each do |name|
       workflow(name)['jobs'].each_value do |job|
         if %w[./.github/workflows/staging-promote.yml ./.github/workflows/staging-deploy.yml
-              ./.github/workflows/staging-web-continuity.yml ./.github/workflows/staging-publication-plan.yml
-              ./.github/workflows/staging-web-retry-controller.yml].include?(job['uses'])
+              ./.github/workflows/staging-web-continuity.yml ./.github/workflows/staging-publication-plan.yml].include?(job['uses'])
           job = job.reject { |field, _| field == 'secrets' }
         end
         %w[NYXID_CHRONO_CD_KEY CD_NYXID_CLIENT_ID CD_NYXID_CLIENT_SECRET].each { |field| refute_includes job.to_s, field }
