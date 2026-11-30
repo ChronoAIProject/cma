@@ -1,10 +1,6 @@
 use super::*;
-use layer2_core::profiles::{SandboxProfileSnapshot, SandboxProfileStore};
-use layer2_core::sandbox::store::{
-    InMemorySandboxStore, SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore,
-    SandboxStore,
-};
-use layer2_core::sandbox::{Sandbox, SandboxOrigin, SandboxWorkState, SandboxWorkStep};
+use layer2_core::sandbox::store::InMemorySandboxStore;
+use layer2_core::sandbox::{FixedSandboxCredentialPrerequisite, Sandbox, SandboxPolicy};
 use tokio::sync::OwnedSemaphorePermit;
 
 use super::super::fixture as existing;
@@ -49,7 +45,13 @@ impl Fixture {
                 .unwrap(),
         );
         let store = Arc::new(InMemorySandboxStore::default());
-        let service = existing::facade(store.clone(), profiles.clone(), operations.clone());
+        let service = existing::facade_with_limit(
+            store.clone(),
+            profiles,
+            operations.clone(),
+            SandboxPolicy::default().max_sandboxes_per_owner,
+            FixedSandboxCredentialPrerequisite::Ready,
+        );
         let service = if request.initial_message.is_some() {
             service.with_task_experience(existing::task_policy())
         } else {
@@ -87,45 +89,22 @@ impl Fixture {
         )
         .await
         .unwrap();
-        // Reuse a valid model fixture without copying its ready Workspace into
-        // this store. The actual lifecycle facade must reserve its own origin.
-        let template = InMemorySandboxStore::default();
-        let workspace = existing::seed(&template).await;
-        let mut sandbox = template
-            .get_sandbox(&workspace.sandbox_id)
-            .await
-            .unwrap()
-            .unwrap();
-        sandbox.origin = SandboxOrigin::Lifecycle {
-            operation_id: record.id.clone(),
-        };
-        sandbox.profile = SandboxProfileSnapshot::from(
-            &profiles
-                .sandbox_profile_revision(&sandbox_profile.id, sandbox_profile.revision)
-                .await
-                .unwrap()
-                .unwrap(),
-        );
-        sandbox.status = SandboxStatus::Provisioning;
-        sandbox.work = SandboxWorkState::new(
-            SandboxWorkStep::ProvisionRuntime,
-            layer2_core::now_rfc3339(),
-        );
-        sandbox.limits = record.input.captured_limits();
-        store
-            .admit_sandbox(
-                SandboxAdmission::new(
-                    sandbox.clone(),
-                    SandboxAdmissionName::Exact(sandbox.name.clone()),
-                    4,
-                    layer2_core::now_rfc3339(),
-                )
-                .unwrap(),
-            )
-            .await
-            .unwrap();
+        let lease = record.lease().unwrap();
+        let sandbox = admission::create_sandbox_with_fence(
+            service.sandbox.as_ref(),
+            &owner.caller,
+            sandbox_profile,
+            &record.input.request.name,
+            &lease,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(sandbox.status, SandboxStatus::Provisioning);
+        assert_eq!(sandbox.limits, record.input.captured_limits());
         operations
-            .mark_sandbox(&record.lease().unwrap(), sandbox.id.as_str())
+            .mark_sandbox(&lease, sandbox.id.as_str())
             .await
             .unwrap();
         let record = operations
