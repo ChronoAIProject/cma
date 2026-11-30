@@ -346,7 +346,7 @@ export function ConsoleContent({
         previewScope={`${user.id}:${selectedAgent}:${accessUncertain}`}
         onPreviewOpen={() => setPanel(undefined)}
         phoneTitle="Agent Manager"
-        mainContentId="agent-manager-main"
+        mainContent={{ id: 'agent-manager-main', path: selectedAgent && routePath(route) }}
         taskLayout
         workspaceDetails={panel !== 'details'}
         detailsOpen={showAgentPanel && panel !== undefined}

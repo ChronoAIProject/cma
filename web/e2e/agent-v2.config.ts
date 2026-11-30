@@ -48,6 +48,7 @@ export default defineConfig({
     'agent-partial-reply.check.ts',
     'agent-short-viewport.check.ts',
     'agent-recovery-consistency.check.ts',
+    'agent-navigation-focus.check.ts',
     'file-preview.check.ts',
     'file-rename.check.ts',
     'file-upload-recovery.check.ts',
