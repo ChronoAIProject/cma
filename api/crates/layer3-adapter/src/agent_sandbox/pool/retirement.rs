@@ -7,9 +7,10 @@ use serde_json::json;
 
 use super::{
     api_error, management, model, rejected, AgentSandboxPools, ColdPoolMutationGuard,
-    NativePoolBinding, NativePoolConfiguration, NativePoolRetirement, Result,
+    NativePoolBinding, NativePoolConfiguration, NativePoolRetirement, Result, API_VERSION,
+    DIGEST_ANNOTATION, OWNER_LABEL,
 };
-use crate::HomeVolumeAttachment;
+use crate::{AdapterError, HomeVolumeAttachment};
 
 pub(super) const RETIRING: &str = "cma/native-pool-retiring";
 
@@ -31,30 +32,83 @@ impl AgentSandboxPools {
     /// This marker alone cannot close a cross-resource Claim creation race:
     /// recheck every durable reservation after marking, before resizing to zero.
     pub async fn begin_retirement(&self, binding: &NativePoolBinding) -> Result<()> {
-        let (_, pool) = self.retirement_definitions(binding).await?;
-        let Some(pool) = pool else { return Ok(()) };
-        if pool.annotations().get(RETIRING).map(String::as_str) == Some("true") {
+        let Some(pool) = self.read_retirement_pool(binding).await? else {
+            return Ok(());
+        };
+        if admission_closed(&pool) {
             return Ok(());
         }
-        admitting(&pool)?;
-        if pool.metadata.deletion_timestamp.is_some() {
-            return Err(rejected("unmarked native pool is already deleting"));
+        if pool.annotations().contains_key(RETIRING) {
+            return Err(rejected(
+                "native pool has an unrecognized retirement marker",
+            ));
         }
-        let patch = json!({"metadata":{"uid":pool.uid(),"resourceVersion":pool.resource_version(),
+        let patch = json!({"metadata":{"uid":binding.uid,"resourceVersion":pool.resource_version(),
             "annotations":{RETIRING:"true"}}});
         let result = self
             .pools
             .patch(&binding.name, &PatchParams::default(), &Patch::Merge(patch))
             .await;
-        let (_, current) = self.retirement_definitions(binding).await?;
-        if current
-            .as_ref()
-            .is_some_and(|p| p.annotations().get(RETIRING).map(String::as_str) == Some("true"))
-        {
+        let current = self.read_retirement_pool(binding).await?;
+        if current.as_ref().is_none_or(admission_closed) {
             return Ok(());
         }
         result.map_err(api_error)?;
         Err(rejected("native pool retirement marker was not retained"))
+    }
+
+    pub(super) async fn retirement_pool_absent(&self, binding: &NativePoolBinding) -> Result<bool> {
+        Ok(self.read_retirement_pool(binding).await?.is_none())
+    }
+
+    async fn read_retirement_pool(
+        &self,
+        binding: &NativePoolBinding,
+    ) -> Result<Option<DynamicObject>> {
+        // The admission marker is metadata only. Bind the provider read to the
+        // original identity without rebuilding its historical Pod spec.
+        let digest = model::policy_digest(
+            &self.config.namespace,
+            &self.config.deployment,
+            &binding.pod_policy,
+            &binding.spec,
+        )?;
+        if binding.config_sha256 != digest
+            || binding.name != model::pool_name(&digest)
+            || !super::super::model::dns_label(&binding.uid)
+        {
+            return Err(rejected("native retirement binding has another authority"));
+        }
+        let Some(pool) = self.pools.get_opt(&binding.name).await.map_err(api_error)? else {
+            return Ok(None);
+        };
+        if pool.name_any() != binding.name
+            || pool.namespace().as_deref() != Some(self.config.namespace.as_str())
+            || !pool.types.as_ref().is_some_and(|types| {
+                types.api_version == API_VERSION && types.kind == "SandboxWarmPool"
+            })
+        {
+            return Err(rejected(
+                "native retirement pool name, namespace or type changed",
+            ));
+        }
+        if pool.uid().as_deref() != Some(binding.uid.as_str()) {
+            return Err(AdapterError::NativePoolBindingUidMismatch);
+        }
+        if pool.labels().get(OWNER_LABEL) != Some(&self.config.deployment)
+            || pool.annotations().get(DIGEST_ANNOTATION) != Some(&binding.config_sha256)
+            || pool.resource_version().as_deref().is_none_or(str::is_empty)
+            || pool
+                .metadata
+                .owner_references
+                .as_ref()
+                .is_some_and(|owners| !owners.is_empty())
+        {
+            return Err(rejected(
+                "native retirement pool ownership metadata changed",
+            ));
+        }
+        Ok(Some(pool))
     }
 
     /// Deletes only immutable definitions after all surviving capacity has an
@@ -247,6 +301,11 @@ impl AgentSandboxPools {
         }
         Ok((template, pool))
     }
+}
+
+fn admission_closed(pool: &DynamicObject) -> bool {
+    pool.metadata.deletion_timestamp.is_some()
+        || pool.annotations().get(RETIRING).map(String::as_str) == Some("true")
 }
 
 fn verified_plan_digest(

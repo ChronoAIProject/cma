@@ -428,19 +428,22 @@ fn inventory_identifies_original_and_current_default_policy_even_with_identical_
     next_home.capacity_gib += 1;
     assert!(!current::current_plan(&provider, &spec.image, &next_home, &current).unwrap());
     assert_eq!(
-        original.view(None, true).image,
-        current.view(None, true).image
+        original.view(None, true, false).image,
+        current.view(None, true, false).image
     );
     assert_eq!(
-        original.view(None, true).cpu_millis,
-        current.view(None, true).cpu_millis
+        original.view(None, true, false).cpu_millis,
+        current.view(None, true, false).cpu_millis
     );
     assert_eq!(
-        original.view(None, true).memory_mib,
-        current.view(None, true).memory_mib
+        original.view(None, true, false).memory_mib,
+        current.view(None, true, false).memory_mib
     );
-    assert_ne!(Some(original.view(None, true).config_sha256), default);
-    assert_eq!(Some(current.view(None, true).config_sha256), default);
+    assert_ne!(
+        Some(original.view(None, true, false).config_sha256),
+        default
+    );
+    assert_eq!(Some(current.view(None, true, false).config_sha256), default);
     assert_eq!(
         default_config_sha256(None, &spec.image, Some(&spec.home), &capacity),
         None
@@ -452,7 +455,7 @@ fn inventory_identifies_original_and_current_default_policy_even_with_identical_
     assert_eq!(
         replay(original.clone(), &original.requested)
             .unwrap()
-            .view(None, true)
+            .view(None, true, false)
             .config_sha256,
         original.plan.config_sha256
     );

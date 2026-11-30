@@ -83,6 +83,12 @@ pub trait NativePoolControl: Send + Sync {
             "native pool retirement is unavailable".into(),
         ))
     }
+    /// Read the exact recorded pool name for display after a confirmed drain.
+    async fn retirement_pool_absent(&self, _binding: &NativePoolBinding) -> Result<bool> {
+        Err(crate::AdapterError::Unsupported(
+            "native retirement pool absence observation is unavailable".into(),
+        ))
+    }
     /// Drain spare capacity after the marker and a fresh complete durable scan.
     /// Retained homes may still block final definition retirement.
     async fn drain_pool(
@@ -268,6 +274,9 @@ impl NativePoolControl for AgentSandboxPools {
 
     async fn begin_retirement(&self, binding: &NativePoolBinding) -> Result<()> {
         self.begin_retirement(binding).await
+    }
+    async fn retirement_pool_absent(&self, binding: &NativePoolBinding) -> Result<bool> {
+        self.retirement_pool_absent(binding).await
     }
     async fn drain_pool(
         &self,
