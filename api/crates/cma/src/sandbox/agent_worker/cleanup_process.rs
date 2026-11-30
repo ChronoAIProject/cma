@@ -3,7 +3,7 @@ use layer2_core::sandbox::{Agent, AgentCleanupDebt, AgentStatus, AgentWorkStep, 
 use layer3_adapter::AgentCloseRequest;
 
 use super::super::startup_support::{has_startup_evidence, initial_open_request};
-use super::super::support::{cleanup_failure, AgentContext, WorkerFailure};
+use super::super::support::{cleanup_failure, receiver_close_failure, AgentContext, WorkerFailure};
 use super::super::AgentWorker;
 use super::invalid_cleanup_failure;
 
@@ -61,21 +61,17 @@ impl AgentWorker {
             crate::sandbox::native_retirement_finalizer::NativeRetirementFinalizer::applies(
                 &context.sandbox,
             );
-        let failure_for_close = |error| match error {
-            layer3_adapter::AdapterError::Unavailable(detail)
-                if retiring && !crate::sandbox::work_retry::replaced_runtime(&detail) =>
-            {
-                WorkerFailure::retryable("agent_runtime_unavailable", detail)
-            }
-            error => cleanup_failure(error),
-        };
-        if !report_legacy {
-            return close.await.map(|()| request).map_err(failure_for_close);
+        if !report_legacy && !retiring {
+            return close.await.map(|()| request).map_err(cleanup_failure);
         }
-        let (closed, failure) = layer3_adapter::receiver_failure::observe(close).await;
+        let (closed, observed) = layer3_adapter::receiver_failure::observe(close).await;
+        let failed_receiver = retiring && observed.is_some();
+        let receiver = observed
+            .filter(|_| report_legacy)
+            .and_then(|observed| observed.into_receiver());
         if let (Some(store), Some(receiver), Some(binding)) = (
             &self.config.retirement_reporter,
-            failure.and_then(|f| f.into_receiver()),
+            receiver,
             &context.sandbox.runtime,
         ) {
             if receiver.owner.agent_id == agent.id.as_str()
@@ -94,7 +90,16 @@ impl AgentWorker {
                 }
             }
         }
-        closed.map(|()| request).map_err(failure_for_close)
+        closed.map(|()| request).map_err(|error| {
+            let observed_unavailable =
+                failed_receiver && matches!(error, layer3_adapter::AdapterError::Unavailable(_));
+            let failure = cleanup_failure(error);
+            if observed_unavailable {
+                receiver_close_failure(failure)
+            } else {
+                failure
+            }
+        })
     }
 }
 

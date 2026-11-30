@@ -5,16 +5,15 @@ async fn reachable_retirement_receiver_brings_only_its_failed_close_due() {
     use crate::store::native_retirement_action::{close_retry_is_due_later, RetirementRecords};
     use layer2_core::sandbox::{store::AgentLogStore, work_retry::WorkRetryFailure};
 
-    for recover_after_admission in [false, true] {
+    for (recover_after_admission, provider_preflight_failure) in
+        [(false, false), (true, false), (false, true)]
+    {
         let (f, active, children, mut now) = active_siblings().await;
         let receiver = Receiver::new(&f, &active).await;
         receiver
             .recover_after
             .store(usize::from(recover_after_admission), Ordering::SeqCst);
-        *f.backend.close_transport.lock().unwrap() = None;
-        f.backend
-            .fail_close_transiently
-            .store(true, Ordering::SeqCst);
+        let receiver_transport = f.backend.close_transport.lock().unwrap().take().unwrap();
         let clock = Arc::new(Mutex::new(now));
         let parent = parent_worker_with_unreachable_probe(&f, clock.clone());
         let child_worker = child_worker(&f, None, "backed-off-close");
@@ -33,9 +32,20 @@ async fn reachable_retirement_receiver_brings_only_its_failed_close_due() {
         }
         now += Duration::from_secs(6);
         *clock.lock().unwrap() = now;
+        if provider_preflight_failure {
+            f.backend
+                .fail_retirement_status_preflight
+                .store(true, Ordering::SeqCst);
+        } else {
+            *f.backend.inspection_transport.lock().unwrap() = Some(receiver_transport);
+        }
         for agent in &children {
             assert!(child_worker.run_one(&agent.id, now).await.unwrap());
         }
+        *f.backend.inspection_transport.lock().unwrap() = None;
+        f.backend
+            .fail_retirement_status_preflight
+            .store(false, Ordering::SeqCst);
         let load =
             async |id: &layer2_core::AgentId| f.harness.store.get_agent(id).await.unwrap().unwrap();
         let before = load(&children[0].id).await;
@@ -49,11 +59,12 @@ async fn reachable_retirement_receiver_brings_only_its_failed_close_due() {
             .await
             .unwrap()
             .unwrap();
-        assert!(
+        assert_eq!(
             crate::store::native_retirement_action::is_receiver_close_failure(
                 &before,
                 &failed_close
-            )
+            ),
+            !provider_preflight_failure,
         );
         let at = rfc3339_at(now);
         let mut initial = before.clone();
@@ -79,8 +90,10 @@ async fn reachable_retirement_receiver_brings_only_its_failed_close_due() {
         assert!(parent.run_one(&active.id, now).await.unwrap());
         let after = load(&before.id).await;
         let mut expected = before.clone();
-        expected.revision += 1;
-        expected.work.ready_at = rfc3339_at(now);
+        if !provider_preflight_failure {
+            expected.revision += 1;
+            expected.work.ready_at = rfc3339_at(now);
+        }
         assert_eq!(after, expected);
         assert_eq!(load(&sibling.id).await, sibling);
         assert!(f
@@ -94,17 +107,22 @@ async fn reachable_retirement_receiver_brings_only_its_failed_close_due() {
             receiver.calls.load(Ordering::SeqCst),
             1 + usize::from(recover_after_admission)
         );
-        assert!(!close_retry_is_due_later(&active, &after, &rfc3339_at(now)));
+        assert_eq!(
+            close_retry_is_due_later(&active, &after, &rfc3339_at(now)),
+            provider_preflight_failure,
+        );
         blocked(&f, &active, &children).await;
 
-        f.backend
-            .fail_close_transiently
-            .store(false, Ordering::SeqCst);
-        assert!(child_worker.run_one(&after.id, now).await.unwrap());
         assert_eq!(
-            load(&after.id).await.work.step,
-            AgentWorkStep::PublishStopped
+            child_worker.run_one(&after.id, now).await.unwrap(),
+            !provider_preflight_failure,
         );
+        if !provider_preflight_failure {
+            assert_eq!(
+                load(&after.id).await.work.step,
+                AgentWorkStep::PublishStopped
+            );
+        }
         assert_eq!(load(&sibling.id).await, sibling);
         receiver.server.abort();
     }

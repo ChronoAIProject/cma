@@ -46,6 +46,7 @@ pub(super) struct NativeBackend {
     pub recovery_response: Arc<Mutex<Option<Vec<u8>>>>,
     pub replace_after_history: Arc<AtomicBool>,
     pub fail_close_transiently: Arc<AtomicBool>,
+    pub fail_retirement_status_preflight: Arc<AtomicBool>,
     pub status_override: Arc<Mutex<Option<layer3_adapter::RuntimeStatus>>>,
     pub close_transport:
         Arc<Mutex<Option<Arc<layer3_adapter::hosted::ProviderHostedControlTransport>>>>,
@@ -357,6 +358,13 @@ impl HostedBackend for NativeBackend {
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> layer3_adapter::Result<ResponseFrame> {
+        if matches!(request, RequestFrame::RuntimeStatus(_))
+            && self.fail_retirement_status_preflight.load(Ordering::SeqCst)
+        {
+            return Err(layer3_adapter::AdapterError::Unavailable(
+                "runtime assignment retired during inspection".into(),
+            ));
+        }
         if let Some((transport, target)) = self.retirement_exchange(handle, &request) {
             use layer3_adapter::hosted::HostedControlTransport;
             return transport.exchange(&target, request).await;

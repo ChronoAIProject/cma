@@ -70,7 +70,9 @@ pub(crate) const fn sandbox_step(step: SandboxWorkStep) -> &'static str {
     }
 }
 
-pub(crate) fn replaced_runtime(detail: &str) -> bool {
+pub(crate) const CLOSE_RECEIVER_UNAVAILABLE: &str = "agent_close_receiver_unavailable";
+
+pub(super) fn replaced_runtime(detail: &str) -> bool {
     matches!(
         detail,
         "bound runtime process was replaced; durable recovery is pending"

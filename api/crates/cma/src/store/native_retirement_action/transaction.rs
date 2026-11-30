@@ -72,17 +72,7 @@ pub(crate) fn is_receiver_close_failure(child: &Agent, last: &AgentLogEntry) -> 
         && matches!(&last.kind, AgentLogKind::WorkStepFailed {
             step: AgentWorkStep::CloseProcess,
             failure,
-        } if receiver_unavailable(failure))
-}
-
-fn receiver_unavailable(failure: &layer2_core::sandbox::TypedFailure) -> bool {
-    let unavailable = match failure.class.as_str() {
-        "agent_runtime_unavailable" => Some(failure.detail.as_str()),
-        // Older CloseProcess retries retained AdapterError's Display text.
-        "agent_cleanup_unavailable" => failure.detail.strip_prefix("runtime unavailable: "),
-        _ => None,
-    };
-    unavailable.is_some_and(|detail| !crate::sandbox::work_retry::replaced_runtime(detail))
+        } if failure.class == crate::sandbox::work_retry::CLOSE_RECEIVER_UNAVAILABLE)
 }
 
 async fn advance_close_due_time(
@@ -102,10 +92,8 @@ async fn advance_close_due_time(
         .checked_add(1)
         .ok_or(Domain(SandboxStoreError::Conflict))?;
     let last_seq = number(child.conversation.last_seq)?;
-    let filter = crate::store::work_schema::query(
-        crate::store::work_claim_authority::without_ledger_maintenance(doc! {
+    let mut filter = crate::store::work_claim_authority::without_ledger_maintenance(doc! {
             "_id": child.id.as_str(),
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
             "revision": revision,
             "record.revision": revision,
             "sandbox_id": child.sandbox_id.as_str(),
@@ -134,8 +122,7 @@ async fn advance_close_due_time(
                 }},
                 "$$NOW",
             ] },
-        }),
-    );
+    });
     let Some(row) = store
         .agents
         .find_one(filter.clone())
@@ -149,6 +136,11 @@ async fn advance_close_due_time(
     if current != *child {
         return Ok(false);
     }
+    crate::store::agent_log_segments::read_format(&row).map_err(Domain)?;
+    filter.extend(
+        crate::store::agent_capacity_recovery::source::envelope_filter(&current, &row)
+            .map_err(Domain)?,
+    );
     let mut next_child = current.clone();
     next_child.revision = next;
     next_child.work.ready_at = at.to_owned();

@@ -115,7 +115,7 @@ async fn retirement_reachable_close_retry_checks_claim_and_child_preimage() {
                 AgentLogKind::WorkStepFailed {
                     step: AgentWorkStep::CloseProcess,
                     failure: TypedFailure {
-                        class: "agent_runtime_unavailable".into(),
+                        class: crate::sandbox::work_retry::CLOSE_RECEIVER_UNAVAILABLE.into(),
                         detail: "synthetic status exchange unavailable".into(),
                     },
                 },
@@ -123,6 +123,16 @@ async fn retirement_reachable_close_retry_checks_claim_and_child_preimage() {
             .await
             .unwrap();
         let backed_off = store.get_agent(&children[0].id).await.unwrap().unwrap();
+        let row = store
+            .agents
+            .find_one(doc! { "_id": backed_off.id.as_str() })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.get_i64("document_schema_version").unwrap(),
+            if segmented { 2 } else { 1 }
+        );
 
         store.admit(&parent, &action).await.unwrap();
         let mut stale_parent = parent.clone();
@@ -161,6 +171,15 @@ async fn retirement_reachable_close_retry_checks_claim_and_child_preimage() {
             .unwrap()
             .unwrap();
         assert_eq!(row.get_str("work_ready_at").unwrap(), at);
+        assert_eq!(
+            row.get_document("record")
+                .unwrap()
+                .get_document("work")
+                .unwrap()
+                .get_str("ready_at")
+                .unwrap(),
+            at
+        );
         let mut requeued = expected.clone();
         requeued.revision += 1;
         requeued.work.attempts += 1;
