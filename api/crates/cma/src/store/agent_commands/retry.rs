@@ -307,6 +307,8 @@ pub(super) async fn exercise_revive_release() {
         op_id,
         op_fence,
     };
+    let mut reviving = parent.clone();
+    reviving.status = layer2_core::sandbox::SandboxStatus::Reviving;
     let mut tx = client.start_session().await.unwrap();
     start_transaction(&mut tx).await.unwrap();
     assert_eq!(
@@ -315,7 +317,10 @@ pub(super) async fn exercise_revive_release() {
             &mut tx,
             parent.id.as_str(),
             mongodb::bson::serialize_to_document(&lease).unwrap(),
-            doc! {"$set": {"status": SandboxStatus::Reviving.as_str()}},
+            doc! {"$set": {
+                "status": SandboxStatus::Reviving.as_str(),
+                "record.status": SandboxStatus::Reviving.as_str(),
+            }},
         )
         .await
         .unwrap(),
@@ -337,13 +342,16 @@ pub(super) async fn exercise_revive_release() {
         commit_transaction(&mut tx).await,
         CommitOutcome::Committed
     ));
+    let mut join = request(&agent, &reviving, "joins-revive");
+    join.queue_capacity = 8;
+    let joined = record(store.reserve_command(join).await.unwrap());
     assert_eq!(
         store
             .agent_commands
             .count_documents(doc! {"status": super::records::ADMITTED})
             .await
             .unwrap(),
-        2,
+        3,
     );
 
     start_transaction(&mut tx).await.unwrap();
@@ -371,7 +379,10 @@ pub(super) async fn exercise_revive_release() {
             parent.id.as_str(),
             successor.op_fence,
             SandboxStatus::Reviving.as_str(),
-            doc! {"$set": {"status": SandboxStatus::Active.as_str()}},
+            doc! {"$set": {
+                "status": SandboxStatus::Active.as_str(),
+                "record.status": SandboxStatus::Active.as_str(),
+            }},
         )
         .await
         .unwrap(),
@@ -394,7 +405,7 @@ pub(super) async fn exercise_revive_release() {
             Err(ApplyError::Domain(CommandLedgerError::StaleClaim)),
         ));
     }
-    for expected in [2, 0] {
+    for expected in [3, 0] {
         assert_eq!(
             store
                 .settle_revive(
@@ -420,5 +431,13 @@ pub(super) async fn exercise_revive_release() {
         assert_eq!(observed.revision, command.revision + 2);
         assert_eq!(observed.status, AgentResponseStatus::Queued);
     }
+    let released = store
+        .get_command(&joined.receipt.envelope.command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(released.receipt, joined.receipt);
+    assert_eq!(released.revision, joined.revision + 1);
+    assert_eq!(released.status, AgentResponseStatus::Queued);
     client.database(&name).drop().await.unwrap();
 }

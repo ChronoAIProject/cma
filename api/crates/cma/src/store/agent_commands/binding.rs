@@ -4,7 +4,7 @@ use layer2_core::sandbox::agent_io::{
     bind_command_dispatch, AdmittedAgentCommand, AgentResponseStatus, CommandDispatch,
     CommandFailure, CommandLedgerError,
 };
-use layer2_core::sandbox::lifecycle::{MajorOpKind, SandboxStatus};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::{AgentConversationMutation, SandboxStoreError};
 use layer2_core::sandbox::Agent;
 use mongodb::bson::{doc, Document};
@@ -15,7 +15,6 @@ use super::super::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
 use super::{records, worker_apply, ApplyError};
 
 pub(super) fn startup_identity(agent: &Document) -> Result<Document, CommandLedgerError> {
-    use layer2_core::sandbox::lifecycle::ActiveOpLease;
     let lease: ActiveOpLease = mongodb::bson::deserialize_from_document(
         agent
             .get_document("op_lease")
@@ -34,6 +33,51 @@ pub(super) fn startup_identity(agent: &Document) -> Result<Document, CommandLedg
         )
         .supervisor_operation_key("open_agent_complete");
     Ok(doc! {"op_id": lease.op_id, "admission_key": identity.as_str()})
+}
+
+pub(super) async fn admission_document(
+    store: &MongoSandboxStore,
+    agent: &Document,
+    parent: &Document,
+    record: &AdmittedAgentCommand,
+    pending_startup: bool,
+    tx: &mut ClientSession,
+) -> Result<Document, ApplyError> {
+    use layer2_core::sandbox::agent_io::AgentCommand;
+    let mut document = records::document(record)?;
+    if pending_startup {
+        records::set_status(&mut document, records::PENDING_STARTUP)?;
+        document.insert("startup_operation", startup_identity(agent)?);
+    } else if matches!(
+        record.receipt.envelope.command,
+        AgentCommand::Message { .. }
+    ) && parent.get_str("status").ok() == Some(SandboxStatus::Reviving.as_str())
+    {
+        let lease: ActiveOpLease = mongodb::bson::deserialize_from_document(
+            parent
+                .get_document("op_lease")
+                .map_err(|_| CommandLedgerError::StaleClaim)?
+                .clone(),
+        )
+        .map_err(|_| CommandLedgerError::Corrupt)?;
+        let sandbox_id = SandboxId(
+            parent
+                .get_str("_id")
+                .map_err(|_| CommandLedgerError::Corrupt)?
+                .into(),
+        );
+        let operation = CommandReviveOperation {
+            sandbox_id: &sandbox_id,
+            op_id: &lease.op_id,
+            op_fence: lease.op_fence,
+        };
+        let evidence = operation
+            .evidence(store, SandboxStatus::Reviving, tx)
+            .await?;
+        records::set_status(&mut document, records::ADMITTED)?;
+        document.insert("revive_operation", evidence);
+    }
+    Ok(document)
 }
 
 pub(super) async fn verify_startup_replay(

@@ -443,14 +443,15 @@ async fn apply_reservation(
         )?;
         super::audit::append(store, &audit, session).await?;
     }
-    let mut document = records::document(&record)?;
-    if pending_startup {
-        records::set_status(&mut document, records::PENDING_STARTUP)?;
-        document.insert(
-            "startup_operation",
-            super::binding::startup_identity(&agent_row)?,
-        );
-    }
+    let document = super::binding::admission_document(
+        store,
+        &agent_row,
+        &parent_row,
+        &record,
+        pending_startup,
+        session,
+    )
+    .await?;
     store
         .agent_commands
         .insert_one(document)
