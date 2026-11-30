@@ -18,6 +18,7 @@ pub(crate) struct UsageCheckpointAuthority {
     sandbox_id: String,
     owner: String,
     created_at: String,
+    retired: bool,
     generation: Option<u64>,
     operation: Option<(String, u64)>,
 }
@@ -70,6 +71,7 @@ impl UsageCheckpointAuthority {
                 .and_then(|record| record.get_str("created_at"))
                 .map_err(invalid)?
                 .into(),
+            retired: row.get_str("status").map_err(invalid)? == SandboxStatus::Retired.as_str(),
             generation,
             operation,
         })
@@ -119,7 +121,7 @@ impl MongoSandboxStore {
             while let Some(document) = cursor.try_next().await.map_err(unavailable)? {
                 let at = layer2_core::now_rfc3339();
                 let authority = UsageCheckpointAuthority::read(&document)?;
-                self.checkpoint_usage_at(&authority.sandbox_id, &at, false, Some(&authority))
+                self.checkpoint_usage_at(&authority.sandbox_id, &at, false, &authority)
                     .await?;
                 after = authority.sandbox_id;
                 count += 1;
@@ -155,15 +157,8 @@ impl MongoSandboxStore {
         else {
             return Ok(());
         };
-        // Retained home metering samples the database. Live metering carries
-        // the original observation forward across every transaction retry.
-        let authority = (row.get_str("status").ok() != Some(SandboxStatus::Retired.as_str()))
-            .then(|| UsageCheckpointAuthority::read(&row))
-            .transpose()?;
-        match self
-            .checkpoint_usage_at(id, at, funded, authority.as_ref())
-            .await?
-        {
+        let authority = UsageCheckpointAuthority::read(&row)?;
+        match self.checkpoint_usage_at(id, at, funded, &authority).await? {
             UsageCheckpointOutcome::Recorded(_) | UsageCheckpointOutcome::Unchanged => Ok(()),
             UsageCheckpointOutcome::Superseded => Err(SandboxStoreError::Conflict),
         }
@@ -175,29 +170,30 @@ impl MongoSandboxStore {
         id: &str,
         at: &str,
         funded: bool,
-        authority: Option<&UsageCheckpointAuthority>,
+        authority: &UsageCheckpointAuthority,
     ) -> Result<UsageCheckpointOutcome, SandboxStoreError> {
         for _ in 0..TRANSACTION_ATTEMPTS {
             let mut session = self.client.start_session().await.map_err(unavailable)?;
             start_transaction(&mut session).await.map_err(unavailable)?;
-            let outcome = match checkpoint_in(self, &mut session, id, at, funded, authority).await {
-                Ok(UsageCheckpointOutcome::Superseded) => {
-                    let _ = session.abort_guarded().await;
-                    return Ok(UsageCheckpointOutcome::Superseded);
-                }
-                Ok(outcome) => outcome,
-                Err(TransactionEventError::Driver(error)) if is_transient(&error) => {
-                    let _ = session.abort_guarded().await;
-                    continue;
-                }
-                Err(error) => {
-                    let _ = session.abort_guarded().await;
-                    return Err(match error {
-                        TransactionEventError::Driver(error) => unavailable(error),
-                        TransactionEventError::Domain(error) => error,
-                    });
-                }
-            };
+            let outcome =
+                match checkpoint_in(self, &mut session, id, at, funded, Some(authority)).await {
+                    Ok(UsageCheckpointOutcome::Superseded) => {
+                        let _ = session.abort_guarded().await;
+                        return Ok(UsageCheckpointOutcome::Superseded);
+                    }
+                    Ok(outcome) => outcome,
+                    Err(TransactionEventError::Driver(error)) if is_transient(&error) => {
+                        let _ = session.abort_guarded().await;
+                        continue;
+                    }
+                    Err(error) => {
+                        let _ = session.abort_guarded().await;
+                        return Err(match error {
+                            TransactionEventError::Driver(error) => unavailable(error),
+                            TransactionEventError::Domain(error) => error,
+                        });
+                    }
+                };
             match commit_transaction(&mut session).await {
                 CommitOutcome::Committed => return Ok(outcome),
                 CommitOutcome::Retry(_) => continue,
@@ -258,12 +254,9 @@ async fn checkpoint_in(
         return Ok(UsageCheckpointOutcome::Superseded);
     }
     let sandbox = crate::store::sandboxes::read_sandbox(&document).map_err(Domain)?;
-    // A retired Sandbox has no runtime publication authority. Its current
-    // retained-home inventory can still be metered by the database baseline.
-    if sandbox.retired_at.is_some() && captured.is_some_and(|source| source.generation.is_some()) {
-        return Ok(UsageCheckpointOutcome::Superseded);
-    }
-    if let Some(generation) = current.generation.filter(|_| sandbox.retired_at.is_none()) {
+    // An observation made after retirement can still meter retained home
+    // storage. The captured retirement state rejects callbacks from before it.
+    if let Some(generation) = current.generation.filter(|_| !current.retired) {
         if !fence_runtime_usage(&store.sandboxes, session, id, generation).await? {
             return Ok(UsageCheckpointOutcome::Superseded);
         }

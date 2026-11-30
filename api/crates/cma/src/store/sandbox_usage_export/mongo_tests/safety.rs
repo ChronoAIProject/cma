@@ -65,7 +65,7 @@ async fn superseded_usage_callback_preserves_cursor_and_emits_no_charge() {
     assert_eq!(
         fixture
             .store
-            .checkpoint_usage_at(parent.id.as_str(), TWO_MINUTES, true, Some(&authority))
+            .checkpoint_usage_at(parent.id.as_str(), TWO_MINUTES, true, &authority)
             .await
             .unwrap(),
         UsageCheckpointOutcome::Superseded
@@ -88,7 +88,7 @@ async fn superseded_usage_callback_preserves_cursor_and_emits_no_charge() {
     let authority = UsageCheckpointAuthority::read(&current).unwrap();
     let outcome = fixture
         .store
-        .checkpoint_usage_at(parent.id.as_str(), TWO_MINUTES, true, Some(&authority))
+        .checkpoint_usage_at(parent.id.as_str(), TWO_MINUTES, true, &authority)
         .await
         .unwrap();
     let UsageCheckpointOutcome::Recorded(event) = outcome else {
@@ -118,6 +118,14 @@ async fn superseded_usage_callback_preserves_cursor_and_emits_no_charge() {
 async fn terminal_purge_retains_capture_and_late_projection_does_not_recreate_owner() {
     let fixture = Fixture::new(true).await;
     let mut parent = fixture.parent("deleted-owner").await;
+    let sandboxes = fixture.db.collection::<Document>("sandboxes");
+    let resource = doc! {"_id":parent.id.as_str()};
+    sandboxes
+        .update_one(resource.clone(), doc! {"$set":{"runtime_generation":1_i64}})
+        .await
+        .unwrap();
+    let live = sandboxes.find_one(resource.clone()).await.unwrap().unwrap();
+    let live_authority = UsageCheckpointAuthority::read(&live).unwrap();
     parent.revision += 1;
     parent.updated_at = MINUTE.into();
     parent.status = SandboxStatus::Retired;
@@ -131,6 +139,25 @@ async fn terminal_purge_retains_capture_and_late_projection_does_not_recreate_ow
     parent.retired_at = Some(MINUTE.into());
     parent.purge_after = Some(MINUTE.into());
     fixture.store.save_sandbox(1, parent.clone()).await.unwrap();
+    let retired = sandboxes.find_one(resource).await.unwrap().unwrap();
+    assert_eq!(retired.get_i64("runtime_generation").unwrap(), 1);
+    assert_eq!(
+        fixture
+            .store
+            .checkpoint_usage_at(parent.id.as_str(), MINUTE, false, &live_authority)
+            .await
+            .unwrap(),
+        UsageCheckpointOutcome::Superseded
+    );
+    let retired_authority = UsageCheckpointAuthority::read(&retired).unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .checkpoint_usage_at(parent.id.as_str(), MINUTE, false, &retired_authority)
+            .await
+            .unwrap(),
+        UsageCheckpointOutcome::Unchanged
+    );
     fixture
         .store
         .purge_sandbox(&parent.id, parent.revision, MINUTE)
