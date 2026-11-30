@@ -1650,6 +1650,15 @@ async fn delete_is_idempotent_and_schedules_cleanup_from_every_live_status() {
             service.delete(&deleter, &sandbox.id).await.unwrap(),
             retiring
         );
+        let foreign = caller("foreign-owner", [Capability::DeleteOwnSandbox]);
+        assert_eq!(
+            service.delete(&foreign, &sandbox.id).await,
+            Err(SandboxServiceError::NotFound)
+        );
+        assert_eq!(
+            store.get_sandbox(&sandbox.id).await.unwrap(),
+            Some(retiring)
+        );
     }
 }
 
