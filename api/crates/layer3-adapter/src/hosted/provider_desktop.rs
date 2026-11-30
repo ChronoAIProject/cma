@@ -31,12 +31,15 @@ impl DesktopOwnedRuntime for ProviderHostedControlTransport {
         handle: &RuntimeHandle,
         sandbox_id: &str,
         expected_boot: Option<&str>,
+        status_request: Option<&crate::RuntimeStatusRequest>,
     ) -> crate::Result<()> {
         let captured = self.capture_desktop(handle).await?;
         if captured.identity.sandbox_id.as_deref() != Some(sandbox_id) {
             return Err(refused());
         }
-        captured.readiness(self, expected_boot).await
+        captured
+            .readiness(self, expected_boot, status_request)
+            .await
     }
 
     async fn challenge(&self, handle: &RuntimeHandle) -> crate::Result<DesktopOwnershipChallenge> {

@@ -38,6 +38,7 @@ impl Captured {
                 transport,
                 self.endpoint.desktop_ownership(action)?,
                 Some(body),
+                Some(action),
             )
             .await?;
         serde_json::from_slice(&bytes).map_err(|_| refused())
@@ -47,9 +48,10 @@ impl Captured {
         &self,
         transport: &ProviderHostedControlTransport,
         expected_boot: Option<&str>,
+        status_request: Option<&crate::RuntimeStatusRequest>,
     ) -> crate::Result<()> {
         let body = self
-            .http(transport, self.endpoint.readiness()?, None)
+            .http(transport, self.endpoint.readiness()?, None, None)
             .await?;
         let readiness: serde_json::Map<String, serde_json::Value> =
             serde_json::from_slice(&body).map_err(|_| refused())?;
@@ -59,10 +61,16 @@ impl Captured {
         {
             return Err(refused());
         }
-        if expected_boot.is_some_and(|boot| {
-            readiness.get("boot_id").and_then(serde_json::Value::as_str) != Some(boot)
-        }) {
-            return Err(refused());
+        if let Some(boot) = expected_boot {
+            match readiness.get("boot_id") {
+                Some(value) if value.as_str() == Some(boot) => {}
+                Some(_) => return Err(refused()),
+                None => {
+                    // Retained supervisors prove their boot through the original control API.
+                    let request = status_request.ok_or_else(refused)?;
+                    self.prove_legacy_boot(transport, request, boot).await?;
+                }
+            }
         }
         // An older receiver's omitted desktop field carries no readiness assertion.
         let Some(desktop) = readiness.get("desktop") else {
@@ -76,15 +84,43 @@ impl Captured {
         }
     }
 
+    async fn prove_legacy_boot(
+        &self,
+        transport: &ProviderHostedControlTransport,
+        request: &crate::RuntimeStatusRequest,
+        boot: &str,
+    ) -> crate::Result<()> {
+        request.validate().map_err(|_| refused())?;
+        if self.identity.sandbox_id.as_deref() != Some(request.sandbox_id.as_str()) {
+            return Err(refused());
+        }
+        let frame = crate::wire::RequestFrame::RuntimeStatus(request.clone());
+        let body = serde_json::to_vec(&frame).map_err(|_| refused())?;
+        let response = self
+            .http(transport, self.endpoint.control()?, Some(body), None)
+            .await?;
+        let crate::wire::ResponseFrame::RuntimeStatus(status) =
+            serde_json::from_slice(&response).map_err(|_| refused())?
+        else {
+            return Err(refused());
+        };
+        status.validate_for(request).map_err(|_| refused())?;
+        if status.boot_id != boot {
+            return Err(refused());
+        }
+        Ok(())
+    }
+
     async fn http(
         &self,
         transport: &ProviderHostedControlTransport,
         url: url::Url,
         body: Option<Vec<u8>>,
+        ownership_action: Option<&str>,
     ) -> crate::Result<Vec<u8>> {
         const LIMIT: usize = 8192;
         self.current(transport).await?;
-        let is_challenge = body.is_some() && url.path().ends_with("/ownership/challenge");
+        let is_challenge = ownership_action == Some("challenge");
         let bytes = if self.endpoint.native_binding().is_some() {
             let method = if body.is_some() {
                 http::Method::POST
@@ -105,6 +141,9 @@ impl Captured {
                 )
                 .await?;
             if !response.status.is_success() {
+                if ownership_action.is_none() {
+                    return Err(refused());
+                }
                 if response.desktop_state == Some(DESKTOP_STATE_STARTING) && is_challenge {
                     self.current(transport).await?;
                 }
@@ -130,6 +169,9 @@ impl Captured {
                 diagnostics::challenge_post_response(response.status(), response.headers());
             }
             if !response.status().is_success() {
+                if ownership_action.is_none() {
+                    return Err(refused());
+                }
                 let state = if response.status() == http::StatusCode::SERVICE_UNAVAILABLE {
                     desktop_refusal_state(response.headers())
                 } else {

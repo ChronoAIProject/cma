@@ -44,6 +44,7 @@ pub trait DesktopOwnedRuntime: Send + Sync {
         _: &crate::RuntimeHandle,
         _: &str,
         expected_boot: Option<&str>,
+        _: Option<&crate::RuntimeStatusRequest>,
     ) -> crate::Result<()> {
         if expected_boot.is_some() {
             return Err(crate::AdapterError::Unavailable(

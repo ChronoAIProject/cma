@@ -166,6 +166,7 @@ impl DesktopOwnedRuntime for MockDesktopAdapter {
         _: &RuntimeHandle,
         sandbox_id: &str,
         expected_boot: Option<&str>,
+        _: Option<&layer3_adapter::RuntimeStatusRequest>,
     ) -> layer3_adapter::Result<()> {
         assert_eq!(sandbox_id, self.sandbox_id.0.as_str());
         assert_eq!(expected_boot, None);

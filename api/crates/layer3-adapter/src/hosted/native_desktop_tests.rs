@@ -229,7 +229,7 @@ async fn desktop_readiness_uses_the_exact_receiver_and_a_read_only_request() {
         .unwrap();
     let result = fixture
         .transport
-        .check_readiness(&handle, "wrong-sandbox", None)
+        .check_readiness(&handle, "wrong-sandbox", None, None)
         .await;
     assert!(matches!(result, Err(AdapterError::Unavailable(_))));
     assert!(fixture.state.requests.lock().unwrap().is_empty());
@@ -254,7 +254,7 @@ async fn desktop_readiness_uses_the_exact_receiver_and_a_read_only_request() {
         assert_eq!(
             fixture
                 .transport
-                .check_readiness(&handle, "logical-sandbox", None)
+                .check_readiness(&handle, "logical-sandbox", None, None)
                 .await,
             expected
         );
@@ -269,7 +269,7 @@ async fn desktop_readiness_uses_the_exact_receiver_and_a_read_only_request() {
         *fixture.state.desktop_readiness.lock().unwrap() = body;
         let result = fixture
             .transport
-            .check_readiness(&handle, "logical-sandbox", None)
+            .check_readiness(&handle, "logical-sandbox", None, None)
             .await;
         assert!(matches!(result, Err(AdapterError::Unavailable(_))));
     }
@@ -292,7 +292,7 @@ async fn desktop_readiness_uses_the_exact_receiver_and_a_read_only_request() {
         assert!(matches!(
             fixture
                 .transport
-                .check_readiness(&handle, "logical-sandbox", Some(boot))
+                .check_readiness(&handle, "logical-sandbox", Some(boot), None)
                 .await,
             Err(AdapterError::Unavailable(_))
         ));
@@ -315,11 +315,52 @@ async fn desktop_readiness_uses_the_exact_receiver_and_a_read_only_request() {
         assert_eq!(
             fixture
                 .transport
-                .check_readiness(&handle, "logical-sandbox", Some(boot))
+                .check_readiness(&handle, "logical-sandbox", Some(boot), None)
                 .await,
             expected
         );
     }
+    let status = crate::RuntimeStatusRequest {
+        sandbox_id: "logical-sandbox".into(),
+        generation: 1,
+        home_identity: "a".repeat(43),
+    };
+    *fixture.state.desktop_readiness.lock().unwrap() = r#"{"status":"ready","desktop":"ready"}"#;
+    let before_proof = fixture.state.requests.lock().unwrap().len();
+    assert_eq!(
+        fixture
+            .transport
+            .check_readiness(&handle, "logical-sandbox", Some(boot), Some(&status))
+            .await,
+        Ok(())
+    );
+    {
+        let requests = fixture.state.requests.lock().unwrap();
+        assert_eq!(requests.len(), before_proof + 2);
+        assert!(requests[before_proof].starts_with("GET /readyz "));
+        let request = &requests[before_proof + 1];
+        assert!(request.starts_with("POST /runtime/control "));
+        let frame: RequestFrame =
+            serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert!(matches!(frame, RequestFrame::RuntimeStatus(ref sent) if sent == &status));
+    }
+    let replacement = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    assert!(matches!(
+        fixture
+            .transport
+            .check_readiness(&handle, "logical-sandbox", Some(replacement), Some(&status))
+            .await,
+        Err(AdapterError::Unavailable(_))
+    ));
+
+    fixture.state.fault.store(8, Ordering::SeqCst);
+    assert!(matches!(
+        fixture
+            .transport
+            .check_readiness(&handle, "logical-sandbox", Some(boot), Some(&status))
+            .await,
+        Err(AdapterError::Unavailable(_))
+    ));
     fixture.state.fault.store(12, Ordering::SeqCst);
     assert!(matches!(
         fixture.transport.challenge(&handle).await,
