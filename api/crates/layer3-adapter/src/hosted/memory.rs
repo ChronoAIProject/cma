@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 
 use tokio::sync::{mpsc, Mutex};
 
@@ -18,7 +18,7 @@ use crate::{
 mod state;
 use authority::{MutationLedger, MutationScope};
 pub use state::InMemoryRuntimeSnapshot;
-use state::{channel, memory_observation, refused, require_credential};
+use state::{channel, memory_observation, refused, require_credential, CredentialRequests};
 #[path = "memory_authority.rs"]
 mod authority;
 #[path = "memory_bootstrap.rs"]
@@ -52,6 +52,7 @@ struct MemoryRuntime {
     boot_id: String,
     installation_ready: bool,
     credential_delivered: bool,
+    credential: Option<lifecycle::CredentialPlan>,
     workspaces: BTreeMap<String, lifecycle::PublishedWorkspace>,
     ledger: MutationLedger,
     worktrees: BTreeMap<(String, String), lifecycle::PreparedAgentResources>,
@@ -69,6 +70,7 @@ pub struct InMemoryHostedBackend {
     runtimes: Arc<Mutex<BTreeMap<RuntimeHandle, MemoryRuntime>>>,
     retained_homes: Arc<Mutex<BTreeMap<String, MemoryRuntime>>>,
     requests: Arc<Mutex<Vec<(RuntimeHandle, RequestFrame)>>>,
+    credential_requests: Arc<OnceLock<CredentialRequests>>,
     failures: Arc<StdMutex<VecDeque<WireFailure>>>,
     lost_responses: Arc<StdMutex<VecDeque<WireOperation>>>,
     #[cfg(test)]
@@ -108,6 +110,7 @@ impl HostedBackend for InMemoryHostedBackend {
             boot_id: format!("{id:032x}"),
             installation_ready: false,
             credential_delivered: false,
+            credential: None,
             workspaces: BTreeMap::new(),
             ledger: MutationLedger::default(),
             worktrees: BTreeMap::new(),
@@ -230,6 +233,9 @@ impl HostedBackend for InMemoryHostedBackend {
         handle: &RuntimeHandle,
         request: &lifecycle::BootstrapRuntimeRequest,
     ) -> crate::Result<lifecycle::BootstrapRuntimeResponse> {
+        if let Some(observation) = self.credential_requests.get() {
+            observation.record_bootstrap(handle, request);
+        }
         let mut response = self
             .mutate(
                 handle,
@@ -392,6 +398,9 @@ impl HostedBackend for InMemoryHostedBackend {
         handle: &RuntimeHandle,
         request: &lifecycle::RotateCredentialRequest,
     ) -> crate::Result<lifecycle::RotateCredentialResponse> {
+        if let Some(observation) = self.credential_requests.get() {
+            observation.record_rotation(handle, request);
+        }
         self.mutate(
             handle,
             MutationScope::Runtime,
@@ -403,8 +412,8 @@ impl HostedBackend for InMemoryHostedBackend {
                         "runtime installation is incomplete".into(),
                     ));
                 }
-                bootstrap::validate_credential(&request.credential)?;
-                runtime.credential_delivered = true;
+                bootstrap::validate_replacement(runtime, &request.credential)?;
+                bootstrap::publish_credential(runtime, &request.credential);
                 Ok(lifecycle::RotateCredentialReceipt {
                     rt_op_id: request.rt_op_id.clone(),
                     installed: true,

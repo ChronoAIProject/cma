@@ -6,6 +6,20 @@ use crate::wire::v4::{BootstrapRuntimeRequest, BootstrapRuntimeResponse};
 use crate::RuntimeHandle;
 
 impl HostedAdapter {
+    #[cfg(test)]
+    pub(in crate::hosted) async fn bind_bootstrap_fixture(
+        &self,
+        handle: &RuntimeHandle,
+        spec: &crate::SandboxSpec,
+        generation: u64,
+    ) -> crate::Result<String> {
+        let request = self.deployment.render_runtime(spec, generation)?;
+        let digest = crate::provider_request_digest(&request)?;
+        let identity = crate::hosted::provider_request_identity(&request)?;
+        self.attach_state(handle.clone(), spec, identity).await?;
+        Ok(digest)
+    }
+
     pub(super) async fn bootstrap_exact(
         &self,
         handle: &RuntimeHandle,

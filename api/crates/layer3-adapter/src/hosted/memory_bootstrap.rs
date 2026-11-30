@@ -22,8 +22,13 @@ pub(super) fn validate_commands(plan: &CommandPlan) -> crate::Result<()> {
     Ok(())
 }
 
-pub(super) fn validate_credential(plan: &CredentialPlan) -> crate::Result<()> {
-    if plan.value.expose().is_empty() || plan.custody_generation == Some(0) {
+fn validate_credential(plan: &CredentialPlan) -> crate::Result<()> {
+    let value = plan.value.expose();
+    if value.is_empty()
+        || value.len() > 64 * 1024
+        || value.contains(['\r', '\n'])
+        || plan.custody_generation == Some(0)
+    {
         return Err(AdapterError::Rejected("invalid runtime credential".into()));
     }
     // The in-memory backend has no credential-bearing proxy that can enforce a route.
@@ -35,11 +40,49 @@ pub(super) fn validate_credential(plan: &CredentialPlan) -> crate::Result<()> {
     Ok(())
 }
 
+pub(super) fn validate_replacement(
+    runtime: &MemoryRuntime,
+    candidate: &CredentialPlan,
+) -> crate::Result<()> {
+    validate_credential(candidate)?;
+    // A simulated supervisor replacement keeps the filesystem but loses its credential.
+    if let Some(installed) = runtime
+        .credential
+        .as_ref()
+        .filter(|_| runtime.credential_delivered)
+    {
+        match (installed.custody_generation, candidate.custody_generation) {
+            (Some(previous), Some(current)) if current < previous => {
+                return Err(AdapterError::Rejected(
+                    "credential custody generation moved backwards".into(),
+                ));
+            }
+            (Some(previous), Some(current)) if current == previous && installed != candidate => {
+                return Err(AdapterError::Rejected(
+                    "credential custody generation was reused with another value or route".into(),
+                ));
+            }
+            (Some(_), None) => {
+                return Err(AdapterError::Rejected(
+                    "credential generation is required for replacement".into(),
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn publish_credential(runtime: &mut MemoryRuntime, credential: &CredentialPlan) {
+    runtime.credential = Some(credential.clone());
+    runtime.credential_delivered = true;
+}
+
 pub(super) fn bootstrap(
     runtime: &mut MemoryRuntime,
     request: &BootstrapRuntimePayload,
 ) -> crate::Result<BootstrapRuntimeReceipt> {
-    validate_credential(&request.credential)?;
+    validate_replacement(runtime, &request.credential)?;
     validate_commands(&request.install)?;
     if runtime.installation_ready {
         return Err(AdapterError::OperationIdentityConflict(
@@ -53,7 +96,7 @@ pub(super) fn bootstrap(
         .workspaces
         .insert(default_workspace.name.clone(), default_workspace.clone());
     runtime.installation_ready = true;
-    runtime.credential_delivered = true;
+    publish_credential(runtime, &request.credential);
     Ok(BootstrapRuntimeReceipt {
         rt_op_id: request.rt_op_id.clone(),
         default_workspace,
@@ -65,7 +108,7 @@ pub(super) fn restore_and_reopen(
     runtime: &mut MemoryRuntime,
     request: &RestoreAndReopenBatchPayload,
 ) -> crate::Result<RestoreAndReopenBatchReceipt> {
-    validate_credential(&request.credential)?;
+    validate_replacement(runtime, &request.credential)?;
     let mut agents = BTreeSet::new();
     if !runtime.installation_ready
         || request
@@ -107,7 +150,7 @@ pub(super) fn restore_and_reopen(
             Tombstone::Agent(slot) => process::purge(runtime, &crate::AgentSlot(slot.into())),
         }
     }
-    runtime.credential_delivered = true;
+    publish_credential(runtime, &request.credential);
     Ok(RestoreAndReopenBatchReceipt {
         rt_op_id: request.rt_op_id.clone(),
         agents: request
@@ -159,11 +202,16 @@ mod tests {
     #[tokio::test]
     async fn rotation_replays_only_for_the_bound_receiver_and_credential_revision() {
         let (adapter, backend, handle, receiver) = lifecycle_tests::fixture().await;
+        backend.record_credential_requests();
         let bootstrap = lifecycle_tests::bootstrap_request(&receiver, "fixture-initial-credential");
         adapter
             .bootstrap_runtime(&handle, &bootstrap)
             .await
             .unwrap();
+        assert_eq!(
+            backend.bootstrap_requests(),
+            vec![(handle.clone(), bootstrap)]
+        );
 
         let mut rotation = FencedRequest::new_v4(
             4,
@@ -182,6 +230,10 @@ mod tests {
             },
         );
         let applied = adapter.rotate_credential(&handle, &rotation).await.unwrap();
+        assert_eq!(
+            backend.rotate_credential_requests(),
+            vec![(handle.clone(), rotation.clone())]
+        );
         rotation.authority_fence = 5;
         let replay = adapter.rotate_credential(&handle, &rotation).await.unwrap();
         assert_eq!(replay.authority_fence, 5);
@@ -194,17 +246,48 @@ mod tests {
             adapter.rotate_credential(&handle, &wrong_boot).await,
             Err(AdapterError::AccessRevoked)
         );
-        rotation.request.credential.custody_generation = Some(3);
+        let mut changed_replay = rotation.clone();
+        changed_replay.request.credential.custody_generation = Some(3);
         assert!(matches!(
-            adapter.rotate_credential(&handle, &rotation).await,
+            adapter.rotate_credential(&handle, &changed_replay).await,
             Err(AdapterError::OperationIdentityConflict(_))
         ));
-        assert!(
-            backend
-                .snapshot(&handle)
-                .await
-                .unwrap()
-                .credential_delivered
-        );
+
+        let installed = &rotation.request.credential;
+        for (fence, generation, value, refusal) in [
+            (
+                6_u64,
+                Some(1),
+                installed.value.clone(),
+                "credential custody generation moved backwards",
+            ),
+            (
+                7,
+                Some(2),
+                RuntimeCredential::new("fixture-other-value"),
+                "credential custody generation was reused with another value or route",
+            ),
+            (
+                8,
+                None,
+                installed.value.clone(),
+                "credential generation is required for replacement",
+            ),
+        ] {
+            let mut changed = rotation.clone();
+            changed.authority_fence = fence;
+            changed.provenance.as_mut().unwrap().originating_fence = fence;
+            changed.request.rt_op_id = state::digest(&fence.to_be_bytes());
+            changed.request.credential.custody_generation = generation;
+            changed.request.credential.value = value;
+            assert_eq!(
+                adapter.rotate_credential(&handle, &changed).await,
+                Err(AdapterError::Rejected(refusal.into()))
+            );
+            let runtimes = backend.runtimes.lock().await;
+            let runtime = &runtimes[&handle];
+            assert!(runtime.credential_delivered);
+            assert_eq!(runtime.credential.as_ref(), Some(installed));
+        }
     }
 }

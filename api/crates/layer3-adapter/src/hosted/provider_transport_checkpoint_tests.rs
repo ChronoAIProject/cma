@@ -1,12 +1,19 @@
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
 
-use super::super::super::tests::{read_request, request_text};
-use super::*;
+use tokio::io::AsyncWriteExt as _;
+
+use super::{handle, Fixture, Mode, NativeRuntimeTransport, RuntimeDiscovery};
+use crate::codex::{CodexAdapter, CodexSandboxSpec};
 use crate::hosted::memory::lifecycle_tests::{bootstrap_request, fixture};
+use crate::hosted::provider_transport::tests::{read_request, request_text};
+use crate::hosted::{AgentSandboxBackend, HostedControlTransport};
 use crate::wire::v4::{
     BootstrapRuntimeRequest, BootstrapRuntimeResponse, MutationRefusal, BOOTSTRAP_RUNTIME_PATH,
 };
-use crate::SandboxAdapter as _;
+use crate::wire::RequestFrame;
+use crate::{AdapterError, SandboxAdapter as _, SandboxSpec};
 
 #[derive(Default)]
 struct BootstrapReceiver {
@@ -18,6 +25,7 @@ struct BootstrapReceiver {
 async fn serve_bootstrap(
     listener: tokio::net::TcpListener,
     state: Arc<StdMutex<BootstrapReceiver>>,
+    expected_request: BootstrapRuntimeRequest,
     receipt: BootstrapRuntimeResponse,
     token: String,
 ) {
@@ -36,9 +44,12 @@ async fn serve_bootstrap(
                 (name.to_ascii_lowercase(), value.trim())
             })
             .collect();
-        assert_eq!(headers["x-cma-runtime-token"], token);
+        assert!(headers["x-cma-runtime-token"] == token);
         assert!(!headers.contains_key("authorization"));
         let request: BootstrapRuntimeRequest = serde_json::from_str(body).unwrap();
+        if attempt == 0 {
+            assert_eq!(request, expected_request);
+        }
         let (status, body) = admit_bootstrap(&state, &receipt, request);
         if attempt == 0 {
             assert_eq!(status, http::StatusCode::OK);
@@ -75,7 +86,16 @@ fn admit_bootstrap(
     if let Some(first) = &state.admitted {
         assert_eq!(first.provenance, request.provenance);
         if first.request != request.request {
-            return (http::StatusCode::UNPROCESSABLE_ENTITY, Vec::new());
+            let refusal = serde_json::json!({
+                "t": "failure",
+                "code": "runtime_mutation_replay_mismatch",
+                "detail": "operation key was admitted with another payload",
+                "retryable": false,
+            });
+            return (
+                http::StatusCode::BAD_REQUEST,
+                serde_json::to_vec(&refusal).unwrap(),
+            );
         }
     } else {
         state.effects += 1;
@@ -89,15 +109,26 @@ fn admit_bootstrap(
 
 #[tokio::test]
 async fn v4_hosted_bootstrap_replays_one_effect_in_memory_and_transport() {
-    let (adapter, memory, handle, identity) = fixture().await;
+    let (adapter, memory, memory_handle, identity) = fixture().await;
     let mut request = bootstrap_request(&identity, "fixture-boot-transport");
     memory.lose_next_lifecycle_response(&request.request.rt_op_id);
     assert!(matches!(
-        adapter.bootstrap_runtime(&handle, &request).await,
+        adapter.bootstrap_runtime(&memory_handle, &request).await,
         Err(AdapterError::Unavailable(_))
     ));
-    assert_eq!(memory.snapshot(&handle).await.unwrap().workspaces.len(), 1);
-    let first = adapter.bootstrap_runtime(&handle, &request).await.unwrap();
+    assert_eq!(
+        memory
+            .snapshot(&memory_handle)
+            .await
+            .unwrap()
+            .workspaces
+            .len(),
+        1
+    );
+    let first = adapter
+        .bootstrap_runtime(&memory_handle, &request)
+        .await
+        .unwrap();
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let fixture = Fixture::start(
@@ -105,60 +136,90 @@ async fn v4_hosted_bootstrap_replays_one_effect_in_memory_and_transport() {
         NativeRuntimeTransport::KubernetesPortforward,
     )
     .await;
+    let transport = Arc::clone(&fixture.transport);
+    let RuntimeDiscovery::AgentSandbox(client) = &transport.client else {
+        panic!("port-forward fixture must use native discovery");
+    };
+    let backend = AgentSandboxBackend::new(client.as_ref().clone(), transport.clone());
+    let hosted = CodexAdapter::with_backend(backend, CodexSandboxSpec::default());
+    let native_handle = handle();
+    let spec = SandboxSpec {
+        sandbox_id: identity.sandbox_id.clone(),
+        ..SandboxSpec::default()
+    };
+    let digest = hosted
+        .hosted()
+        .bind_bootstrap_fixture(&native_handle, &spec, identity.generation)
+        .await
+        .unwrap();
+    transport
+        .bind_native_runtime(&native_handle, &identity.sandbox_id, &digest)
+        .await
+        .unwrap();
     let endpoint = fixture.endpoint().await;
-    let mut route = endpoint.control().unwrap();
-    route.set_path(BOOTSTRAP_RUNTIME_PATH);
     let receiver = Arc::new(StdMutex::new(BootstrapReceiver::default()));
     let server = tokio::spawn(serve_bootstrap(
         listener,
         receiver.clone(),
+        request.clone(),
         first.clone(),
         endpoint.control_token().unwrap().to_owned(),
     ));
 
-    let send = async |request: &BootstrapRuntimeRequest| {
-        fixture
-            .transport
-            .native_http(
-                &endpoint,
-                http::Method::POST,
-                route.clone(),
-                serde_json::to_vec(request).unwrap(),
-                64 * 1024,
-            )
-            .await
-    };
-    assert!(send(&request).await.is_err());
+    assert!(matches!(
+        hosted.bootstrap_runtime(&native_handle, &request).await,
+        Err(AdapterError::Unavailable(_))
+    ));
     assert_eq!(receiver.lock().unwrap().effects, 1);
     for fence in [request.authority_fence, request.authority_fence + 2] {
         request.authority_fence = fence;
-        let expected = adapter.bootstrap_runtime(&handle, &request).await.unwrap();
-        let response = send(&request).await.unwrap();
-        assert_eq!(response.status, http::StatusCode::OK);
-        let actual: BootstrapRuntimeResponse =
-            serde_json::from_slice(&response.recycle().await.unwrap()).unwrap();
+        let expected = adapter
+            .bootstrap_runtime(&memory_handle, &request)
+            .await
+            .unwrap();
+        let actual = hosted
+            .bootstrap_runtime(&native_handle, &request)
+            .await
+            .unwrap();
         assert_eq!(actual, expected);
+        assert_eq!(actual.authority_fence, fence);
         assert_eq!(actual.receipt, first.receipt);
     }
     let current_fence = request.authority_fence;
     request.authority_fence -= 1;
-    let stale = send(&request).await.unwrap();
     assert_eq!(
-        AdapterError::from_v4_conflict(stale.status, &stale.recycle().await.unwrap()),
-        Some(AdapterError::StaleFence { current_fence }),
+        hosted.bootstrap_runtime(&native_handle, &request).await,
+        Err(AdapterError::StaleFence { current_fence }),
+    );
+    assert_eq!(
+        adapter.bootstrap_runtime(&memory_handle, &request).await,
+        Err(AdapterError::StaleFence { current_fence }),
     );
     request.authority_fence = current_fence;
     request.request.install.commands.push("false".into());
-    let changed = send(&request).await.unwrap();
-    assert_eq!(changed.status, http::StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(changed.recycle().await.unwrap().is_empty());
     assert!(matches!(
-        adapter.bootstrap_runtime(&handle, &request).await,
+        hosted.bootstrap_runtime(&native_handle, &request).await,
         Err(AdapterError::OperationIdentityConflict(_))
     ));
-    assert_eq!(receiver.lock().unwrap().effects, 1);
-    assert_eq!(memory.snapshot(&handle).await.unwrap().workspaces.len(), 1);
-    tokio::time::timeout(std::time::Duration::from_secs(5), server)
+    assert!(matches!(
+        adapter.bootstrap_runtime(&memory_handle, &request).await,
+        Err(AdapterError::OperationIdentityConflict(_))
+    ));
+    {
+        let receiver = receiver.lock().unwrap();
+        assert_eq!(receiver.effects, 1);
+        assert_eq!(receiver.current_fence, current_fence);
+    }
+    assert_eq!(
+        memory
+            .snapshot(&memory_handle)
+            .await
+            .unwrap()
+            .workspaces
+            .len(),
+        1
+    );
+    tokio::time::timeout(Duration::from_secs(5), server)
         .await
         .unwrap()
         .unwrap();
