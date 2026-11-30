@@ -10,8 +10,9 @@ use tokio::time::Instant;
 impl Authority {
     pub(in crate::agent_ownership) async fn renew_store_owned(
         &self,
+        cutoff: Instant,
     ) -> Result<OwnershipLease, OwnershipError> {
-        let operation = self.admit_renewal(|| self.start_store_renewal())?;
+        let operation = self.admit_renewal(|| self.start_store_renewal(cutoff))?;
         self.await_renewal(
             operation,
             Instant::now() + Duration::from_millis(STORE_DEADLINE_MS),
@@ -23,6 +24,7 @@ impl Authority {
     pub(in crate::agent_ownership) async fn renew_store_qualified(
         &self,
         window: crate::agent_ownership::RenewalWindow,
+        cutoff: Instant,
         select: impl FnOnce() -> Option<crate::qualification::RenewalAttempt>,
     ) -> Result<OwnershipLease, OwnershipError> {
         let mut waiter = None;
@@ -31,7 +33,7 @@ impl Authority {
                 waiter = Some(attempt.waiter);
                 LeaseWrite::renewal_with(attempt.write)
             }
-            None => self.start_store_renewal(),
+            None => self.start_store_renewal(cutoff),
         })?;
         let Some(waiter) = waiter else {
             return self
@@ -62,10 +64,11 @@ impl Authority {
         Ok(retained.get_or_insert_with(start).clone())
     }
 
-    fn start_store_renewal(&self) -> Arc<LeaseWrite> {
+    fn start_store_renewal(&self, cutoff: Instant) -> Arc<LeaseWrite> {
         LeaseWrite::renewal(
             self.store.as_ref().expect("store-backed authority").clone(),
             self.token.clone(),
+            cutoff,
         )
     }
 

@@ -68,8 +68,12 @@ impl LeaseWrite {
         })
     }
 
-    pub(super) fn renewal(store: Arc<dyn OwnershipStore>, token: OwnershipToken) -> Arc<Self> {
-        Self::renewal_with(async move { store.renew(&token).await })
+    pub(super) fn renewal(
+        store: Arc<dyn OwnershipStore>,
+        token: OwnershipToken,
+        cutoff: Instant,
+    ) -> Arc<Self> {
+        Self::renewal_with(async move { store.renew_until(&token, cutoff).await })
     }
 
     pub(super) fn renewal_with(

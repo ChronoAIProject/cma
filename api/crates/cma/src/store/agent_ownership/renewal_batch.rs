@@ -66,17 +66,19 @@ impl MongoAgentOwnership {
     pub(super) async fn renew_owner_batch(
         &self,
         tokens: &[OwnershipToken],
+        cutoff: Option<Instant>,
     ) -> Result<RenewalBatch, OwnershipError> {
         let chunk = Chunk::new(tokens)?;
         let mut diagnostic = RenewalDiagnostic::for_batch(chunk.tokens);
         let started = Instant::now();
-        let deadline = started + Duration::from_millis(STORE_DEADLINE_MS);
+        let store_deadline = started + Duration::from_millis(STORE_DEADLINE_MS);
+        let deadline = cutoff.map_or(store_deadline, |cutoff| cutoff.min(store_deadline));
         if self.uses_member_admission(chunk.instance) {
             diagnostic.observe_admission(started, deadline);
         }
         let result = tokio::time::timeout_at(
             deadline,
-            self.renew_batch_with_retry(&chunk, &mut diagnostic, deadline),
+            self.renew_batch_with_retry(&chunk, &mut diagnostic, deadline, cutoff.is_some()),
         )
         .await;
         diagnostic.finish(match &result {
@@ -92,6 +94,7 @@ impl MongoAgentOwnership {
         chunk: &Chunk<'_>,
         diagnostic: &mut RenewalDiagnostic<'_>,
         deadline: Instant,
+        enforce_cutoff: bool,
     ) -> Result<RenewalBatch, OwnershipError> {
         let mut delay = Duration::from_millis(5);
         loop {
@@ -107,6 +110,9 @@ impl MongoAgentOwnership {
                 .await
                 .inspect_err(|error| diagnostic.driver_error(error))
                 .map_err(unavailable)?;
+            if enforce_cutoff && Instant::now() >= deadline {
+                return Err(unavailable("Agent ownership batch exceeded its deadline"));
+            }
             let aborted = match with_member_permit(
                 permit.map(|permit| AdmittedTransaction::new(permit, &session)),
                 self.batch_transaction(chunk, diagnostic, &mut session),

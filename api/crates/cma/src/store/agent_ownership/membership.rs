@@ -153,9 +153,17 @@ impl MongoAgentOwnership {
         instance_id: &str,
         until: Instant,
     ) -> Result<Membership, OwnershipError> {
+        let eligible_until = if self.orders_member_writes_by_deadline(instance_id) {
+            until
+                .checked_sub(HEARTBEAT_RESPONSE_MARGIN + Duration::from_millis(1))
+                .map(|last_dispatch| last_dispatch + Duration::from_nanos(1))
+                .ok_or_else(|| unavailable("heartbeat has no remaining write budget"))?
+        } else {
+            until
+        };
         let membership = timeout_at(until, async {
             let permit = self
-                .admit_member_write(instance_id, until, "heartbeat")
+                .admit_member_write_before(instance_id, until, eligible_until, "heartbeat")
                 .await
                 .map_err(unavailable)?;
             let mut session = self.client.start_session().await.map_err(unavailable)?;

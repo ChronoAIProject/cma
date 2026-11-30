@@ -66,7 +66,7 @@ impl MongoAgentOwnership {
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
         let membership = self.membership().await?;
         self.ensure_owner_row(id).await?;
-        self.change(Change::Acquire(id, instance, &membership))
+        self.change(Change::Acquire(id, instance, &membership), None)
             .await
     }
 
@@ -116,23 +116,26 @@ impl MongoAgentOwnership {
     pub(super) async fn renew_owner(
         &self,
         token: &OwnershipToken,
+        cutoff: Option<Instant>,
     ) -> Result<OwnershipLease, OwnershipError> {
-        self.change(Change::Renew(RenewalDiagnostic::new(token)))
+        self.change(Change::Renew(RenewalDiagnostic::new(token)), cutoff)
             .await?
             .ok_or(OwnershipError::Stale)
     }
 
     pub(super) async fn release_owner(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
-        self.change(Change::Release(token)).await.map(|_| ())
+        self.change(Change::Release(token), None).await.map(|_| ())
     }
 
     async fn change(
         &self,
         mut change: Change<'_>,
+        cutoff: Option<Instant>,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
         let mut last_conflict = None;
         let started = Instant::now();
-        let deadline = started + Duration::from_millis(STORE_DEADLINE_MS);
+        let store_deadline = started + Duration::from_millis(STORE_DEADLINE_MS);
+        let deadline = cutoff.map_or(store_deadline, |cutoff| cutoff.min(store_deadline));
         if let Some(diagnostic) = change.renewal() {
             if self.uses_member_admission(&diagnostic.token().instance_id) {
                 diagnostic.observe_admission(started, deadline);
@@ -140,7 +143,7 @@ impl MongoAgentOwnership {
         }
         let result = tokio::time::timeout_at(
             deadline,
-            self.change_with_retry(&mut change, &mut last_conflict, deadline),
+            self.change_with_retry(&mut change, &mut last_conflict, deadline, cutoff.is_some()),
         )
         .await;
         if let Some(diagnostic) = change.renewal() {
@@ -170,6 +173,7 @@ impl MongoAgentOwnership {
         change: &mut Change<'_>,
         last_conflict: &mut Option<String>,
         deadline: Instant,
+        enforce_cutoff: bool,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
         let mut delay = Duration::from_millis(5);
         loop {
@@ -188,6 +192,11 @@ impl MongoAgentOwnership {
                 .await
                 .inspect_err(|error| change.driver_error(error))
                 .map_err(unavailable)?;
+            if enforce_cutoff && Instant::now() >= deadline {
+                return Err(unavailable(
+                    "Agent ownership transaction exceeded its deadline",
+                ));
+            }
             match with_member_permit(
                 permit.map(|permit| AdmittedTransaction::new(permit, &session)),
                 self.change_attempt(change, &mut session),

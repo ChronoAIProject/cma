@@ -120,11 +120,25 @@ impl TransportAuthority for Authority {
             let membership = bounded(store.membership()).await.inspect_err(|error| {
                 self.receiver_error("receiver_membership", error);
             })?;
+            let now = tokio::time::Instant::now();
+            let cutoff = now + std::time::Duration::from_millis(super::STORE_DEADLINE_MS);
+            let owner_cutoff = self.established_deadline().unwrap_or(now);
+            let member_cutoff = membership
+                .members
+                .iter()
+                .find(|member| member.instance_id == self.token.instance_id)
+                .and_then(|member| member.expires_at_ms.checked_sub(membership.now_ms))
+                .and_then(|remaining| u64::try_from(remaining).ok())
+                .and_then(|remaining| {
+                    started.checked_add(std::time::Duration::from_millis(remaining))
+                })
+                .unwrap_or(now);
+            let cutoff = cutoff.min(owner_cutoff).min(member_cutoff);
             let lease = async {
                 if self.policy == super::MaintenancePolicy::ContainFailures {
-                    self.renew_store_owned().await
+                    self.renew_store_owned(cutoff).await
                 } else {
-                    bounded(store.renew(&self.token)).await
+                    bounded(store.renew_until(&self.token, cutoff)).await
                 }
             }
             .await

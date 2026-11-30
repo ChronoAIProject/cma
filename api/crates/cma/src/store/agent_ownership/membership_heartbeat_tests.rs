@@ -115,6 +115,45 @@ impl Fixture {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
+async fn ordered_heartbeat_reserves_the_response_margin_at_four_hundred_milliseconds() {
+    let mut fixture = Fixture::new().await;
+    fixture.store.admission = Some(Arc::new(MemberAdmission::with_deadline_ordering(
+        MEMBER.into(),
+        true,
+    )));
+    for _ in 0..3 {
+        let cutoff = Instant::now() + Duration::from_millis(400);
+        let update = fixture
+            .store
+            .members
+            .find_one_and_update(
+                doc! {"_id": MEMBER},
+                vec![doc! {"$set": {"expires_at": {"$add": ["$$NOW", 400_i32]}}}],
+            )
+            .return_document(mongodb::options::ReturnDocument::After)
+            .await
+            .unwrap()
+            .unwrap();
+        let previous_expiry = update.get_datetime("expires_at").unwrap();
+        fixture.take_commands();
+
+        let membership = fixture.store.heartbeat_until(MEMBER, cutoff).await.unwrap();
+        assert!(Instant::now() < cutoff);
+        assert!(membership.members.iter().any(|member| {
+            member.instance_id == MEMBER
+                && member.expires_at_ms > previous_expiry.timestamp_millis()
+        }));
+        let commands = fixture.take_commands();
+        let mut updates = commands.iter().filter(|(name, _)| name == WRITE);
+        let (_, command) = updates.next().unwrap();
+        assert!(updates.next().is_none());
+        assert!((1..=150).contains(&command.get_i64("maxTimeMS").unwrap()));
+    }
+    fixture.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI"]
 async fn acknowledged_heartbeat_timeout_releases_admission_and_next_heartbeat_confirms() {
     let fixture = Fixture::new().await;
     let confirmed_until = Instant::now() + Duration::from_secs(2);

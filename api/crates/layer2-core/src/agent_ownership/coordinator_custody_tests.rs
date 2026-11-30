@@ -114,7 +114,10 @@ async fn actual_renewal_survives_waiter_cancellation_and_precedes_release() {
         Receiver::install(&old, "receiver", false);
         let caller = tokio::spawn({
             let old = old.clone();
-            async move { old.renew_store_owned().await }
+            async move {
+                old.renew_store_owned(old.established_deadline().unwrap())
+                    .await
+            }
         });
         store.entered.notified().await;
         caller.abort();
@@ -140,7 +143,10 @@ async fn newer_successor_observes_old_write_termination_before_replacing_custody
     Receiver::install(&old, "receiver", true);
     let caller = tokio::spawn({
         let old = old.clone();
-        async move { old.renew_store_owned().await }
+        async move {
+            old.renew_store_owned(old.established_deadline().unwrap())
+                .await
+        }
     });
     store.entered.notified().await;
     caller.abort();
