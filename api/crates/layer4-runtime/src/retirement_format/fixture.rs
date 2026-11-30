@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use crate::mutation_authority::Record as Authority;
 use crate::mutation_journal::Record as Journal;
+use crate::mutation_journal::Subject;
 use crate::retirement_archive::{group_key, GroupProof, SourceRecord};
-use layer3_adapter::{AgentHomeRemoveRequest, AgentSlot};
 use sha2::{Digest, Sha256};
 
 pub(super) struct Fixture {
@@ -93,11 +93,11 @@ impl Fixture {
         let op = operation("retired");
         let journal = Journal::started(&self.config, &op)
             .unwrap()
-            .completed(&layer3_adapter::wire::AgentHomeRemoveReceipt {
-                operation_id: op.operation_id.clone(),
-                request_sha256: op.request_sha256.clone(),
-                agent_id: AgentSlot::new("retired"),
-            })
+            .completed(&serde_json::json!({
+                "operation_id": op.operation_id,
+                "request_sha256": op.request_sha256,
+                "agent_id": "retired",
+            }))
             .unwrap();
         let authority = Authority::new(&self.config, 4, &op);
         let name = |path: PathBuf| path.file_name().unwrap().to_str().unwrap().to_owned();
@@ -171,8 +171,7 @@ pub(super) fn write(path: &std::path::Path, bytes: &[u8]) {
 }
 
 pub(super) fn operation(agent: &str) -> Operation {
-    Operation::remove_agent_home(&AgentHomeRemoveRequest::new(
-        format!("agent:{agent}:home:remove:v1"),
-        AgentSlot::new(agent),
-    ))
+    crate::ledger_format::v1_reader::historical_agent_operation(Subject::RemoveAgentHome {
+        agent_id: agent.into(),
+    })
 }

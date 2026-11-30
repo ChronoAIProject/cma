@@ -1,0 +1,481 @@
+use std::{io, sync::Arc};
+
+use axum::{
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::post,
+    Json, Router,
+};
+use layer3_adapter::wire::{v4::*, FencedReceipt, FencedRequest};
+use serde::{de::DeserializeOwned, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    failure::{Result, RuntimeError},
+    mutation_ledger::{Descendants, Fenced, Mutation, MutationPermit, MutationScope},
+    paths::safe_component,
+    supervisor::{MutationEffect, Supervisor},
+};
+
+use super::{conversation::ownership_header, runtime_failure};
+
+pub(super) fn routes(router: Router<Arc<Supervisor>>) -> Router<Arc<Supervisor>> {
+    router
+        .route(BOOTSTRAP_RUNTIME_PATH, post(bootstrap))
+        .route(INITIALIZE_WORKSPACE_PATH, post(initialize))
+        .route(REMOVE_WORKSPACE_PATH, post(remove))
+        .route(OPEN_AGENT_COMPLETE_PATH, post(open))
+        .route(PURGE_AGENT_SLOT_PATH, post(purge))
+        .route(RESTORE_AND_REOPEN_BATCH_PATH, post(reopen_batch))
+}
+
+type Effect<P, R> =
+    for<'a> fn(&'a Supervisor, &'a MutationPermit, bool, P) -> MutationEffect<'a, R>;
+
+struct Action<P, R> {
+    name: &'static str,
+    descendants: Descendants,
+    effect: Effect<P, R>,
+}
+
+macro_rules! action {
+    ($name:literal, $descendants:ident, $effect:ident) => {
+        Action {
+            name: $name,
+            descendants: Descendants::$descendants,
+            effect: |supervisor, permit, started, payload| {
+                Box::pin(supervisor.$effect(permit, started, payload))
+            },
+        }
+    };
+}
+
+async fn bootstrap(
+    State(supervisor): State<Arc<Supervisor>>,
+    headers: HeaderMap,
+    Json(request): Json<BootstrapRuntimeRequest>,
+) -> Response {
+    let payload = &request.request;
+    let fingerprint = fingerprint(&(
+        &payload.rt_op_id,
+        credential_identity(&payload.credential),
+        &payload.install,
+        &payload.default_workspace,
+    ));
+    direct(
+        supervisor,
+        headers,
+        request,
+        Target::Sandbox,
+        fingerprint,
+        action!("bootstrap", Preserve, bootstrap_runtime_effect),
+    )
+    .await
+}
+
+async fn initialize(
+    State(supervisor): State<Arc<Supervisor>>,
+    headers: HeaderMap,
+    Json(request): Json<InitializeWorkspaceRequest>,
+) -> Response {
+    let target = Target::Workspace(request.request.workspace.workspace_id.clone());
+    let fingerprint = fingerprint(&request.request);
+    direct(
+        supervisor,
+        headers,
+        request,
+        target,
+        fingerprint,
+        action!(
+            "initialize_workspace",
+            ActivateOnSuccess,
+            initialize_workspace_effect
+        ),
+    )
+    .await
+}
+
+async fn remove(
+    State(supervisor): State<Arc<Supervisor>>,
+    headers: HeaderMap,
+    Json(request): Json<RemoveWorkspaceRequest>,
+) -> Response {
+    let target = Target::Workspace(request.request.workspace_id.clone());
+    let fingerprint = fingerprint(&request.request);
+    direct(
+        supervisor,
+        headers,
+        request,
+        target,
+        fingerprint,
+        action!("remove_workspace", Invalidate, remove_workspace_effect),
+    )
+    .await
+}
+
+async fn open(
+    State(supervisor): State<Arc<Supervisor>>,
+    headers: HeaderMap,
+    Json(request): Json<OpenAgentCompleteRequest>,
+) -> Response {
+    let target = Target::Slot(request.request.resources.agent_id.0.clone());
+    let fingerprint = fingerprint(&request.request);
+    direct(
+        supervisor,
+        headers,
+        request,
+        target,
+        fingerprint,
+        action!("open_agent_complete", Preserve, open_agent_complete_effect),
+    )
+    .await
+}
+
+async fn purge(
+    State(supervisor): State<Arc<Supervisor>>,
+    Path(slot): Path<String>,
+    headers: HeaderMap,
+    Json(request): Json<PurgeAgentSlotRequest>,
+) -> Response {
+    if slot != request.request.slot.as_str() {
+        return runtime_failure(RuntimeError::rejected(
+            "runtime_slot_mismatch",
+            "purge path and payload must identify the same slot",
+        ));
+    }
+    let fingerprint = fingerprint(&request.request);
+    direct(
+        supervisor,
+        headers,
+        request,
+        Target::Slot(slot),
+        fingerprint,
+        action!("purge_agent_slot", Preserve, purge_agent_slot_effect),
+    )
+    .await
+}
+
+async fn reopen_batch(
+    State(supervisor): State<Arc<Supervisor>>,
+    headers: HeaderMap,
+    Json(request): Json<RestoreAndReopenBatchRequest>,
+) -> Response {
+    let payload = &request.request;
+    let fingerprint = fingerprint(&(
+        &payload.rt_op_id,
+        credential_identity(&payload.credential),
+        &payload.pending_dir_tombstones,
+        &payload.agents,
+    ));
+    direct(
+        supervisor,
+        headers,
+        request,
+        Target::Sandbox,
+        fingerprint,
+        action!(
+            "restore_and_reopen_batch",
+            Preserve,
+            restore_and_reopen_batch_effect
+        ),
+    )
+    .await
+}
+
+pub(super) async fn control(
+    supervisor: Arc<Supervisor>,
+    headers: HeaderMap,
+    request: ControlRequest,
+) -> Response {
+    macro_rules! dispatch_control {
+        ($request:expr, $target:expr, $fingerprint:expr, $action:expr, $variant:ident) => {
+            respond(
+                dispatch(
+                    supervisor,
+                    headers,
+                    $request,
+                    $target,
+                    $fingerprint,
+                    $action,
+                )
+                .await,
+                ControlResponse::$variant,
+            )
+        };
+    }
+    match request {
+        ControlRequest::PrepareAgentResources(request) => {
+            let payload = &request.request;
+            let target = Target::Slot(payload.resources.agent_id.0.clone());
+            let fingerprint = fingerprint(&(
+                &payload.rt_op_id,
+                credential_identity(&payload.credential),
+                &payload.resources,
+                &payload.conversation_id,
+                &payload.launch,
+            ));
+            dispatch_control!(
+                *request,
+                target,
+                fingerprint,
+                action!(
+                    "prepare_agent_resources",
+                    Preserve,
+                    prepare_agent_resources_effect
+                ),
+                PrepareAgentResources
+            )
+        }
+        ControlRequest::RestartAgent(request) => {
+            let target = Target::Slot(request.request.agent.agent_id.0.clone());
+            let fingerprint = fingerprint(&request.request);
+            dispatch_control!(
+                request,
+                target,
+                fingerprint,
+                action!("restart_agent", Preserve, restart_agent_effect),
+                RestartAgent
+            )
+        }
+        ControlRequest::StopAgent(request) => {
+            let target = Target::Slot(request.request.slot.0.clone());
+            let fingerprint = fingerprint(&request.request);
+            dispatch_control!(
+                request,
+                target,
+                fingerprint,
+                action!("stop_agent", Preserve, stop_agent_effect),
+                StopAgent
+            )
+        }
+        ControlRequest::InstallSkill(request) => {
+            let target = Target::Slot(request.request.install.agent_id.0.clone());
+            // Archive URLs can be refreshed without changing the pinned content.
+            let fingerprint = if request.request.install.has_valid_sha256() {
+                fingerprint(&(
+                    &request.request.rt_op_id,
+                    &request.request.install.operation_id,
+                    &request.request.install.request_sha256,
+                ))
+            } else {
+                Err(RuntimeError::rejected(
+                    "runtime_mutation_payload",
+                    "skill content fingerprint is invalid",
+                ))
+            };
+            dispatch_control!(
+                request,
+                target,
+                fingerprint,
+                action!("install_skill", Preserve, install_skill_effect),
+                InstallSkill
+            )
+        }
+        ControlRequest::RotateCredential(request) => {
+            let fingerprint = fingerprint(&(
+                &request.request.rt_op_id,
+                credential_identity(&request.request.credential),
+            ));
+            dispatch_control!(
+                request,
+                Target::Sandbox,
+                fingerprint,
+                action!("rotate_credential", Preserve, rotate_credential_effect),
+                RotateCredential
+            )
+        }
+    }
+}
+
+enum Target {
+    Sandbox,
+    Workspace(String),
+    Slot(String),
+}
+
+trait IdentifiedPayload {
+    fn rt_op_id(&self) -> &str;
+}
+
+macro_rules! identified_payloads {
+    ($($payload:ty),+ $(,)?) => {
+        $(impl IdentifiedPayload for $payload {
+            fn rt_op_id(&self) -> &str {
+                &self.rt_op_id
+            }
+        })+
+    }
+}
+
+identified_payloads!(
+    BootstrapRuntimePayload,
+    InitializeWorkspacePayload,
+    RemoveWorkspacePayload,
+    OpenAgentCompletePayload,
+    PurgeAgentSlotPayload,
+    RestoreAndReopenBatchPayload,
+    PrepareAgentResourcesPayload,
+    RestartAgentPayload,
+    StopAgentPayload,
+    InstallSkillPayload,
+    RotateCredentialPayload,
+);
+
+async fn direct<P, R>(
+    supervisor: Arc<Supervisor>,
+    headers: HeaderMap,
+    request: FencedRequest<P>,
+    target: Target,
+    fingerprint: Result<[u8; 32]>,
+    action: Action<P, R>,
+) -> Response
+where
+    P: IdentifiedPayload + Send + 'static,
+    R: DeserializeOwned + Serialize + Send + 'static,
+{
+    respond(
+        dispatch(supervisor, headers, request, target, fingerprint, action).await,
+        std::convert::identity,
+    )
+}
+
+async fn dispatch<P, R>(
+    supervisor: Arc<Supervisor>,
+    headers: HeaderMap,
+    request: FencedRequest<P>,
+    target: Target,
+    fingerprint: Result<[u8; 32]>,
+    Action {
+        name: action,
+        descendants,
+        effect,
+    }: Action<P, R>,
+) -> Fenced<FencedReceipt<R>>
+where
+    P: IdentifiedPayload + Send + 'static,
+    R: DeserializeOwned + Serialize + Send + 'static,
+{
+    let provenance = request.provenance.as_ref().ok_or_else(invalid_target)?;
+    if request.restart_runtime.is_some() {
+        return Err(invalid_target());
+    }
+    supervisor.verify_mutation_runtime(&provenance.runtime)?;
+    let owner = ownership_header(&headers)?;
+    let (scope, slot) = match target {
+        Target::Sandbox => (MutationScope::Sandbox, None),
+        Target::Workspace(workspace) => (MutationScope::Workspace { workspace }, None),
+        Target::Slot(slot) => {
+            safe_component(&slot, "agent slot")?;
+            let workspace = provenance.workspace_id.clone().ok_or_else(invalid_target)?;
+            (
+                MutationScope::AgentSlot {
+                    workspace,
+                    slot: slot.clone(),
+                },
+                Some(slot),
+            )
+        }
+    };
+    if slot.is_none() && (owner.is_some() || provenance.workspace_id.is_some()) {
+        return Err(invalid_target());
+    }
+    let mutation = Mutation {
+        scope,
+        action,
+        rt_op_id: request.request.rt_op_id().to_owned(),
+        originating_fence: provenance.originating_fence,
+        fingerprint: fingerprint?,
+        descendants,
+    };
+    let fence = request.authority_fence;
+    let started_at = std::time::Instant::now();
+    let operation_digest = format!("{:x}", Sha256::digest(mutation.rt_op_id.as_bytes()));
+    let payload_digest = crate::command::hex(&mutation.fingerprint);
+    let boot = provenance.runtime.boot_id.clone();
+    let home = format!(
+        "{:x}",
+        Sha256::digest(provenance.runtime.home_identity.as_bytes())
+    );
+    // Accepted work retains its permit on HTTP cancellation. The next attempt
+    // must revalidate the receiver and current fence before reading its result.
+    let result = tokio::spawn(async move {
+        let session = match slot {
+            Some(slot) => Some(supervisor.manager_ownership.session(&slot, owner).await?),
+            None => None,
+        };
+        supervisor
+            .dispatch_mutation(fence, mutation, request.request, session.as_ref(), effect)
+            .await
+    })
+    .await
+    .unwrap_or_else(|error| {
+        tracing::error!(%error, action, "runtime mutation task ended unexpectedly");
+        Err(RuntimeError::unavailable(
+            "runtime_mutation_interrupted",
+            "runtime mutation task ended unexpectedly",
+        ))
+    });
+    let outcome = match &result {
+        Ok(Ok(_)) => "accepted",
+        Ok(Err(MutationRefusal::StaleFence { .. })) => "stale_fence",
+        Err(error) => error.code.as_str(),
+    };
+    tracing::info!(
+        action,
+        operation_digest,
+        payload_digest,
+        boot,
+        home,
+        fence,
+        outcome,
+        duration_ms = started_at.elapsed().as_millis() as u64,
+        "runtime fenced mutation"
+    );
+    result.map(|result| result.map(|receipt| FencedReceipt::new(fence, receipt)))
+}
+
+fn invalid_target() -> RuntimeError {
+    RuntimeError::rejected(
+        "runtime_mutation_identity",
+        "mutation requires its exact runtime and resource identity",
+    )
+}
+
+fn credential_identity(
+    credential: &CredentialPlan,
+) -> (Option<u64>, &Option<layer3_adapter::GithubCredentialRoute>) {
+    (credential.custody_generation, &credential.github_route)
+}
+
+fn fingerprint<T: Serialize>(payload: &T) -> Result<[u8; 32]> {
+    struct DigestWriter(Sha256);
+    impl io::Write for DigestWriter {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.update(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut digest = DigestWriter(Sha256::new());
+    serde_json::to_writer(&mut digest, payload).map_err(|_| {
+        RuntimeError::rejected(
+            "runtime_mutation_payload",
+            "could not fingerprint mutation payload",
+        )
+    })?;
+    Ok(digest.0.finalize().into())
+}
+
+fn respond<R: Serialize, T: Serialize>(result: Fenced<R>, wrap: impl FnOnce(R) -> T) -> Response {
+    match result {
+        Ok(Ok(receipt)) => Json(wrap(receipt)).into_response(),
+        Ok(Err(refusal @ MutationRefusal::StaleFence { .. })) => {
+            (StatusCode::CONFLICT, Json(refusal)).into_response()
+        }
+        Err(error) => runtime_failure(error),
+    }
+}

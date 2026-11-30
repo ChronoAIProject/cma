@@ -1,21 +1,53 @@
 //! Inspect a closed, small fresh store without SQLite recovery or metadata writes.
 use std::fs::File;
+use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use rusqlite::{limits::Limit, Connection, OpenFlags};
+use sha2::{Digest, Sha256};
 
 use super::{diagnostics, invalid, paths, reserve, storage_error};
 use crate::failure::Result;
 
 pub(crate) struct ClosedInspection {
     inodes: [(u64, u64); 3],
+    database: File,
+    stamp: DatabaseStamp,
     _writer: File,
+}
+
+#[derive(PartialEq, Eq)]
+struct DatabaseStamp {
+    length: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl DatabaseStamp {
+    fn read(database: &File) -> Result<Self> {
+        let metadata = database.metadata().map_err(|error| {
+            diagnostics::io(
+                "storage.inspection.database_metadata",
+                "inspect_closed",
+                "database",
+                &error,
+                storage_error,
+            )
+        })?;
+        Ok(Self {
+            length: metadata.len(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        })
+    }
 }
 
 impl ClosedInspection {
     pub(crate) fn verify_at(&self, directory: &Path) -> Result<()> {
-        if identities(directory)? != self.inodes {
+        if identities(directory)? != self.inodes
+            || DatabaseStamp::read(&self.database)? != self.stamp
+        {
             return Err(diagnostics::predicate(
                 "storage.inspection.identity",
                 "inspect_closed",
@@ -25,9 +57,42 @@ impl ClosedInspection {
         }
         Ok(())
     }
+
+    pub(crate) fn sha256_at(&self, directory: &Path) -> Result<String> {
+        let mut digest = Sha256::new();
+        self.copy_at(directory, &mut digest)?;
+        Ok(format!("{:x}", digest.finalize()))
+    }
+
+    pub(super) fn copy_at(
+        &self,
+        directory: &Path,
+        destination: &mut impl std::io::Write,
+    ) -> Result<()> {
+        self.verify_at(directory)?;
+        let mut database = self.database.try_clone().map_err(|_| storage_error())?;
+        use std::io::{Seek, SeekFrom};
+        database
+            .seek(SeekFrom::Start(0))
+            .map_err(|_| storage_error())?;
+        let bytes =
+            std::io::copy(&mut database.take(self.stamp.length), destination).map_err(|error| {
+                diagnostics::io(
+                    "storage.inspection.copy",
+                    "copy_closed_store",
+                    "database",
+                    &error,
+                    storage_error,
+                )
+            })?;
+        if bytes != self.stamp.length {
+            return Err(invalid());
+        }
+        self.verify_at(directory)
+    }
 }
 
-fn identities(directory: &Path) -> Result<[(u64, u64); 3]> {
+pub(super) fn identities(directory: &Path) -> Result<[(u64, u64); 3]> {
     for ancestor in directory.ancestors() {
         if !std::fs::symlink_metadata(ancestor)
             .map_err(|error| {
@@ -108,8 +173,26 @@ pub(crate) fn inspect_closed(
     directory: &Path,
     inspect: impl FnOnce(&Connection) -> Result<()>,
 ) -> Result<ClosedInspection> {
+    inspect_database(directory, 128 * 4096, true, inspect)
+}
+
+pub(crate) fn inspect_retained(
+    directory: &Path,
+    pages: u32,
+    inspect: impl FnOnce(&Connection) -> Result<()>,
+) -> Result<ClosedInspection> {
+    inspect_database(directory, u64::from(pages) * 4096, false, inspect)
+}
+
+fn inspect_database(
+    directory: &Path,
+    max_bytes: u64,
+    initial: bool,
+    inspect: impl FnOnce(&Connection) -> Result<()>,
+) -> Result<ClosedInspection> {
     let inodes = identities(directory)?;
-    // A completed fresh store has no journal. Never use immutable=1 to hide one.
+    // A sealed publication has no journal. An offline reader cannot apply
+    // recovery to an unsealed source or bypass its journal through immutable=1.
     for (name, role) in [
         ("ledger.sqlite3-journal", "rollback_journal"),
         ("ledger.sqlite3-wal", "wal"),
@@ -154,22 +237,14 @@ pub(crate) fn inspect_closed(
             invalid,
         ));
     }
-    reserve::require(directory)?;
-    // This path is only for the initial empty schema, never arbitrary retained DBs.
+    if initial {
+        reserve::require(directory)?;
+    }
     let database = directory.join("ledger.sqlite3");
-    if std::fs::symlink_metadata(&database)
-        .map_err(|error| {
-            diagnostics::io(
-                "storage.inspection.database_metadata",
-                "inspect_closed",
-                "database",
-                &error,
-                storage_error,
-            )
-        })?
-        .len()
-        > 128 * 4096
-    {
+    let file = paths::open_file(&database, false)?;
+    let metadata = file.metadata().map_err(|_| storage_error())?;
+    let stamp = DatabaseStamp::read(&file)?;
+    if (metadata.dev(), metadata.ino()) != inodes[1] || stamp.length > max_bytes {
         return Err(diagnostics::predicate(
             "storage.inspection.database_size",
             "inspect_closed",
@@ -218,6 +293,8 @@ pub(crate) fn inspect_closed(
     // Bind the inspected pathname and held lock before the caller may publish.
     let proof = ClosedInspection {
         inodes,
+        database: file,
+        stamp,
         _writer: lock,
     };
     proof.verify_at(directory)?;
