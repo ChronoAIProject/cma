@@ -182,7 +182,7 @@ impl MongoProviderToolSource {
         session: &mut ClientSession,
     ) -> transaction::Result<bool> {
         use crate::store::agent_control_transaction::restart_dispatch::read_work;
-        use layer2_core::sandbox::AgentWorkStep;
+        use layer2_core::sandbox::store::SandboxStoreError;
 
         let row = self
             .store
@@ -192,27 +192,51 @@ impl MongoProviderToolSource {
             .await?
             .ok_or_else(refused)?;
         let agent = crate::store::agents::read_agent(&row).map_err(unavailable)?;
-        if agent.work.step != AgentWorkStep::RestartConversation {
-            return Ok(false);
-        }
-        let work = read_work(&row, &agent).map_err(unavailable)?;
+        let work = match read_work(&row, &agent) {
+            Ok(work) => work,
+            Err(SandboxStoreError::Conflict) => return Ok(false),
+            Err(error) => return Err(unavailable(error).into()),
+        };
         if work.dispatched_open.as_ref() != Some(request) {
             return Err(refused().into());
         }
-        let mut predecessor = scope.clone();
         let open = work.acceptance.source.predecessor_open;
-        predecessor.request_sha256 = open.request_sha256;
-        predecessor.numbered_open = layer3_adapter::AgentProcessAction::Open
-            .incarnation(scope.agent_id.as_str(), &open.operation_id)
-            .filter(|number| *number > 1)
-            .map(|_| open.operation_id.clone());
-        let previous = self.relay_record(&predecessor, session).await?;
-        Ok(previous.is_some_and(|record| {
-            record.confirmed
-                && record.request.operation_id == open.operation_id
-                && record.conversation.as_ref() == request.resume_conversation.as_ref()
-                && record.boot_id == scope.runtime.boot_id
-        }))
+        self.confirmed_relay_predecessor(
+            scope,
+            &open.operation_id,
+            &open.request_sha256,
+            request.resume_conversation.as_deref(),
+            session,
+        )
+        .await
+    }
+
+    pub(super) async fn confirmed_relay_predecessor(
+        &self,
+        scope: &Scope,
+        operation_id: &str,
+        request_sha256: &str,
+        conversation: Option<&str>,
+        session: &mut ClientSession,
+    ) -> transaction::Result<bool> {
+        let mut predecessor = scope.clone();
+        predecessor.request_sha256 = request_sha256.into();
+        // Original Opens used an unnumbered scope. The durable predecessor
+        // operation ID is opaque and selects the exact receipt in either shape.
+        predecessor.numbered_open = None;
+        let original = self.relay_record(&predecessor, session).await?;
+        predecessor.numbered_open = Some(operation_id.into());
+        let replacement = self.relay_record(&predecessor, session).await?;
+        let matching = [original, replacement]
+            .into_iter()
+            .flatten()
+            .filter(|record| {
+                record.confirmed
+                    && record.request.operation_id == operation_id
+                    && record.conversation.as_deref() == conversation
+                    && record.boot_id == scope.runtime.boot_id
+            });
+        Ok(matching.count() == 1)
     }
 
     pub(super) async fn confirm_relay_open(
