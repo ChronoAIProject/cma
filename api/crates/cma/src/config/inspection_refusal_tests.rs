@@ -35,44 +35,24 @@ fn inspection_control_defaults_off_and_requires_staging() {
 
 #[test]
 fn inspection_control_selects_one_sandbox_and_one_observation() {
-    use InspectionRefusalTarget::{ConnectionPublication, ProcessClose};
-    for (name, target, other_target, legacy_step) in [
-        (
-            "CloseProcess",
-            ProcessClose,
-            ConnectionPublication,
-            AgentWorkStep::CloseProcess,
-        ),
-        (
-            "PublishConnection",
-            ConnectionPublication,
-            ProcessClose,
-            AgentWorkStep::PublishConnection,
-        ),
+    type Expiry = fn(&InspectionRefusalControl, &SandboxId) -> Option<SystemTime>;
+    let close: Expiry = InspectionRefusalControl::process_close_expiry;
+    let publish: Expiry = InspectionRefusalControl::connection_publication_expiry;
+    let target = SandboxId(TARGET.into());
+    let foreign = SandboxId(OTHER.into());
+    for (name, expiry, other_expiry) in [
+        ("CloseProcess", close, publish),
+        ("PublishConnection", publish, close),
     ] {
         let control = load(Some("staging"), Some(&format!("{TARGET}:{name}:200")))
             .unwrap()
             .unwrap();
         assert_eq!(
-            control.expiry_for_target(&SandboxId(TARGET.into()), target),
+            expiry(&control, &target),
             Some(UNIX_EPOCH + Duration::from_secs(200)),
         );
-        assert_eq!(
-            control.expiry_for_target(&SandboxId(OTHER.into()), target),
-            None
-        );
-        assert_eq!(
-            control.expiry_for_target(&SandboxId(TARGET.into()), other_target),
-            None
-        );
-        assert_eq!(
-            control.expiry_for(&SandboxId(TARGET.into()), legacy_step),
-            Some(UNIX_EPOCH + Duration::from_secs(200)),
-        );
-        assert_eq!(
-            control.expiry_for(&SandboxId(TARGET.into()), AgentWorkStep::OpenConversation),
-            None
-        );
+        assert_eq!(expiry(&control, &foreign), None);
+        assert_eq!(other_expiry(&control, &target), None);
     }
 }
 
