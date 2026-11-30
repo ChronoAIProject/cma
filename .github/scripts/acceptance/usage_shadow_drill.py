@@ -161,20 +161,21 @@ class Drill:
     def export(self, destination):
         names = ("manifest.json", "committed.json", "pending.json", "recovered.json",
                  "receipts.json", "statements.json", "receiver.json", "http-scenarios.json",
-                 "provider.json", "provider-interrupt.json", "finance-restart.json")
+                 "provider.json", "provider-interrupt.json", "finance-restart.json",
+                 "cursor-hole.json", "statement-superseded.json")
         for name in names:
             path = self.scratch / name
             if path.is_file():
                 write_json(destination / name, read(path))
         for path in self.scratch.glob("statement-*.json"):
-            if re.fullmatch(r"statement-[0-9a-f-]{36}-\d+\.json", path.name):
+            if re.fullmatch(r"statement-(?:[0-9a-f-]{36}-\d+|observation-[0-3])\.json", path.name):
                 write_json(destination / path.name, read(path))
         stages = {}
         for phase, process in self.stages.items():
             output = (self.scratch / f"{phase}.log").read_text(encoding="utf-8", errors="replace")
             # Retain only the test runner's status lines. Fixture output may contain credentials.
             stages[phase] = {"exit_code": process.poll(), "status": [line for line in output.splitlines()
-                              if re.fullmatch(r"running \d+ tests?|test result: (OK|FAILED)\. [0-9a-z; .]+", line)]}
+                              if re.fullmatch(r"running \d+ tests?|test result: (ok|FAILED)\. [0-9a-z; .]+", line)]}
         write_json(destination / "stages.json", {"stages": stages, "receiver_readiness": self.readiness})
 
 
@@ -233,7 +234,9 @@ def statement_order(drill, manifest, sender, receiver):
         require(observed_status == (200 if status == "accepted" else 404), "statement custody differs from sender")
         if status == "accepted":
             require(observation["receipt"] == result["receipt"], "sender statement receipt changed")
-        stages.append({"id": key, "attempt": result, "receiver": observation if observed_status == 200 else None})
+        stage = {"id": key, "attempt": result, "receiver": observation if observed_status == 200 else None}
+        write_json(drill.scratch / f"statement-observation-{index}.json", stage)
+        stages.append(stage)
 
     completed(drill.sender(sender, "initial", receiver))
     attempt(0, first, 0, "accepted")
@@ -243,6 +246,7 @@ def statement_order(drill, manifest, sender, receiver):
     require(status == 200 and superseded["validation"]["status"] == "superseded",
             "correction did not supersede the original statement")
     require(superseded["receipt"] == stages[0]["receiver"]["receipt"], "superseding changed original receipt")
+    write_json(drill.scratch / "statement-superseded.json", superseded)
     attempt(1, third, 0, "pending")
     wrong = json.loads(third["canonical"])
     wrong["previous_statement_digest"] = first["digest"]
@@ -252,7 +256,8 @@ def statement_order(drill, manifest, sender, receiver):
             "a missing statement predecessor did not defer the submission")
     attempt(2, second, 0, "accepted")
     status, error = request(receiver, "usage-completeness", json.dumps(wrong))
-    require(status == 409 and error["message"] == "statement_predecessor_changed",
+    require(status == 409 and error["error"] == "conflict"
+            and error["message"] == "Conflict: statement_predecessor_changed",
             "a wrong statement predecessor did not conflict")
     attempt(3, third, 1, "accepted")
     require(stages[-1]["receiver"]["validation"]["status"] == "validated", "final statement did not validate")
@@ -296,6 +301,7 @@ def exercise(drill, sender, receiver, receiver_case):
     completed(drill.sender(sender, "recover", restored))
     require(read(drill.scratch / "recovered.json") == original, "recovery changed the original receipt")
     future, hole = leave_event_hole(manifest, restored)
+    write_json(drill.scratch / "cursor-hole.json", hole)
     statement_evidence = statement_order(drill, manifest, sender, restored)
     status, repaired = request(restored, f"usage-receipts/{future['id']}")
     require(status == 200 and repaired["processing"]["validation_status"] == "validated",

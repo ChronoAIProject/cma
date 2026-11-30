@@ -100,7 +100,7 @@ def verify_funded_pricing(manifest, finance):
     rows = [(row, payload(row)) for row in manifest["events"] if row["owner"] == manifest["owners"][0]]
     measured = [(row, event) for row, event in rows if event["basis"] == "measured" and event["kind"] != "stream_open"]
     measured.sort(key=lambda item: item[0]["sequence"])
-    allocated = [(row, event) for row, event in rows if event["basis"] == "allocated" and event["kind"] == "usage"]
+    allocated = [(row, event) for row, event in rows if event["basis"] == "allocated" and event.get("facts")]
     allocated.sort(key=lambda item: item[0]["sequence"])
     require(len(allocated) == 2 and len(measured) == 4, "funded evidence does not cover both bases and both minutes")
     require(set(finance["pricing"]) == {row["id"] for row, _ in allocated + measured},
@@ -205,3 +205,7 @@ def verify_historical_scope(manifest, statements):
     prior = [fact for event in terminal if event["kind"] == "usage" for fact in event["facts"]]
     require(any(int(fact["quantities"]["sandbox_cpu_millis_seconds"]) > 0 for fact in prior),
             "the retired owner lacks retained compute evidence")
+    latest = max(prior, key=lambda fact: int(fact["bucket_start_ms"]))
+    require(latest["quantities"] == {"sandbox_cpu_millis_seconds": "0", "sandbox_memory_mib_seconds": "0",
+                                     "sandbox_disk_gib_seconds": "0"},
+            "the post-retirement interval still allocates compute or released storage")

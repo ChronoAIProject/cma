@@ -3,12 +3,15 @@
 use super::{mongo_tests::shadow_cases, *};
 use crate::{
     config::UsageExportConfig,
-    sandbox_usage_export::{completeness_contract::Statement, Receipt, SweepCursor, UsageExporter},
+    sandbox_usage_export::{
+        completeness_contract::{Basis, Statement},
+        Receipt, SweepCursor, UsageExporter,
+    },
 };
 use futures_util::TryStreamExt;
 use mongodb::bson::DateTime;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{collections::BTreeSet, path::PathBuf};
 
 const LOOPBACK: &str = "127.0.0.1";
 const MAX_EVENTS: usize = 32;
@@ -288,6 +291,7 @@ async fn real_receiver_child() {
     if phase == "deliver" {
         due_statements(&database, DateTime::from_millis(0)).await;
     }
+    let expected_allocated = allocated_minutes(&manifest);
     let mut cursor = SweepCursor::default();
     for _ in 0..(MAX_EVENTS * 4) {
         if matches!(phase.as_str(), "initial" | "events") {
@@ -303,26 +307,38 @@ async fn real_receiver_child() {
                 .iter()
                 .position(|row| row.get_str("_id").unwrap() == first_correction.id)
                 .unwrap();
-            assert!(rows[corrected].get_document("delivery").is_err());
             if receipt(&rows[corrected - 1]).is_some() {
-                // Hold the correction until the original completeness decision is observed.
-                let attempt = store
-                    .claim_delivery(&first_correction.stream, &export_config.destination())
-                    .await
-                    .unwrap()
-                    .unwrap();
-                assert_eq!(attempt.event.event_id, first_correction.id);
-                assert!(store
-                    .finish_delivery(
-                        &attempt,
-                        DeliveryOutcome::Retry {
-                            seconds: 600,
-                            reason: "shadow_drill_barrier",
-                        }
-                    )
-                    .await
-                    .unwrap());
-                return;
+                // Hold the correction while the other streams reach the
+                // original declaration's positions.
+                if rows[corrected].get_document("delivery").is_err() {
+                    let attempt = store
+                        .claim_delivery(&first_correction.stream, &export_config.destination())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(attempt.event.event_id, first_correction.id);
+                    assert!(store
+                        .finish_delivery(
+                            &attempt,
+                            DeliveryOutcome::Retry {
+                                seconds: 600,
+                                reason: "shadow_drill_barrier",
+                            }
+                        )
+                        .await
+                        .unwrap());
+                } else {
+                    assert!(receipt(&rows[corrected]).is_none());
+                }
+                if manifest
+                    .events
+                    .iter()
+                    .zip(&rows)
+                    .filter(|(event, _)| event.stream != first_correction.stream)
+                    .all(|(_, row)| receipt(row).is_some())
+                {
+                    return;
+                }
             }
             continue;
         }
@@ -336,6 +352,19 @@ async fn real_receiver_child() {
         let statements = statements(&database).await;
         for original in &manifest.statements {
             assert!(statements.iter().any(|(observed, _)| observed == original));
+        }
+        let allocated = statements
+            .iter()
+            .filter_map(|(statement, _)| {
+                let statement =
+                    Statement::from_value(serde_json::from_str(&statement.canonical).unwrap())
+                        .unwrap();
+                (statement.basis == Basis::Allocated)
+                    .then_some((statement.sandbox_id, statement.minute_start_ms.0))
+            })
+            .collect();
+        if expected_allocated != allocated {
+            continue;
         }
         if let (Some(receipts), Some(statement_receipts)) = (
             receipts,
@@ -356,6 +385,23 @@ async fn real_receiver_child() {
         }
     }
     panic!("all shadow usage events must have matching durable receipts");
+}
+
+fn allocated_minutes(manifest: &Manifest) -> BTreeSet<(String, u64)> {
+    let mut minutes = BTreeSet::new();
+    for event in &manifest.events {
+        let event: serde_json::Value = serde_json::from_str(&event.canonical).unwrap();
+        if event["basis"] == "allocated" && event["kind"] == "usage" {
+            let sandbox = event["sandbox_id"].as_str().unwrap();
+            for fact in event["facts"].as_array().unwrap() {
+                minutes.insert((
+                    sandbox.into(),
+                    fact["bucket_start_ms"].as_str().unwrap().parse().unwrap(),
+                ));
+            }
+        }
+    }
+    minutes
 }
 
 async fn due_statements(database: &Database, due: DateTime) {
