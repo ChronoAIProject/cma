@@ -33,16 +33,16 @@ impl AgentCommandService {
     ) -> Result<RefreshDecision, CommandAdmissionError> {
         let same_scope =
             fresh.scope() == expected.scope() && fresh.envelope.owner == expected.envelope.owner;
+        let mut target_mismatches = Vec::new();
         let refusal = if !same_scope {
             Some("scope")
         } else if fresh.envelope.authorization != expected.envelope.authorization {
             Some("authorization")
         } else if fresh.policy != expected.policy {
             Some("policy")
-        } else if !refresh.matches(previous, fresh_authorized, fresh) {
-            Some("target")
         } else {
-            None
+            target_mismatches = refresh.target_mismatches(previous, fresh_authorized, fresh);
+            (!target_mismatches.is_empty()).then_some("target")
         };
         let decision = match refusal {
             None => RefreshDecision::Retry,
@@ -53,6 +53,7 @@ impl AgentCommandService {
             agent_hash = %expected.admission_agent_hash(),
             reason = refresh.code(),
             ?refusal,
+            ?target_mismatches,
             expected_agent_revision = expected.expected_agent_revision,
             observed_agent_revision = fresh.expected_agent_revision,
             expected_sandbox_revision = expected.parent.expected_revision,
