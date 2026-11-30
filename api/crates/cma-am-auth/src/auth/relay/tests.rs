@@ -426,7 +426,10 @@ async fn relay_policy_io_cannot_adopt_replaced_browser_credential() {
 
 #[tokio::test]
 async fn unrelated_browser_logout_preserves_inflight_bearer_verification() {
-    use axum::{body::Body, http::Request};
+    use axum::{
+        body::Body,
+        http::{header, Request},
+    };
     use tower::ServiceExt;
 
     let f = Fixture::new(false).await;
@@ -443,7 +446,9 @@ async fn unrelated_browser_logout_preserves_inflight_bearer_verification() {
             .unwrap();
         let response = super::super::router(f.auth.clone())
             .oneshot(
-                Request::get("/auth/logout")
+                Request::post("/auth/logout")
+                    .header(header::ORIGIN, "http://localhost")
+                    .header("x-cma-logout", "1")
                     .header("cookie", format!("cma_session={unrelated}"))
                     .body(Body::empty())
                     .unwrap(),

@@ -75,6 +75,7 @@ export type AuthState =
       readonly status: 'error';
       readonly message: string;
       readonly reason?: 'identity_unavailable' | 'service_unavailable' | 'sign_out_failed';
+      readonly canContinueSignOut?: boolean;
       readonly retry?: AuthRetryMetadata;
     };
 
@@ -89,6 +90,12 @@ export interface AuthProvider {
    * started, and the caller keeps the anonymous state it already has.
    */
   signInSilently?(): boolean;
+}
+
+export class SignOutConfirmationRequired extends Error {
+  constructor(readonly continueSignOut: () => Promise<() => void>) {
+    super('Continue sign-out to confirm on the current server.');
+  }
 }
 
 export interface SignInOptions {
