@@ -168,15 +168,40 @@ test('LOCAL Warm pools actions and disclosures #4941 #4905', async ({ page, base
     name: `Disable pool for ${currentPool}`,
     exact: true,
   });
-  await expect(disable).toBeFocused();
+  const expectDisableVisible = async () => {
+    await expect(disable).toBeFocused();
+    await expect(disable).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() =>
+        disable.evaluate((button) => {
+          const table = button.closest<HTMLElement>('.table')!;
+          const visibleLeft = table.getBoundingClientRect().left + table.clientLeft;
+          const visibleRight = visibleLeft + table.clientWidth;
+          const rect = button.getBoundingClientRect();
+          return Math.min(rect.left - visibleLeft, visibleRight - rect.right);
+        }),
+      )
+      .toBeGreaterThanOrEqual(4);
+  };
+  await expectDisableVisible();
+  await page.screenshot({ path: info.outputPath('warm-pools-tab.png') });
   await page.keyboard.press('Enter');
   const confirmation = page.getByRole('dialog', { name: 'Disable warm pool' });
   await expect(confirmation).toContainText('from 3 to 0');
   await expect(disable).toBeDisabled();
   await page.keyboard.press('Escape');
   await expect(confirmation).toBeHidden();
-  await expect(disable).toBeFocused();
+  await expectDisableVisible();
   await page.screenshot({ path: info.outputPath('warm-pools.png') });
+
+  await page.keyboard.press('Enter');
+  await expect(confirmation.getByRole('button', { name: 'Close' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(confirmation.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(confirmation).toBeHidden();
+  await expectDisableVisible();
+  await page.screenshot({ path: info.outputPath('warm-pools-cancel.png') });
 
   await page.reload();
   await verifyWarmPoolsDisclosures();
