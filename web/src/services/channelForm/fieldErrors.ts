@@ -16,10 +16,13 @@ export function fieldError(error: string) {
   if (!match) return { message: error };
   const path = match[1]!;
   const hmac = /^\/credentials\/hmac_secrets\/(\d+)\/(key_id|secret)$/.exec(path);
+  const mcpUrl = /^\/profile\/context\/mcp_servers\/(\d+)\/url$/.exec(path);
   const label = hmac
     ? `HMAC ${Number(hmac[1]) + 1} ${hmac[2] === 'secret' ? 'secret' : 'key ID'}`
-    : /\/auth\/key_id$/.test(path)
-      ? 'HMAC key ID'
-      : (labels[path.split('/').at(-1)!] ?? 'Channel settings');
+    : mcpUrl
+      ? `Server ${Number(mcpUrl[1]) + 1} URL`
+      : /\/auth\/key_id$/.test(path)
+        ? 'HMAC key ID'
+        : (labels[path.split('/').at(-1)!] ?? 'Channel settings');
   return { path, message: match[2]!, label };
 }
