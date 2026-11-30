@@ -251,7 +251,7 @@ it.each([200, 403])('discards a previous owner’s outstanding HTTP %i reply', a
 });
 
 it.each([200, 403])(
-  'discards an outstanding HTTP %i page when the editor is cancelled',
+  'discards an outstanding HTTP %i page when the retained editor hides',
   async (status) => {
     let resolveCancelled!: (response: Response) => void;
     const cancelled = new Promise<Response>((resolve) => (resolveCancelled = resolve));
@@ -293,6 +293,12 @@ it.each([200, 403])(
           name: 'New channel',
         }),
       );
+    const hideEditor = () =>
+      fireEvent.click(
+        within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByRole('link', {
+          name: 'Event Gateway',
+        }),
+      );
     openEditor();
     fireEvent.change(screen.getByLabelText('Channel name'), {
       target: { value: 'Retained draft' },
@@ -307,7 +313,7 @@ it.each([200, 403])(
     const signal = lists.mock.calls[1]?.[1]?.signal;
     expect(signal?.aborted).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    hideEditor();
     expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
     expect.soft(signal?.aborted).toBe(true);
     await act(async () =>
@@ -331,10 +337,10 @@ it.each([200, 403])(
 );
 
 it.each([
-  { page: 'first', hide: 'cancel', status: 200 },
-  { page: 'first', hide: 'cancel', status: 403 },
-  { page: 'continuation', hide: 'cancel', status: 200 },
-  { page: 'continuation', hide: 'cancel', status: 403 },
+  { page: 'first', hide: 'breadcrumb', status: 200 },
+  { page: 'first', hide: 'breadcrumb', status: 403 },
+  { page: 'continuation', hide: 'breadcrumb', status: 200 },
+  { page: 'continuation', hide: 'breadcrumb', status: 403 },
   { page: 'continuation', hide: 'portal', status: 403 },
 ])(
   'keeps the fresh $page read when $hide ended a pending HTTP $status read',
@@ -399,7 +405,11 @@ it.each([
     if (hide === 'portal') {
       rerender(view(false));
     } else {
-      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      fireEvent.click(
+        within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByRole('link', {
+          name: 'Event Gateway',
+        }),
+      );
     }
     expect(oldSignal?.aborted).toBe(true);
     expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();

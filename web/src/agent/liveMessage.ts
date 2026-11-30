@@ -103,6 +103,7 @@ export function liveMessage(state: ConversationState, event: AgentLiveEvent): Co
             status: 'streaming' as const,
             at: event.timestamp,
             liveOnly: true,
+            livePrefixUnverified: state.livePrefixUnverifiedRun === event.runId || undefined,
             renderKey: id,
           }
         : undefined);

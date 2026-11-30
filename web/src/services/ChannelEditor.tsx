@@ -16,7 +16,7 @@ import { channelNameRequired } from './channelForm/ChannelPolicyFields';
 import { validateReplyFields } from './channelForm/replyValidation';
 import { revealInvalidField } from './channelForm/AdvancedFields';
 import { ValidationError } from './channelForm/ValidationError';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { segment, ServiceError, serviceRequest, type Denied } from './client';
 import { useRelayCapabilities } from './RelayCapabilities';
@@ -70,6 +70,7 @@ export function ChannelEditor({
   ownerSubject = '',
   recoverDraft = false,
   initialDraft,
+  onPendingChange,
   onDone,
   denied,
 }: {
@@ -80,6 +81,7 @@ export function ChannelEditor({
   readonly ownerSubject?: string;
   readonly recoverDraft?: boolean;
   readonly initialDraft?: NewChannelDraft;
+  readonly onPendingChange?: (pending: boolean) => void;
   readonly onDone: (channel?: Channel) => void;
   readonly denied: Denied;
 }) {
@@ -126,7 +128,10 @@ export function ChannelEditor({
         );
     },
   );
-  useDraftReloadWarning((create && edited) || pending !== undefined);
+  useDraftReloadWarning(active && ((create && edited) || pending !== undefined));
+  useEffect(() => {
+    onPendingChange?.(pending !== undefined);
+  }, [onPendingChange, pending]);
   function editDraft(next: Fields) {
     if (!canWrite() || pending || busy) return;
     setEdited(true);
