@@ -710,10 +710,6 @@
             "state": "up_to_date",
             "can_update": false,
             "preserves_home": false,
-            "schedule": {
-              "timezone": "Asia/Singapore",
-              "local_time": "02:00"
-            },
             "blocked_reason": "Runtime updates require a retained managed home and its original runtime identity."
           },
           "sandbox": {
