@@ -102,6 +102,25 @@ for (const width of [390, 1600]) {
 
       await openHistory();
       await expect(empty).toBeVisible();
+      await expect
+        .poll(() =>
+          empty.evaluate((node) => {
+            const message = document.createRange();
+            message.selectNodeContents(node);
+            const text = message.getBoundingClientRect();
+            for (
+              let parent: HTMLElement | SVGElement | null = node;
+              parent;
+              parent = parent.parentElement
+            ) {
+              if (getComputedStyle(parent).overflowX === 'visible') continue;
+              const left = parent.getBoundingClientRect().left + parent.clientLeft;
+              if (text.left < left - 1 || text.right > left + parent.clientWidth + 1) return false;
+            }
+            return text.left >= 0 && text.right <= document.documentElement.clientWidth;
+          }),
+        )
+        .toBe(true);
       await expectDetailFits(dialog, detail);
       await history.screenshot({ path: info.outputPath('history-empty.png') });
       await closeHistory();

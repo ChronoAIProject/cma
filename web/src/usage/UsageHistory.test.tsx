@@ -85,6 +85,7 @@ it('retries a failed history page for the same Sandbox and cursor', async () => 
   await actor.click(screen.getByRole('button', { name: 'Retry history' }));
 
   expect(await screen.findByText('No usage intervals recorded.')).toBeVisible();
+  expect(screen.queryByRole('table', { name: 'Usage intervals' })).not.toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(events.mock.calls.map(([id, options]) => [id, options?.cursor])).toEqual([
     ['retired-sandbox', undefined],

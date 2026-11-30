@@ -60,11 +60,12 @@ export function UsageHistory({
           title="History unavailable"
           actions={<Button onClick={retry}>Retry history</Button>}
         />
+      ) : page?.items.length === 0 ? (
+        <p role="status">No usage intervals recorded.</p>
       ) : (
         <Table
           label="Usage intervals"
           loading={!result}
-          empty="No usage intervals recorded."
           columns={[
             { header: 'Event' },
             { header: 'Revision' },
