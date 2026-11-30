@@ -38,8 +38,10 @@ export function MetricDetail({
   readonly actions?: (row: UsageMetricRow) => ReactNode;
 }) {
   const [showHistory, setShowHistory] = useState(false);
+  const historyToggle = useRef<HTMLButtonElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const focusedOnMount = useRef(false);
+  const historyExpanded = showHistory && active;
   useEscapeDismiss(sectionRef, onClose, active);
   useEffect(() => {
     if (!active || focusedOnMount.current) return;
@@ -48,6 +50,10 @@ export function MetricDetail({
       ?.querySelector<HTMLButtonElement>('[data-usage-detail-close]')
       ?.focus({ preventScroll: true });
   }, [active]);
+  function closeHistory() {
+    historyToggle.current?.focus();
+    setShowHistory(false);
+  }
   const load = useCallback(
     async (signal: AbortSignal) => {
       const [row, ...series] = await Promise.all([
@@ -130,11 +136,16 @@ export function MetricDetail({
               }
             />
           ))}
-          <Button size="sm" onClick={() => setShowHistory((value) => !value)}>
+          <Button
+            ref={historyToggle}
+            size="sm"
+            aria-expanded={historyExpanded}
+            onClick={() => setShowHistory((value) => !value)}
+          >
             Lifecycle history
           </Button>
-          {showHistory && active && (
-            <UsageHistory client={history} id={sandboxId} onClose={() => setShowHistory(false)} />
+          {historyExpanded && (
+            <UsageHistory client={history} id={sandboxId} onClose={closeHistory} />
           )}
         </>
       )}

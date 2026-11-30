@@ -87,7 +87,7 @@ it.each([false, true])(
     expect(api.sandbox).toHaveBeenCalledWith('report-one', 'sbx-1', expect.anything());
     expect(api.series).not.toHaveBeenCalled();
     await actor.click(within(detail).getByRole('button', { name: 'Lifecycle history' }));
-    await within(detail).findByRole('table', { name: 'Usage intervals' });
+    expect(await within(detail).findByText('No usage intervals recorded.')).toBeVisible();
     expect(history.events).toHaveBeenCalled();
     expect(
       screen.queryByText(/Measured coverage|Period mean|Last observed/),
