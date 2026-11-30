@@ -8,7 +8,7 @@ use tower::ServiceExt;
 const INPUT: &str = "Explain the result until interrupted.";
 const PARTIAL: &str = "Partial output before cancellation";
 
-async fn cancel(router: &Router, path: &str, intent: &Value) -> Value {
+pub(super) async fn cancel(router: &Router, path: &str, intent: &Value) -> Value {
     let response = router
         .clone()
         .oneshot(

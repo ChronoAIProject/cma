@@ -11,6 +11,7 @@ use layer3_adapter::{
 
 use super::*;
 
+pub(super) const REPLY_MESSAGE_ID: &str = "sdk-answer";
 pub(super) const APPROVAL_ID: &str = "sdk-read-file";
 pub(super) const APPROVAL_LOCATOR: &str = "private-sdk-permission-route";
 
@@ -220,7 +221,8 @@ async fn emit_reply(
     };
     for text in text {
         updates.push(ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
-            ContentChunk::new(ContentBlock::from(text)).message_id(MessageId::new("sdk-answer")),
+            ContentChunk::new(ContentBlock::from(text))
+                .message_id(MessageId::new(REPLY_MESSAGE_ID)),
         )));
     }
     let mut assembly = AgentMessageAssembly::default();
