@@ -181,7 +181,7 @@ async fn cold_retirement_checks_both_lanes_and_observes_target_adoption() {
     );
     lanes
         .bootstrap(
-            ReleasedLaneRecord::bootstrap(ReleasedLane::Machine, old, layer2_core::now_rfc3339())
+            ReleasedLaneRecord::bootstrap(ReleasedLane::Machine, old, &layer2_core::now_rfc3339())
                 .unwrap(),
         )
         .await
