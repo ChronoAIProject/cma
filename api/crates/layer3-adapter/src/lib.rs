@@ -168,7 +168,7 @@ pub use home_snapshot_view::{
 };
 pub use home_volume::{
     HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest,
-    HomeVolumeScope, HomeVolumeStore,
+    HomeVolumeScope, HomeVolumeStore, NativeHomeFinality,
 };
 pub use home_volume_router::RoutedHomeVolumes;
 pub use prompt_identity::PromptIdentity;
@@ -238,7 +238,9 @@ pub mod owner_control;
 pub mod owner_protocol;
 pub mod receiver_failure;
 mod runtime_retirement;
-pub use runtime_retirement::{RetirementPod, RetirementReceiverProbe, RuntimeRetirement};
+pub use runtime_retirement::{
+    RetirementPod, RetirementReceiverProbe, RuntimeAllocationAbsence, RuntimeRetirement,
+};
 pub mod sandbox_metrics;
 
 // Shared immutable archive locator; core persistence and runtime use one shape.
