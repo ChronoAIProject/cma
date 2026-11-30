@@ -312,7 +312,7 @@ it.each([
   }
   fetcher.mockResolvedValueOnce(Response.json({ ...view, ...authority }));
   vi.stubGlobal('fetch', fetcher);
-  page(documentsClient({ shareRecipients: vi.fn() }));
+  page(documentsClient({ shareRecipients: vi.fn(), quota: vi.fn(), delete: vi.fn() }));
 
   const editor = await screen.findByRole('textbox', { name: 'Document content' });
   fireEvent.change(editor, { target: { value: '# Recoverable draft' } });

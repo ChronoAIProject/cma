@@ -15,6 +15,81 @@ async function start(page: Page) {
 }
 type Attempt = { key: string | undefined; body: unknown };
 
+test('LOCAL document quota reflects recovery after deleting an owned document', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalDocuments();
+  await fixture.route(page, baseURL!);
+  let deleted = false;
+  let released = false;
+  let refusalKey: string | undefined;
+  await page.route('**/api/v1/documents/quota**', async (route) => {
+    const id = new URL(route.request().url()).searchParams.get('deleted_document_id');
+    await route.fulfill({
+      json: {
+        state: 'ready',
+        max_document_bytes: 1048576,
+        deletion_available: true,
+        document_count: { used: released ? 0 : 1, limit: 1 },
+        retained_bytes: { used: released ? 0 : 100, limit: 500 },
+        retained_objects: { used: released ? 0 : 1, limit: 10 },
+        reclaim_state:
+          id === documentId && deleted ? (released ? 'released' : 'pending') : undefined,
+      },
+    });
+  });
+  await page.route(`**/api/v1/documents/${documentId}`, async (route) => {
+    const request = route.request();
+    if (request.method() !== 'DELETE') return route.fallback();
+    expect(request.postDataJSON()).toEqual({ expected_revision: fixture.document.revision });
+    expect(request.headers()['idempotency-key']).toBeTruthy();
+    deleted = true;
+    fixture.exists = false;
+    await route.fulfill({
+      json: { id: documentId, revision: 4, deleted_at: fixture.document.created_at },
+    });
+  });
+  await page.route('**/api/v1/documents', async (route) => {
+    const request = route.request();
+    if (request.method() !== 'POST') return route.fallback();
+    if (!released) {
+      refusalKey = request.headers()['idempotency-key'];
+      await route.fulfill({
+        status: 429,
+        json: { code: 'document_capacity', limit_reasons: ['document_count'] },
+      });
+      return;
+    }
+    expect(request.headers()['idempotency-key']).toBe(refusalKey);
+    await route.fallback();
+  });
+  await start(page);
+  const creation = page.getByRole('dialog', { name: 'New document' });
+  await expect(creation.getByText('Limits reached: document count.')).toBeVisible();
+  await creation.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: `Delete ${fixture.document.title}` }).click();
+  await page
+    .getByRole('dialog', { name: 'Delete document?' })
+    .getByRole('button', { name: 'Delete document', exact: true })
+    .click();
+  await expect(
+    page.getByText('Document deleted. Quota release has yet to be confirmed.'),
+  ).toBeVisible();
+  await expect(page.getByText(/Document slots: 1 of 1/)).toBeVisible();
+  released = true;
+  await page.getByRole('button', { name: 'Refresh document usage' }).click();
+  await expect(page.getByText('Quota for the deleted document was released.')).toBeVisible();
+  await expect(page.getByText(/Document slots: 0 of 1/)).toBeVisible();
+  await page.getByRole('button', { name: 'Resume creation' }).click();
+  await expect(creation.getByRole('textbox', { name: 'Title' })).toHaveValue(
+    'Original private title',
+  );
+  await creation.getByRole('button', { name: 'Retry creation' }).click();
+  await expect(page).toHaveURL(`/artifacts/${documentId}`);
+  expect(fixture.boundary.unexpected).toEqual([]);
+});
+
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
     test(`LOCAL document count refusal keeps the creation draft at ${width}px in ${theme}`, async ({

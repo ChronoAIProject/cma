@@ -3,12 +3,14 @@ import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { IconDownloadOutline16 } from '../ui/icons';
 import type { DocumentLimit } from './documentLimits';
+import type { DocumentLimitReason } from '../api/documents';
 
 const createHelp = {
   capacity:
     'Your account has reached a document count or storage limit. Download your draft title to keep a copy.',
   'request-size':
     'The creation request is too large. Try creating the document with a shorter title.',
+  'content-size': 'The document content is too large.',
 };
 
 const saveHelp = {
@@ -20,18 +22,28 @@ const saveHelp = {
     'The document exceeds 1 MiB. Shorten the content or remove embedded images, then save again.',
 };
 
+const reasonLabels: Readonly<Record<DocumentLimitReason, string>> = {
+  document_count: 'document count',
+  retained_bytes: 'retained document storage',
+  retained_objects: 'stored document versions and objects',
+  document_source_bytes: 'document content size',
+  other: 'another document limit',
+};
+
 export function DocumentLimitNotice({
   creating,
   limit,
   onDownload,
   children,
-}: (
-  | { readonly creating: true; readonly limit: DocumentLimit }
-  | { readonly creating?: false; readonly limit: DocumentLimit | 'content-size' }
-) & {
+  reasons,
+}: {
+  readonly creating?: boolean;
+  readonly limit: DocumentLimit;
   readonly onDownload: () => void;
   readonly children?: ReactNode;
+  readonly reasons?: readonly DocumentLimitReason[];
 }) {
+  const exceeded = limit === 'capacity' && reasons?.map((reason) => reasonLabels[reason]);
   return (
     <Alert
       tone="warning"
@@ -42,7 +54,13 @@ export function DocumentLimitNotice({
         </Button>
       }
     >
-      <p>{creating ? createHelp[limit] : saveHelp[limit]}</p>
+      <p>
+        {exceeded && exceeded.length > 0
+          ? `Limits reached: ${exceeded.join(', ')}.`
+          : creating
+            ? createHelp[limit]
+            : saveHelp[limit]}
+      </p>
       <p>{creating ? 'Your draft title is kept.' : 'Your draft is still open.'}</p>
       {children}
     </Alert>
