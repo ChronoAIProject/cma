@@ -296,7 +296,7 @@ async fn owner_discovers_parked_commands_without_a_live_binding() {
         serde_json::from_slice(&to_bytes(found.into_body(), 4096).await.unwrap()).unwrap();
     assert_eq!(
         body["data"],
-        json!([{"command_id":"cmd_review_2","response_id":"resp_review_2","status":"in_progress","delivery":"dispatch_fenced","review_required":true}])
+        json!([{"command_id":"cmd_review_2","response_id":"resp_review_2","status":"in_progress","delivery":"write_confirmed","review_required":true}])
     );
     assert!(body["next_after"].is_null());
 
