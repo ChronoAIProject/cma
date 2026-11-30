@@ -33,6 +33,14 @@ export async function routeDocumentCapacity(
   await fixture.route(page, baseURL);
   const attempts: { body: { title: string; markdown: string }; key?: string; projected: number }[] =
     [];
+  let refusalGate: Promise<void> | undefined;
+  const holdRefusal = () => {
+    let release!: () => void;
+    refusalGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return release;
+  };
 
   await page.route(`**${sparePath}`, async (route) => {
     const request = route.request();
@@ -57,6 +65,7 @@ export async function routeDocumentCapacity(
       : [...retained.values()].reduce((sum, size) => sum + size, bytes);
     attempts.push({ body, key: request.headers()['idempotency-key'], projected });
     if (projected > (creating ? limit.count : limit.bytes)) {
+      await refusalGate;
       await route.fulfill({
         status: 429,
         contentType: 'application/problem+json',
@@ -78,7 +87,7 @@ export async function routeDocumentCapacity(
     }
     await route.fallback();
   });
-  return { fixture, attempts };
+  return { fixture, attempts, holdRefusal };
 }
 
 export async function deleteSpareDocument(page: Page) {

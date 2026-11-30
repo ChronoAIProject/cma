@@ -11,7 +11,7 @@ import { usePresence } from '../ui/Presence';
 import { IconChevronLeftOutline14, IconShareOutline16, IconDownloadOutline16 } from '../ui/icons';
 import { DocumentComments } from './DocumentComments';
 import { DocumentSharing } from './DocumentSharing';
-import { DocumentSaveNotice } from './DocumentSaveNotice';
+import { DocumentSaveButton, DocumentSaveNotice } from './DocumentSaveNotice';
 import { DocumentLimitNotice } from './DocumentLimitNotice';
 import { downloadDocumentDraft } from './documentDownload';
 import { documentLimit, MAX_DOCUMENT_BYTES, type DocumentLimit } from './documentLimits';
@@ -361,10 +361,8 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
                     : 'Export saved JSON'}
                 </Button>
               ) : null}
-              {owner && !intent ? (
-                <Button size="sm" variant="primary" disabled={!canSave} onClick={() => void save()}>
-                  Save
-                </Button>
+              {owner ? (
+                <DocumentSaveButton unavailable={!canSave} pending={!!intent} onSave={save} />
               ) : null}
             </div>
           </div>

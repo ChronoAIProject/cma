@@ -22,7 +22,9 @@ for (const width of [390, 1600]) {
       baseURL,
     }) => {
       await documentCapacityAppearance(page, width, theme);
-      const { attempts, fixture } = await routeDocumentCapacity(page, baseURL!, { count: 2 });
+      const { attempts, fixture, holdRefusal } = await routeDocumentCapacity(page, baseURL!, {
+        count: 2,
+      });
       await start(page);
       await expect(page).toHaveURL(`/artifacts/${documentId}`);
       expect(attempts[0]?.projected).toBe(2);
@@ -31,14 +33,23 @@ for (const width of [390, 1600]) {
       const dialog = page.getByRole('dialog', { name: 'New document' });
       const title = dialog.getByRole('textbox', { name: 'Title', exact: true });
       await title.fill('Draft at capacity');
-      await dialog.getByRole('button', { name: 'Create document', exact: true }).click();
+      const release = holdRefusal();
+      await dialog.getByRole('button', { name: 'Create document', exact: true }).focus();
+      await page.keyboard.press('Enter');
+      const creating = dialog.getByRole('button', { name: 'Creating…', exact: true });
+      await expect(creating).toBeFocused();
+      await expect(creating).toBeDisabled();
+      await page.keyboard.press('Enter');
+      release();
       const notice = dialog
         .getByRole('alert')
         .filter({ hasText: 'document count or storage limit' });
-      await expect(notice).toContainText('Delete a document you no longer need');
+      await expect(notice).toContainText('Download your draft title');
+      await expect(dialog.getByRole('button', { name: 'Retry creation' })).toBeFocused();
       await expect(title).toHaveValue('Draft at capacity');
       await expect(title).toBeDisabled();
       expect(attempts[1]?.projected).toBe(3);
+      expect(attempts).toHaveLength(2);
       expect(fixture.writes).toHaveLength(1);
       const exported = page.waitForEvent('download');
       await notice.getByRole('button', { name: 'Download draft' }).click();

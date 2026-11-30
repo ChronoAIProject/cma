@@ -6,14 +6,14 @@ import type { DocumentLimit } from './documentLimits';
 
 const createHelp = {
   capacity:
-    'Your account has reached a document count or storage limit. Delete a document you no longer need, then retry when space is available.',
+    'Your account has reached a document count or storage limit. Download your draft title to keep a copy.',
   'request-size':
     'The creation request is too large. Try creating the document with a shorter title.',
 };
 
 const saveHelp = {
   capacity:
-    'A document storage or version limit was reached. If your account is out of space, delete a document you no longer need, then retry when space is available. If this document has reached its version limit, use your draft in a new document.',
+    'A document storage or version limit was reached. Download a copy of your draft to keep working with it.',
   'request-size':
     'The save request is too large. Shorten the content or remove embedded images, then save again.',
   'content-size':

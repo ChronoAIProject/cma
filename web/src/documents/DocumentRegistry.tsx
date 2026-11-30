@@ -325,8 +325,8 @@ export function DocumentRegistry({
             </Button>
             <Button
               variant="primary"
+              aria-disabled={busy}
               disabled={
-                busy ||
                 !canCreate ||
                 !!recoveryError ||
                 !title.trim() ||

@@ -69,7 +69,9 @@ for (const width of [390, 1600]) {
       baseURL,
     }) => {
       await documentCapacityAppearance(page, width, theme);
-      const { attempts, fixture } = await routeDocumentCapacity(page, baseURL!, { bytes: 21 });
+      const { attempts, fixture, holdRefusal } = await routeDocumentCapacity(page, baseURL!, {
+        bytes: 21,
+      });
       await page.goto(`/artifacts/${documentId}`);
       const editor = editorOf(page);
       const save = page.getByRole('button', { name: 'Save', exact: true });
@@ -82,14 +84,21 @@ for (const width of [390, 1600]) {
 
       await titleOf(page).fill('Retained draft');
       await editor.fill('x');
-      await save.click();
+      const release = holdRefusal();
+      await save.focus();
+      await page.keyboard.press('Enter');
+      await expect(saveStatus).toHaveText('Saving…');
+      await expect(save).toBeFocused();
+      await expect(save).toBeDisabled();
+      await page.keyboard.press('Enter');
+      release();
       const notice = page
         .getByRole('alert')
         .filter({ hasText: 'document storage or version limit' });
-      await expect(notice).toContainText('Delete a document you no longer need', {
-        ignoreCase: true,
-      });
+      await expect(notice).toContainText('Download a copy of your draft');
+      await expect(save).toBeFocused();
       expect(attempts[1]?.projected).toBe(22);
+      expect(attempts).toHaveLength(2);
       expect(fixture.writes).toHaveLength(1);
       await expect(saveStatus).toHaveText('Unsaved changes');
       await expect(titleOf(page)).toHaveValue('Retained draft');
