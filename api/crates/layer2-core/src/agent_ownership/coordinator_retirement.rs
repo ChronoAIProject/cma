@@ -125,15 +125,7 @@ impl OwnershipCoordinator {
         match result {
             Ok(settlement) => {
                 attempt.confirmed();
-                tracing::info!(parent: None,
-                    stage = "receiver_housekeeping",
-                    outcome = match settlement {
-                        Settlement::Released => "released",
-                        Settlement::Superseded { .. } => "superseded",
-                    },
-                    epoch = authority.token.epoch,
-                    "Ownership cleanup completed"
-                );
+                authority.log_ownership_cleanup_completed(settlement);
                 Ok(Some(settlement))
             }
             Err(OwnershipError::Unavailable(_)) => {

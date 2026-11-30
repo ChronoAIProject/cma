@@ -302,8 +302,11 @@ impl Authority {
                     // Confirmation admission is closed. A matching runtime ACK
                     // settles this token permanently, even if a sibling or
                     // durable release still needs another attempt.
-                    self.receivers.lock().unwrap().remove(&identity);
+                    let removed = self.receivers.lock().unwrap().remove(&identity).is_some();
                     self.confirmed_receivers.lock().unwrap().remove(&identity);
+                    if removed {
+                        self.log_receiver_cleanup_acknowledged(&identity, after_local_drain);
+                    }
                 }
                 Ok(ReceiverCleanup::NoReceiver)
                     if receiver.confirmation == ReceiverConfirmationCustody::NeverSent =>
