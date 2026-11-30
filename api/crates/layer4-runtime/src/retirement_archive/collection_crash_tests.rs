@@ -96,13 +96,39 @@ async fn collection_process_exit_before_and_after_ack_reopens_for_exact_completi
 
 #[tokio::test]
 async fn v4_indexed_retirement_readback_preserves_authority_after_ring_trim() {
+    for awaiting_ack in [true, false] {
+        verify_retirement_after_ring_trim(awaiting_ack).await;
+    }
+}
+
+async fn verify_retirement_after_ring_trim(awaiting_ack: bool) {
     let fixture = Fixture::new();
     let intent = fixture.intent("selected", true).await;
     let archive = fixture.collection(true).await;
     let reference = intent.retain(&archive).await;
     intent.prepare(&archive).await;
     archive.close().await.unwrap();
-    let original = fixture.finish(&intent, reference.clone()).await;
+    let original = if awaiting_ack {
+        let failure = complete_checked(
+            fixture.collection(false).await,
+            fixture.source(false).await,
+            intent.binding.clone(),
+            reference.clone(),
+            intent.proof.clone(),
+            (),
+            |at| {
+                if matches!(at, CollectionBoundary::SourceCommitted) {
+                    return Err(storage_error());
+                }
+                Ok(())
+            },
+        )
+        .await;
+        assert!(failure.is_err());
+        None
+    } else {
+        Some(fixture.finish(&intent, reference.clone()).await)
+    };
     let original_rows = intent
         .rows
         .iter()
@@ -238,7 +264,7 @@ async fn v4_indexed_retirement_readback_preserves_authority_after_ring_trim() {
             .pending_collection(intent.binding.clone())
             .await
             .unwrap(),
-        None
+        awaiting_ack.then(|| reference.clone())
     );
     let source_context = intent.context.clone();
     let historical_config = fixture.config.clone();
@@ -255,7 +281,7 @@ async fn v4_indexed_retirement_readback_preserves_authority_after_ring_trim() {
         .await
         .unwrap();
     assert_eq!(readback.records, u64::from(intent.proof.records));
-    assert!(readback.complete);
+    assert_eq!(readback.complete, !awaiting_ack);
     assert_eq!(
         archive
             .authorize(&[fixture.records("selected").0])
@@ -266,12 +292,26 @@ async fn v4_indexed_retirement_readback_preserves_authority_after_ring_trim() {
     );
     assert_eq!(
         archive
-            .collection_completion(intent.binding, reference)
+            .collection_completion(intent.binding.clone(), reference.clone())
             .await
             .unwrap(),
-        Some(original)
+        original
     );
+    assert_eq!(archive.require_ready().await.is_err(), awaiting_ack);
     archive.close().await.unwrap();
+    if awaiting_ack {
+        let original = fixture.finish(&intent, reference.clone()).await;
+        let archive = fixture.collection(false).await;
+        assert_eq!(
+            archive
+                .collection_completion(intent.binding, reference)
+                .await
+                .unwrap(),
+            Some(original)
+        );
+        archive.require_ready().await.unwrap();
+        archive.close().await.unwrap();
+    }
 }
 
 fn synthetic_purge(originating_fence: u64) -> Mutation {
