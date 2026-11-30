@@ -26,7 +26,9 @@ use super::{
     },
     LiveAgentRegistry,
 };
-use crate::{shutdown::ShutdownCoordinator, store::MongoSandboxStore};
+use crate::store::MongoSandboxStore;
+
+mod spawn;
 
 pub(crate) struct SandboxLifecycleDependencies {
     pub store: Arc<MongoSandboxStore>,
@@ -59,6 +61,7 @@ pub(crate) struct SandboxLifecycleConfig {
     pub native_create_retry_enabled: bool,
     pub native_home_readiness_recheck_enabled: bool,
     pub native_install_fallback_enabled: bool,
+    pub native_publisher_reopen_fallback_enabled: bool,
     pub reopen_output_refusal_enabled: bool,
     pub park_runtime_update_sandbox: Option<layer2_core::SandboxId>,
     pub log_recovery_refusal_sandbox: Option<layer2_core::SandboxId>,
@@ -345,6 +348,8 @@ impl SandboxLifecycleComposition {
         sandbox_config.native_home_readiness_recheck_enabled =
             config.native_home_readiness_recheck_enabled;
         sandbox_config.native_install_fallback_enabled = config.native_install_fallback_enabled;
+        sandbox_config.native_publisher_reopen_fallback_enabled =
+            config.native_publisher_reopen_fallback_enabled;
         sandbox_config.reopen_output_refusal_enabled = config.reopen_output_refusal_enabled;
         sandbox_config.park_runtime_update_sandbox = config.park_runtime_update_sandbox;
         let sandbox_worker = SandboxWorker::new_with_funding(
@@ -426,75 +431,11 @@ impl SandboxLifecycleComposition {
             .clone()
             .capacity_recovery_commands(service)
     }
+
     pub(crate) async fn initialize(&self, stopping: impl Fn() -> bool) -> Result<(), String> {
         self.reconciliation
             .initialize_before_workers_until(std::time::SystemTime::now(), stopping)
             .await
             .map_err(|error| format!("sandbox runtime initialization failed: {error}"))
-    }
-    pub(crate) fn spawn(
-        self,
-        shutdown: &mut ShutdownCoordinator,
-        workers: &crate::worker_supervision::Workers,
-    ) {
-        if let Some(lifecycle) = self.inline_lifecycle {
-            shutdown.register_lifecycle(lifecycle);
-        }
-        if let Some(scheduler) = self.capacity_recovery {
-            shutdown.push(
-                "agent_capacity_recovery",
-                scheduler
-                    .spawn_supervised(shutdown.subscribe(), workers.get("agent_capacity_recovery")),
-            );
-        }
-        if let Some(scheduler) = self.retirement_wakes {
-            let name = "sandbox_retirement_wakes";
-            shutdown.push(
-                name,
-                scheduler.spawn_supervised(shutdown.subscribe(), workers.get(name)),
-            );
-        }
-        if let Some(worker) = self.stale_turns {
-            shutdown.push(
-                "agent_stale_turn_reconciliation",
-                worker.spawn(
-                    shutdown.subscribe(),
-                    workers.get("agent_stale_turn_reconciliation"),
-                ),
-            );
-        }
-        shutdown.push(
-            "agent_turn_timeout",
-            self.turn_timeouts
-                .spawn(shutdown.subscribe(), workers.get("agent_turn_timeout")),
-        );
-        shutdown.push(
-            "legacy_warmup_cleanup",
-            self.warmup.spawn(shutdown.subscribe()),
-        );
-        let signal = shutdown.subscribe();
-        shutdown.push(
-            "sandbox_reconciliation",
-            self.reconciliation
-                .spawn_supervised(signal, workers.get("sandbox_reconciliation")),
-        );
-        shutdown.push(
-            "agents",
-            self.agent
-                .spawn_supervised(shutdown.subscribe(), workers.get("agents")),
-        );
-        shutdown.push("agent_titles", self.titles.spawn(shutdown.subscribe()));
-        shutdown.push(
-            "sandbox_funding_renewal",
-            self.funding_renewal.spawn(shutdown.subscribe()),
-        );
-        shutdown.push(
-            "agent_suggestions",
-            self.suggestions.spawn(shutdown.subscribe()),
-        );
-        for (scheduler, name) in [(self.sandbox, "sandboxes"), (self.workspace, "workspaces")] {
-            let signal = shutdown.subscribe();
-            shutdown.push(name, scheduler.spawn_supervised(signal, workers.get(name)));
-        }
     }
 }
