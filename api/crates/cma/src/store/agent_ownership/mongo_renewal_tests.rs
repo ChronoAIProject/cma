@@ -5,6 +5,144 @@ use std::time::Duration;
 
 #[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn cancelled_admitted_attempt_keeps_its_slot_through_cleanup() {
+    use crate::store::transaction_terminal::{with_member_permit, AdmittedTransaction};
+    use std::sync::Arc;
+    use tokio::time::Instant;
+
+    const MEMBER: &str = "admission-cancellation";
+    let mut store = renewal_fixture().await;
+    store.admission = Some(Arc::new(super::super::admission::MemberAdmission::new(
+        MEMBER.into(),
+    )));
+    store.register(member(MEMBER)).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let permit = store
+        .admit_member_write(MEMBER, deadline, "publish_connection")
+        .await
+        .unwrap()
+        .unwrap();
+    let mut session = store.client.start_session().await.unwrap();
+    let guarding = AdmittedTransaction::new(permit, &session);
+    let (wrote, mut written) = tokio::sync::oneshot::channel();
+    let mut transaction = Box::pin(with_member_permit(Some(guarding), async {
+        start_transaction(&mut session).await.unwrap();
+        store
+            .members
+            .update_one(
+                doc! {"_id": MEMBER},
+                doc! {"$inc": {"effect_revision": 1_i64}},
+            )
+            .session(&mut session)
+            .await
+            .unwrap();
+        wrote.send(()).unwrap();
+        std::future::pending::<()>().await;
+    }));
+    tokio::select! {
+        result = &mut written => result.unwrap(),
+        _ = &mut transaction => panic!("the transaction should still be open"),
+    }
+    drop(transaction);
+    let next = store.admit_member_write(MEMBER, deadline, "heartbeat");
+    tokio::pin!(next);
+    assert!(
+        futures_util::poll!(&mut next).is_pending(),
+        "cleanup owns the admission slot"
+    );
+    let next = next.await.unwrap().unwrap();
+    let reader = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    let row = reader
+        .database(store.database.name())
+        .collection::<Document>(MEMBERS);
+    let mut independent_session = reader.start_session().await.unwrap();
+    start_transaction(&mut independent_session).await.unwrap();
+    row.update_one(
+        doc! {"_id": MEMBER},
+        doc! {"$inc": {"renewal_revision": 1_i64}},
+    )
+    .session(&mut independent_session)
+    .await
+    .unwrap();
+    commit_transaction(&mut independent_session).await;
+    drop(next);
+    drop(session);
+    store.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn admitted_renewal_and_drain_take_priority_over_waiting_publications() {
+    use crate::store::agent_ownership::admission::MemberAdmission;
+    use layer2_core::agent_ownership::RenewalBatch;
+    use std::sync::Arc;
+    use tokio::time::Instant;
+
+    const MEMBER: &str = "renewal-admission";
+    const OTHER: &str = "renewal-independent";
+    let mut store = renewal_fixture().await;
+    store.admission = Some(Arc::new(MemberAdmission::new(MEMBER.into())));
+    store.register(member(MEMBER)).await.unwrap();
+    let owner = store
+        .acquire(&AgentId("admitted-renewal".into()), MEMBER)
+        .await
+        .unwrap()
+        .unwrap();
+    store.register(member(OTHER)).await.unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let running = store
+        .admit_member_write(MEMBER, deadline, "publish_connection")
+        .await
+        .unwrap()
+        .unwrap();
+    let waiting = store.admit_member_write(MEMBER, deadline, "publish_connection");
+    let batch = [owner.token.clone()];
+    let renew = store.renew_batch(&batch);
+    tokio::pin!(waiting, renew);
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    assert!(futures_util::poll!(&mut renew).is_pending());
+    store.heartbeat(OTHER, false).await.unwrap();
+    drop(running);
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    assert!(
+        matches!(renew.await, Ok(RenewalBatch::Committed(leases)) if leases[0].token == owner.token)
+    );
+    drop(waiting.await.unwrap().unwrap());
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let running = store
+        .admit_member_write(MEMBER, deadline, "publish_connection")
+        .await
+        .unwrap()
+        .unwrap();
+    let waiting = store.admit_member_write(MEMBER, deadline, "publish_connection");
+    let drain = store.heartbeat(MEMBER, true);
+    tokio::pin!(waiting, drain);
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    assert!(futures_util::poll!(&mut drain).is_pending());
+    drop(running);
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    drain.await.unwrap();
+    let permit = waiting.await.unwrap().unwrap();
+    let mut session = store.client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    assert!(matches!(
+        store
+            .fence_transaction_typed(&owner.token, &mut session)
+            .await,
+        Err(FenceError::Domain(SandboxStoreError::Conflict))
+    ));
+    session.abort_transaction().await.unwrap();
+    drop(permit);
+    assert_eq!(store.renew(&owner.token).await, Err(OwnershipError::Stale));
+    store.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn renewal_survives_bounded_contention_from_another_agents_effect() {
     let store = renewal_fixture().await;
     store.register(member("renewal-member")).await.unwrap();
@@ -80,7 +218,12 @@ async fn renewal_fixture() -> MongoAgentOwnership {
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn renewal_rechecks_expiry_drain_and_epoch_after_contention() {
     for change in ["expired", "draining", "new_epoch"] {
-        let store = renewal_fixture().await;
+        let mut store = renewal_fixture().await;
+        if change == "new_epoch" {
+            store.admission = Some(std::sync::Arc::new(
+                super::super::admission::MemberAdmission::new("renewal-member".into()),
+            ));
+        }
         store.register(member("renewal-member")).await.unwrap();
         let effect = store
             .acquire(&AgentId("effect-agent".into()), "renewal-member")

@@ -332,22 +332,28 @@ pub(super) async fn open_agent(
         ));
     }
     if let Some(source) = &adapter.channel_tools {
-        settings.channel_tool = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            source.resolve(handle, request, authority_fence),
-        )
-        .await
-        .map_err(|_| AdapterError::Unavailable("channel tool authority timed out".into()))??;
+        settings.channel_tool = crate::reopen_diagnostics::measure("channel_tool", async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                source.resolve(handle, request, authority_fence),
+            )
+            .await
+            .map_err(|_| AdapterError::Unavailable("channel tool authority timed out".into()))?
+        })
+        .await?;
     }
     if let Some(binding) = &settings.channel_tool {
         binding.require_request(handle, request, authority_fence)?;
     }
-    settings.provider_tool = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        adapter.resolve_provider_tools(handle, request, authority_fence),
-    )
-    .await
-    .map_err(|_| AdapterError::Unavailable("provider tool authority timed out".into()))??;
+    settings.provider_tool = crate::reopen_diagnostics::measure("provider_tool", async {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            adapter.resolve_provider_tools(handle, request, authority_fence),
+        )
+        .await
+        .map_err(|_| AdapterError::Unavailable("provider tool authority timed out".into()))?
+    })
+    .await?;
     if settings.channel_tool.is_some() && settings.provider_tool.is_some() {
         return Err(AdapterError::Rejected(
             "Agent has conflicting tool authorities".into(),
@@ -355,12 +361,15 @@ pub(super) async fn open_agent(
     }
     let provider_tool = settings.provider_tool.clone();
     if let Some(source) = &adapter.access_tools {
-        settings.access_tool = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            source.resolve(handle, request, authority_fence),
-        )
-        .await
-        .map_err(|_| AdapterError::Unavailable("access tool authority timed out".into()))??;
+        settings.access_tool = crate::reopen_diagnostics::measure("access_tool", async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                source.resolve(handle, request, authority_fence),
+            )
+            .await
+            .map_err(|_| AdapterError::Unavailable("access tool authority timed out".into()))?
+        })
+        .await?;
         if let Some(binding) = &settings.access_tool {
             binding.require_request(handle, request, authority_fence)?;
         }
@@ -382,9 +391,11 @@ pub(super) async fn open_agent(
             "agent launch changed its operation, slot, working directory, or home".into(),
         ));
     }
-    settings.context_refresh = adapter
-        .bind_context_refresh(handle, request, &settings)
-        .await?;
+    settings.context_refresh = crate::reopen_diagnostics::measure(
+        "context_binding",
+        adapter.bind_context_refresh(handle, request, &settings),
+    )
+    .await?;
     let mut fenced = FencedRequest::new(authority_fence, launch);
     fenced.restart_runtime.clone_from(&request.restart_runtime);
     let (channel, receipt) = adapter

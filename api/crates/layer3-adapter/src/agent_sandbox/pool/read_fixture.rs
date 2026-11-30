@@ -1,5 +1,5 @@
 //! One-shot response gates prove concurrency without wall-time comparisons.
-use super::fixture::Fixture;
+use super::fixture::{Fixture, State};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -7,6 +7,27 @@ use std::{
     time::Duration,
 };
 use tokio::sync::Semaphore;
+
+pub(super) fn after_write_reply(
+    state: &mut State,
+    call: &str,
+    (status, response): (u16, Value),
+    lost: bool,
+) -> (u16, Value, bool) {
+    match state
+        .timeout_after_write
+        .iter()
+        .position(|expected| call == expected)
+    {
+        Some(index) => {
+            assert!(!lost && matches!(status, 200 | 201));
+            state.timeout_after_write.remove(index);
+            let (status, response) = failure(504);
+            (status, response, false)
+        }
+        None => (status, response, lost),
+    }
+}
 
 pub(super) struct Gate {
     started: Semaphore,

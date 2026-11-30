@@ -196,6 +196,7 @@ pub struct Config {
     pub(crate) public_stream_limit: usize,
     pub(crate) relay_capacity: RelayCapacityConfig,
     pub(crate) observation_open_trace: bool,
+    pub(crate) terminal_observation: bool,
     pub trusted_proxies: TrustedProxyConfig,
     pub mongodb_uri: String,
     pub mongodb_database: String,
@@ -403,6 +404,10 @@ impl Config {
             public_stream_limit: public_streams::from_lookup(&mut lookup)?,
             relay_capacity: RelayCapacityConfig::from_lookup(&mut lookup)?,
             observation_open_trace: features::flag(&mut lookup, OBSERVATION_OPEN_TRACE_ENABLED)?,
+            terminal_observation: features::flag(
+                &mut lookup,
+                "CHRONO_TERMINAL_OBSERVATION_ENABLED",
+            )?,
             public_url,
             agent_access_retained_origins,
             agent_access_transport_migration,
@@ -482,7 +487,7 @@ use validation::{
 #[cfg(test)]
 mod interface_feature_tests;
 #[cfg(test)]
-mod test_fixture;
+pub(crate) mod test_fixture;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

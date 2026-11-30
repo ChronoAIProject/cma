@@ -1,4 +1,4 @@
-use super::super::{fixture::Fixture, tests::spec};
+use super::super::{admission::tests::Admission, fixture::Fixture, tests::spec};
 use super::*;
 use std::{sync::Arc, time::Duration};
 
@@ -101,26 +101,27 @@ async fn lost_ack_replay_requires_exact_generation_identity_and_capacity() {
 async fn target_cas_conflict_is_not_retried_with_new_receiver_version() {
     let fixture = Fixture::new().await;
     let binding = fixture.client.configure(&spec(), 0).await.unwrap().binding;
+    let admission = Arc::new(Admission::default());
+    let mut client = fixture.client.clone();
+    client.set_admission(admission.clone());
     fixture.state.lock().unwrap().conflict.push(format!(
         "PATCH {}/sandboxwarmpools/{}",
         super::super::fixture::prefix(),
         binding.name
     ));
-    assert!(fixture
-        .client
-        .resize_fenced(&binding, &target(1, 4))
-        .await
-        .is_err());
+    assert!(client.resize_fenced(&binding, &target(1, 4)).await.is_err());
+    let digest = &binding.config_sha256;
+    assert_eq!(admission.released(), [format!("{digest}:0")]);
     let row = fixture.row("sandboxwarmpools", &binding.name);
     assert_eq!(row["spec"]["replicas"], 0);
     assert!(row["metadata"]["annotations"].get(ANNOTATION).is_none());
     // A caller may retry the same durable generation; it must not invent one.
-    fixture
-        .client
-        .resize_fenced(&binding, &target(1, 4))
-        .await
-        .unwrap();
+    client.resize_fenced(&binding, &target(1, 4)).await.unwrap();
     assert_eq!(retained_target(&fixture, &binding), target(1, 4));
+    assert_eq!(
+        admission.released(),
+        [format!("{digest}:0"), format!("{digest}:1")]
+    );
 }
 
 #[tokio::test]

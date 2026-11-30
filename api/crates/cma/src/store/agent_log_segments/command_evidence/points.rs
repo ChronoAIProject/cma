@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Internal to one settlement call: no captured handle escapes the borrowed
 /// transaction. Authenticate selected closed points and visit the active tail
 /// once, retaining only the fixed set of original command facts.
-pub(super) async fn read(
+pub(super) async fn read<const N: usize>(
     store: &MongoSandboxStore,
     head: &Head,
-    requested: [Option<u64>; 7],
+    requested: [Option<u64>; N],
     session: &mut ClientSession,
 ) -> Result<BTreeMap<u64, AgentLogEntry>> {
     let requested: BTreeSet<_> = requested.into_iter().flatten().collect();

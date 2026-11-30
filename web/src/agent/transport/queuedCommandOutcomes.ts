@@ -4,6 +4,7 @@ export const queuedOutcomeText = {
   unknown: 'Message status could not be confirmed. Refresh status.',
   waiting: 'Message is waiting to start. Its queue details are being refreshed.',
   starting: 'Message is being prepared. Execution is not yet confirmed.',
+  review: 'Needs review',
   running: 'Message has started. Conversation history is being refreshed.',
   completed: 'Message completed. Conversation history is being refreshed.',
   expired: 'Expired before starting',
@@ -29,6 +30,7 @@ export function commandOutcome(
   status: V2CommandStatus,
 ): Pick<QueuedInputOutcome, 'kind' | 'terminal'> {
   const terminal = ['completed', 'failed', 'cancelled'].includes(status.status);
+  if (status.review_required) return { kind: 'review', terminal };
   if (status.status === 'failed') {
     if (status.failure === 'queue_timeout' && status.delivery === null)
       return { kind: 'expired', terminal };

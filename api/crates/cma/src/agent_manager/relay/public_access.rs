@@ -337,9 +337,12 @@ fn access_error(error: layer2_core::resource_access::ResourceAccessError) -> Pub
         Store(ResourceAccessStoreError::Capacity) => StatusCode::TOO_MANY_REQUESTS,
         Access(AccessError::RevalidationRequired)
         | Membership(_)
-        | Store(ResourceAccessStoreError::Unavailable | ResourceAccessStoreError::Corrupt) => {
-            StatusCode::SERVICE_UNAVAILABLE
-        }
+        | OwnerAgentSandboxMissing
+        | Store(
+            ResourceAccessStoreError::Unavailable
+            | ResourceAccessStoreError::Corrupt
+            | ResourceAccessStoreError::AgentSandboxAbsent(_),
+        ) => StatusCode::SERVICE_UNAVAILABLE,
     };
     status.into()
 }

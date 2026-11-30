@@ -27,6 +27,7 @@ pub(super) fn role_for(database: &str, apply: bool, step: Step) -> Document {
             step,
             Step::Activity
                 | Step::AgentLogSegments
+                | Step::StartupFloorIndexes
                 | Step::MeasuredCustody
                 | Step::UsageProjections
                 | Step::MeasuredBatches

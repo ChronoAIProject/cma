@@ -19,6 +19,7 @@ import { agentListAction, agentSignal, keyboardNavigation } from './treePresenta
 import { taskPresentation } from './taskPresentation';
 import { IconDataOutline16 } from '../ui/icons';
 import { taskTitle } from './taskTitle';
+import { duplicateActionTargetLabels } from './treeActionLabels';
 import type { AgentDetail, AgentSummary, SandboxDetail } from '../api/types';
 import { setupEnvironmentRoute, SETUP_ENVIRONMENT_NOTICE } from '../agent/setupEnvironment';
 
@@ -41,6 +42,12 @@ function agentCards(items: TreeProps['items']): readonly AgentCard[] {
         taskActivityOrder(b.agent) - taskActivityOrder(a.agent) ||
         a.agent.id.localeCompare(b.agent.id),
     );
+}
+
+function agentCardTitle(agent: AgentSummary): string {
+  return agent.status === 'starting'
+    ? agent.ownerTitle?.trim() || agent.title?.trim() || 'New agent'
+    : taskTitle(agent);
 }
 
 /** Agent view uses the same authorized hierarchy and parent lifecycle barriers. */
@@ -80,7 +87,7 @@ export function PersonalAgentTree({
   | 'onAgentIntent'
   | 'onAction'
 >) {
-  const cards = useMemo(
+  const allCards = useMemo(
     () =>
       agentCards(items).flatMap((card) => {
         const presentation = taskPresentation(
@@ -89,14 +96,27 @@ export function PersonalAgentTree({
           refreshError === undefined ? 'fresh' : 'stale',
           currentTask,
         );
-        if (
-          !presentation ||
-          (statusFilter && statusFilter !== 'all' && presentation.status !== statusFilter)
-        )
-          return [];
-        return [{ ...card, presentation }];
+        return presentation ? [{ ...card, presentation }] : [];
       }),
-    [items, statusFilter, refreshError, currentTask],
+    [items, refreshError, currentTask],
+  );
+  const cards = useMemo(
+    () =>
+      statusFilter && statusFilter !== 'all'
+        ? allCards.filter(({ presentation }) => presentation.status === statusFilter)
+        : allCards,
+    [allCards, statusFilter],
+  );
+  const actionTargetLabels = useMemo(
+    () =>
+      duplicateActionTargetLabels(
+        allCards.map(({ agent, presentation }) => ({
+          id: agent.id,
+          label: agentCardTitle(agent),
+          context: [presentation.label, presentation.parentNotice],
+        })),
+      ),
+    [allCards],
   );
   const listPrefetchAgent =
     active && route.kind !== 'agent' && refreshError === undefined ? cards[0]?.agent.id : undefined;
@@ -124,10 +144,7 @@ export function PersonalAgentTree({
     (card) => !collapsedCards.includes(card) && card.agent.id !== selectedRetired?.id,
   );
   const renderCard = ({ sandbox, agent, presentation }: (typeof cards)[number]) => {
-    const title =
-      agent.status === 'starting'
-        ? agent.ownerTitle?.trim() || agent.title?.trim() || 'New agent'
-        : taskTitle(agent);
+    const title = agentCardTitle(agent);
     const setupRoute = setupEnvironmentRoute(
       agent.status,
       agent.sandboxId,
@@ -152,6 +169,7 @@ export function PersonalAgentTree({
         level={1}
         label={title}
         accessibleLabel={`${title}, ${label}${parentNotice && parentNotice !== label ? `, ${parentNotice}` : ''}${displayedTime ? `, ${displayedTime}` : ''}`}
+        actionTargetLabel={actionTargetLabels.get(agent.id)}
         layout={environmentNotice ? 'stacked' : 'line'}
         icon={agentSignal(
           agentListAction(agent.status, sandbox, presentation),

@@ -71,6 +71,22 @@ export function SpendStatus({
       setBusy(false);
     }
   };
+  const updateObservedThrough = (next: string) => {
+    setObservedThrough(next);
+    if (errors.observedThrough !== undefined)
+      setErrors((previous) => ({
+        ...previous,
+        observedThrough: observationErrors(next, units).observedThrough,
+      }));
+  };
+  const updateUnits = (next: string) => {
+    setUnits(next);
+    if (errors.units !== undefined)
+      setErrors((previous) => ({
+        ...previous,
+        units: observationErrors(observedThrough, next).units,
+      }));
+  };
   const submit = () => {
     const next = observationErrors(observedThrough, units);
     setErrors(next);
@@ -109,7 +125,7 @@ export function SpendStatus({
               value={observedThrough}
               disabled={disabled || busy}
               error={errors.observedThrough}
-              onChange={setObservedThrough}
+              onChange={updateObservedThrough}
             />
             <SpendField
               label="Cloud units"
@@ -117,7 +133,7 @@ export function SpendStatus({
               numeric
               disabled={disabled || busy}
               error={errors.units}
-              onChange={setUnits}
+              onChange={updateUnits}
             />
           </div>
           <div className="operator-actions">

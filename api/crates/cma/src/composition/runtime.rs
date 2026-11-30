@@ -1,6 +1,7 @@
 //! Shared deployment runtime authority for pool admission and owner updates.
 use std::sync::Arc;
 
+use crate::store::native_pool_admission::MongoNativePoolAdmission;
 use crate::{
     agent_lifecycle::guidance, config::Config, store::MongoStores, warm_pools::NativeWarmPools,
 };
@@ -61,6 +62,8 @@ impl RuntimeServices {
         config: &Config,
         stores: &MongoStores,
         adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+        sandbox_policy: Arc<dyn layer2_core::sandbox::SandboxPolicySource>,
+        admission: Option<Arc<MongoNativePoolAdmission>>,
     ) -> Result<Self, String> {
         let inspector = Arc::new(
             crate::sandbox::retained_recovery::RetainedRuntimeInspector::new(
@@ -68,8 +71,12 @@ impl RuntimeServices {
                 config.deployment_id.clone(),
             ),
         );
+        let cold_pool_scope = admission
+            .as_deref()
+            .map(MongoNativePoolAdmission::cold_pool_scope);
+        let targets = stores.native_warm_pools.clone().with_admission(admission);
         let warm_pools = NativeWarmPools::new(
-            stores.native_warm_pools.clone(),
+            targets.clone(),
             adapter.clone(),
             config.runtime.sandbox_image.clone(),
             config.runtime.agent_sandbox_home_policy.clone(),
@@ -91,10 +98,20 @@ impl RuntimeServices {
         .with_default_pool_holds(stores.sandbox_model.default_pool_holds.clone())
         .with_empty_pool_startup(config.features.am_empty_warm_pool_startup)
         .with_released_runtime(stores.released_runtime.clone());
+        let warm_pools = if stores.runtime_pointer.is_some() {
+            warm_pools.with_cold_pool_discovery(
+                targets.cold_pool_retirements(),
+                config.runtime.runtime_canary_releases.clone(),
+                cold_pool_scope,
+            )
+        } else {
+            warm_pools
+        };
         let pointer = crate::runtime_pointer::RuntimePointerController::compose(
             config,
             stores,
             warm_pools.clone(),
+            targets,
         )?;
         let mut migrations = layer2_core::sandbox::SandboxCustomRuntimeMigrationService::new(
             stores.sandbox_model.clone(),
@@ -125,10 +142,14 @@ impl RuntimeServices {
                     stores.sandbox_model.clone(),
                     stores.released_runtime.clone(),
                 )
+                .with_automatic_policy(sandbox_policy)
                 .with_unpublished_recovery(Arc::new(
                     crate::sandbox::unpublished_recovery::UnpublishedRuntimeRecovery::new(
                         adapter,
                         config.deployment_id.clone(),
+                    )
+                    .with_refusal_diagnostics(
+                        config.runtime.staging_sandbox.log_recovery_refusal.clone(),
                     ),
                 )),
             ),
@@ -169,8 +190,13 @@ pub(super) fn lifecycle_config(
         retry_single_marker_enabled: config.features.retry_single_marker_enabled,
         work_retry_policy_enabled: config.features.work_retry_policy_enabled,
         native_create_retry_enabled: config.features.native_create_retry_enabled,
+        native_home_readiness_recheck_enabled: config
+            .features
+            .native_home_readiness_recheck_enabled,
+        native_install_fallback_enabled: config.features.native_install_fallback_enabled,
         reopen_output_refusal_enabled: config.features.reopen_output_refusal_enabled,
         park_runtime_update_sandbox: config.runtime.staging_sandbox.park_runtime_update.clone(),
+        log_recovery_refusal_sandbox: config.runtime.staging_sandbox.log_recovery_refusal.clone(),
         cleanup_continuation_enabled: config.features.cleanup_continuation_enabled,
         owner_stop_settlement_enabled: config.features.owner_stop_settlement_enabled,
         bounded_live_fragments: config.features.bounded_live_fragments,

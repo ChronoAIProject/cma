@@ -7,7 +7,6 @@ use crate::store::{
 };
 use mongodb::{
     bson::{self, doc, Binary, Document, RawDocumentBuf},
-    options::ReadConcern,
     ClientSession,
 };
 use serde::{Deserialize, Serialize};
@@ -182,16 +181,14 @@ async fn read_database(
 ) -> Result<Option<Binary>, TransactionLogError> {
     let agent_revision = i64::try_from(agent_revision).map_err(|_| corrupt())?;
     let rows = majority_collection::<Document>(database, COLLECTION);
-    let query = rows.find_one(doc! {"_id": &head.agent_id});
-    let query = if snapshot {
-        query.read_concern(ReadConcern::snapshot())
-    } else {
-        query
-    };
-    let Some(row) = query
-        .session(session)
-        .await
-        .map_err(TransactionLogError::Driver)?
+    let Some(row) = crate::store::stale_turns::find_with_proof_budget(
+        &rows,
+        doc! {"_id": &head.agent_id},
+        session,
+        snapshot,
+    )
+    .await
+    .map_err(TransactionLogError::Driver)?
     else {
         return Ok(None);
     };
