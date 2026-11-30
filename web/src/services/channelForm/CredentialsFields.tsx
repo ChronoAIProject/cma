@@ -10,12 +10,14 @@ const labels: Record<string, string> = {
   telegram_webhook_secret: 'Telegram webhook secret',
 };
 export function CredentialsFields({
+  title,
   value,
   onChange,
   keys,
   create = false,
   hmac = false,
 }: {
+  title: string;
   value: Fields;
   onChange: (v: Fields) => void;
   keys: readonly string[];
@@ -24,7 +26,7 @@ export function CredentialsFields({
 }) {
   const rows = records(value.hmac_secrets);
   return (
-    <Section title="Private credentials">
+    <Section title={title}>
       <p className="channel-field-hint">
         {create
           ? 'Credentials are sent securely when you create this channel.'
