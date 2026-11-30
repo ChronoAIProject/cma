@@ -210,6 +210,21 @@ pub(super) fn task_policy() -> Arc<layer2_core::sandbox::task_experience::TaskEx
     )
 }
 
+/// Make the recorded wait due without granting a claim or bypassing connection checks.
+pub(super) async fn release_connection_wait(database: &mongodb::Database, id: &str) {
+    use mongodb::bson::{doc, Bson, Document};
+
+    let update = database
+        .collection::<Document>("agent_lifecycle_operations")
+        .update_one(
+            doc! { "_id": id, "status": "waiting_for_connection" },
+            doc! { "$set": { "retry_at": Bson::Null } },
+        )
+        .await
+        .unwrap();
+    assert_eq!(update.matched_count, 1);
+}
+
 pub(super) async fn personal_account_authority_is_not_persisted_in_lifecycle_capabilities() {
     use axum::{body::Body, http::Request, routing::post, Extension, Json, Router};
     use layer1_public::AuthenticatedCaller;
