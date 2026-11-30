@@ -53,6 +53,7 @@ describe('Document share recipient selection', () => {
     const { input, submit, grant, search } = setup();
     search.mockResolvedValue([]);
     const user = userEvent.setup();
+    await waitFor(() => expect(input).toBeEnabled());
     const status = screen.getByRole('status');
     await user.click(input);
     await user.type(input, 'missing@example.test');
