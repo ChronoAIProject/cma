@@ -203,9 +203,14 @@ it.each([
   expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:saved-document');
 });
 
-it.each([401, 403, 404])(
-  'handles a %s during the source read when access is lost, then allows a fresh reload',
-  async (status) => {
+it.each([
+  { status: 401, movedFocus: false },
+  { status: 403, movedFocus: false },
+  { status: 404, movedFocus: false },
+  { status: 403, movedFocus: true },
+])(
+  'allows a fresh reload after source access is lost ($status, moved focus: $movedFocus)',
+  async ({ status, movedFocus }) => {
     const createObjectURL = exportBrowser();
     const api = client();
     page(api);
@@ -219,8 +224,12 @@ it.each([401, 403, 404])(
           revoke = reject;
         }),
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Export saved document (JSON)' }));
+    const exportButton = screen.getByRole('button', { name: 'Export saved document (JSON)' });
+    exportButton.focus();
+    fireEvent.click(exportButton);
     await waitFor(() => expect(revoke).toBeDefined());
+    const back = screen.getByRole('button', { name: 'Back to artifacts' });
+    if (movedFocus) back.focus();
     if (status === 404) {
       vi.mocked(api.read).mockRejectedValueOnce(
         new DocumentError('Document no longer available', 404, 'document_not_found'),
@@ -234,7 +243,9 @@ it.each([401, 403, 404])(
     expect(screen.queryByRole('button', { name: /Export/ })).not.toBeInTheDocument();
     expect(documentDraft('owner', id)).toBeUndefined();
     expect(createObjectURL).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Reload latest' }));
+    const reload = screen.getByRole('button', { name: 'Reload latest' });
+    expect(movedFocus ? back : reload).toHaveFocus();
+    fireEvent.click(reload);
     expect(await screen.findByRole('textbox', { name: 'Document content' })).toHaveValue(
       '# Original',
     );

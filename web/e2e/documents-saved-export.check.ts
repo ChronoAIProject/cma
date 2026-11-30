@@ -10,6 +10,7 @@ const notice =
 const markdown = '# Product brief\n\nSaved content 文档.\n';
 const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex');
 const documentPath = `/api/v1/documents/${documentId}`;
+const exportSourceUrl = new RegExp(`${documentPath}/source[?]revision=2$`);
 
 function exportFixture() {
   const fixture = new LocalDocuments();
@@ -42,9 +43,8 @@ async function activatePendingExport(page: Page) {
   const pendingSource = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const sourceUrl = new RegExp(`${documentPath}/source[?]revision=2$`);
   await page.route(
-    sourceUrl,
+    exportSourceUrl,
     async (route) => {
       await pendingSource;
       await route.fallback();
@@ -52,7 +52,7 @@ async function activatePendingExport(page: Page) {
     { times: 1 },
   );
   try {
-    const source = page.waitForRequest(sourceUrl);
+    const source = page.waitForRequest(exportSourceUrl);
     await page.getByRole('button', { name: actionName, exact: true }).focus();
     await page.keyboard.press('Enter');
     await source;
@@ -151,38 +151,49 @@ if (!enabled) {
     expect(fixture.writes).toEqual([]);
   });
 
-  for (const { cause, width } of [
-    { cause: 'access loss', width: 1600 },
-    { cause: 'checksum mismatch', width: 390 },
-    { cause: 'checksum mismatch', width: 1600 },
+  for (const { cause, width, theme } of [
+    { cause: 'access loss', width: 390, theme: 'light' },
+    { cause: 'access loss', width: 390, theme: 'dark' },
+    { cause: 'access loss', width: 1600, theme: 'light' },
+    { cause: 'access loss', width: 1600, theme: 'dark' },
+    { cause: 'checksum mismatch', width: 390, theme: 'light' },
+    { cause: 'checksum mismatch', width: 1600, theme: 'light' },
   ]) {
-    test(`LOCAL saved document export denies download on ${cause} at ${width}px`, async ({
+    test(`LOCAL saved document export denies download on ${cause} at ${width}px ${theme}`, async ({
       page,
       baseURL,
     }) => {
       const fixture = exportFixture();
       await page.setViewportSize({ width, height: 1000 });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       await openFixture(page, fixture, baseURL!);
+      await expect(page.locator('body')).toHaveCSS('color-scheme', theme);
       const downloads: string[] = [];
       page.on('download', (download) => downloads.push(download.suggestedFilename()));
       const button = page.getByRole('button', { name: actionName });
       const previousReads = fixture.reads.length;
       if (cause === 'access loss') {
-        await page.route(`**${documentPath}`, (route) =>
-          route.fulfill({ status: 404, json: { code: 'document_not_found' } }),
+        await page.route(
+          exportSourceUrl,
+          (route) => route.fulfill({ status: 403, json: { code: 'document_forbidden' } }),
+          { times: 1 },
         );
-        await button.click();
       } else {
-        await page.getByRole('textbox', { name: 'Document title' }).fill('Local unsaved title');
         fixture.markdown = markdown.replace('Saved', 'Other');
-        await activatePendingExport(page);
       }
+      await page.getByRole('textbox', { name: 'Document title' }).fill('Local unsaved title');
+      await activatePendingExport(page);
       await expect(exportStatus(page)).toHaveText('Saved document export failed.');
       if (cause === 'access loss') {
         await expect(page.getByRole('alert')).toContainText('This document is no longer available');
         await expect(button).toHaveCount(0);
         await expect(page.getByText(notice)).toHaveCount(0);
-        expect(fixture.reads.slice(previousReads)).toEqual([]);
+        expect(fixture.reads.slice(previousReads)).toEqual([
+          { path: documentPath, query: '', token: undefined },
+        ]);
+        await expect(page.getByRole('button', { name: 'Reload latest' })).toBeFocused({
+          timeout: 2000,
+        });
       } else {
         await expect(page.getByRole('alert')).toContainText(
           'The saved source failed its SHA-256 check',
@@ -198,6 +209,12 @@ if (!enabled) {
       await expect(page.getByRole('alert')).toBeVisible();
       expect(downloads).toEqual([]);
       expect(fixture.writes).toEqual([]);
+      if (cause === 'access loss') {
+        await page.keyboard.press('Enter');
+        await expect(page.getByRole('textbox', { name: 'Document title' })).toHaveValue(
+          'Product brief',
+        );
+      }
     });
   }
 }

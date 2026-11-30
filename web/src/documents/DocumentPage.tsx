@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { DocumentsClient, DocumentView } from '../api/documents';
 import { DocumentError } from '../api/documents';
 import type { AppRoute } from '../routing/routes';
@@ -52,6 +52,9 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const [intent, setIntent] = useState<DocumentSaveIntent>();
   const loadRequest = useRef<AbortController | undefined>(undefined);
   const mutation = useRef<AbortController | undefined>(undefined);
+  const exportButton = useRef<HTMLButtonElement>(null);
+  const reloadButton = useRef<HTMLButtonElement>(null);
+  const focusReloadAfterExport = useRef(false);
   const exportHelp = useId();
   const exportEnabled = savedDocumentExportEnabled();
   const canExport =
@@ -86,9 +89,18 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
     id,
     viewer,
     allowed: canExport && !busy && intent === undefined,
-    onAccessLost: revoke,
+    onAccessLost: () => {
+      focusReloadAfterExport.current = exportButton.current?.matches(':focus') ?? false;
+      revoke();
+    },
     onError: setError,
   });
+  useLayoutEffect(() => {
+    // The recovery action is mounted after the focused export control is removed.
+    if (canExport || !focusReloadAfterExport.current || !reloadButton.current) return;
+    focusReloadAfterExport.current = false;
+    reloadButton.current.focus();
+  }, [canExport, error]);
   useEffect(() => {
     retainDocumentShareToken(id);
   }, [id]);
@@ -310,6 +322,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
               {canExport ? (
                 <Button
                   size="sm"
+                  ref={exportButton}
                   aria-describedby={exportHelp}
                   icon={<IconDownloadOutline16 />}
                   aria-disabled={exporting || busy || intent !== undefined}
@@ -354,6 +367,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
             <>
               <Button
                 size="sm"
+                ref={reloadButton}
                 onClick={() => (loaded && dirty ? setDiscardOpen(true) : reloadLatest())}
               >
                 Reload latest
