@@ -77,6 +77,25 @@ assert_binary() {
     "$binary" --allocator-self-test >"$evidence/$1.allocator.log"
     grep -Fxq 'allocator-self-test outcome=ok' "$evidence/$1.allocator.log"
     sha256sum "$binary" | cut -d ' ' -f 1 >"$evidence/$1.sha256"
+    python3 - "$binary" "$evidence/$1.sections.json" <<'PYTHON'
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+binary, receipt = map(Path, sys.argv[1:])
+contents = binary.read_bytes()
+sections = {}
+for line in subprocess.check_output(["readelf", "-SW", str(binary)], text=True).splitlines():
+    match = re.match(r"\s*\[\s*\d+\]\s+(\S+)\s+(\S+)\s+[0-9a-fA-F]+\s+([0-9a-fA-F]+)\s+([0-9a-fA-F]+)\s", line)
+    if match:
+        name, kind, offset, size = match.groups()
+        offset, size = int(offset, 16), int(size, 16)
+        sections[name] = {"size": size, "sha256": None if kind == "NOBITS" else hashlib.sha256(contents[offset:offset + size]).hexdigest()}
+receipt.write_text(json.dumps(sections, sort_keys=True) + "\n")
+PYTHON
 }
 assert_binary warm
 rm -rf -- "$CARGO_TARGET_DIR"
@@ -105,9 +124,11 @@ with (evidence / "clean.ndjson").open() as clean:
             clean_packages.add(event["package_id"])
 if not {artifact["package_id"] for artifact in comparison["artifacts"]["edited"]} <= clean_packages:
     raise SystemExit("Clean build did not compile every workspace package from the warm build")
-for suffix in ("build-info.json", "sha256"):
-    if (evidence / f"warm.{suffix}").read_bytes() != (evidence / f"clean.{suffix}").read_bytes():
-        raise SystemExit(f"Warm and clean outputs differ for {suffix}")
+build_info_matches = (evidence / "warm.build-info.json").read_bytes() == (evidence / "clean.build-info.json").read_bytes()
+binary_matches = (evidence / "warm.sha256").read_bytes() == (evidence / "clean.sha256").read_bytes()
+warm_sections = json.loads((evidence / "warm.sections.json").read_text())
+clean_sections = json.loads((evidence / "clean.sections.json").read_text())
+section_differences = [name for name in sorted(warm_sections.keys() | clean_sections.keys()) if warm_sections.get(name) != clean_sections.get(name)]
 
 stamp = json.loads((evidence / "warm.build-info.json").read_text())
 if stamp != {"version": "git-" + sys.argv[3][:12], "source_sha": sys.argv[3]}:
@@ -123,9 +144,14 @@ result.write_text(json.dumps({
     "seconds": {phase: float((evidence / f"{phase}.seconds").read_text()) for phase in ("seed", "warm", "clean")},
     "rebuilt_workspace_packages": rebuild,
     "fresh_workspace_packages": fresh,
-    "binary_sha256": (evidence / "warm.sha256").read_text().strip(),
+    "warm_binary_sha256": (evidence / "warm.sha256").read_text().strip(),
+    "clean_binary_sha256": (evidence / "clean.sha256").read_text().strip(),
+    "binary_matches": binary_matches,
+    "section_differences": {name: {"warm": warm_sections.get(name), "clean": clean_sections.get(name)} for name in section_differences},
     "edited_diagnostic": True,
-    "build_info_matches": True,
+    "build_info_matches": build_info_matches,
     "allocator_self_test": True,
 }, indent=2) + "\n")
+if not build_info_matches or not binary_matches:
+    raise SystemExit("Warm and clean outputs differ; see measurement for section hashes")
 PY

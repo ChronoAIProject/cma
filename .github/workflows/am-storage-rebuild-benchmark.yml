@@ -15,7 +15,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: a4939265a97d28a1f0dd3d0b4f799c9200882d97
+          ref: 96ceb95e2fe45cf01fe687d72bcea1b46c3cb13f
           path: rebuild-candidate
           persist-credentials: false
       - name: Measure warm and clean release builds after one Agent log edit
@@ -33,6 +33,7 @@ jobs:
               bash /benchmark.sh /results/result.json
             '
       - name: Upload measurement
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: am-storage-rebuild
