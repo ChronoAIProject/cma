@@ -34,8 +34,34 @@ pub enum NativePoolRetirement {
 pub trait ColdPoolMutationGuard: Send + Sync {
     async fn allows(&self, binding: &NativePoolBinding) -> Result<bool>;
 
-    async fn authorize(&self, binding: &NativePoolBinding, _: &ColdPoolMutation) -> Result<bool> {
-        self.allows(binding).await
+    /// Elect and record the exact provider request before returning a single-send key.
+    #[cfg(not(test))]
+    async fn admit_dispatch(
+        &self,
+        binding: &NativePoolBinding,
+        operation: ColdPoolOperation,
+        namespace: &str,
+        resource_version: &str,
+    ) -> Result<Option<String>>;
+
+    #[cfg(test)]
+    async fn admit_dispatch(
+        &self,
+        binding: &NativePoolBinding,
+        operation: ColdPoolOperation,
+        namespace: &str,
+        resource_version: &str,
+    ) -> Result<Option<String>> {
+        if !self.allows(binding).await? {
+            return Ok(None);
+        }
+        crate::provider_request_digest(&(
+            operation,
+            namespace,
+            operation.name_uid(binding),
+            resource_version,
+        ))
+        .map(Some)
     }
 
     async fn observe(
