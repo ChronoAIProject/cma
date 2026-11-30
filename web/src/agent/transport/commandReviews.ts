@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { transientReadFailure } from '../loadAgent';
+import type { ConversationState } from '../model';
 import type { AgentV2Session } from './client';
 import { isIdentityChanged } from './identity';
 import type { QueuedInputOutcome } from './queuedCommandOutcomes';
@@ -8,10 +9,15 @@ import { retrySchedule } from './readRetry';
 
 export function useCommandReviews(
   session: AgentV2Session | undefined,
+  binding: ConversationState['responseBinding'],
   onIdentityChange: (error: unknown) => boolean,
 ) {
   const [revision, setRevision] = useState(0);
-  const scope = useMemo(() => ({ session, revision }), [session, revision]);
+  const { commandId, responseId } = binding ?? {};
+  const scope = useMemo(
+    () => ({ session, revision, commandId, responseId }),
+    [session, revision, commandId, responseId],
+  );
   const [observed, setObserved] = useState<{
     scope: typeof scope;
     reviews: readonly QueuedInputOutcome[];

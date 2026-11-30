@@ -46,6 +46,7 @@ export function useQueuedInputs(
 ): QueuedInputsControl {
   const { current: discovery, setRevision: setReviewRevision } = useCommandReviews(
     enabled ? session : undefined,
+    binding,
     onIdentityChange,
   );
   const review = useActiveCommandReview(

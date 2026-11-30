@@ -146,3 +146,74 @@ for (const permitted of [true, false]) {
     }
   });
 }
+
+for (const permitted of [true, false]) {
+  test(`LOCAL: a binding arriving after an empty review page ${permitted ? 'reveals a park' : 'respects denial'}`, async ({
+    page,
+    baseURL,
+  }) => {
+    const fixture = new LocalAgentV2();
+    const endpoint = '/api/v2/agents/agt_contract/command-reviews';
+    let requests = 0;
+    const item = {
+      command_id: binding.command_id,
+      response_id: binding.response_id,
+      status: 'in_progress',
+      delivery: 'dispatch_fenced',
+      review_required: true,
+    };
+    try {
+      await fixture.route(page, baseURL!);
+      await page.route(`**${endpoint}`, (route) => {
+        requests += 1;
+        expect(route.request().method()).toBe('GET');
+        if (requests > 1 && !permitted)
+          return route.fulfill({
+            status: 404,
+            json: {
+              error: {
+                type: 'invalid_request_error',
+                code: 'response_not_found',
+                message: 'Unavailable',
+                param: null,
+              },
+            },
+          });
+        return route.fulfill({
+          json: {
+            object: 'cma.agent.command_reviews',
+            agent_id: 'agt_contract',
+            data: requests === 1 ? [] : [item],
+            next_after: null,
+          },
+        });
+      });
+      const reviewsResponse = (response: { url(): string }) =>
+        new URL(response.url()).pathname === endpoint;
+      const opened = page.waitForResponse(reviewsResponse);
+      await page.goto('/agents/agt_contract');
+      await (await opened).finished();
+      await expect.poll(() => fixture.streams.size).toBe(1);
+      const label = page.getByText('Needs review', { exact: true });
+      await expect(label).toHaveCount(0);
+      expect(requests).toBe(1);
+
+      const refreshed = page.waitForResponse(reviewsResponse);
+      fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+      fixture.append({ type: 'message', role: 'user', content: 'Sent from another tab' });
+      await (await refreshed).finished();
+      await expect(page.getByText('Sent from another tab', { exact: true })).toBeVisible();
+      if (permitted) await expect(label).toBeVisible();
+      else await expect(label).toHaveCount(0);
+      expect(requests).toBe(2);
+      expect(
+        fixture.reads.filter((path) => /^\/api\/v2\/(commands|responses)\//.test(path)),
+      ).toEqual([]);
+      expect(fixture.writes).toEqual([]);
+      expect(fixture.receiptReads).toEqual([]);
+      expect(fixture.errors).toEqual([]);
+    } finally {
+      await fixture.close(page);
+    }
+  });
+}

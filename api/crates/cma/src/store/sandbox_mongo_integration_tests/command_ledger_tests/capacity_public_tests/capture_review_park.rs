@@ -196,10 +196,17 @@ async fn owner_discovers_parked_commands_without_a_live_binding() {
     )
     .await;
     let database = client.database(&name);
-    database
-        .run_command(doc! {"createIndexes": "agent_commands", "indexes": [command_review::index()]})
+    assert!(
+        crate::store::migrations::index_inventory::strict_pending_if_present(
+            &database,
+            "agent_commands",
+            &command_review::index(),
+        )
         .await
-        .unwrap();
+        .unwrap()
+        .unwrap()
+        .is_empty()
+    );
     let access = Arc::new(ResourceAccessService::new(store.clone(), authority.clone()));
     let reads = AgentReadService::new(store.clone(), Arc::new(NoResources))
         .with_resource_access(access.clone());
@@ -281,6 +288,30 @@ async fn owner_discovers_parked_commands_without_a_live_binding() {
         app.clone()
             .oneshot(request(&agent, Method::GET, &path, None))
     };
+    // Reopen over a populated ledger left by a version without the review index.
+    collection.drop_index(command_review::INDEX).await.unwrap();
+    assert_eq!(
+        read(base - 1).await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    let (first, second) = tokio::join!(
+        MongoSandboxStore::open(&client, &name),
+        MongoSandboxStore::open(&client, &name),
+    );
+    first.unwrap();
+    second.unwrap();
+    assert!(
+        crate::store::migrations::index_inventory::strict_pending_if_present(
+            &database,
+            "agent_commands",
+            &command_review::index(),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .is_empty()
+    );
+
     for (after, next) in [(base - 1, base), (base, base + 1)] {
         let found = read(after).await.unwrap();
         assert_eq!(found.status(), StatusCode::OK);

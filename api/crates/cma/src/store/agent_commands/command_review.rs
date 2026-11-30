@@ -10,7 +10,8 @@ use layer2_core::{
 };
 use mongodb::{
     bson::{doc, Document},
-    options::{Hint, ReadConcern, ReadPreference},
+    options::{Hint, IndexOptions, ReadConcern, ReadPreference},
+    IndexModel,
 };
 
 use super::{command_requires_review, reconcile_park, records, MongoSandboxStore};
@@ -21,9 +22,25 @@ const OWNER: &str = "record.receipt.envelope.owner.subject";
 pub(in crate::store) fn index() -> Document {
     doc! {
         "name": INDEX,
-        "key": {"agent_id": 1, OWNER: 1, "agent_order": 1},
+        "key": index_keys(),
         "partialFilterExpression": candidates(),
     }
+}
+
+pub(super) fn startup_index() -> IndexModel {
+    IndexModel::builder()
+        .keys(index_keys())
+        .options(
+            IndexOptions::builder()
+                .name(INDEX.to_owned())
+                .partial_filter_expression(candidates())
+                .build(),
+        )
+        .build()
+}
+
+fn index_keys() -> Document {
+    doc! {"agent_id": 1, OWNER: 1, "agent_order": 1}
 }
 
 fn candidates() -> Document {
