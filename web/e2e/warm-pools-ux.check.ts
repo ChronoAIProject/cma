@@ -8,6 +8,7 @@ const currentImage = `registry.example/cma-runtime@sha256:${'a'.repeat(64)}`;
 const previousImage = `registry.example/cma-runtime@sha256:${'b'.repeat(64)}`;
 const observedAtMs = Date.UTC(2026, 8, 6, 1, 15, 0);
 const retryAfterMs = Date.UTC(2026, 8, 6, 1, 20, 0);
+const queuedRetryAfterMs = Date.UTC(2026, 8, 6, 1, 21, 0);
 
 const currentDefaultPool: WarmPoolView = {
   id: 'wp_current_default',
@@ -59,6 +60,7 @@ const previousBarrierPool: WarmPoolView = {
   reconciliation_failure: {
     phase: 'retirement',
     reason: 'provider_barrier',
+    subreason: 'finalizer_stuck',
     observed_at_ms: observedAtMs,
     retry_after_ms: retryAfterMs,
   },
@@ -184,7 +186,7 @@ for (const [width, height, theme] of [
     expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
 
     const regionBox = (await activeRegion.boundingBox())!;
-    const disableButtons = activeRegion.getByRole('button', { name: 'Disable pool' });
+    const disableButtons = activeRegion.getByRole('button', { name: /^Disable pool/ });
     await expect(disableButtons).toHaveCount(2);
     for (let index = 0; index < 2; index += 1) {
       const button = disableButtons.nth(index);
@@ -201,19 +203,21 @@ for (const [width, height, theme] of [
 
     const previousTable = page.getByRole('table', { name: 'Standard runtime previous pools' });
     await expect(previousTable).toBeVisible();
-    await expect(previousTable.getByRole('button', { name: 'Disable pool' })).toHaveCount(0);
+    await expect(previousTable.getByRole('button', { name: /^Disable pool/ })).toHaveCount(0);
 
     const barrierRow = previousTable.getByRole('row', {
       name: 'Warm pool 1000 millicores / 2048 MiB',
     });
     await expect(barrierRow).toBeVisible();
     await expect(barrierRow).toContainText('Retiring');
+    await expect(barrierRow.getByRole('button', { name: /^Retry now/ })).toBeVisible();
 
     const barrierNote = barrierRow.locator('+ tr');
     await expect(barrierNote).toContainText('Pool diagnostics');
     await expect(barrierNote).toContainText('cma-wp-prev-barrier');
     await expect(barrierNote).toContainText('retirement');
     await expect(barrierNote).toContainText('provider_barrier');
+    await expect(barrierNote).toContainText('finalizer_stuck');
     await expect(barrierNote).toContainText('Next retry');
     const times = barrierNote.locator('time');
     await expect(times).toHaveCount(2);
@@ -225,6 +229,7 @@ for (const [width, height, theme] of [
     });
     await expect(pendingRow).toBeVisible();
     await expect(pendingRow).toContainText('Retiring');
+    await expect(pendingRow.getByRole('button', { name: /^Retry now/ })).toBeVisible();
 
     const retainedSummary = page.getByText('Retained previous templates (1)', { exact: true });
     await expect(retainedSummary).toBeVisible();
@@ -241,7 +246,8 @@ for (const [width, height, theme] of [
     const drainedRow = retainedTable.getByRole('row', {
       name: 'Warm pool 500 millicores / 1024 MiB',
     });
-    await expect(drainedRow.getByRole('button', { name: 'Disable pool' })).toHaveCount(0);
+    await expect(drainedRow.getByRole('button', { name: /^Disable pool/ })).toHaveCount(0);
+    await expect(drainedRow.getByRole('button', { name: /^Retry now/ })).toHaveCount(0);
     await expect(drainedRow).toContainText('Drained');
 
     expect(boundary.errors).toEqual([]);
@@ -294,5 +300,184 @@ test('LOCAL Warm pools keeps narrow mobile viewports scrollable without page ove
     innerWidth: window.innerWidth,
   }));
   expect(pageOverflow.scrollWidth).toBeLessThanOrEqual(pageOverflow.innerWidth);
+  expect(boundary.errors).toEqual([]);
+});
+
+test('LOCAL #4868 Warm pools Retry now and watermark drift confirmation cover known, same-value, and unknown live counts', async ({
+  page,
+  baseURL,
+}, info) => {
+  const knownDriftPool: WarmPoolView = {
+    ...currentDefaultPool,
+    id: 'wp_drift_known',
+    revision: 4,
+    target_replicas: 5,
+    provider_target_replicas: 5,
+    observed: false,
+    status: 'unavailable',
+    error: 'The provider target differs from its recorded capacity.',
+    reconciliation_failure: {
+      phase: 'reconciliation',
+      reason: 'target_watermark_drift',
+      observed_at_ms: observedAtMs,
+      retry_after_ms: retryAfterMs,
+    },
+  };
+  const unknownDriftPool: WarmPoolView = {
+    ...currentUnavailablePool,
+    id: 'wp_drift_unknown',
+    revision: 2,
+    target_replicas: 0,
+    provider_target_replicas: undefined,
+    observed: false,
+    status: 'unavailable',
+    error: 'The provider target differs from its recorded capacity.',
+    reconciliation_failure: {
+      phase: 'reconciliation',
+      reason: 'target_watermark_drift',
+      observed_at_ms: observedAtMs,
+      retry_after_ms: retryAfterMs,
+    },
+  };
+
+  let items: WarmPoolView[] = [knownDriftPool, unknownDriftPool, previousBarrierPool];
+  const calls: { readonly kind: string; readonly id: string; readonly body: unknown }[] = [];
+
+  const boundary = await openWarmPools(
+    page,
+    baseURL!,
+    items,
+    { width: 1280, height: 800 },
+    'light',
+  );
+  await page.route('**/api/v1/admin/warm-pools', (route) =>
+    route.fulfill({ json: warmPoolPayload(items) }),
+  );
+  await page.route('**/api/v1/admin/warm-pools/*/reconcile', async (route) => {
+    const id = route.request().url().split('/').at(-2)!;
+    const body = route.request().postDataJSON() as { expected_revision: number };
+    calls.push({ kind: 'reconcile', id, body });
+    const target = items.find((item) => item.id === id)!;
+    const updated: WarmPoolView = {
+      ...target,
+      reconciliation_failure: target.reconciliation_failure
+        ? { ...target.reconciliation_failure, retry_after_ms: queuedRetryAfterMs }
+        : undefined,
+    };
+    items = items.map((item) => (item.id === id ? updated : item));
+    await route.fulfill({ status: 202, json: updated });
+  });
+  await page.route('**/api/v1/admin/warm-pools/*', async (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    const id = route.request().url().split('/').at(-1)!;
+    const body = route.request().postDataJSON() as {
+      expected_revision: number;
+      target_replicas: number;
+    };
+    calls.push({ kind: 'resize', id, body });
+    const target = items.find((item) => item.id === id)!;
+    const updated: WarmPoolView = {
+      ...target,
+      revision: body.expected_revision + 1,
+      target_replicas: body.target_replicas,
+      error: null,
+      reconciliation_failure: undefined,
+      status: 'pending',
+    };
+    items = items.map((item) => (item.id === id ? updated : item));
+    await route.fulfill({ status: 202, json: updated });
+  });
+
+  // 0. #4941: Verify every visible action button (Update target, Disable pool, Retry now,
+  // Reconcile watermark) has a unique Label-in-Name accessible name in Chromium AXTree.
+  if (info.project.name === 'chromium') {
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+      const actionNames = nodes
+        .filter((node) => !node.ignored && node.role?.value === 'button')
+        .map((node) => String(node.name?.value ?? '').trim())
+        .filter((name) =>
+          /^(Update target|Disable pool|Retry now|Reconcile watermark)\b/.test(name),
+        );
+      expect(actionNames.length).toBeGreaterThanOrEqual(7);
+      expect(new Set(actionNames).size).toBe(actionNames.length);
+      for (const prefix of ['Update target', 'Disable pool', 'Retry now', 'Reconcile watermark']) {
+        expect(actionNames.some((name) => name.startsWith(`${prefix} for `))).toBe(true);
+      }
+    } finally {
+      await cdp.detach();
+    }
+  }
+
+  // 1. Stuck previous pool Retry now invokes POST /reconcile and updates Next retry.
+  const previousTable = page.getByRole('table', { name: 'Standard runtime previous pools' });
+  const barrierRow = previousTable.getByRole('row', {
+    name: 'Warm pool 1000 millicores / 2048 MiB',
+  });
+  await barrierRow.getByRole('button', { name: /^Retry now/ }).click();
+  const barrierNote = barrierRow.locator('+ tr');
+  await expect(barrierNote.getByText('Retry queued.')).toBeVisible();
+  await expect(barrierNote.locator('time').nth(1)).toHaveAttribute(
+    'datetime',
+    new Date(queuedRetryAfterMs).toISOString(),
+  );
+  expect(calls[0]).toEqual({
+    kind: 'reconcile',
+    id: 'wp_prev_barrier',
+    body: { expected_revision: 4 },
+  });
+
+  // 2. Known live count same-value Update target (5 === 5) routes through confirmation modal.
+  const currentTable = page.getByRole('table', { name: 'Current runtime pools' });
+  const knownRow = currentTable.getByRole('row', { name: 'Warm pool 1000 millicores / 4096 MiB' });
+  await knownRow.getByRole('button', { name: /^Update target/ }).click();
+  const modal = page.getByRole('dialog', { name: 'Reconcile warm pool watermark' });
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: 'Adopt live provider count (5)' }).click();
+  await expect(knownRow.locator('+ tr').getByText('Target saved.')).toBeVisible();
+  expect(calls[1]).toEqual({
+    kind: 'resize',
+    id: 'wp_drift_known',
+    body: { expected_revision: 4, target_replicas: 5 },
+  });
+
+  // 3. Unknown live count: Read current target observes live count (3), then Confirm drain to zero.
+  const unknownRow = currentTable.getByRole('row', {
+    name: 'Warm pool 2000 millicores / 8192 MiB',
+  });
+  await unknownRow
+    .locator('+ tr')
+    .getByRole('button', { name: /^Reconcile watermark/ })
+    .click();
+  const unknownModal = page.getByRole('dialog', { name: 'Reconcile warm pool watermark' });
+  await expect(unknownModal.getByRole('button', { name: 'Read current target' })).toBeVisible();
+  await expect(
+    unknownModal.getByRole('button', { name: 'Confirm drain to zero (0)' }),
+  ).toBeVisible();
+
+  items = items.map((item) =>
+    item.id === 'wp_drift_unknown' ? { ...item, provider_target_replicas: 3 } : item,
+  );
+  await unknownModal.getByRole('button', { name: 'Read current target' }).click();
+  await expect(
+    unknownModal.getByRole('radio', { name: 'Adopt live provider count (3)' }),
+  ).toBeVisible();
+  await unknownModal.getByRole('radio', { name: 'Drain to zero (0)' }).check();
+  await unknownModal.getByRole('button', { name: 'Drain to zero (0)' }).click();
+  await expect(unknownRow.locator('+ tr').getByText('Target saved.')).toBeVisible();
+  expect(calls[2]).toEqual({
+    kind: 'resize',
+    id: 'wp_drift_unknown',
+    body: { expected_revision: 2, target_replicas: 0 },
+  });
+
+  // Desktop 1280x800 active region remains unclipped.
+  const activeRegion = page.getByRole('region', { name: 'Current runtime pools' });
+  const overflow = await activeRegion.evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
   expect(boundary.errors).toEqual([]);
 });

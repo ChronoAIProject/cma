@@ -104,6 +104,26 @@ test('LOCAL #4905 Warm pools exposes unique accessible names for every row and h
       expect(axDiagnosticNames).toContain(
         'Pool diagnostics — Shared desktop, cma-runtime-omarchy 0.19.70, 1000 millicores / 4096 MiB',
       );
+
+      // #4941: Every WarmPoolRow action button and target input has a unique Label-in-Name AX name.
+      const axNodes = await chromiumAXTree(page);
+      const axRowActionButtons = axNodes
+        .filter((node) => node.role?.value === 'button')
+        .map((node) => String(node.name?.value ?? '').trim())
+        .filter((name) =>
+          /^(Update target|Disable pool|Retry now|Reconcile watermark)\b/.test(name),
+        );
+      expect(axRowActionButtons.length).toBeGreaterThanOrEqual(9);
+      expect(new Set(axRowActionButtons).size).toBe(axRowActionButtons.length);
+      for (const name of axRowActionButtons) {
+        expect(name).toMatch(/^(Update target|Disable pool|Retry now|Reconcile watermark) for /);
+      }
+      const axTargetInputs = axNodes
+        .filter((node) => node.role?.value === 'spinbutton')
+        .map((node) => String(node.name?.value ?? '').trim())
+        .filter((name) => name.startsWith('Ready Sandbox target'));
+      expect(axTargetInputs.length).toBeGreaterThanOrEqual(3);
+      expect(new Set(axTargetInputs).size).toBe(axTargetInputs.length);
     }
   };
 
