@@ -32,7 +32,7 @@ fn checkpoint(epoch: u64) -> SandboxCheckpointRef {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn workspace_directory_tombstones_keep_unacknowledged_incarnations() {
     use crate::store::workspace_removal::{IncarnationPath, TombstoneParent};
-    use layer2_core::sandbox::lifecycle_v2::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::SandboxHome;
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
     use mongodb::bson::serialize_to_bson;

@@ -1,10 +1,12 @@
 //! Workspace removal admission under a Mongo transaction.
 
 use cma_am_mongo_primitives::guarded::{
-    check_fence, transition_with_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
+    check_fence, preempt_with_fence, transition_with_fence, FenceCheck, GuardedWriteError,
+    PreemptionOutcome, TransitionOutcome,
 };
 use futures_util::TryStreamExt as _;
 use layer2_core::ids::{SubjectId, WorkspaceId};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, Workspace, WorkspaceStatus, WorkspaceWorkStep};
 use mongodb::bson::{doc, Bson, Document};
@@ -313,21 +315,44 @@ pub(super) async fn apply_removal(
     workspace
         .work
         .schedule(WorkspaceWorkStep::Remove, now.to_string());
-    let updated = store
-        .workspaces
-        .update_one(
-            crate::store::work_schema::query(workspace_revision_filter(id, expected)?),
-            crate::store::work_lease_update::replacement(
-                workspace_replacement_fields(&workspace).map_err(ApplyError::Domain)?,
-            ),
-        )
-        .session(session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    if updated.matched_count != 1 {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    let previous: Option<ActiveOpLease> = document
+        .get("op_lease")
+        .filter(|lease| !matches!(lease, Bson::Null))
+        .cloned()
+        .map(mongodb::bson::deserialize_from_bson)
+        .transpose()
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+    let admitted_at = mongodb::bson::DateTime::parse_rfc3339_str(now)
+        .map_err(|_| {
+            ApplyError::Domain(SandboxStoreError::InvalidTransaction(
+                "invalid Workspace removal admission time",
+            ))
+        })?
+        .timestamp_millis();
+    let mut lease = ActiveOpLease::successor(
+        previous.as_ref(),
+        format!("workspace:{id}:remove:{}", workspace.revision),
+        MajorOpKind::RemoveWorkspace,
+        "workspace-admission".into(),
+        admitted_at,
+    )
+    .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+    lease.lease_until_ms = admitted_at;
+    let fields = workspace_replacement_fields(&workspace).map_err(ApplyError::Domain)?;
+    match preempt_with_fence(
+        &store.workspaces,
+        session,
+        id.as_str(),
+        mongodb::bson::serialize_to_document(&lease)
+            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?,
+        doc! {"$set": fields},
+    )
+    .await
+    .map_err(tombstone_guard_error)?
+    {
+        PreemptionOutcome::Applied { fence } if fence == lease.op_fence => Ok(workspace),
+        _ => Err(ApplyError::Domain(SandboxStoreError::Conflict)),
     }
-    Ok(workspace)
 }
 
 async fn lock_workspace(

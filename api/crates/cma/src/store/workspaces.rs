@@ -79,6 +79,14 @@ pub(super) fn workspace_indexes() -> Vec<IndexModel> {
                     .build(),
             )
             .build(),
+        IndexModel::builder()
+            .keys(doc! { "shard_id": 1, "work_pending": 1, "work_ready_at": 1, "_id": 1 })
+            .options(
+                IndexOptions::builder()
+                    .name("workspaces_shard_due_work".to_string())
+                    .build(),
+            )
+            .build(),
     ]
 }
 
