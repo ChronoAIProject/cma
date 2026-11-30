@@ -20,7 +20,7 @@ use std::sync::Arc;
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::Ledger;
-use descriptor::Descriptor;
+use descriptor::{ConversionIntent, Descriptor, Predecessor, LIVE_VERSION};
 
 pub(crate) const BARRIER: &str = "mutation-ledger-v2.required.json";
 const MANIFEST: &str = "mutation-ledger-v2.current.json";
@@ -34,9 +34,14 @@ const PAGES: u32 = 262_144;
 
 pub(crate) struct Selection {
     fresh: bool,
-    pending_publication: bool,
+    pending_publication: Option<Publication>,
     descriptor: Option<Descriptor>,
     writer: Option<Arc<File>>,
+}
+
+enum Publication {
+    Fresh,
+    Conversion,
 }
 
 pub(crate) struct Guard {
@@ -106,13 +111,24 @@ impl Guard {
 
 /// Called under the construction writer lock, before home initialization.
 pub(crate) fn select(config: &RuntimeConfig) -> Result<Selection> {
+    if io::exists(&config.state_root.join(publication::CONVERSION_INTENT))? {
+        retained_transfer(config)?;
+        let writer = Arc::new(io::lock(&config.state_root.join(LOCK), false)?);
+        let intent = ConversionIntent::read(config)?;
+        return Ok(Selection {
+            fresh: false,
+            pending_publication: Some(Publication::Conversion),
+            descriptor: Some(intent.target),
+            writer: Some(writer),
+        });
+    }
     if io::exists(&config.state_root.join(publication::INTENT))? {
         retained_transfer(config)?;
         let writer = Arc::new(io::lock(&config.state_root.join(LOCK), false)?);
         let descriptor = publication::inspect(config)?;
         return Ok(Selection {
             fresh: false,
-            pending_publication: true,
+            pending_publication: Some(Publication::Fresh),
             descriptor: Some(descriptor),
             writer: Some(writer),
         });
@@ -125,7 +141,7 @@ pub(crate) fn select(config: &RuntimeConfig) -> Result<Selection> {
         descriptor.verify(descriptor.base_markers())?;
         return Ok(Selection {
             fresh: false,
-            pending_publication: false,
+            pending_publication: None,
             descriptor: Some(descriptor),
             writer: Some(writer),
         });
@@ -136,12 +152,12 @@ pub(crate) fn select(config: &RuntimeConfig) -> Result<Selection> {
         aborted::discard(config)?;
         return Ok(Selection {
             fresh: true,
-            pending_publication: false,
+            pending_publication: None,
             descriptor: None,
             writer: Some(writer),
         });
     }
-    for name in [STAGE, DATABASE, TEMP] {
+    for name in [STAGE, DATABASE, TEMP, publication::CONVERSION_STAGE] {
         if io::exists(&config.state_root.join(name))? {
             return Err(hold_at("selection.partial_v2"));
         }
@@ -180,7 +196,7 @@ pub(crate) fn select(config: &RuntimeConfig) -> Result<Selection> {
     }
     Ok(Selection {
         fresh,
-        pending_publication: false,
+        pending_publication: None,
         descriptor: None,
         writer: None,
     })
@@ -189,15 +205,22 @@ pub(crate) fn select(config: &RuntimeConfig) -> Result<Selection> {
 impl Selection {
     /// Called after home initialization, still before installation/effects.
     pub(crate) async fn open(self, config: &RuntimeConfig) -> Result<Option<Arc<Ledger>>> {
-        let (descriptor, writer) = if let Some(descriptor) = self.descriptor {
-            if self.pending_publication {
-                publication::resume(config, &descriptor)?;
+        let (descriptor, writer) = if let Some(mut descriptor) = self.descriptor {
+            let writer = self
+                .writer
+                .ok_or_else(|| hold_at("selection.writer_absent"))?;
+            match self.pending_publication {
+                Some(Publication::Fresh) => publication::resume(config, &descriptor)?,
+                Some(Publication::Conversion) => {
+                    publication::resume_conversion(config, &descriptor)?
+                }
+                None => {}
             }
-            (
-                descriptor,
-                self.writer
-                    .ok_or_else(|| hold_at("selection.writer_absent"))?,
-            )
+            if descriptor.version != LIVE_VERSION {
+                descriptor = prepare_conversion(config, descriptor).await?;
+                publication::resume_conversion(config, &descriptor)?;
+            }
+            (descriptor, writer)
         } else if self.fresh {
             let writer = match self.writer {
                 Some(writer) => writer,
@@ -213,49 +236,11 @@ impl Selection {
             ledger.close().await?;
             #[cfg(test)]
             tests::checkpoint(&config.state_root, "closed")?;
-            crate::fs_durability::sync_tree(&stage)
-                .map_err(|error| hold_io("publication.stage_sync", "sync_stage_tree", error))?;
-            crate::publication_qualification::stop_before_intent()?;
             let descriptor = Descriptor::new(config, store)?;
-            io::create(
-                &config.state_root.join(publication::INTENT),
-                &descriptor.bytes()?,
-            )?;
+            publication::begin(config, &descriptor)?;
             #[cfg(test)]
             tests::checkpoint(&config.state_root, "intent")?;
-            descriptor.publish(descriptor.base_markers())?;
-            #[cfg(test)]
-            tests::checkpoint(&config.state_root, "barriers")?;
-            let database = config.state_root.join(DATABASE);
-            if io::exists(&database)? {
-                return Err(hold_at("publication.database_exists"));
-            }
-            crate::fs_durability::rename(&stage, &database).map_err(|error| {
-                hold_io(
-                    "publication.database_rename",
-                    "rename_database_and_sync_parents",
-                    error,
-                )
-            })?;
-            #[cfg(test)]
-            tests::checkpoint(&config.state_root, "renamed")?;
-            io::create(&config.state_root.join(TEMP), &descriptor.bytes()?)?;
-            #[cfg(test)]
-            tests::checkpoint(&config.state_root, "temporary")?;
-            crate::fs_durability::rename(
-                &config.state_root.join(TEMP),
-                &config.state_root.join(MANIFEST),
-            )
-            .map_err(|error| {
-                hold_io(
-                    "publication.manifest_rename",
-                    "rename_manifest_and_sync_parents",
-                    error,
-                )
-            })?;
-            #[cfg(test)]
-            tests::checkpoint(&config.state_root, "committed")?;
-            publication::consume(config, &descriptor)?;
+            publication::resume(config, &descriptor)?;
             (descriptor, writer)
         } else {
             return Ok(None);
@@ -270,6 +255,69 @@ impl Selection {
         .await?;
         Ok(Some(Arc::new(ledger)))
     }
+}
+
+async fn prepare_conversion(
+    config: &RuntimeConfig,
+    mut descriptor: Descriptor,
+) -> Result<Descriptor> {
+    let root = &config.state_root;
+    for name in [STAGE, TEMP, publication::PREDECESSOR] {
+        if io::exists(&root.join(name))? {
+            return Err(hold_at("conversion.ambiguous_source"));
+        }
+    }
+    crate::persistent_home::verify(config)?;
+    let source = root.join(DATABASE);
+    let stage = root.join(publication::CONVERSION_STAGE);
+    let mut generation = 0;
+    let proof = crate::ledger_storage::inspect_retained(&source, PAGES, |database| {
+        generation = descriptor.database_generation(database)?;
+        if generation > config.generation {
+            return Err(hold_at("conversion.source_generation"));
+        }
+        Ok(())
+    })?;
+    descriptor.verify(descriptor.markers(generation))?;
+    let source_sha256 = proof.sha256_at(&source)?;
+    aborted::discard_conversion_stage(&stage)?;
+    crate::ledger_storage::stage_retained_copy(&source, &stage, &proof)?;
+    #[cfg(test)]
+    tests::checkpoint(root, "conversion-copied")?;
+    Ledger::upgrade_staged_indexed_copy(
+        stage.clone(),
+        config.clone(),
+        PAGES,
+        descriptor.store.clone(),
+    )
+    .await?;
+    #[cfg(test)]
+    tests::checkpoint(root, "conversion-upgraded")?;
+    proof.verify_at(&source)?;
+    descriptor.version = LIVE_VERSION;
+    descriptor.predecessor = Some(Predecessor {
+        generation,
+        database_sha256: source_sha256,
+    });
+    let target = crate::ledger_storage::inspect_retained(&stage, PAGES, |database| {
+        if descriptor.database_generation(database)? != generation {
+            return Err(hold_at("conversion.target_generation"));
+        }
+        crate::ledger_storage::require_incremental(database)
+    })?;
+    let intent = ConversionIntent {
+        version: 1,
+        target: descriptor.clone(),
+        target_sha256: target.sha256_at(&stage)?,
+    };
+    crate::fs_durability::sync_tree(&stage)
+        .map_err(|error| hold_io("conversion.stage_sync", "sync_converted_store", error))?;
+    proof.verify_at(&source)?;
+    target.verify_at(&stage)?;
+    publication::write_conversion_intent(config, &intent)?;
+    #[cfg(test)]
+    tests::checkpoint(root, "conversion-intent")?;
+    Ok(descriptor)
 }
 
 // Exact recognition only: no general exception to the installation scanner.
@@ -378,4 +426,17 @@ fn inodes(config: &RuntimeConfig) -> Result<[(u64, u64); 3]> {
 pub(crate) fn inspect_descriptor(config: &RuntimeConfig, bytes: &[u8]) -> Result<(u64, Vec<u8>)> {
     let descriptor = Descriptor::decode(config, bytes)?;
     Ok((descriptor.born, descriptor.bytes()?))
+}
+
+/// Archives can pin the exact descriptor that was active before conversion.
+pub(crate) fn converted_predecessor_descriptor(
+    config: &RuntimeConfig,
+    bytes: &[u8],
+) -> Result<Option<Vec<u8>>> {
+    let descriptor = Descriptor::decode(config, bytes)?;
+    descriptor
+        .predecessor
+        .as_ref()
+        .map(|_| descriptor.historical().bytes())
+        .transpose()
 }

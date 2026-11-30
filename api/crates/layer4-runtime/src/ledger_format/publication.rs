@@ -3,28 +3,48 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    descriptor::Descriptor, hold_at, hold_io, io, BARRIER, DATABASE, LOCK, MANIFEST, STAGE, TEMP,
+    descriptor::{ConversionIntent, Descriptor, LEGACY_VERSION},
+    hold_at, hold_io, io, BARRIER, DATABASE, LOCK, MANIFEST, STAGE, TEMP,
 };
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
 use crate::mutation_ledger::Ledger;
 
 pub(super) const INTENT: &str = ".mutation-ledger-v2.fresh.json";
+pub(super) const CONVERSION_INTENT: &str = ".mutation-ledger-ring.conversion.json";
+pub(super) const CONVERSION_STAGE: &str = ".mutation-ledger-ring.preparing";
+const CONVERSION_TEMP: &str = ".mutation-ledger-ring.current.tmp";
+const CONVERSION_INTENT_TEMP: &str = ".mutation-ledger-ring.conversion.tmp";
+pub(super) const PREDECESSOR: &str = ".mutation-ledger-ring.predecessor";
+
+pub(super) use super::descriptor::FreshIntent;
+
+pub(super) fn begin(config: &RuntimeConfig, descriptor: &Descriptor) -> Result<()> {
+    let stage = config.state_root.join(STAGE);
+    let proof = fresh_database(config, descriptor, &stage)?;
+    let intent = FreshIntent::sealed(descriptor.clone(), proof.sha256_at(&stage)?);
+    crate::fs_durability::sync_tree(&stage)
+        .map_err(|error| hold_io("publication.stage_sync", "sync_stage_tree", error))?;
+    proof.verify_at(&stage)?;
+    crate::publication_qualification::stop_before_intent()?;
+    io::create(&config.state_root.join(INTENT), &intent.bytes()?)
+}
 
 pub(super) fn inspect(config: &RuntimeConfig) -> Result<Descriptor> {
-    let descriptor = Descriptor::decode(config, &io::read(&config.state_root.join(INTENT))?)?;
-    let _proof = verify(config, &descriptor)?;
-    Ok(descriptor)
+    let intent = FreshIntent::read(config)?;
+    let _proof = verify(config, &intent)?;
+    Ok(intent.target)
 }
 
 fn verify(
     config: &RuntimeConfig,
-    descriptor: &Descriptor,
+    intent: &FreshIntent,
 ) -> Result<(PathBuf, crate::ledger_storage::ClosedInspection)> {
+    let descriptor = &intent.target;
     crate::retirement_format::require_absent(config)?;
     crate::persistent_home::verify(config)?;
     if descriptor.born != config.generation
-        || io::read(&config.state_root.join(INTENT))? != descriptor.bytes()?
+        || io::read(&config.state_root.join(INTENT))? != intent.bytes()?
     {
         return Err(hold_at("publication.intent_identity"));
     }
@@ -84,11 +104,29 @@ fn verify(
     let database = config
         .state_root
         .join(if staged { STAGE } else { DATABASE });
-    let writer = crate::ledger_storage::inspect_closed(&database, |db| {
-        Ledger::verify_fresh_publication(db, config, &descriptor.store)
-    })
-    .map_err(|_| hold_at("publication.intent_database"))?;
+    let writer = fresh_database(config, descriptor, &database)?;
+    if let Some(digest) = intent.database_sha256() {
+        if writer.sha256_at(&database)? != digest {
+            return Err(hold_at("publication.intent_database_digest"));
+        }
+    }
     Ok((database, writer))
+}
+
+fn fresh_database(
+    config: &RuntimeConfig,
+    descriptor: &Descriptor,
+    directory: &Path,
+) -> Result<crate::ledger_storage::ClosedInspection> {
+    crate::ledger_storage::inspect_closed(directory, |db| {
+        if descriptor.version == LEGACY_VERSION {
+            descriptor.verify_historical_fresh(db)
+        } else {
+            Ledger::verify_fresh_publication(db, config, &descriptor.store)?;
+            crate::ledger_storage::require_incremental(db)
+        }
+    })
+    .map_err(|_| hold_at("publication.intent_database"))
 }
 
 fn only_entries(path: &Path, allowed: &[&str]) -> Result<()> {
@@ -119,42 +157,33 @@ fn only_entries(path: &Path, allowed: &[&str]) -> Result<()> {
 }
 
 pub(super) fn resume(config: &RuntimeConfig, descriptor: &Descriptor) -> Result<()> {
+    let intent = FreshIntent::read(config)?;
+    if &intent.target != descriptor {
+        return Err(hold_at("publication.intent_identity"));
+    }
     super::retained_transfer(config)?;
-    let (database, database_proof) = verify(config, descriptor)?;
+    let (database, database_proof) = verify(config, &intent)?;
     let intent_identity = intent_identity(config)?;
     #[cfg(test)]
     super::tests::replace_publication_path(config, "verified");
-    check_paths(
-        config,
-        descriptor,
-        &database_proof,
-        &database,
-        intent_identity,
-    )?;
+    check_paths(config, &intent, &database_proof, &database, intent_identity)?;
     crate::fs_durability::sync_tree(&database)
         .map_err(|error| hold_io("publication.stage_sync", "sync_stage_tree", error))?;
-    for path in descriptor.base_markers() {
+    for (index, path) in descriptor.base_markers().into_iter().enumerate() {
+        let _ = index;
         if !io::exists(&path)? {
-            check_paths(
-                config,
-                descriptor,
-                &database_proof,
-                &database,
-                intent_identity,
-            )?;
-            descriptor.publish([path])?;
+            check_paths(config, &intent, &database_proof, &database, intent_identity)?;
+            descriptor.publish_marker(&path)?;
+            #[cfg(test)]
+            super::tests::checkpoint(&config.state_root, &format!("barrier-{index}"))?;
         }
     }
     descriptor.verify(descriptor.base_markers())?;
+    #[cfg(test)]
+    super::tests::checkpoint(&config.state_root, "barriers")?;
     let final_database = config.state_root.join(DATABASE);
     if database != final_database {
-        check_paths(
-            config,
-            descriptor,
-            &database_proof,
-            &database,
-            intent_identity,
-        )?;
+        check_paths(config, &intent, &database_proof, &database, intent_identity)?;
         crate::fs_durability::rename(&database, &final_database).map_err(|error| {
             hold_io(
                 "publication.database_rename",
@@ -164,12 +193,14 @@ pub(super) fn resume(config: &RuntimeConfig, descriptor: &Descriptor) -> Result<
         })?;
     }
     #[cfg(test)]
+    super::tests::checkpoint(&config.state_root, "renamed")?;
+    #[cfg(test)]
     super::tests::checkpoint(&config.state_root, "recovery-renamed")?;
     #[cfg(test)]
     super::tests::replace_publication_path(config, "renamed");
     check_paths(
         config,
-        descriptor,
+        &intent,
         &database_proof,
         &final_database,
         intent_identity,
@@ -179,9 +210,11 @@ pub(super) fn resume(config: &RuntimeConfig, descriptor: &Descriptor) -> Result<
         if !io::exists(&temporary)? {
             io::create(&temporary, &descriptor.bytes()?)?;
         }
+        #[cfg(test)]
+        super::tests::checkpoint(&config.state_root, "temporary")?;
         check_paths(
             config,
-            descriptor,
+            &intent,
             &database_proof,
             &final_database,
             intent_identity,
@@ -197,17 +230,19 @@ pub(super) fn resume(config: &RuntimeConfig, descriptor: &Descriptor) -> Result<
         )?;
     }
     #[cfg(test)]
+    super::tests::checkpoint(&config.state_root, "committed")?;
+    #[cfg(test)]
     super::tests::checkpoint(&config.state_root, "recovery-committed")?;
     #[cfg(test)]
     super::tests::replace_publication_path(config, "committed");
     check_paths(
         config,
-        descriptor,
+        &intent,
         &database_proof,
         &final_database,
         intent_identity,
     )?;
-    consume(config, descriptor)
+    consume(config, &intent)
 }
 
 fn intent_identity(config: &RuntimeConfig) -> Result<(u64, u64)> {
@@ -224,11 +259,12 @@ fn intent_identity(config: &RuntimeConfig) -> Result<(u64, u64)> {
 
 fn check_paths(
     config: &RuntimeConfig,
-    descriptor: &Descriptor,
+    publication: &FreshIntent,
     proof: &crate::ledger_storage::ClosedInspection,
     database: &Path,
     intent: (u64, u64),
 ) -> Result<()> {
+    let descriptor = &publication.target;
     super::retained_transfer(config)?;
     proof
         .verify_at(database)
@@ -236,7 +272,7 @@ fn check_paths(
     crate::retirement_format::require_absent(config)?;
     crate::persistent_home::verify(config)?;
     if intent_identity(config)? != intent
-        || io::read(&config.state_root.join(INTENT))? != descriptor.bytes()?
+        || io::read(&config.state_root.join(INTENT))? != publication.bytes()?
     {
         return Err(hold_at("publication.intent_identity"));
     }
@@ -254,8 +290,8 @@ fn check_paths(
     Ok(())
 }
 
-pub(super) fn consume(config: &RuntimeConfig, descriptor: &Descriptor) -> Result<()> {
-    if io::read(&config.state_root.join(INTENT))? != descriptor.bytes()? {
+pub(super) fn consume(config: &RuntimeConfig, intent: &FreshIntent) -> Result<()> {
+    if io::read(&config.state_root.join(INTENT))? != intent.bytes()? {
         return Err(hold_at("publication.intent_identity"));
     }
     #[cfg(test)]
@@ -270,4 +306,164 @@ pub(super) fn consume(config: &RuntimeConfig, descriptor: &Descriptor) -> Result
     #[cfg(test)]
     super::tests::checkpoint(&config.state_root, "intent-consumed")?;
     Ok(())
+}
+
+pub(super) fn write_conversion_intent(
+    config: &RuntimeConfig,
+    intent: &ConversionIntent,
+) -> Result<()> {
+    let temporary = config.state_root.join(CONVERSION_INTENT_TEMP);
+    let published = config.state_root.join(CONVERSION_INTENT);
+    if io::exists(&published)? {
+        return Err(hold_at("conversion.intent_exists"));
+    }
+    if io::exists(&temporary)? {
+        // A prefix of this private file never authorizes either rename. The
+        // verified predecessor and freshly rebuilt stage authorize replacement.
+        io::read(&temporary)?;
+        crate::fs_durability::remove_file(&temporary)
+            .map_err(|error| hold_io("conversion.intent_temp", "remove_partial_intent", error))?;
+    }
+    io::create(&temporary, &intent.bytes()?)?;
+    conversion_rename(&temporary, &published)
+}
+
+pub(super) fn resume_conversion(config: &RuntimeConfig, target: &Descriptor) -> Result<()> {
+    let intent = ConversionIntent::read(config)?;
+    if &intent.target != target {
+        return Err(hold_at("conversion.intent_identity"));
+    }
+    super::retained_transfer(config)?;
+    crate::persistent_home::verify(config)?;
+    let source = target.historical();
+    let predecessor = target
+        .predecessor
+        .as_ref()
+        .ok_or_else(|| hold_at("conversion.predecessor"))?;
+    target.verify(target.base_markers())?;
+    target.verify(target.markers(predecessor.generation))?;
+    let root = &config.state_root;
+    for name in [INTENT, STAGE, TEMP, CONVERSION_INTENT_TEMP] {
+        if io::exists(&root.join(name))? {
+            return Err(hold_at("conversion.unexpected_fresh_state"));
+        }
+    }
+    let final_database = root.join(DATABASE);
+    let old_database = root.join(PREDECESSOR);
+    let staged_database = root.join(CONVERSION_STAGE);
+    let retired = io::exists(&old_database)?;
+    let staged = io::exists(&staged_database)?;
+    let final_present = io::exists(&final_database)?;
+    let manifest = root.join(MANIFEST);
+    let temporary = root.join(CONVERSION_TEMP);
+    let manifest_bytes = io::read(&manifest)?;
+    let target_bytes = target.bytes()?;
+    let committed = manifest_bytes == target_bytes;
+    if (!retired && (!staged || !final_present))
+        || (retired && staged == final_present)
+        || (committed && (!retired || staged || io::exists(&temporary)?))
+        || (!committed && manifest_bytes != source.bytes()?)
+    {
+        return Err(hold_at("conversion.layout"));
+    }
+    let mut source_path = if retired {
+        &old_database
+    } else {
+        &final_database
+    };
+    let mut target_path = if staged {
+        &staged_database
+    } else {
+        &final_database
+    };
+    let inspect = |path: &Path, expected: &Descriptor| {
+        crate::ledger_storage::inspect_retained(path, expected.pages, |database| {
+            if expected.database_generation(database)? != predecessor.generation {
+                return Err(hold_at("conversion.database_generation"));
+            }
+            if expected.predecessor.is_some() {
+                crate::ledger_storage::require_incremental(database)?;
+            }
+            Ok(())
+        })
+    };
+    let source_proof = inspect(source_path, &source)?;
+    let target_proof = inspect(target_path, target)?;
+    if source_proof.sha256_at(source_path)? != predecessor.database_sha256
+        || target_proof.sha256_at(target_path)? != intent.target_sha256
+    {
+        return Err(hold_at("conversion.database_digest"));
+    }
+    crate::fs_durability::sync_tree(target_path)
+        .map_err(|error| hold_io("conversion.target_sync", "sync_converted_store", error))?;
+    let verify_paths = |source_path: &Path, target_path: &Path| -> Result<()> {
+        source_proof.verify_at(source_path)?;
+        target_proof.verify_at(target_path)?;
+        let current = ConversionIntent::read(config)?;
+        if current.bytes()? != intent.bytes()? {
+            return Err(hold_at("conversion.intent_identity"));
+        }
+        Ok(())
+    };
+    if !retired {
+        verify_paths(source_path, target_path)?;
+        conversion_rename(&final_database, &old_database)?;
+        source_path = &old_database;
+        #[cfg(test)]
+        super::tests::checkpoint(root, "conversion-predecessor")?;
+    }
+    if staged {
+        verify_paths(source_path, target_path)?;
+        conversion_rename(&staged_database, &final_database)?;
+        target_path = &final_database;
+        #[cfg(test)]
+        super::tests::checkpoint(root, "conversion-target")?;
+    }
+    if !committed {
+        verify_paths(source_path, target_path)?;
+        if io::exists(&temporary)? {
+            let previous = io::read(&temporary)?;
+            if previous != target_bytes {
+                if !target_bytes.starts_with(&previous) {
+                    return Err(hold_at("conversion.manifest_identity"));
+                }
+                // The sealed source and target independently authorize restoring
+                // an interrupted write of these exact manifest bytes.
+                crate::fs_durability::remove_file(&temporary).map_err(|error| {
+                    hold_io("conversion.manifest_temp", "remove_partial_manifest", error)
+                })?;
+            }
+        }
+        if !io::exists(&temporary)? {
+            io::create(&temporary, &target_bytes)?;
+        }
+        if io::read(&temporary)? != target_bytes || io::read(&manifest)? != manifest_bytes {
+            return Err(hold_at("conversion.manifest_identity"));
+        }
+        verify_paths(source_path, target_path)?;
+        #[cfg(test)]
+        super::tests::checkpoint(root, "conversion-temporary")?;
+        conversion_rename(&temporary, &manifest)?;
+        #[cfg(test)]
+        super::tests::checkpoint(root, "conversion-committed")?;
+    }
+    verify_paths(source_path, target_path)?;
+    if io::read(&manifest)? != target_bytes {
+        return Err(hold_at("conversion.manifest_identity"));
+    }
+    crate::fs_durability::remove_file(&root.join(CONVERSION_INTENT)).map_err(|error| {
+        hold_io(
+            "conversion.intent_consume",
+            "remove_intent_and_sync_parent",
+            error,
+        )
+    })?;
+    #[cfg(test)]
+    super::tests::checkpoint(root, "conversion-consumed")?;
+    Ok(())
+}
+
+fn conversion_rename(source: &Path, target: &Path) -> Result<()> {
+    crate::fs_durability::rename(source, target)
+        .map_err(|error| hold_io("conversion.rename", "rename_and_sync_parents", error))
 }

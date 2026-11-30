@@ -1,6 +1,3 @@
-use layer3_adapter::wire::{
-    AgentCloseReceipt, AgentHomeReceipt, AgentHomeRemoveReceipt, AgentOpenReceipt,
-};
 use layer3_adapter::{
     AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest, AgentLaunch, AgentSlot, HomeFile,
     WorktreeReceipt, WorktreeRef, WorktreeRemoveReceipt, WorktreeRequest,
@@ -169,7 +166,7 @@ fn scan_stops_at_the_directory_entry_bound() {
         .unwrap();
     }
     let error = validate_all(&config).unwrap_err();
-    assert_eq!(error.code, "mutation_ledger_capacity");
+    assert_eq!(error.code, "mutation_journal_legacy_limit");
     assert_eq!(error.detail, crate::mutation_capacity::DETAIL);
     cleanup(&config);
 }
@@ -195,7 +192,7 @@ fn every_typed_terminal_receipt_replays_exactly() {
     );
 
     let plan = home_plan();
-    let home_receipt = AgentHomeReceipt {
+    let home_receipt = HistoricalAgentHome {
         operation_id: plan.operation_id.clone(),
         request_sha256: plan.request_sha256.clone(),
         agent_id: plan.agent_id.clone(),
@@ -207,7 +204,7 @@ fn every_typed_terminal_receipt_replays_exactly() {
     complete_and_replay(&config, Operation::create_agent_home(&plan), &home_receipt);
 
     let launch = launch(&config);
-    let open_receipt = AgentOpenReceipt {
+    let open_receipt = HistoricalAgentOpen {
         operation_id: launch.operation_id.clone(),
         request_sha256: launch.request_sha256.clone(),
         agent_id: launch.agent_id.clone(),
@@ -218,7 +215,7 @@ fn every_typed_terminal_receipt_replays_exactly() {
     complete_and_replay(&config, Operation::open_agent(&launch), &open_receipt);
 
     let close = AgentCloseRequest::new("agent:agent-1:close:v1", AgentSlot::new("agent-1"));
-    let close_receipt = AgentCloseReceipt {
+    let close_receipt = HistoricalAgentRemoval {
         operation_id: close.operation_id.clone(),
         request_sha256: close.request_sha256.clone(),
         agent_id: close.agent_id.clone(),
@@ -227,7 +224,7 @@ fn every_typed_terminal_receipt_replays_exactly() {
 
     let remove_home =
         AgentHomeRemoveRequest::new("agent:agent-1:home:remove:v1", AgentSlot::new("agent-1"));
-    let remove_home_receipt = AgentHomeRemoveReceipt {
+    let remove_home_receipt = HistoricalAgentRemoval {
         operation_id: remove_home.operation_id.clone(),
         request_sha256: remove_home.request_sha256.clone(),
         agent_id: remove_home.agent_id.clone(),
@@ -245,7 +242,7 @@ fn changed_rendered_home_and_launch_payloads_are_refused() {
     let config = config("rendered-payload-replay");
     let plan = home_plan();
     let operation = Operation::create_agent_home(&plan);
-    let home_receipt = AgentHomeReceipt {
+    let home_receipt = HistoricalAgentHome {
         operation_id: plan.operation_id.clone(),
         request_sha256: plan.request_sha256.clone(),
         agent_id: plan.agent_id.clone(),
@@ -254,18 +251,18 @@ fn changed_rendered_home_and_launch_payloads_are_refused() {
             .to_string_lossy()
             .into_owned(),
     };
-    begin_ticket::<AgentHomeReceipt>(&config, &operation)
+    begin_ticket::<HistoricalAgentHome>(&config, &operation)
         .complete(&home_receipt)
         .unwrap();
     let mut changed_plan = plan;
     changed_plan.files[0].bytes = b"changed".to_vec();
-    let error = begin::<AgentHomeReceipt>(&config, &Operation::create_agent_home(&changed_plan))
+    let error = begin::<HistoricalAgentHome>(&config, &Operation::create_agent_home(&changed_plan))
         .unwrap_err();
     assert_eq!(error.code, "runtime_mutation_replay_mismatch");
 
     let launch = launch(&config);
     let operation = Operation::open_agent(&launch);
-    let open_receipt = AgentOpenReceipt {
+    let open_receipt = HistoricalAgentOpen {
         operation_id: launch.operation_id.clone(),
         request_sha256: launch.request_sha256.clone(),
         agent_id: launch.agent_id.clone(),
@@ -273,13 +270,13 @@ fn changed_rendered_home_and_launch_payloads_are_refused() {
         home: launch.home.clone(),
         conversation_id: None,
     };
-    begin_ticket::<AgentOpenReceipt>(&config, &operation)
+    begin_ticket::<HistoricalAgentOpen>(&config, &operation)
         .complete(&open_receipt)
         .unwrap();
     let mut changed_launch = launch;
     changed_launch.args.push("changed".into());
     let error =
-        begin::<AgentOpenReceipt>(&config, &Operation::open_agent(&changed_launch)).unwrap_err();
+        begin::<HistoricalAgentOpen>(&config, &Operation::open_agent(&changed_launch)).unwrap_err();
     assert_eq!(error.code, "runtime_mutation_replay_mismatch");
     cleanup(&config);
 }
@@ -306,8 +303,8 @@ fn semantic_agent_home_receipt_corruption_is_refused() {
     let config = config("home-receipt-corrupt");
     let plan = home_plan();
     let operation = Operation::create_agent_home(&plan);
-    begin_ticket::<AgentHomeReceipt>(&config, &operation)
-        .complete(&AgentHomeReceipt {
+    begin_ticket::<HistoricalAgentHome>(&config, &operation)
+        .complete(&HistoricalAgentHome {
             operation_id: plan.operation_id,
             request_sha256: plan.request_sha256,
             agent_id: plan.agent_id,
@@ -327,8 +324,8 @@ fn semantic_agent_open_receipt_corruption_is_refused() {
     let config = config("open-receipt-corrupt");
     let launch = launch(&config);
     let operation = Operation::open_agent(&launch);
-    begin_ticket::<AgentOpenReceipt>(&config, &operation)
-        .complete(&AgentOpenReceipt {
+    begin_ticket::<HistoricalAgentOpen>(&config, &operation)
+        .complete(&HistoricalAgentOpen {
             operation_id: launch.operation_id,
             request_sha256: launch.request_sha256,
             agent_id: launch.agent_id,
@@ -346,8 +343,8 @@ fn semantic_agent_close_receipt_corruption_is_refused() {
     let config = config("close-receipt-corrupt");
     let request = AgentCloseRequest::new("agent:agent-1:close:v1", AgentSlot::new("agent-1"));
     let operation = Operation::close_agent(&request);
-    begin_ticket::<AgentCloseReceipt>(&config, &operation)
-        .complete(&AgentCloseReceipt {
+    begin_ticket::<HistoricalAgentRemoval>(&config, &operation)
+        .complete(&HistoricalAgentRemoval {
             operation_id: request.operation_id,
             request_sha256: request.request_sha256,
             agent_id: AgentSlot::new("agent-2"),
@@ -363,8 +360,8 @@ fn semantic_agent_home_remove_receipt_corruption_is_refused() {
     let request =
         AgentHomeRemoveRequest::new("agent:agent-1:home:remove:v1", AgentSlot::new("agent-1"));
     let operation = Operation::remove_agent_home(&request);
-    begin_ticket::<AgentHomeRemoveReceipt>(&config, &operation)
-        .complete(&AgentHomeRemoveReceipt {
+    begin_ticket::<HistoricalAgentRemoval>(&config, &operation)
+        .complete(&HistoricalAgentRemoval {
             operation_id: request.operation_id,
             request_sha256: request.request_sha256,
             agent_id: AgentSlot::new("agent-2"),

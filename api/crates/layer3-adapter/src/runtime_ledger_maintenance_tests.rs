@@ -128,11 +128,16 @@ fn every_changed_binding_component_refuses_and_changes_structured_identity() {
     ] {
         let mut value = original.clone();
         value[field] = changed;
+        let bytes = serde_json::to_vec(&value).unwrap();
         let binding: LedgerBindingV1 = serde_json::from_value(value).unwrap();
         assert_eq!(
             binding.validate_for(&accepted),
             Err(LedgerBindingRefusal::BindingChanged)
         );
+        assert!(matches!(
+            LedgerBindingArtifactV1::parse_for(&bytes, &accepted),
+            Err(LedgerBindingRefusal::BindingChanged)
+        ));
         assert_ne!(
             binding.binding_sha256().unwrap(),
             accepted.binding_sha256().unwrap()
@@ -166,7 +171,7 @@ fn exact_bytes_survive_parse_and_are_distinct_from_structured_identity() {
     let compact = serde_json::to_vec(&binding).unwrap();
     let pretty = serde_json::to_vec_pretty(&binding).unwrap();
     let first = LedgerBindingArtifactV1::parse(&compact).unwrap();
-    let second = LedgerBindingArtifactV1::parse(&pretty).unwrap();
+    let second = LedgerBindingArtifactV1::parse_for(&pretty, &binding).unwrap();
     assert_eq!(first.original_bytes(), compact);
     assert_eq!(second.original_bytes(), pretty);
     assert_eq!(first.binding(), second.binding());

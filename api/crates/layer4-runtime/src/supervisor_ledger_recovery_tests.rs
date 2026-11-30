@@ -26,8 +26,11 @@ async fn recovery(case: Case, inject: bool, startup: bool) {
         .unwrap(),
     );
     let mut supervisor = Supervisor::new(config.clone(), SupervisorBoundary::default()).unwrap();
-    Arc::get_mut(&mut supervisor).unwrap().mutations =
-        Store::new(config.clone(), Some(Arc::clone(&ledger)));
+    let runtime = Arc::get_mut(&mut supervisor).unwrap();
+    runtime.mutations = Store::new(config.clone(), Some(Arc::clone(&ledger)));
+    runtime.allow_unowned_preparation = true;
+    let archive = cases::skill_archive(b"# Following control effect\n");
+    let cache_path = config.state_root.join("warm-skills").join(&archive.sha256);
     if inject {
         vfs.state.arm(Event::DatabaseWrite);
     }
@@ -37,15 +40,13 @@ async fn recovery(case: Case, inject: bool, startup: bool) {
             .map(|_| ())
     } else {
         match supervisor
-            .dispatch(RequestFrame::Credential(CredentialFrame {
-                operation_id: "credential-after-ledger-recovery".into(),
-                value: RuntimeCredential::new("synthetic-recovery-value"),
-                custody_generation: Some(1),
-                github_route: None,
-            }))
+            .dispatch(RequestFrame::CacheSkillArchive(archive.clone()))
             .await
         {
-            ResponseFrame::Credential(_) => Ok(()),
+            ResponseFrame::CacheSkillArchive { sha256 } => {
+                assert_eq!(sha256, archive.sha256);
+                Ok(())
+            }
             ResponseFrame::Failure(failure) => Err(RuntimeError::recorded(
                 failure.code,
                 failure.detail,
@@ -58,7 +59,7 @@ async fn recovery(case: Case, inject: bool, startup: bool) {
     let remaining = ledger.started_page(0, String::new()).await.unwrap();
     let record = ledger.test_record(operation.clone()).await.unwrap();
     let reserve = ledger.snapshot().await.unwrap().emergency_remaining_bytes;
-    let credential_installed = supervisor.credential.current().await.is_some();
+    let published_cache = std::fs::read(&cache_path);
     let effect_preserved = cases::effect_preserved(case, &config);
     close_store(supervisor, ledger).await;
     cleanup(&config);
@@ -81,15 +82,22 @@ async fn recovery(case: Case, inject: bool, startup: bool) {
         assert_eq!(error.code, "mutation_ledger_storage_hold");
         assert!(!error.retryable);
         assert!(
-            !credential_installed,
-            "following credential effect must not execute"
+            published_cache.as_ref().unwrap_err().kind() == std::io::ErrorKind::NotFound,
+            "following control effect must not publish its cache"
         );
     } else {
         outcome.unwrap();
         assert!(remaining.is_empty());
         assert_eq!(record.status(), case.status());
         assert!(reserve > 0);
-        assert_eq!(credential_installed, !startup);
+        if startup {
+            assert_eq!(
+                published_cache.unwrap_err().kind(),
+                std::io::ErrorKind::NotFound
+            );
+        } else {
+            assert_eq!(published_cache.unwrap(), archive.bytes);
+        }
     }
 }
 

@@ -111,11 +111,11 @@ fn confirm<T>(terminal: Option<Arc<AtomicBool>>, result: Result<T>) -> Result<T>
     result
 }
 
-pub(crate) async fn finish<T: Serialize + Sync>(
+pub(crate) async fn finish<T: Serialize + Sync, R>(
     ticket: Ticket,
     result: Result<T>,
-    response: impl FnOnce(T) -> layer3_adapter::wire::ResponseFrame,
-) -> Result<layer3_adapter::wire::ResponseFrame> {
+    response: impl FnOnce(T) -> R,
+) -> Result<R> {
     match result {
         Ok(receipt) => {
             ticket.complete(&receipt).await?;

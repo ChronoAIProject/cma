@@ -10,10 +10,10 @@ use crate::failure::{Result, RuntimeError};
 use crate::mutation_authority::{self, Disposition, Record, ResourceKey};
 use crate::mutation_journal::{self, Operation};
 
-pub(crate) const DETAIL: &str = "runtime mutation ledger capacity is exhausted";
+pub(crate) const DETAIL: &str = "historical mutation journal exceeds its recovery limits";
 
 pub(crate) fn exhausted() -> RuntimeError {
-    RuntimeError::rejected("mutation_ledger_capacity", DETAIL)
+    RuntimeError::rejected("mutation_journal_legacy_limit", DETAIL)
 }
 
 #[derive(Debug, PartialEq, Eq)]

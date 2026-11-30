@@ -3,19 +3,17 @@ use std::sync::Arc;
 
 use layer3_adapter::wire::{CredentialReceipt, RequestFrame, ResponseFrame};
 use layer3_adapter::{
-    AgentLaunch, AgentSlot, CheckpointHoldReceipt, CheckpointHoldRequest, InstallRequest,
-    RestoreBootstrapReceipt, RestoreBootstrapRequest,
+    AgentLaunch, AgentSlot, InstallRequest, RestoreBootstrapReceipt, RestoreBootstrapRequest,
 };
 use tokio::sync::{Mutex, RwLock};
 
 use crate::bridge::Bridge;
-use crate::checkpoint::CheckpointStore;
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::install_state::RecoveryState;
 use crate::paths::path_is_directory;
 use crate::upstream::{CredentialHolder, PreparedProxies};
-use crate::writer_fence::{SupervisorBoundary, WriterFence};
+use crate::writer_fence::SupervisorBoundary;
 
 const MAX_AGENT_SLOTS: usize = 16;
 
@@ -33,12 +31,11 @@ mod agent_validation;
 mod attachment;
 #[path = "supervisor_browser.rs"]
 mod browser;
-#[path = "supervisor_checkpoint.rs"]
-mod checkpoint_lifecycle;
 #[path = "supervisor_execute.rs"]
 mod execute;
 #[path = "supervisor_guards.rs"]
 mod guards;
+pub(crate) use guards::MutationExecutor;
 #[path = "supervisor_mutations.rs"]
 mod mutations;
 #[path = "supervisor_recovery.rs"]
@@ -64,12 +61,6 @@ struct AgentProcess {
     bridge: Arc<Bridge>,
 }
 
-pub(crate) struct HeldCheckpoint {
-    request: CheckpointHoldRequest,
-    receipt: CheckpointHoldReceipt,
-    fence: WriterFence,
-}
-
 pub(crate) struct Supervisor {
     pub(crate) desktop_ownership: Arc<crate::desktop_ownership::DesktopReceiver>,
     pub(crate) manager_ownership: crate::manager_ownership::ManagerOwnership,
@@ -85,8 +76,6 @@ pub(crate) struct Supervisor {
     credential: CredentialHolder,
     agents: RwLock<BTreeMap<AgentSlot, AgentProcess>>,
     browsers: Mutex<BTreeMap<AgentSlot, crate::browser::Browser>>,
-    checkpoint: CheckpointStore,
-    held_checkpoint: Arc<Mutex<Option<HeldCheckpoint>>>,
     resources: crate::resources::Sampler,
     writer_boundary: SupervisorBoundary,
     http: reqwest::Client,
@@ -205,17 +194,11 @@ impl Supervisor {
                 | RequestFrame::WorkspaceSetup(_)
                 | RequestFrame::RemoveWorkspace(_)
         ) {
-            if self.held_checkpoint.lock().await.is_some() {
-                return writers_held_error().response(operation);
-            }
             // Keep recovery, the idle check and the detached mutation in one
             // critical section so an Agent cannot open between them.
             let operation_guard = Arc::clone(&self.operation_gate).lock_owned().await;
             if let Err(error) = self.mutations.require_serving().await {
                 return error.response(operation);
-            }
-            if self.held_checkpoint.lock().await.is_some() {
-                return writers_held_error().response(operation);
             }
             if let Err(error) = self.recover_journals_locked().await {
                 return error.response(operation);
@@ -240,7 +223,6 @@ impl Supervisor {
             return match crate::workspace_runtime::dispatch(
                 self.config.clone(),
                 operation_guard,
-                Arc::clone(&self.held_checkpoint),
                 removal_writer,
                 request,
             )
@@ -256,18 +238,6 @@ impl Supervisor {
         }
         if let Err(error) = crate::persistent_home::verify(&self.config) {
             return error.response(operation);
-        }
-        let writers_held = self.held_checkpoint.lock().await.is_some();
-        if writers_held
-            && !matches!(
-                &request,
-                RequestFrame::CheckpointForTeardown(_)
-                    | RequestFrame::ResumeCheckpointWriters(_)
-                    | RequestFrame::CaptureAgent(_)
-                    | RequestFrame::Resources
-            )
-        {
-            return writers_held_error().response(operation);
         }
         if let RequestFrame::ProveAgentProcessClosed(proof) = request {
             return match self.prove_agent_process_closed(proof).await {
@@ -299,10 +269,8 @@ impl Supervisor {
         if let Err(error) = self.authorize_mutation(&request).await {
             return error.response(operation);
         }
-        if !writers_held && !matches!(&request, RequestFrame::ResumeCheckpointWriters(_)) {
-            if let Err(error) = self.recover_journals_locked().await {
-                return error.response(operation);
-            }
+        if let Err(error) = self.recover_journals_locked().await {
+            return error.response(operation);
         }
         match self.execute(request).await {
             Ok(response) => response,
@@ -349,6 +317,14 @@ impl Supervisor {
     }
 
     async fn credential(&self, frame: layer3_adapter::CredentialFrame) -> Result<ResponseFrame> {
+        self.install_credential(&frame).await?;
+        Ok(ResponseFrame::Credential(CredentialReceipt {
+            operation_id: frame.operation_id,
+            installed: true,
+        }))
+    }
+
+    async fn install_credential(&self, frame: &layer3_adapter::CredentialFrame) -> Result<()> {
         if frame.operation_id.is_empty() || frame.operation_id.len() > 256 {
             return Err(RuntimeError::rejected(
                 "credential_operation_invalid",
@@ -371,24 +347,21 @@ impl Supervisor {
             }
             Phase::Installed => {
                 let proxies = PreparedProxies::bind(&self.config).await?;
-                self.credential.install(&frame).await?;
+                self.credential.install(frame).await?;
                 proxies.start(self.credential.clone());
                 *self.phase.write().await = Phase::Credentialed;
             }
             Phase::RestorePending => {
                 let proxies = PreparedProxies::bind(&self.config).await?;
-                self.credential.install(&frame).await?;
+                self.credential.install(frame).await?;
                 proxies.start(self.credential.clone());
                 *self.phase.write().await = Phase::RestoreCredentialed;
             }
             Phase::RestoreCredentialed | Phase::Credentialed => {
-                self.credential.install(&frame).await?
+                self.credential.install(frame).await?
             }
         }
-        Ok(ResponseFrame::Credential(CredentialReceipt {
-            operation_id: frame.operation_id,
-            installed: true,
-        }))
+        Ok(())
     }
 
     pub(crate) async fn bridge(&self, agent_id: &str) -> Option<Arc<Bridge>> {
@@ -401,10 +374,6 @@ impl Supervisor {
 
     pub(crate) async fn export_history(&self, agent_id: &str) -> Result<Vec<u8>> {
         crate::history::export(&self.config, agent_id).await
-    }
-
-    pub(crate) fn checkpoint_store(&self) -> &CheckpointStore {
-        &self.checkpoint
     }
 
     pub(crate) async fn phase(&self) -> Phase {
@@ -433,19 +402,9 @@ fn reserved(name: &str) -> bool {
     name == "HOME" || name == "PATH" || name.starts_with("CHRONO_") || name.starts_with("NYXID_")
 }
 
-fn writers_held_error() -> RuntimeError {
-    RuntimeError::rejected(
-        "checkpoint_writers_held",
-        "operation is not permitted while checkpoint writers are held",
-    )
-}
-
 #[cfg(test)]
 #[path = "supervisor_authority_tests.rs"]
 mod authority_tests;
-#[cfg(test)]
-#[path = "supervisor_checkpoint_http_tests.rs"]
-mod checkpoint_http_tests;
 #[cfg(test)]
 #[path = "supervisor_filesystem_http_tests.rs"]
 mod filesystem_http_tests;

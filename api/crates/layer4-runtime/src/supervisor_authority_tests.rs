@@ -1,354 +1,264 @@
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
 
-use layer3_adapter::wire::{FencedRequest, RequestFrame, ResponseFrame, WireFailure};
-use layer3_adapter::{
-    AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest, AgentLaunch, AgentSlot,
-    CredentialFrame, InstallRequest, RuntimeCredential, WorkspaceRequest, WorkspaceSource,
-    WorktreeReceipt, WorktreeRef, WorktreeRequest,
+use axum::http::StatusCode;
+use layer3_adapter::wire::v4::{
+    BootstrapRuntimePayload, BootstrapRuntimeResponse, InitializeWorkspacePayload,
+    InitializeWorkspaceResponse, MutationRefusal, RemoveWorkspacePayload, RemoveWorkspaceResponse,
+    BOOTSTRAP_RUNTIME_PATH, INITIALIZE_WORKSPACE_PATH, REMOVE_WORKSPACE_PATH,
+};
+use layer3_adapter::wire::FencedReceipt;
+use sha2::{Digest, Sha256};
+
+use super::indexed_tests::fixture::{
+    commands, fenced_v4, receipt, retained_config, submit, test_credential, workspace_plan,
+};
+use super::*;
+use crate::mutation_ledger::{
+    Descendants, Mutation, MutationEntry, MutationLifetime, MutationScope,
 };
 
-use super::*;
-use crate::mutation_journal::{self, Begin, Operation};
+const WORKSPACE: &str = "workspace-authority";
+const PROJECT: &str = "authority-project";
+const SLOT: &str = "agent-authority";
 
-fn root(name: &str) -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    std::env::temp_dir().join(format!(
-        "cma-supervisor-authority-{}-{name}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
+struct Fixture {
+    root: PathBuf,
+    config: RuntimeConfig,
 }
 
-fn cleanup(config: &RuntimeConfig) {
-    let _ = std::fs::remove_dir_all(&config.home);
-    let _ = std::fs::remove_dir_all(&config.checkpoint_root);
-    let _ = std::fs::remove_dir_all(&config.state_root);
-}
-
-fn fenced<T>(authority_fence: u64, request: T) -> FencedRequest<T> {
-    FencedRequest::new(authority_fence, request)
-}
-
-fn failure(response: ResponseFrame) -> WireFailure {
-    match response {
-        ResponseFrame::Failure(failure) => failure,
-        other => panic!("expected failure response, got {other:?}"),
+impl Fixture {
+    fn new() -> Self {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("cma-supervisor-authority-{}", uuid::Uuid::new_v4()));
+        let config = retained_config(&root);
+        Self { root, config }
     }
-}
 
-async fn provision(config: &RuntimeConfig) -> Arc<Supervisor> {
-    let supervisor = Supervisor::new(config.clone(), SupervisorBoundary::default()).unwrap();
-    let installed = supervisor
-        .dispatch(RequestFrame::Install(InstallRequest::new(
-            "install-authority-tests",
-            Vec::new(),
-        )))
-        .await;
-    assert!(
-        matches!(installed, ResponseFrame::Install(_)),
-        "{installed:?}"
-    );
-    credential(&supervisor).await;
-    supervisor
-}
-
-async fn recreate(config: &RuntimeConfig) -> Arc<Supervisor> {
-    let supervisor = Supervisor::start(config.clone(), SupervisorBoundary::default())
-        .await
-        .unwrap();
-    credential(&supervisor).await;
-    supervisor
-}
-
-async fn credential(supervisor: &Supervisor) {
-    let response = supervisor
-        .dispatch(RequestFrame::Credential(CredentialFrame {
-            operation_id: "credential-authority-tests".into(),
-            value: RuntimeCredential::new("test-credential"),
-            custody_generation: Some(1),
-            github_route: None,
-        }))
-        .await;
-    assert!(
-        matches!(response, ResponseFrame::Credential(_)),
-        "{response:?}"
-    );
-}
-
-async fn prepare_workspace(supervisor: &Supervisor, name: &str) -> String {
-    let request = WorkspaceRequest::new(
-        format!("workspace:wks_{name}:prepare:v1"),
-        format!("wks_{name}"),
-        name,
-        WorkspaceSource::Init,
-    );
-    match supervisor
-        .dispatch(RequestFrame::PrepareWorkspace(request))
-        .await
-    {
-        ResponseFrame::PrepareWorkspace(receipt) => receipt.resolved_commit,
-        other => panic!("workspace preparation failed: {other:?}"),
+    async fn start(&self) -> Arc<Supervisor> {
+        Supervisor::start(self.config.clone(), SupervisorBoundary::default())
+            .await
+            .unwrap()
     }
-}
 
-fn home_plan(agent_id: &str) -> AgentHomePlan {
-    AgentHomePlan {
-        operation_id: format!("agent:{agent_id}:home:create:v1"),
-        request_sha256: "a".repeat(64),
-        agent_id: AgentSlot::new(agent_id),
-        files: Vec::new(),
-        symlinks: Vec::new(),
-        skills: Vec::new(),
-    }
-}
-
-fn launch(config: &RuntimeConfig, workspace: &str, agent_id: &str) -> AgentLaunch {
-    AgentLaunch {
-        operation_id: format!("agent:{agent_id}:open:v1"),
-        request_sha256: "b".repeat(64),
-        agent_id: AgentSlot::new(agent_id),
-        cwd: crate::worktree::expected_path(&config.home, workspace, agent_id)
-            .to_string_lossy()
-            .into_owned(),
-        home: config.agent_home(agent_id).to_string_lossy().into_owned(),
-        program: "/bin/sh".into(),
-        args: vec!["-c".into(), "exit 0".into()],
-        env: Default::default(),
-    }
-}
-
-async fn assert_create_retired(
-    supervisor: &Supervisor,
-    authority_fence: u64,
-    add: &WorktreeRequest,
-    home: &AgentHomePlan,
-    open: &AgentLaunch,
-) {
-    let responses = [
-        supervisor
-            .dispatch(RequestFrame::AddWorktree(fenced(
-                authority_fence,
-                add.clone(),
-            )))
+    async fn provision(&self) -> Arc<Supervisor> {
+        let supervisor = self.start().await;
+        let _: BootstrapRuntimeResponse = receipt(
+            submit(
+                &supervisor,
+                BOOTSTRAP_RUNTIME_PATH,
+                &fenced_v4(
+                    &supervisor,
+                    1,
+                    1,
+                    None,
+                    BootstrapRuntimePayload {
+                        rt_op_id: effect_key("bootstrap"),
+                        credential: test_credential(),
+                        install: commands(),
+                        default_workspace: workspace_plan("default-workspace", "default-project"),
+                    },
+                ),
+            )
             .await,
+        );
         supervisor
-            .dispatch(RequestFrame::MaterializeAgentHome(fenced(
-                authority_fence,
-                home.clone(),
-            )))
-            .await,
-        supervisor
-            .dispatch(RequestFrame::OpenAgent(fenced(
-                authority_fence,
-                open.clone(),
-            )))
-            .await,
-    ];
-    for response in responses {
-        assert_eq!(failure(response).code, "mutation_authority_retired");
+    }
+
+    async fn assert_absent(&self, supervisor: &Supervisor) {
+        assert!(!self.config.home.join(PROJECT).exists());
+        assert!(!self.config.agent_home(SLOT).exists());
+        assert!(supervisor.bridge(SLOT).await.is_none());
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.root).unwrap();
+    }
+}
+
+fn effect_key(action: &str) -> String {
+    format!("{:x}", Sha256::digest(action))
+}
+
+fn initialize() -> InitializeWorkspacePayload {
+    InitializeWorkspacePayload {
+        rt_op_id: effect_key("initialize"),
+        workspace: workspace_plan(WORKSPACE, PROJECT),
+        setup: commands(),
+    }
+}
+
+fn remove() -> RemoveWorkspacePayload {
+    RemoveWorkspacePayload {
+        rt_op_id: effect_key("remove"),
+        workspace_id: WORKSPACE.into(),
+        name: PROJECT.into(),
+        agent_slots: Vec::new(),
+    }
+}
+
+fn child(supervisor: &Supervisor, originating_fence: u64) -> Mutation {
+    Mutation {
+        scope: MutationScope::AgentSlot {
+            workspace: WORKSPACE.into(),
+            slot: SLOT.into(),
+        },
+        action: "open_agent_complete",
+        rt_op_id: effect_key("open"),
+        originating_fence,
+        fingerprint: Sha256::digest(b"start agent home, worktree and process").into(),
+        descendants: Descendants::Preserve,
+        lifetime: MutationLifetime::Runtime {
+            boot_id: supervisor.boot_id().into(),
+        },
+        historical_workspace: Some(PROJECT.into()),
+        historical_worktree: Some(SLOT.into()),
+    }
+}
+
+async fn remove_workspace(supervisor: &Arc<Supervisor>, fence: u64) -> RemoveWorkspaceResponse {
+    receipt(
+        submit(
+            supervisor,
+            REMOVE_WORKSPACE_PATH,
+            &fenced_v4(supervisor, fence, fence, None, remove()),
+        )
+        .await,
+    )
+}
+
+async fn initialize_workspace(
+    supervisor: &Arc<Supervisor>,
+    fence: u64,
+    origin: u64,
+) -> (StatusCode, serde_json::Value) {
+    submit(
+        supervisor,
+        INITIALIZE_WORKSPACE_PATH,
+        &fenced_v4(supervisor, fence, origin, None, initialize()),
+    )
+    .await
+}
+
+async fn assert_child_refused(supervisor: &Supervisor) {
+    let ledger = supervisor.mutations.mutation_ledger().unwrap();
+    for fence in [19, 20] {
+        assert_eq!(
+            ledger
+                .admit_mutation(fence, child(supervisor, fence))
+                .await
+                .unwrap_err()
+                .code,
+            "runtime_mutation_parent_superseded"
+        );
     }
 }
 
 #[tokio::test]
 async fn cleanup_blocks_delayed_creates_for_every_resource_across_restart() {
-    let config = RuntimeConfig::for_test(root("cleanup-dominates"));
-    let supervisor = provision(&config).await;
-    let workspace = "retired";
-    let base = prepare_workspace(&supervisor, workspace).await;
-    let agent_id = "agent-retired";
-    let add = WorktreeRequest::new(
-        format!("worktree:{workspace}:{agent_id}:add:v1"),
-        workspace,
-        agent_id,
-        base,
-    );
-    let remove = WorktreeRef::new(
-        format!("worktree:{workspace}:{agent_id}:remove:v1"),
-        workspace,
-        agent_id,
-    );
-    let home = home_plan(agent_id);
-    let remove_home = AgentHomeRemoveRequest::new(
-        format!("agent:{agent_id}:home:remove:v1"),
-        AgentSlot::new(agent_id),
-    );
-    let open = launch(&config, workspace, agent_id);
-    let close = AgentCloseRequest::new(
-        format!("agent:{agent_id}:close:v1"),
-        AgentSlot::new(agent_id),
+    let fixture = Fixture::new();
+    let supervisor = fixture.provision().await;
+    let _: InitializeWorkspaceResponse = receipt(initialize_workspace(&supervisor, 1, 1).await);
+    assert_eq!(
+        remove_workspace(&supervisor, 20).await.receipt.workspace_id,
+        WORKSPACE
     );
 
-    assert!(matches!(
-        supervisor
-            .dispatch(RequestFrame::RemoveWorktree(fenced(20, remove)))
-            .await,
-        ResponseFrame::RemoveWorktree(_)
-    ));
-    assert!(matches!(
-        supervisor
-            .dispatch(RequestFrame::RemoveAgentHome(fenced(20, remove_home)))
-            .await,
-        ResponseFrame::RemoveAgentHome(_)
-    ));
-    assert!(matches!(
-        supervisor
-            .dispatch(RequestFrame::CloseAgent(fenced(20, close)))
-            .await,
-        ResponseFrame::CloseAgent(_)
-    ));
-
-    assert_create_retired(&supervisor, 19, &add, &home, &open).await;
-    assert_create_retired(&supervisor, 20, &add, &home, &open).await;
-    assert!(!crate::worktree::expected_path(&config.home, workspace, agent_id).exists());
-    assert!(!config.agent_home(agent_id).exists());
-    assert!(supervisor.bridge(agent_id).await.is_none());
+    let boot = supervisor.boot_id().to_owned();
+    assert_child_refused(&supervisor).await;
+    fixture.assert_absent(&supervisor).await;
     drop(supervisor);
 
-    let supervisor = recreate(&config).await;
-    assert_create_retired(&supervisor, 19, &add, &home, &open).await;
-    assert_create_retired(&supervisor, 20, &add, &home, &open).await;
-    assert!(!crate::worktree::expected_path(&config.home, workspace, agent_id).exists());
-    assert!(!config.agent_home(agent_id).exists());
-    assert!(supervisor.bridge(agent_id).await.is_none());
-    cleanup(&config);
+    let supervisor = fixture.start().await;
+    assert_ne!(supervisor.boot_id(), boot);
+    assert_child_refused(&supervisor).await;
+    fixture.assert_absent(&supervisor).await;
 }
 
 #[tokio::test]
 async fn newer_cleanup_supersedes_a_started_create_before_restart_recovery() {
-    let config = RuntimeConfig::for_test(root("supersede-started"));
-    let supervisor = provision(&config).await;
-    let workspace = "recovery";
-    let base = prepare_workspace(&supervisor, workspace).await;
-    let agent_id = "agent-stale";
-    let add = WorktreeRequest::new(
-        format!("worktree:{workspace}:{agent_id}:add:v1"),
-        workspace,
-        agent_id,
-        base,
-    );
-    let add_operation = Operation::add_worktree(&add);
-    crate::mutation_authority::admit(&config, 19, &add_operation).unwrap();
-    assert!(matches!(
-        mutation_journal::begin::<WorktreeReceipt>(&config, &add_operation).unwrap(),
-        Begin::New(_)
-    ));
-    let remove = WorktreeRef::new(
-        format!("worktree:{workspace}:{agent_id}:remove:v1"),
-        workspace,
-        agent_id,
-    );
-    crate::mutation_authority::admit(&config, 20, &Operation::remove_worktree(&remove)).unwrap();
-    drop(supervisor);
-
-    let supervisor = Supervisor::start(config.clone(), SupervisorBoundary::default())
+    let fixture = Fixture::new();
+    let supervisor = fixture.provision().await;
+    let _: InitializeWorkspaceResponse = receipt(initialize_workspace(&supervisor, 1, 1).await);
+    let ledger = supervisor.mutations.mutation_ledger().unwrap();
+    let permit = ledger
+        .admit_mutation(19, child(&supervisor, 19))
         .await
+        .unwrap()
         .unwrap();
-    assert!(!crate::worktree::expected_path(&config.home, workspace, agent_id).exists());
     assert!(matches!(
-        mutation_journal::begin::<WorktreeReceipt>(&config, &add_operation).unwrap(),
-        Begin::Failed(error) if error.code == "mutation_authority_superseded"
+        ledger.begin_mutation(&permit).await.unwrap().unwrap(),
+        MutationEntry::New
     ));
-    credential(&supervisor).await;
+    let removed = remove_workspace(&supervisor, 20).await;
+    drop(supervisor);
+    let supervisor = fixture.start().await;
+
+    let error = supervisor
+        .mutations
+        .mutation_ledger()
+        .unwrap()
+        .publish_mutation(&permit, || -> Result<()> {
+            panic!("the superseded publication ran after restart")
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "runtime_mutation_parent_superseded");
     assert_eq!(
-        failure(
-            supervisor
-                .dispatch(RequestFrame::AddWorktree(fenced(19, add)))
-                .await
-        )
-        .code,
-        "mutation_authority_retired"
-    );
-    assert!(matches!(
         supervisor
-            .dispatch(RequestFrame::RemoveWorktree(fenced(20, remove)))
-            .await,
-        ResponseFrame::RemoveWorktree(_)
-    ));
-    cleanup(&config);
+            .mutations
+            .mutation_ledger()
+            .unwrap()
+            .admit_mutation(19, child(&supervisor, 19))
+            .await
+            .unwrap_err()
+            .code,
+        "runtime_mutation_parent_superseded"
+    );
+    fixture.assert_absent(&supervisor).await;
+    assert_eq!(remove_workspace(&supervisor, 20).await, removed);
 }
 
 #[tokio::test]
 async fn exact_completed_retry_uses_the_new_authority_fence() {
-    let config = RuntimeConfig::for_test(root("higher-fence-replay"));
-    let supervisor = provision(&config).await;
-    let workspace = "replay";
-    let base = prepare_workspace(&supervisor, workspace).await;
-    let request = WorktreeRequest::new(
-        format!("worktree:{workspace}:agent-replay:add:v1"),
-        workspace,
-        "agent-replay",
-        base,
-    );
-    let first = match supervisor
-        .dispatch(RequestFrame::AddWorktree(fenced(7, request.clone())))
-        .await
-    {
-        ResponseFrame::AddWorktree(receipt) => receipt,
-        other => panic!("worktree addition failed: {other:?}"),
-    };
-    let replay = match supervisor
-        .dispatch(RequestFrame::AddWorktree(fenced(9, request)))
-        .await
-    {
-        ResponseFrame::AddWorktree(receipt) => receipt,
-        other => panic!("worktree replay failed: {other:?}"),
-    };
+    let fixture = Fixture::new();
+    let supervisor = fixture.provision().await;
+    let first: InitializeWorkspaceResponse = receipt(initialize_workspace(&supervisor, 7, 7).await);
+    let replay: InitializeWorkspaceResponse =
+        receipt(initialize_workspace(&supervisor, 9, 7).await);
     assert_eq!(first.authority_fence, 7);
-    assert_eq!(replay.authority_fence, 9);
-    assert_eq!(replay.receipt, first.receipt);
-    cleanup(&config);
+    assert_eq!(replay, FencedReceipt::new(9, first.receipt));
+    let (status, error) = initialize_workspace(&supervisor, 7, 7).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        serde_json::from_value::<MutationRefusal>(error).unwrap(),
+        MutationRefusal::StaleFence { current_fence: 9 }
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn create_ahead_of_cleanup_completes_first_and_cleanup_wins() {
-    let config = RuntimeConfig::for_test(root("serialized-create-cleanup"));
-    let supervisor = provision(&config).await;
-    let workspace = "serialized";
-    let base = prepare_workspace(&supervisor, workspace).await;
-    let agent_id = "agent-serialized";
-    let add = WorktreeRequest::new(
-        format!("worktree:{workspace}:{agent_id}:add:v1"),
-        workspace,
-        agent_id,
-        base,
-    );
-    let remove = WorktreeRef::new(
-        format!("worktree:{workspace}:{agent_id}:remove:v1"),
-        workspace,
-        agent_id,
-    );
-
+    let fixture = Fixture::new();
+    let supervisor = fixture.provision().await;
     let gate = supervisor.operation_gate.lock().await;
     let create = tokio::spawn({
         let supervisor = Arc::clone(&supervisor);
         async move {
-            supervisor
-                .dispatch(RequestFrame::AddWorktree(fenced(30, add)))
-                .await
+            receipt::<InitializeWorkspaceResponse>(initialize_workspace(&supervisor, 30, 30).await)
         }
     });
     tokio::task::yield_now().await;
     let remove = tokio::spawn({
         let supervisor = Arc::clone(&supervisor);
-        async move {
-            supervisor
-                .dispatch(RequestFrame::RemoveWorktree(fenced(31, remove)))
-                .await
-        }
+        async move { remove_workspace(&supervisor, 31).await }
     });
     tokio::task::yield_now().await;
     drop(gate);
 
-    assert!(matches!(
-        create.await.unwrap(),
-        ResponseFrame::AddWorktree(_)
-    ));
-    assert!(matches!(
-        remove.await.unwrap(),
-        ResponseFrame::RemoveWorktree(_)
-    ));
-    assert!(!crate::worktree::expected_path(&config.home, workspace, agent_id).exists());
-    cleanup(&config);
+    assert_eq!(create.await.unwrap().authority_fence, 30);
+    assert_eq!(remove.await.unwrap().authority_fence, 31);
+    fixture.assert_absent(&supervisor).await;
 }
