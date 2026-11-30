@@ -29,6 +29,9 @@ pub(super) struct Context {
     // The cursor stores resource IDs, never stale lease/key authority snapshots.
     #[serde(skip)]
     pub sandboxes: Vec<Document>,
+    /// Confirmed again before each effects page and never persisted in the cursor.
+    #[serde(skip)]
+    pub sandbox_claim: Option<Document>,
     /// Share IDs on personal Sandboxes, re-read on every refresh and never
     /// persisted. Resource-execution evidence names shares only by ID (#3296).
     #[serde(skip)]

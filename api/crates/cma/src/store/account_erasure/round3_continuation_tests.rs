@@ -140,6 +140,7 @@ async fn continuation(organization: bool, finish_erasure: bool) {
                 allocation_rollups_enabled: Some(false),
                 agent_shared_observation: Some(false),
                 retain_legal_consents: false,
+                sandbox_claims: false,
                 drain_qualification: Some(TransactionDrainQualification::fixture()),
                 billing_enabled: false,
                 transaction_drain_minimum_secs: 120

@@ -170,6 +170,7 @@ pub struct Config {
     /// Published terms and privacy notice; `None` records no consent.
     pub(crate) legal_terms: Option<layer2_core::legal_consent::LegalTerms>,
     pub(crate) retain_legal_consents: bool,
+    pub(crate) account_erasure_sandbox_claims: bool,
     pub(crate) account_erasure_transaction_drain_seconds: u64,
     pub(crate) global_sandbox_limit: u16,
     pub(crate) public_owner_sandbox_limit: Option<std::num::NonZeroU16>,
@@ -331,6 +332,7 @@ impl Config {
         let creation_outcomes = CreationOutcomesConfig::from_lookup(&mut lookup)?;
         let creation_writer_epoch = CreationOutcomesConfig::writer_epoch(&mut lookup)?;
         let retain_legal_consents = account_deletion::retain_legal_consents(&mut lookup)?;
+        let account_erasure_sandbox_claims = account_deletion::sandbox_claims(&mut lookup)?;
         let account_erasure_transaction_drain_seconds =
             account_deletion::transaction_drain(&mut lookup)?;
         let global_sandbox_limit = global_admission::from_lookup(&mut lookup)?;
@@ -396,6 +398,7 @@ impl Config {
             creation_outcomes,
             creation_writer_epoch,
             retain_legal_consents,
+            account_erasure_sandbox_claims,
             account_erasure_transaction_drain_seconds,
             bind,
             http_connection_max_age: http_connections::max_age(&mut lookup)?,

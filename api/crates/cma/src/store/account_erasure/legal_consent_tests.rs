@@ -17,6 +17,7 @@ fn retention_options() -> Options {
         allocation_rollups_enabled: Some(false),
         agent_shared_observation: Some(false),
         retain_legal_consents: true,
+        sandbox_claims: false,
         transaction_drain_minimum_secs: 120,
         drain_qualification: Some(TransactionDrainQualification::fixture()),
     }

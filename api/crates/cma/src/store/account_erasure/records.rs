@@ -34,7 +34,12 @@ pub(crate) async fn erase_records(
     {
         return Err(Error::Store("erasure cohort is invalid".into()));
     }
-    super::barrier::validate(options)?;
+    let qualification = super::barrier::validate(options)?;
+    if options.sandbox_claims && !qualification.allows_sandbox_claims() {
+        return Err(Error::cohort(
+            CohortBlock::SandboxClaimQualificationRequired,
+        ));
+    }
     let operations = progress::operations();
     progress::prepare(cursor, cohort, options, &operations);
     cursor.capacity_subject = None;
@@ -231,6 +236,15 @@ async fn run(
             cursor.selector = page.selector;
             cursor.after = page.after;
             batch.has_more = true;
+            return Ok(());
+        }
+        if rules
+            .iter()
+            .any(|rule| selectors::destructive(*rule) || matches!(rule, Erasure::Reference(_)))
+            && !super::sandbox_claims::confirm_page(db, contexts, options.sandbox_claims).await?
+        {
+            batch.has_more = true;
+            batch.waiting = true;
             return Ok(());
         }
         let mut ids = vec![];

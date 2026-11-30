@@ -24,6 +24,7 @@ mod progress;
 mod records;
 mod references;
 mod resource_execution;
+pub(super) mod sandbox_claims;
 mod scan;
 mod selectors;
 pub(crate) use drain_qualification::TransactionDrainQualification;
@@ -43,6 +44,7 @@ pub(crate) struct Options {
     pub allocation_rollups_enabled: Option<bool>,
     pub agent_shared_observation: Option<bool>,
     pub retain_legal_consents: bool,
+    pub sandbox_claims: bool,
     pub transaction_drain_minimum_secs: u64,
     pub drain_qualification: Option<TransactionDrainQualification>,
 }
@@ -53,6 +55,7 @@ impl Options {
             allocation_rollups_enabled: Some(config.usage_metrics.views.allocation_rollups_enabled),
             agent_shared_observation: Some(config.features.agent_shared_observation),
             retain_legal_consents: config.retain_legal_consents,
+            sandbox_claims: config.account_erasure_sandbox_claims,
             transaction_drain_minimum_secs: config.account_erasure_transaction_drain_seconds,
             drain_qualification: None,
         }
@@ -97,6 +100,7 @@ pub(in crate::store) async fn erase_records_for_test(
             allocation_rollups_enabled: Some(false),
             agent_shared_observation: Some(false),
             retain_legal_consents: false,
+            sandbox_claims: false,
             transaction_drain_minimum_secs: 120,
         },
     )
@@ -119,6 +123,7 @@ pub(crate) enum CohortBlock {
     },
     TransactionDrainQualificationRequired,
     ExecutionErasureQualificationRequired,
+    SandboxClaimQualificationRequired,
     InvalidTransactionDrain {
         parameter: &'static str,
         maximum_seconds: u64,
@@ -284,6 +289,8 @@ mod round4_continuation_tests;
 mod round4_executor_tests;
 #[cfg(test)]
 mod round4_query_tests;
+#[cfg(test)]
+mod sandbox_claim_tests;
 #[cfg(test)]
 mod scan_tests;
 #[cfg(test)]
