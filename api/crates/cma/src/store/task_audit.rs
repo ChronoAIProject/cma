@@ -17,6 +17,8 @@ use std::{
 
 mod cli;
 mod evidence;
+mod evidence_timing;
+pub(in crate::store) use evidence_timing::{measure as measure_evidence_read, EvidenceRead};
 mod report;
 #[cfg(test)]
 mod tests;

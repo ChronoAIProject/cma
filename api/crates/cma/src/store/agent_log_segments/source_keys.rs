@@ -2,8 +2,10 @@
 use super::capture::preview_budget::PreviewBudget;
 use super::{corrupt, Head};
 use crate::store::{
-    agent_log_integrity::TransactionLogError, durability::majority_collection,
+    agent_log_integrity::TransactionLogError,
+    durability::majority_collection,
     migrations::agent_log_source_keys,
+    task_audit::{measure_evidence_read, EvidenceRead},
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::{
@@ -68,10 +70,12 @@ pub(super) async fn prove_budgeted(
     } else {
         malformed
     };
-    let malformed = malformed
-        .session(&mut *session)
-        .await
-        .map_err(TransactionLogError::Driver)?;
+    let malformed = measure_evidence_read(
+        EvidenceRead::SegmentedPoint,
+        malformed.session(&mut *session),
+    )
+    .await
+    .map_err(TransactionLogError::Driver)?;
     if let Some(budget) = budget.as_deref_mut() {
         match &malformed {
             Some(row) => budget.charge_document(row)?,
@@ -94,8 +98,7 @@ pub(super) async fn prove_budgeted(
     } else {
         outside
     };
-    let outside = outside
-        .session(session)
+    let outside = measure_evidence_read(EvidenceRead::SegmentedPoint, outside.session(session))
         .await
         .map_err(TransactionLogError::Driver)?;
     if let Some(budget) = budget {
