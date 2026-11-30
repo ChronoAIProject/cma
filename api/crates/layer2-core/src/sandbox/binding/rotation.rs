@@ -61,12 +61,8 @@ impl ProviderBinding {
             // Revival reads the current encrypted generation before admitting work.
             next.credential.current = Some(authority);
         } else {
+            // The credential worker owns delivery to the captured runtime.
             next.credential.pending = Some(authority);
-            next.status = SandboxStatus::CredentialRotating;
-            next.work.schedule(
-                SandboxWorkStep::DeliverRotatedCredential,
-                self.updated_at.clone(),
-            );
         }
         next.revision = next.revision.checked_add(1).ok_or_else(conflict)?;
         next.updated_at = self.updated_at.clone();

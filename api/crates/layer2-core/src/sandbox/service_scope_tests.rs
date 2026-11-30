@@ -115,8 +115,7 @@ async fn exact_live_scope_removes_creation_and_added_services_without_changing_r
     assert_eq!(value.lifecycle, before.lifecycle);
     assert_eq!(value.last_activity_at, before.last_activity_at);
     assert_eq!(value.status, SandboxStatus::Active);
-    assert!(value.work.is_due(NOW));
-    assert_eq!(value.work.step, SandboxWorkStep::WaitForCredentialRotation);
+    assert_eq!(value.work, before.work);
 
     let event = SandboxEventKind::ServiceAccessRevised {
         scope: Box::new(scope),
@@ -131,7 +130,9 @@ async fn exact_live_scope_removes_creation_and_added_services_without_changing_r
     };
     store.commit(transaction()).await.unwrap();
     assert!(store.commit(transaction()).await.is_err());
-    assert_eq!(store.get_sandbox(&before.id).await.unwrap(), Some(value));
+    let persisted = store.get_sandbox(&before.id).await.unwrap().unwrap();
+    assert!(persisted.needs_service_access_credential());
+    assert_eq!(persisted, value);
     assert_eq!(
         store
             .sandbox_events(&before.id, 0, 10)
