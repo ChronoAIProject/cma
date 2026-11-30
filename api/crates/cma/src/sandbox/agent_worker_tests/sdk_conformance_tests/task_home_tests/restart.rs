@@ -4,12 +4,14 @@ use layer3_adapter::provider::ProviderSandboxRequest;
 use layer3_adapter::wire::{
     AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame, WireFailure,
 };
-use layer3_adapter::{AgentLaunch, ContentBlock, ConversationChannel, RuntimeObservation};
+use layer3_adapter::{
+    AgentLaunch, ContentBlock, ConversationChannel, PromptIdentity, RuntimeObservation,
+};
 use std::sync::atomic::AtomicBool;
 
 struct RuntimeBoundary {
     backend: InMemoryHostedBackend,
-    prompts: Arc<Mutex<Vec<Vec<ContentBlock>>>>,
+    prompts: Arc<Mutex<Vec<ConversationInput>>>,
     lose_prompt_response: bool,
     close_proofs: Option<Arc<AtomicUsize>>,
     restart_supported: Arc<AtomicBool>,
@@ -121,11 +123,11 @@ impl HostedBackend for RuntimeBoundary {
             let sender = channel.input.clone();
             let prompts = prompts.clone();
             async move {
-                let task = match &input {
-                    ConversationInput::Prompt(content)
-                    | ConversationInput::RecoverablePrompt { content, .. } => Some(content.clone()),
-                    _ => None,
-                };
+                let task = matches!(
+                    &input,
+                    ConversationInput::Prompt(_) | ConversationInput::RecoverablePrompt { .. }
+                )
+                .then(|| input.clone());
                 sender.send(input).await?;
                 if let Some(task) = task {
                     prompts.lock().unwrap().push(task);
@@ -244,12 +246,8 @@ async fn exercise_restart(phase: &str) {
         prompts.lock().unwrap().len(),
         usize::from(phase != "queued")
     );
-    let admitted_message = harness
-        .stored(&identity)
-        .await
-        .conversation
-        .first_message
-        .unwrap();
+    let admitted_conversation = harness.stored(&identity).await.conversation;
+    let admitted_message = admitted_conversation.first_message.as_ref().unwrap();
     assert_eq!(admitted_message.text, original);
     harness.registry.fence(&identity, None, u64::MAX);
     drop(service);
@@ -273,12 +271,8 @@ async fn exercise_restart(phase: &str) {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let detail = first_message(&restarted, &identity).await;
-    let retained_message = harness
-        .stored(&identity)
-        .await
-        .conversation
-        .first_message
-        .unwrap();
+    let conversation = harness.stored(&identity).await.conversation;
+    let retained_message = conversation.first_message.as_ref().unwrap();
     assert_eq!(retained_message.text, original);
     assert_eq!(retained_message.origin_key, admitted_message.origin_key);
     assert_eq!(
@@ -313,7 +307,27 @@ async fn exercise_restart(phase: &str) {
     let turns = transcript["turns"].as_array().unwrap();
     assert_eq!(turns.len(), 1, "{transcript}");
     assert_eq!(turns[0]["owner_message"], original);
-    assert_eq!(prompts.lock().unwrap().len(), 1);
+    let dispatched_conversation = if phase == "queued" {
+        &conversation
+    } else {
+        &admitted_conversation
+    };
+    {
+        let observed = prompts.lock().unwrap();
+        let [ConversationInput::RecoverablePrompt { content, prompt_id }] = observed.as_slice()
+        else {
+            panic!("expected exactly one identified runtime prompt");
+        };
+        assert!(matches!(content.as_slice(), [ContentBlock::Text(text)] if text.text == original));
+        assert_eq!(
+            prompt_id,
+            &PromptIdentity::new(
+                dispatched_conversation.conversation_id.as_deref().unwrap(),
+                dispatched_conversation.runtime_generation.unwrap(),
+                turns[0]["turn_sequence"].as_u64().unwrap(),
+            )
+        );
+    }
     database.drop().await.unwrap();
 }
 
