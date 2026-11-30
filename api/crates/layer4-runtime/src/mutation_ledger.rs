@@ -21,6 +21,13 @@ pub(crate) mod retirement_inventory;
 pub(crate) use queries::ProcessFilter;
 #[cfg(test)]
 mod processes_tests;
+// The fenced runtime dispatcher consumes this interface at the Pod A cutover.
+mod ring;
+#[cfg(test)]
+mod ring_tests;
+pub(crate) use fence::{MutationLifetime, MutationScope};
+pub(crate) use journal::MutationOutcome;
+pub(crate) use ring::{Descendants, Fenced, Mutation, MutationEntry, MutationPermit};
 mod schema;
 #[cfg(test)]
 mod scope_budget_tests;
@@ -49,6 +56,42 @@ impl Ledger {
         store: &str,
     ) -> Result<()> {
         schema::verify_fresh(db, config, store)
+    }
+
+    /// The format publisher owns source validation, stage isolation and durable rename.
+    #[allow(dead_code)]
+    pub(crate) async fn upgrade_staged_indexed_copy(
+        stage: PathBuf,
+        config: RuntimeConfig,
+        pages: u32,
+        source_store: String,
+    ) -> Result<()> {
+        let storage = Storage::open(stage, false, pages)
+            .await?
+            .validate(move |db| schema::upgrade_staged(db, &config, &source_store))
+            .await?;
+        storage.close().await
+    }
+
+    /// Create an isolated sample for the shipped retirement probe.
+    /// Storage refuses any existing path before opening its database.
+    #[allow(dead_code)] // Called by the retirement probe at Pod A integration.
+    pub(crate) async fn create_historical_sample(
+        path: PathBuf,
+        config: RuntimeConfig,
+        pages: u32,
+    ) -> Result<Self> {
+        let expected = config.clone();
+        let storage = Storage::open(path.clone(), true, pages)
+            .await?
+            .validate(move |db| schema::create_historical_sample(db, &expected))
+            .await?;
+        Ok(Self {
+            storage,
+            directory: path,
+            config: Arc::new(config),
+            guard: None,
+        })
     }
 
     pub(crate) async fn open(
@@ -135,7 +178,6 @@ impl Ledger {
                 }
                 if new_normal {
                     crate::ledger_storage::reserve::require(&directory)?;
-                    budget::check(&transaction, config.generation)?;
                 }
                 budget::revision(&transaction)?;
                 transaction.commit().map_err(|_| storage_error())
@@ -196,6 +238,28 @@ fn storage_error() -> RuntimeError {
 
 #[cfg(test)]
 impl Ledger {
+    pub(crate) async fn open_historical_fixture(
+        path: PathBuf,
+        config: RuntimeConfig,
+        create: bool,
+        pages: u32,
+    ) -> Result<Self> {
+        if create {
+            return Self::create_historical_sample(path, config, pages).await;
+        }
+        let expected = config.clone();
+        let storage = Storage::open(path.clone(), false, pages)
+            .await?
+            .validate(move |db| schema::open_historical_fixture(db, &expected, false))
+            .await?;
+        Ok(Self {
+            storage,
+            directory: path,
+            config: Arc::new(config),
+            guard: None,
+        })
+    }
+
     pub(crate) async fn open_fault_vfs(
         path: PathBuf,
         config: RuntimeConfig,

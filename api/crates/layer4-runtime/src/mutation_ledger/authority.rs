@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{fence, invalid, storage_error};
@@ -139,4 +141,144 @@ pub(super) fn decode(
         return Err(invalid());
     }
     Ok(records)
+}
+
+pub(super) struct Historical {
+    pub(super) fence: u64,
+    unresolved: bool,
+}
+
+impl Historical {
+    pub(super) fn require_reconciled(&self) -> Result<()> {
+        if self.unresolved {
+            return Err(crate::failure::RuntimeError::rejected(
+                "runtime_mutation_historical_hold",
+                "historical authority or unfinished effects require reconciliation",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The old workspace key is a physical name. Agent keys use the durable slot ID.
+/// A missing name cannot exclude a legacy workspace effect from the target.
+pub(super) fn historical(
+    db: &Connection,
+    home: &Path,
+    mutation: &super::Mutation,
+) -> Result<Historical> {
+    use super::MutationScope;
+
+    let workspace = mutation.historical_workspace.as_deref();
+    if let Some(name) = workspace {
+        crate::paths::safe_component(name, "historical workspace")?;
+    }
+    let slot = match &mutation.scope {
+        MutationScope::AgentSlot { slot, .. } => Some(slot.as_str()),
+        MutationScope::Workspace { .. } => None,
+        MutationScope::Sandbox => {
+            let unresolved = mutation.descendants == super::Descendants::Invalidate
+                && db
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM operations WHERE status IN (0,1,4))",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .map_err(|_| storage_error())?;
+            return Ok(Historical {
+                fence: 0,
+                unresolved,
+            });
+        }
+    };
+    let worktree = mutation.historical_worktree.as_deref();
+    if let Some(name) = worktree {
+        if slot.is_none() || workspace.is_none() {
+            return Err(invalid());
+        }
+        crate::paths::safe_component(name, "historical worktree")?;
+    }
+    let (high, held): (Option<Vec<u8>>, bool) = db
+        .query_row(
+            "WITH candidates AS (
+                 SELECT high_water,last_absent,
+                        json_extract(resource,'$.kind') AS kind,
+                        json_extract(resource,'$.agent_id')=?1 AS is_slot,
+                        json_extract(resource,'$.workspace')=?2
+                            AND json_extract(resource,'$.name')=?3 AS exact_worktree
+                 FROM authority
+                 WHERE json_extract(resource,'$.agent_id')=?1
+                    OR (json_extract(resource,'$.kind')='worktree'
+                        AND (?2 IS NULL OR json_extract(resource,'$.workspace')=?2)
+                        AND (?3 IS NULL OR json_extract(resource,'$.name')=?3))
+             )
+             SELECT max(CASE WHEN is_slot OR (kind='worktree' AND exact_worktree) THEN high_water END),
+                 coalesce(max(CASE WHEN kind='agent_home' AND last_absent IS NOT NULL THEN 1
+                    WHEN kind='worktree' AND (?2 IS NULL OR
+                        (?1 IS NOT NULL AND (?3 IS NULL OR last_absent IS NOT NULL))) THEN 1
+                    ELSE 0 END),0)
+             FROM candidates",
+            params![slot, workspace, worktree],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|_| storage_error())?;
+
+    let pending = db
+        .query_row(
+            "SELECT EXISTS(
+             SELECT 1 FROM operations WHERE status IN (0,1,4) AND (
+                 coalesce(json_extract(CAST(identity AS TEXT),'$.subject.agent_id'),
+                          json_extract(CAST(identity AS TEXT),'$.subject.request.agent_id'))=?1
+                 OR (json_extract(CAST(identity AS TEXT),'$.subject.workspace') IS NOT NULL
+                     AND (?2 IS NULL OR json_extract(CAST(identity AS TEXT),'$.subject.workspace')=?2)
+                     AND (?3 IS NULL OR json_extract(CAST(identity AS TEXT),'$.subject.name')=?3))
+             )
+         )",
+            params![slot, workspace, worktree],
+            |row| row.get(0),
+        )
+        .map_err(|_| storage_error())?;
+    let destructive_workspace = matches!(mutation.scope, MutationScope::Workspace { .. })
+        && mutation.descendants == super::Descendants::Invalidate;
+    let unresolved = held
+        || pending
+        || (destructive_workspace && pending_workspace_descendant(db, home, workspace)?);
+    Ok(Historical {
+        fence: high.as_deref().map(fence::decode).transpose()?.unwrap_or(0),
+        unresolved,
+    })
+}
+
+fn pending_workspace_descendant(
+    db: &Connection,
+    home: &Path,
+    workspace: Option<&str>,
+) -> Result<bool> {
+    let mut statement = db
+        .prepare("SELECT identity FROM operations WHERE status IN (0,1,4)")
+        .map_err(|_| storage_error())?;
+    let mut rows = statement.query([]).map_err(|_| storage_error())?;
+    while let Some(row) = rows.next().map_err(|_| storage_error())? {
+        let bytes: Vec<u8> = row.get(0).map_err(|_| invalid())?;
+        let operation: Operation = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        let member = match operation.subject {
+            Subject::AddWorktree { workspace, .. } | Subject::RemoveWorktree { workspace, .. } => {
+                Some(workspace)
+            }
+            Subject::OpenAgent { cwd, .. } => {
+                crate::worktree::parse_path(home, Path::new(&cwd)).map(|(workspace, _)| workspace)
+            }
+            _ => None,
+        };
+        // Some old slot operations carry no workspace proof. Destruction
+        // requires positive evidence that each unsettled child is elsewhere.
+        if member
+            .as_deref()
+            .zip(workspace)
+            .is_none_or(|(member, target)| member == target)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
