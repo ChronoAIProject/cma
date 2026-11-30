@@ -423,6 +423,7 @@ pub(super) fn adapter_failure(error: AdapterError) -> WorkerFailure {
         }
         AdapterError::Rejected(_)
         | AdapterError::AdmittedSandboxSpecDrift
+        | AdapterError::NativePoolBindingUidMismatch
         | AdapterError::NativePoolConfigurationDrift
         | AdapterError::DesktopFailed
         | AdapterError::SkillUpgradeRefused(_)
