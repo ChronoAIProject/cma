@@ -364,21 +364,24 @@ fn usage_metric_row_lifecycle_schema_and_wire_contract_match() {
             .any(|field| field == "lifecycle"),
         "lifecycle must stay optional on UsageMetricRow"
     );
+    let statuses = [
+        "provisioning",
+        "active",
+        "pausing",
+        "paused",
+        "reviving",
+        "rotating",
+        "retiring",
+        "failed",
+        "retired",
+    ];
     assert_eq!(
         row["properties"]["status"]["enum"],
-        serde_json::json!([
-            "provisioning",
-            "installing",
-            "active",
-            "pausing",
-            "paused",
-            "reviving",
-            "credential_rotating",
-            "rotating",
-            "failed",
-            "retiring",
-            "retired"
-        ])
+        serde_json::json!(statuses)
+    );
+    assert_eq!(
+        schemas["UsageMetricQuery"]["properties"]["filters"]["properties"]["statuses"]["items"],
+        row["properties"]["status"]
     );
 
     let lifecycle = &schemas["UsageMetricLifecycle"];
@@ -433,6 +436,15 @@ fn usage_metric_row_lifecycle_schema_and_wire_contract_match() {
         operation_purpose: Some("image_rotation".into()),
         parked_runtime_update: Some(true),
     });
+    for status in statuses {
+        sample.status = status.into();
+        sample.lifecycle.as_mut().unwrap().status = Some(status.into());
+        let value = wire::value(&sample);
+        assert_eq!(value["status"], status);
+        assert_eq!(value["lifecycle"]["status"], status);
+    }
+    sample.status = "rotating".into();
+    sample.lifecycle.as_mut().unwrap().status = Some("rotating".into());
     let parked_wire = wire::value(&sample);
     assert!(parked_wire.pointer("/lifecycle/result").is_none());
     assert_eq!(

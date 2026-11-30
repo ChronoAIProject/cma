@@ -1,4 +1,5 @@
 //! Complete public schemas, including explicit gaps and lossless large integers.
+use layer2_core::sandbox::lifecycle::SandboxStatus;
 use serde_json::{json, Value};
 fn reference(name: &str) -> Value {
     json!({"$ref":format!("#/components/schemas/{name}")})
@@ -18,7 +19,17 @@ pub(super) fn schemas() -> Value {
     let boolean = json!({"type":"boolean"});
     let quantity = reference("UsageMetricQuantity");
     let integer = reference("UsageMetricInteger");
-    let status = json!({"type":"string","enum":["provisioning","installing","active","pausing","paused","reviving","credential_rotating","rotating","failed","retiring","retired"]});
+    let status = json!({"type":"string","enum":[
+        SandboxStatus::Provisioning,
+        SandboxStatus::Active,
+        SandboxStatus::Pausing,
+        SandboxStatus::Paused,
+        SandboxStatus::Reviving,
+        SandboxStatus::Rotating,
+        SandboxStatus::Retiring,
+        SandboxStatus::Failed,
+        SandboxStatus::Retired,
+    ]});
     let filter_properties = json!({"owner":nullable(json!({"type":"string","minLength":1,"maxLength":256})),
         "statuses":array(status.clone()),"runtime_version":nullable(json!({"type":"string","minLength":1,"maxLength":512})),
         "sandbox_id":nullable(json!({"type":"string","pattern":"^sbx_[a-f0-9]{32}$"})),
