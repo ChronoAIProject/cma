@@ -4,7 +4,9 @@ use layer2_core::profiles::{
 };
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use layer2_core::sandbox::store::{AgentStore, InMemorySandboxStore};
-use layer2_core::sandbox::{Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState};
+use layer2_core::sandbox::{
+    Agent, AgentOrigin, AgentStatus, AgentWorkState, AgentWorkStep, ConversationState,
+};
 use layer2_core::{
     AgentId, AgentProfileId, RuntimeCapabilities, SandboxId, SubjectId, WorkspaceId, WorktreeId,
 };
@@ -176,4 +178,13 @@ async fn schedule_missing_binds_ordinary_revision_and_distinguishes_recovery_err
     let scheduled = store.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(scheduled.work.step, AgentWorkStep::PublishConnection);
     assert_eq!(scheduled.revision, agent.revision + 1);
+    let replacement = handler(store.clone(), Err(RecoveryError::Unavailable));
+    assert_eq!(
+        replacement.schedule_missing(&target, &registry).await,
+        MissingRecovery::AlreadyScheduled
+    );
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap().unwrap(),
+        scheduled
+    );
 }

@@ -1,7 +1,9 @@
 use super::*;
 use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
-use layer2_core::sandbox::store::AgentConnectionRecoveryCandidate;
-use layer2_core::sandbox::AgentWorkStep;
+use layer2_core::sandbox::store::{
+    apply_agent_connection_recovery, AgentConnectionRecoveryApplication,
+    AgentConnectionRecoveryCandidate,
+};
 
 impl LiveAgentRegistry {
     pub(in crate::sandbox::live_agents) async fn recover_unresolved(
@@ -107,11 +109,21 @@ impl DurableAgentConnectionLossHandler {
             Ok(false) => {}
             Err(_) => return StoreUnavailable,
         }
-        if candidate.work_step == AgentWorkStep::PublishConnection {
-            return AlreadyScheduled;
-        }
         if !candidate.recovery_eligible {
-            return NotEligible;
+            // Use the same classification as the store before considering
+            // capacity routing. An admitted publication already owns recovery.
+            let request = candidate.restart_request(now_rfc3339());
+            return match apply_agent_connection_recovery(&current, &request) {
+                Ok(AgentConnectionRecoveryApplication::Complete(
+                    AgentConnectionRecoveryOutcome::AlreadyScheduled,
+                )) => AlreadyScheduled,
+                Ok(_) => NotEligible,
+                Err(error) => {
+                    tracing::warn!(agent_id = %candidate.agent_id, %error,
+                        "Unable to classify existing Agent connection recovery");
+                    StoreUnavailable
+                }
+            };
         }
         if let Some(recovery) = self.capacity_restart.get() {
             match recovery.route(&candidate.agent_id).await {
