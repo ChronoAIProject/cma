@@ -5,6 +5,7 @@ use layer2_core::sandbox::store::{
     AgentStore, Page, PageRequest, SandboxStoreError, MAX_PAGE_SIZE,
 };
 use layer2_core::sandbox::Agent;
+use layer2_core::sandbox_shard_id;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::IndexOptions;
 use mongodb::{Collection, IndexModel};
@@ -137,6 +138,7 @@ pub(super) fn agent_document(agent: &Agent) -> Result<Document, SandboxStoreErro
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
         "owner": agent.owner.as_str(),
         "sandbox_id": agent.sandbox_id.as_str(),
+        "shard_id": i32::from(sandbox_shard_id(agent.sandbox_id.as_str())),
         "workspace_id": agent.workspace_id.as_str(),
         "worktree_id": agent.worktree_id.as_str(),
         "creation_key": &agent.creation_key,
@@ -229,6 +231,7 @@ pub(super) fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError
     if !string_field_matches(document, "_id", agent.id.as_str())
         || !string_field_matches(document, "owner", agent.owner.as_str())
         || !string_field_matches(document, "sandbox_id", agent.sandbox_id.as_str())
+        || !valid_shard_projection(document, sandbox_shard_id(agent.sandbox_id.as_str()))
         || !string_field_matches(document, "workspace_id", agent.workspace_id.as_str())
         || !string_field_matches(document, "worktree_id", agent.worktree_id.as_str())
         || !string_field_matches(document, "creation_key", &agent.creation_key)
@@ -281,6 +284,27 @@ async fn classify_miss(
             Ok(SandboxStoreError::Conflict)
         }
     }
+}
+
+fn valid_shard_projection(document: &Document, bucket: u16) -> bool {
+    match document.get("shard_id") {
+        // Historical rows remain readable before backfill. Scoped work requires
+        // the persisted bucket in its query and cannot claim a missing shard.
+        None => true,
+        Some(Bson::Int32(shard)) => *shard == i32::from(bucket),
+        Some(Bson::Int64(shard)) => *shard == i64::from(bucket),
+        Some(_) => false,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn agent_shard_projection_validates_stored_bucket_and_type() {
+    assert!(valid_shard_projection(&doc! {}, 37));
+    assert!(valid_shard_projection(&doc! {"shard_id": 37_i32}, 37));
+    assert!(valid_shard_projection(&doc! {"shard_id": 37_i64}, 37));
+    assert!(!valid_shard_projection(&doc! {"shard_id": 38_i32}, 37));
+    assert!(!valid_shard_projection(&doc! {"shard_id": "37"}, 37));
 }
 
 #[async_trait::async_trait]
