@@ -110,7 +110,6 @@ function StreamEntryView({
             <MessageContent
               content={delivery.content}
               streaming={!retained && message.status === 'streaming'}
-              literal={message.livePrefixUnverified}
             />
           )}
           {canDeliver && delivery.references ? (

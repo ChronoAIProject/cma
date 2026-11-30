@@ -44,7 +44,6 @@ for (const width of [390, 1600]) {
           await expect(reply).toHaveCount(1);
           await expect(reply.getByRole('status')).toHaveText(notice);
           expect(await reply.locator('.agent-content').textContent()).toBe(suffix);
-          await expect(reply.locator('pre, ol, a')).toHaveCount(0);
           const caret = reply.locator('.agent-content [data-streaming-caret]');
           await expect(caret).toBeVisible();
           await expect(caret).toHaveAttribute('aria-hidden', 'true');

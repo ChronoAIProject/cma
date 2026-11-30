@@ -82,23 +82,12 @@ export const MessageContent = memo(function MessageContent({
   content,
   streaming = false,
   inertResources = false,
-  literal = false,
 }: {
   readonly content: string;
   readonly streaming?: boolean;
   readonly inertResources?: boolean;
-  readonly literal?: boolean;
 }) {
   const access = useContext(MessageMediaContext);
-  if (literal)
-    return (
-      <div className="agent-content" data-streaming={streaming ? '' : undefined}>
-        <p>
-          {content}
-          {streaming && content.trim() ? <span data-streaming-caret="" aria-hidden="true" /> : null}
-        </p>
-      </div>
-    );
   return (
     <CodeStreamingContext.Provider value={streaming}>
       <div className="agent-content" data-streaming={streaming ? '' : undefined}>

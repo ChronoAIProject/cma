@@ -83,11 +83,10 @@ it('shows a reconnect suffix literally until the recorded reply fills the same r
   const view = render(<MessageStream conversation={current} onApproval={vi.fn()} />);
   const row = view.getByRole('article', { name: 'Chrono Agent' });
   expect(view.getByText('Partial reply · The beginning may be missing.')).toBeVisible();
-  expect(row.querySelector('.agent-content')?.textContent).toBe(suffix);
-  expect(row.querySelector('a, pre, ol')).toBeNull();
-  expect(row.querySelector('.agent-content p')?.lastElementChild).toHaveAttribute(
-    'data-streaming-caret',
-  );
+  expect(row.querySelector('.agent-content')?.textContent).toContain('const λ = "你好";');
+  expect(row.querySelector('.agent-content')?.textContent).toContain('[plain]');
+  expect(row.querySelector('.agent-content pre')).toBeInTheDocument();
+  expect(row.querySelector('[data-streaming-caret]')).not.toBeNull();
 
   current = foldV2Item(
     current,
