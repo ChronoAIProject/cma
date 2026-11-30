@@ -14,8 +14,8 @@ use layer2_core::sandbox::store::{
     AgentWorkPublication, AgentWorkPublicationLineage, AgentWorkPublicationParents,
 };
 use layer2_core::sandbox::{
-    AgentLogKind, AgentOperationDelivery, AgentRestartControl, AgentStopReason, AgentWorkReceipt,
-    SandboxEventKind,
+    AgentLogKind, AgentOperationDelivery, AgentOperationFailure, AgentRestartControl,
+    AgentStopReason, AgentWorkReceipt, SandboxEventKind,
 };
 use layer3_adapter::AgentProcessAction;
 
@@ -281,9 +281,20 @@ async fn record_runtime_loss(f: &Fixture) {
         settled.work.failure.unwrap(),
         CommandFailure {
             code: CommandFailureCode::RuntimeLost,
-            at,
+            at: at.clone(),
         }
     );
+    // The historical row retains the terminal operation and the stale first message.
+    let mut agent = f.store.get_agent(&f.agent.id).await.unwrap().unwrap();
+    let operation = agent.conversation.operation.as_mut().unwrap();
+    assert_eq!(operation.sequence, dispatch.operation_sequence);
+    operation
+        .retire_lost_runtime(
+            AgentOperationFailure::new("runtime_lost", "the native write became uncertain", at)
+                .unwrap(),
+        )
+        .unwrap();
+    replace_agent_fixture(&f.store, &agent).await;
 }
 
 async fn claim_protected_stop(store: &MongoSandboxStore, current: Agent, at: &str) -> Agent {
