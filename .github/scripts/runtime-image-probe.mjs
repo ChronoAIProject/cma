@@ -20,6 +20,7 @@ export const historicalChecks = [
 export const checks = [
   'installed-artifacts', 'non-root-read-only', 'empty-volume-initialization',
   'fenced-bootstrap-replay', 'workspace-replay-retains-files', 'slot-replay-retains-files',
+  'slot-prepare-retains-identity', 'slot-restart-retains-conversation',
   'slot-purge-removes-live-paths', 'github-api-proxy',
   'daemon-writer-active', 'agent-home-helper-aliases', 'agent-shell-inherited-path',
   'retained-home-content',
@@ -221,6 +222,10 @@ const operation = {
   slotPurge: '3b8a2198c8a029587542b2162c2c604ef51f54414590489998dbc551c2f5553c',
   github2: '7b3c1417bec9c43e364b7018819ce716c2aeb0ddf5b5db7a3287e172a51328b5',
   github3: '8efd15bfebc644e0bf2307b264c684ffc26ea320c34e796f0acfc7e8440fc40c',
+  // DeterministicKeyTree("release-image-probe", "release-image-slot-operation", 3).
+  prepare: 'aa3bd7536df40c68089ba192dbe558a68d177b3c3bd41771461ed7f8bf935ea7',
+  stop: '3a8deac291cd24bb4d0eedb5eb3bb673621fe405f2a7a2e2ff13a0b374bb0c33',
+  restart: 'f6733c934d6213049fbdf30c1306344af45c5cf2e7c73d7140ddd07da906c715',
 };
 
 async function workspaceProof(base, token, runtime, requestHttp, responseJson) {
@@ -248,13 +253,36 @@ async function workspaceProof(base, token, runtime, requestHttp, responseJson) {
   return published.receipt.workspace;
 }
 
-async function slotProof(base, token, runtime, workspace, requestHttp, responseJson, complete) {
+export async function qualifySlotControls(issue, provenance, plan, opened, credential, complete) {
+  const authority_fence = provenance.originating_fence;
+  const { resources, conversation_id } = opened;
+  const { launch } = plan;
+  const slot = resources.agent_id;
+  const control = async (t, request, receipt) => {
+    assert.deepEqual(await issue('/runtime/control', { t, d: { authority_fence, provenance, request } }),
+      { t, d: { authority_fence, receipt: { rt_op_id: request.rt_op_id, ...receipt } } });
+  };
+  await control('prepare_agent_resources_v4', {
+    rt_op_id: operation.prepare, credential, resources: plan.resources, conversation_id, launch,
+  }, { resources, conversation_id });
+  complete('slot-prepare-retains-identity');
+  await control('stop_agent', { rt_op_id: operation.stop, slot }, { slot, live_processes: 0 });
+  await control('restart_agent', { rt_op_id: operation.restart, agent: {
+    agent_id: slot, conversation_id, cwd: resources.worktree_path, home: resources.home, launch,
+  } }, { reopened: { agent_id: slot, conversation_id } });
+  complete('slot-restart-retains-conversation');
+}
+
+async function slotProof(base, token, runtime, workspace, credential, requestHttp, responseJson, complete) {
   const slot = 'ci-batch-agent';
   const worktree = { workspace: workspace.name, name: slot };
   const shell = [
     'while IFS= read -r request; do',
     '  case "$request" in',
-    `    *session/new*) result='{"sessionId":"smoke-conversation"}' ;;`,
+    `    *session/new*) test ! -e .cma-probe-conversation || exit 1`,
+    `      printf '%s\\n' smoke-conversation > .cma-probe-conversation; result='{"sessionId":"smoke-conversation"}' ;;`,
+    `    *session/load*) session=$(printf '%s\\n' "$request" | jq -er .params.sessionId) || exit 1`,
+    `      test "$session" = "$(cat .cma-probe-conversation)" || exit 1; result='{}' ;;`,
     `    *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;`,
     '  esac',
     '  id=$(printf "%s\n" "$request" | jq -c .id)',
@@ -264,7 +292,7 @@ async function slotProof(base, token, runtime, workspace, requestHttp, responseJ
   const issue = async (path, request) => {
     const response = await requestHttp(base + path, request, token);
     assert.equal(response.status, 200);
-    return responseJson(response, [token]);
+    return responseJson(response, [token, credential.value]);
   };
   const origin = { originating_fence: 2, runtime, workspace_id: workspace.workspace_id };
   const open = { authority_fence: 2, provenance: origin, request: {
@@ -279,6 +307,7 @@ async function slotProof(base, token, runtime, workspace, requestHttp, responseJ
   assert.equal(saved.receipt.conversation_id, 'smoke-conversation');
   const resources = saved.receipt.resources;
   assert.equal(resources.agent_id, slot);
+  assert.equal(resources.base_commit, workspace.resolved_commit);
   assert.equal(resources.worktree_path, join(workspace.path, '.worktrees', slot));
   assert.equal(resources.home, join('/home/cma/.cma/agents', slot, 'home'));
   assert.ok(lstatSync(resources.worktree_path).isDirectory());
@@ -296,6 +325,8 @@ async function slotProof(base, token, runtime, workspace, requestHttp, responseJ
   assert.equal(readFileSync(dirty, 'utf8'), 'retained work');
   assert.equal(readFileSync(instructions, 'utf8'), 'owner-edited profile');
   complete('slot-replay-retains-files');
+  await qualifySlotControls(issue, { ...origin, originating_fence: 3 }, open.request, saved.receipt, credential, complete);
+  assert.equal(readFileSync(dirty, 'utf8'), 'retained work');
   const purged = await issue('/runtime/agents/' + slot + '/purge', {
     authority_fence: 4, provenance: { ...origin, originating_fence: 4 },
     request: { rt_op_id: operation.slotPurge, slot, worktree },
@@ -320,22 +351,23 @@ export async function probe(onStage = () => {}) {
   const token = process.env.CHRONO_RUNTIME_CONTROL_TOKEN;
   const homeIdentity = process.env.CHRONO_RUNTIME_HOME_IDENTITY;
   const base = 'http://127.0.0.1:9090';
-  const { bootstrapPath, bootstrapRequest, assertInstallReceipt, negotiatedStatus,
+  const { bootstrapPath, bootstrapRequest, assertInstallReceipt, assertReadiness, negotiatedStatus,
     requestHttp, responseJson } = await import('./runtime-bootstrap-probe.mjs');
   assert.match(token, /^[0-9a-f]{64}$/);
   assert.match(homeIdentity, /^[A-Za-z0-9_-]{43}$/);
+  let ready;
   for (let attempt = 0; ; attempt += 1) {
     try {
-      const response = await fetch('http://127.0.0.1:9090/ready', {
-        signal: AbortSignal.timeout(1000), redirect: 'error',
-      });
-      assert.deepEqual(await response.json(), { status: 'ready', phase: 'provisioned' });
+      const response = await fetch(base + '/readyz', { signal: AbortSignal.timeout(1000), redirect: 'error' });
+      assert.equal(response.status, 200);
+      ready = await responseJson(response);
       break;
     } catch {
       assert.ok(attempt < 29, 'runtime did not become provisioned');
       await delay(1000);
     }
   }
+  assertReadiness(ready, 'provisioned');
   onStage(checks[0]);
   const artifacts = {};
   for (const [name, path] of Object.entries({
@@ -365,8 +397,6 @@ export async function probe(onStage = () => {}) {
   initializeEmptyVolume(onStage);
   initializeEmptyVolume(onStage, true);
   complete('empty-volume-initialization');
-  const ready = await (await requestHttp(base + '/readyz')).json();
-  assert.match(ready.boot_id, /^[0-9a-f]{32}$/);
   const runtime = await negotiatedStatus(base, { t: 'runtime_status',
     sandbox_id: process.env.CHRONO_SANDBOX_ID, generation: 1, home_identity: homeIdentity },
     token, ready.boot_id);
@@ -396,7 +426,7 @@ export async function probe(onStage = () => {}) {
   complete('fenced-bootstrap-replay');
   const workspace = await workspaceProof(base, token, runtime, requestHttp, responseJson);
   complete('workspace-replay-retains-files');
-  const slot = await slotProof(base, token, runtime, workspace, requestHttp, responseJson, complete);
+  const slot = await slotProof(base, token, runtime, workspace, credential, requestHttp, responseJson, complete);
   await githubProxyProbe(credential, async (fixture) => {
     const generation = fixture.custody_generation;
     const fence = generation + 1;

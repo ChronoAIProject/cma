@@ -69,8 +69,7 @@ export function statusRequest(request) {
 
 export const bootstrapPath = '/runtime/bootstrap';
 export const ledgerMediaType = 'application/vnd.cma.runtime-ledger-status.v4+json';
-export const statusAccept = [ledgerMediaType, 'application/vnd.chrono.cma.agent-resources-status+json',
-  'application/vnd.chrono.cma.agent-process-restart-status.v1+json'].join(', ');
+export const statusAccept = ledgerMediaType;
 const hex = /^[0-9a-f]{64}$/;
 const bootId = /^[0-9a-f]{32}$/;
 const counterNames = ['revision', 'receipt_scopes', 'operations', 'terminal',
@@ -137,16 +136,14 @@ export function validateLedgerStatus(value, runtime, previousBoot, expected = {}
   const { ledger, runtime: status } = value;
   for (const field of ['sandbox_id', 'generation', 'home_identity']) assert.equal(status[field], runtime[field]);
   const capabilityFlags = ['agent_browser', 'agent_filesystem', 'agent_attachment_upload',
-    'agent_skill_install', 'agent_skill_upgrade', 'agent_model_catalog', 'agent_resource_preparation',
-    'agent_process_restart', 'exact_github_credential_route', 'github_repository_scope'];
+    'agent_skill_install', 'agent_skill_upgrade', 'agent_model_catalog',
+    'exact_github_credential_route', 'github_repository_scope'];
   const coreFields = ['sandbox_id', 'generation', 'home_identity', 'boot_id',
     'installation_ready', 'credential_ready', 'restore_pending', 'agent_processes'];
   fields(status, [...coreFields, ...capabilityFlags.filter(field => Object.hasOwn(status, field))]);
   for (const field of capabilityFlags) if (Object.hasOwn(status, field)) assert.equal(typeof status[field], 'boolean');
   assert.equal(status.agent_skill_install, true);
   assert.equal(status.agent_model_catalog, true);
-  assert.equal(status.agent_resource_preparation, true);
-  assert.equal(status.agent_process_restart, true);
   assert.match(status.boot_id, bootId);
   if (runtime.boot_id !== undefined) assert.equal(status.boot_id, runtime.boot_id);
   if (previousBoot !== undefined) assert.notEqual(status.boot_id, previousBoot);

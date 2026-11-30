@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { assertPublicHomeSeed, sha256, waitForWriterProgress } from './runtime-image-probe.mjs';
+import { assertPublicHomeSeed, qualifySlotControls, sha256, waitForWriterProgress } from './runtime-image-probe.mjs';
 import { assertInstallReceipt, assertInstallReplay, bootstrapPayloadSha256, bootstrapRequest, responseJson } from './runtime-bootstrap-probe.mjs';
 import { pins, validateEvidence, validateHistoricalEvidence } from './runtime-image-evidence.mjs';
 
@@ -48,6 +48,51 @@ test('runtime response readback bounds bytes before decoding and rejects sensiti
   assert.equal(cancelled, true);
   await assert.rejects(responseJson(new Response(Buffer.from([0xff]))), TypeError);
   await assert.rejects(responseJson(new Response('{"value":"private-marker"}'), ['private-marker']));
+});
+
+test('v4 slot qualification refuses failed preparation and mismatched retained restart receipts', async () => {
+  const provenance = { originating_fence: 3, workspace_id: 'workspace-fixture', runtime: {
+    sandbox_id: 'sandbox-fixture', generation: 1, home_identity: 'a'.repeat(43), boot_id: 'b'.repeat(32),
+  } };
+  const slot = 'agent-fixture';
+  const launch = { program: '/bin/sh', args: ['-c', 'exit 0'] };
+  const plan = { launch, resources: { agent_id: slot, worktree: { workspace: 'project', name: slot }, base: 'a'.repeat(40) } };
+  const credential = { value: 'synthetic-credential', custody_generation: 1 };
+  const resources = { agent_id: slot, worktree_path: '/project/.worktrees/agent-fixture',
+    home: '/agents/agent-fixture/home', branch: 'agent-fixture', base_commit: plan.resources.base };
+  const conversation_id = 'retained-conversation';
+  const reopened = { agent_id: slot, conversation_id };
+  const commands = [
+    ['prepare_agent_resources_v4', { credential, resources: plan.resources, conversation_id, launch }, { resources, conversation_id }],
+    ['stop_agent', { slot }, { slot, live_processes: 0 }],
+    ['restart_agent', { agent: { ...reopened, cwd: resources.worktree_path, home: resources.home, launch } }, { reopened }],
+  ];
+  const complete = ['slot-prepare-retains-identity', 'slot-restart-retains-conversation'];
+  for (const fault of ['prepare-refused', 'prepare-mismatch', 'restart-refused', 'restart-mismatch', null]) {
+    const checks = [];
+    const opIds = new Set();
+    const issue = async (path, { t, d }) => {
+      assert.equal(path, '/runtime/control');
+      const [tag, payload, receipt] = commands[opIds.size];
+      assert.equal(t, tag);
+      const { rt_op_id, ...request } = d.request;
+      assert.match(rt_op_id, /^[0-9a-f]{64}$/);
+      assert.ok(!opIds.has(rt_op_id));
+      opIds.add(rt_op_id);
+      assert.deepEqual(d, { authority_fence: 3, provenance, request: { rt_op_id, ...payload } });
+      const response = { t, d: { authority_fence: 3, receipt: { rt_op_id, ...structuredClone(receipt) } } };
+      if (t === 'prepare_agent_resources_v4' && fault === 'prepare-refused') throw new Error('prepare refused');
+      if (t === 'restart_agent' && fault === 'restart-refused') throw new Error('restart refused');
+      if (t === 'prepare_agent_resources_v4' && fault === 'prepare-mismatch') response.d.receipt.resources.home = '/other/home';
+      if (t === 'restart_agent' && fault === 'restart-mismatch') response.d.receipt.reopened.conversation_id = 'new-conversation';
+      return response;
+    };
+    const run = qualifySlotControls(issue, provenance, plan, { resources, conversation_id }, credential, value => checks.push(value));
+    if (fault === null) await run;
+    else await assert.rejects(run, fault.endsWith('refused') ? / refused$/ : { code: 'ERR_ASSERTION' });
+    assert.equal(opIds.size, fault?.startsWith('prepare') ? 1 : 3);
+    assert.deepEqual(checks, complete.slice(0, fault === null ? 2 : fault.startsWith('prepare') ? 0 : 1));
+  }
 });
 
 test('historical v1 passes its original artifact rules and valid v2 passes the new rules', () => {

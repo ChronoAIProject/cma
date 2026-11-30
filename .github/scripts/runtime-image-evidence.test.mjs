@@ -232,8 +232,7 @@ test('restart status requires installed state, changed boot and exact clean runt
   const { t, ...identity } = statusRequest(request);
   assert.equal(t, 'runtime_status');
   const status = { ...identity, boot_id: '2'.repeat(32), installation_ready: true,
-    credential_ready: false, restore_pending: false, agent_processes: 0, agent_skill_install: true, agent_model_catalog: true,
-    agent_resource_preparation: true, agent_process_restart: true };
+    credential_ready: false, restore_pending: false, agent_processes: 0, agent_skill_install: true, agent_model_catalog: true };
   const ledger = { format: 'indexed', counters: { store_id: '00000000-0000-0000-0000-000000000001',
     revision: 1, receipt_scopes: 1, operations: 1, terminal: 1, max_terminal_per_scope: 1,
     admitted: 0, started: 0, indeterminate: 0, authority: 1, logical_processes: 0,
@@ -259,13 +258,12 @@ test('restart status requires installed state, changed boot and exact clean runt
   assert.throws(() => restart({ ...envelope, ledger: { ...ledger,
     counters: { ...ledger.counters, operations: 2 } } }));
   for (const flag of ['agent_resource_preparation', 'agent_process_restart']) {
-    const changed = { ...status, [flag]: false };
-    assert.throws(() => restart({ ...envelope, runtime: changed }));
-    delete changed[flag];
-    assert.throws(() => restart({ ...envelope, runtime: changed }));
+    assert.throws(() => restart({ ...envelope, runtime: { ...status, [flag]: true } }));
   }
   assertReadiness({ status: 'ready', phase: 'installed', boot_id: status.boot_id }, 'installed');
+  assertReadiness({ status: 'ready', phase: 'provisioned', boot_id: status.boot_id }, 'provisioned');
   assert.throws(() => assertReadiness({ status: 'ready', phase: 'provisioned', boot_id: status.boot_id }, 'installed'));
+  assert.throws(() => assertReadiness({ status: 'ready', phase: 'installed', boot_id: status.boot_id }, 'provisioned'));
 });
 
 test('combined evidence requires all bootstrap checks from the same executable', () => {
