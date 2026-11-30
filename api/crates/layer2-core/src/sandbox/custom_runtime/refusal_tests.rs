@@ -161,7 +161,7 @@ fn custom_runtime_requires_idle_work_and_eligible_lifecycle() {
                     members: vec![layer3_adapter::agent_sandbox::NativePoolMember {
                         name: "member".into(),
                         uid: "sandbox-uid".into(),
-                        pvc_uid: Some("pvc-uid".into()),
+                        pvc_uid: Some("home-storage-uid".into()),
                     }],
                 });
                 native.cleaned = true;
