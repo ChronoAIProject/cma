@@ -18,6 +18,7 @@ export class LocalUsageMetrics {
   readonly creates: { admin: boolean; input: UsageMetricQuery; id: string }[] = [];
   readonly reports = new Map<string, UsageMetricReport>();
   presentationRows?: UsageMetricRow[];
+  filterPresentationRows?: (search: string) => UsageMetricRow[];
   allocatedPeriod?: (query: UsageMetricQuery) => UsageMetricRow['allocated_period'];
   summaryCount?: (query: UsageMetricQuery) => number;
   runningCount?: (query: UsageMetricQuery) => number;
@@ -29,6 +30,11 @@ export class LocalUsageMetrics {
   pending = false;
   /** Read-only session exposure; the test may change it after an admin save. */
   measuredVisible = false;
+
+  private presentedRows(search: string) {
+    return this.filterPresentationRows?.(search) ?? this.presentationRows;
+  }
+
   async session(page: Page, capabilities = ['use_own_sandboxes']) {
     await page.route('**/auth/session', (route) =>
       route.fulfill({
@@ -111,8 +117,9 @@ export class LocalUsageMetrics {
               this.runningCount?.(input) ?? (input.filters?.search === 'empty' ? 0 : 18000),
           },
         };
-        if (this.presentationRows && report.summary) {
-          const selected = input.filters?.search === 'empty' ? [] : this.presentationRows;
+        const rows = this.presentedRows(report.query.filters.search);
+        if (rows && report.summary) {
+          const selected = report.query.filters.search === 'empty' ? [] : rows;
           const allocated = { ...report.summary.allocated_period };
           const capacity = { ...report.summary.total_allocated_capacity };
           for (const field of [
@@ -237,6 +244,7 @@ export class LocalUsageMetrics {
             ),
           });
         const second = url.searchParams.has('cursor');
+        const rows = this.presentedRows(report.query.filters.search);
         return route.fulfill({
           json: {
             report_id: id,
@@ -246,14 +254,14 @@ export class LocalUsageMetrics {
               report.query.filters.statuses.includes('retired')
                 ? []
                 : (
-                    this.presentationRows ?? [
+                    rows ?? [
                       {
                         ...metricRow,
                         ...(second ? { sandbox_id: 'sbx-2', name: 'Second page Sandbox' } : {}),
                       },
                     ]
                   ).map(owned),
-            next: this.presentationRows || second ? null : 'page-two',
+            next: rows || second ? null : 'page-two',
             total_count: report.summary?.sandbox_count,
           },
         });

@@ -28,6 +28,7 @@ struct Probe {
     omit_platform_receipt: AtomicBool,
     blocked: AtomicBool,
     entered: tokio::sync::Notify,
+    release: tokio::sync::Notify,
     bodies: Mutex<Vec<serde_json::Value>>,
     timeouts: Mutex<Vec<Duration>>,
 }
@@ -50,7 +51,7 @@ impl RelayTransport for Probe {
                 .push(serde_json::from_slice(&body).unwrap());
             self.entered.notify_one();
             if self.blocked.load(Ordering::SeqCst) {
-                futures_util::future::pending::<()>().await;
+                self.release.notified().await;
             }
             if self.lost.load(Ordering::SeqCst) {
                 return Err(TransportError::Unavailable);
@@ -416,6 +417,8 @@ async fn outbound_revoked_owner_credential_and_expiry_are_never_dispatched() {
 
 #[path = "outbound_media.rs"]
 mod media;
+#[path = "outbound_runtime_policy.rs"]
+mod runtime_policy;
 
 #[tokio::test]
 async fn outbound_harmless_channel_rekey_does_not_revoke_reviewed_message() {

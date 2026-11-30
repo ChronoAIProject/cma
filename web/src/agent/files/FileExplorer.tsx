@@ -20,7 +20,7 @@ import {
   FileLocation,
   UploadRecoveryAlert,
 } from './FileExplorerFrame';
-import { FileToolbar } from './FileToolbar';
+import { FileToolbar, type FileToolbarFocus } from './FileToolbar';
 import { FileRail } from './FileRail';
 import { canPreviewFile, FilePreview, imageType, textContent } from './FilePreview';
 import { ImagePreview } from './ImagePreview';
@@ -91,6 +91,7 @@ export function FileExplorer({
     text: string;
     action: (currentFile?: AgentFileEntry) => void;
   }>();
+  const toolbar = useRef<FileToolbarFocus>(null);
   const lifetime = useRef<AbortController | undefined>(undefined);
   const listingRequest = useRef<AbortController | undefined>(undefined);
   const readRequest = useRef<AbortController | undefined>(undefined);
@@ -390,6 +391,7 @@ export function FileExplorer({
         onSelect={(file) => guardDraft(() => void openFile(file))}
       />
       <FileToolbar
+        ref={toolbar}
         hidden={hidden}
         onHidden={setHidden}
         busy={busy}
@@ -414,6 +416,7 @@ export function FileExplorer({
         notice={notice}
         downloading={downloading}
         confirm={confirm?.text}
+        restoreFocus={() => toolbar.current?.focusAfterDismiss()}
         onDismissError={() => setError(undefined)}
         onDismissNotice={() => setNotice(undefined)}
         onCancel={() => setConfirm(undefined)}

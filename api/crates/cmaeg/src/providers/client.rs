@@ -36,6 +36,7 @@ pub struct ProviderClient {
     tracking_required: bool,
     pub(super) turn_trace_enabled: bool,
     pub(super) context_diagnostics_enabled: bool,
+    runtime_policy: Option<Arc<dyn cma_runtime_policy::RuntimePolicyReader>>,
 }
 
 impl ProviderClient {
@@ -93,6 +94,7 @@ impl ProviderClient {
             tracking_required: false,
             turn_trace_enabled: false,
             context_diagnostics_enabled: false,
+            runtime_policy: None,
         })
     }
 
@@ -103,7 +105,9 @@ impl ProviderClient {
             config.provider_request_timeout,
             config.provider_max_inflight,
         )?;
-        client.context_diagnostics_enabled = super::context_retry::diagnostics::config::enabled()?;
+        let diagnostics = super::context_retry::diagnostics::config::enabled()?;
+        client =
+            client.with_runtime_policy(crate::runtime_policy::environment(config, diagnostics)?);
         client.execution_verifiers =
             Arc::new(crate::turns::execution_receipt::ExecutionVerifiers::new(
                 config.turns.provider_execution_attribution_enabled,
@@ -129,6 +133,21 @@ impl ProviderClient {
 
     pub fn provider_count(&self) -> usize {
         self.providers.len()
+    }
+    /// Attach the shared policy used by provider reads and Gateway admission.
+    pub fn with_runtime_policy(
+        mut self,
+        policy: Arc<dyn cma_runtime_policy::RuntimePolicyReader>,
+    ) -> Self {
+        self.runtime_policy = Some(policy);
+        self
+    }
+    pub(crate) fn runtime_policy_for_operation(
+        &self,
+    ) -> Option<cma_runtime_policy::OperationPolicy> {
+        self.runtime_policy
+            .as_ref()
+            .map(|reader| reader.for_operation(std::time::Instant::now()))
     }
     pub fn with_execution_verifiers(
         mut self,
