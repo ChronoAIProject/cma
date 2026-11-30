@@ -429,6 +429,10 @@ async fn native_pool_admission_retains_marked_uncertain_dispatch_after_sealing()
             labels: Some([("cma/control-plane".into(), "deployment".into())].into()),
             ..Default::default()
         }),
+        patch_spec: Some(serde_json::json!({
+            "replicas":0, "sandboxTemplateRef":{"name":binding.template_name},
+            "updateStrategy":{"type":"OnReplenish"},
+        })),
     });
     writer
         .append_dispatch_audit(&permit, "writer", &request)
@@ -466,6 +470,21 @@ async fn native_pool_admission_retains_marked_uncertain_dispatch_after_sealing()
             .get_str("cma/control-plane")
             .unwrap(),
         "deployment"
+    );
+    let spec = marker.get_document("patch_spec").unwrap();
+    assert_eq!(
+        spec.get_document("sandboxTemplateRef")
+            .unwrap()
+            .get_str("name")
+            .unwrap(),
+        binding.template_name
+    );
+    assert_eq!(
+        spec.get_document("updateStrategy")
+            .unwrap()
+            .get_str("type")
+            .unwrap(),
+        "OnReplenish"
     );
     assert_eq!(row.get_str("state").unwrap(), "dispatched");
     assert!(!collector.close_for_retirement(&binding).await.unwrap());
