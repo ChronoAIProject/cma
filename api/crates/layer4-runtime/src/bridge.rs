@@ -8,11 +8,13 @@ use layer3_adapter::agent_capacity_recovery::{
     CapacityRecoveryConfirmation, CapacityRecoveryError, CapacityRecoveryNativeProof,
     CapacityRecoveryRequest,
 };
-use layer3_adapter::{AgentLaunch, ConversationId};
+use layer3_adapter::{AgentLaunch, AgentSlot, ConversationId};
 use tokio::sync::{mpsc, Mutex};
 
 #[path = "bridge_observation.rs"]
 mod observation;
+#[cfg(test)]
+use observation::publish_native as publish;
 #[path = "bridge_open_diagnostics.rs"]
 mod open_diagnostics;
 use open_diagnostics::OpenDiagnostics;
@@ -105,6 +107,8 @@ pub(crate) struct Bridge {
     writer_session_root: Option<i32>,
     observation: Option<Arc<Mutex<observation::NativeObservation>>>,
     startup: Arc<observation::Startup>,
+    launch_operation_id: String,
+    slot: AgentSlot,
     capacity_recovery: Mutex<recovery::LeaseState>,
     stale_turn: Option<Arc<Mutex<Option<stale_turn::Stop>>>>,
 }
@@ -193,6 +197,8 @@ impl Bridge {
             writer_session_root,
             observation,
             startup,
+            launch_operation_id: launch.operation_id.clone(),
+            slot: launch.agent_id.clone(),
             capacity_recovery: Mutex::new(recovery::LeaseState::default()),
             stale_turn,
         })

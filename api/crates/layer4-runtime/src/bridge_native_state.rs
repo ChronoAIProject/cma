@@ -108,13 +108,15 @@ impl Bridge {
                 )),
             }
         };
-        tokio::select! {
+        let verified = tokio::select! {
             biased;
             _ = self.ended() => Err(io::Error::new(io::ErrorKind::BrokenPipe, "native process exited during startup")),
             result = tokio::time::timeout_at(deadline, verify) => {
                 result.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "native conversation startup timed out"))?
             }
-        }
+        }?;
+        self.retained_output.bind_conversation(verified.clone());
+        Ok(verified)
     }
 
     async fn startup_call(

@@ -184,12 +184,31 @@ async fn publish(
         let _ = reply.send(result);
         return;
     }
-    if let (Some(stale_turn), Some(observation)) = (&observer.stale_turn, &observer.native) {
+    publish_native(
+        frame,
+        output,
+        pending,
+        retained_output,
+        &observer.native,
+        observer.stale_turn.as_deref(),
+    )
+    .await;
+}
+
+pub(super) async fn publish_native(
+    frame: Vec<u8>,
+    output: &tokio::sync::broadcast::Sender<Outbound>,
+    pending: &Arc<Mutex<Pending>>,
+    retained_output: &OutputRetention,
+    observation: &Option<Arc<Mutex<NativeObservation>>>,
+    stale_turn: Option<&Mutex<Option<stale_turn::Stop>>>,
+) {
+    if let (Some(stale_turn), Some(observation)) = (stale_turn, observation) {
         if stale_turn::observe_fence(stale_turn, retained_output, observation, &frame).await {
             return;
         }
     }
-    if let Some(observation) = &observer.native {
+    if let Some(observation) = observation {
         // A full output window can await an ACK. Mark the in-flight boundary
         // instead of holding a state lock across backpressure.
         observation.lock().await.pending_output = true;
