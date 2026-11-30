@@ -253,6 +253,7 @@ impl Workspace {
         let failure = self
             .failed
             .clone()
+            .filter(|failure| failure.class != Self::REMOVAL_SANDBOX_PAUSED_CLASS)
             .ok_or(SandboxStoreError::WorkspaceRecoveryConflict)?;
         let mut recovery = match &self.work.prepare_recovery {
             Some(value) => {

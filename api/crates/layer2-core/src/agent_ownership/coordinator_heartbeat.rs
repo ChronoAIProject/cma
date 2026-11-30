@@ -18,9 +18,11 @@ impl OwnershipCoordinator {
         }
         let started = Instant::now();
         let established_deadline = *self.member_deadline.lock().unwrap();
-        let heartbeat = tokio::time::timeout(
-            Duration::from_millis(STORE_DEADLINE_MS),
-            self.store.heartbeat(&self.instance_id, false),
+        let store_until = started + Duration::from_millis(STORE_DEADLINE_MS);
+        let heartbeat = tokio::time::timeout_at(
+            store_until,
+            self.store
+                .heartbeat_until(&self.instance_id, store_until.min(established_deadline)),
         );
         let heartbeat = tokio::time::timeout_at(established_deadline, heartbeat)
             .await

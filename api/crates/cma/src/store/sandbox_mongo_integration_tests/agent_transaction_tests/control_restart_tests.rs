@@ -10,6 +10,7 @@ use layer3_adapter::{
 use std::time::{Duration, SystemTime};
 
 mod cancellation;
+pub(in crate::store::sandbox_mongo_integration_tests) mod first_message_stop;
 mod publication_tests;
 mod retiring_runtime;
 
@@ -371,6 +372,15 @@ async fn stopped_agent(store: &MongoSandboxStore) -> (Agent, AgentRestartSource)
 }
 
 async fn stop_fixture(store: &MongoSandboxStore, ready: Agent) -> (Agent, AgentRestartSource) {
+    stop_fixture_at(store, ready, NOW, MINUTE).await
+}
+
+pub(in crate::store::sandbox_mongo_integration_tests) async fn stop_fixture_at(
+    store: &MongoSandboxStore,
+    ready: Agent,
+    requested_at: &str,
+    stopped_at: &str,
+) -> (Agent, AgentRestartSource) {
     let mut sandbox = store.get_sandbox(&ready.sandbox_id).await.unwrap().unwrap();
     let mut home = SandboxHome::reserve(
         &sandbox.id,
@@ -404,7 +414,7 @@ async fn stop_fixture(store: &MongoSandboxStore, ready: Agent) -> (Agent, AgentR
         runtime_id: "test-runtime".into(),
         runtime_version: "test-version".into(),
         provision_generation: Some(runtime.runtime.generation),
-        bound_at: NOW.into(),
+        bound_at: requested_at.into(),
     });
     sandbox.lifecycle.home = Some(Box::new(home));
     sandbox.lifecycle.runtime_generation_high_water = runtime.runtime.generation;
@@ -422,7 +432,7 @@ async fn stop_fixture(store: &MongoSandboxStore, ready: Agent) -> (Agent, AgentR
         .schedule_agent_stop(AgentStopRequest {
             target: AgentControlTarget::from(&ready),
             reason: AgentStopReason::Owner,
-            requested_at: NOW.into(),
+            requested_at: requested_at.into(),
         })
         .await
         .unwrap()
@@ -439,14 +449,16 @@ async fn stop_fixture(store: &MongoSandboxStore, ready: Agent) -> (Agent, AgentR
         step: AgentWorkStep::CloseProcess,
         operation_id: close.operation_id,
         request_sha256: close.request_sha256,
-        completed_at: MINUTE.into(),
+        completed_at: stopped_at.into(),
     };
     stopped.work.receipts.push(closed.clone());
-    stopped.work.schedule(AgentWorkStep::None, MINUTE.into());
+    stopped
+        .work
+        .schedule(AgentWorkStep::None, stopped_at.into());
     stopped
         .transition(
             AgentStatus::Stopped,
-            MINUTE.into(),
+            stopped_at.into(),
             Some(AgentStopReason::Owner),
         )
         .unwrap();

@@ -1,5 +1,6 @@
 use super::*;
 use layer3_adapter::agent_sandbox::NativeClaimGuardReason;
+use layer3_adapter::AdapterError;
 
 #[test]
 fn readiness_guard_remains_retryable_without_replacement_authority() {

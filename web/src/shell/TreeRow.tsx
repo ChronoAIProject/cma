@@ -26,6 +26,8 @@ interface TreeRowProps {
   readonly label: string;
   readonly accessibleLabel?: string;
   readonly actionTargetLabel?: string;
+  readonly disambiguationContext?: string;
+  readonly controlsId?: string;
   readonly icon: ReactNode;
   readonly meta?: ReactNode;
   readonly route?: AppRoute;
@@ -57,6 +59,8 @@ export function TreeRow({
   label,
   accessibleLabel,
   actionTargetLabel,
+  disambiguationContext,
+  controlsId,
   icon,
   meta,
   route,
@@ -95,6 +99,9 @@ export function TreeRow({
         <span className="tree-row__name" title={label}>
           {label}
         </span>
+        {disambiguationContext === undefined ? null : (
+          <span className="sr-only">{` ${disambiguationContext}${meta === undefined ? '' : ' '}`}</span>
+        )}
         {meta === undefined ? null : <span className="tree-row__meta">{meta}</span>}
       </span>
     </>
@@ -128,7 +135,9 @@ export function TreeRow({
           type="button"
           className="tree-row__disclosure"
           tabIndex={-1}
-          aria-label={`${expanded === true ? 'Collapse' : 'Expand'} ${label}`}
+          aria-label={`${expanded === true ? 'Collapse' : 'Expand'} ${actionTarget}`}
+          aria-expanded={expanded === true}
+          aria-controls={controlsId}
           onClick={onToggle}
         >
           {expanded === true ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}
@@ -142,6 +151,12 @@ export function TreeRow({
           className="tree-row__label"
           tabIndex={-1}
           aria-current={selected ? 'page' : undefined}
+          aria-expanded={
+            onActivate === undefined && onToggle !== undefined ? expanded === true : undefined
+          }
+          aria-controls={
+            onActivate === undefined && onToggle !== undefined ? controlsId : undefined
+          }
           onClick={onActivate ?? onToggle}
         >
           {labelContent}

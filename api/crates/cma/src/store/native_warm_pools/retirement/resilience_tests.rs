@@ -99,6 +99,56 @@ fn standard_policy_superseded_enforces_strict_asymmetric_generation_and_preserve
 }
 
 #[test]
+fn standard_policy_superseded_retires_older_same_image_default_size_only_not_custom_or_tied() {
+    let mut old_default = crate::warm_pools::tests::target();
+    old_default.id = "std-default-old".into();
+    old_default.activated_at = Some(DateTime::from_millis(10));
+    old_default.agent_plan_activated_at = Some(DateTime::from_millis(100));
+    old_default.plan.config_sha256 = "a".repeat(64);
+
+    let mut new_default = old_default.clone();
+    new_default.id = "std-default-new".into();
+    new_default.agent_plan_activated_at = Some(DateTime::from_millis(101));
+    new_default.plan.config_sha256 = "b".repeat(64);
+    new_default.plan.spec.cpu_millis *= 2;
+    new_default.plan.spec.memory_mib *= 2;
+
+    // Older deployment-activated default size with shared activated_at is superseded; never reverse.
+    assert!(standard_policy_superseded(&old_default, &new_default));
+    assert!(!standard_policy_superseded(&new_default, &old_default));
+    assert!(!standard_policy_superseded(&new_default, &new_default));
+
+    // Legacy deployment-activated default (activated_at without agent_plan_activated_at) is superseded.
+    let mut legacy_default = old_default.clone();
+    legacy_default.id = "std-default-legacy".into();
+    legacy_default.agent_plan_activated_at = None;
+    assert!(standard_policy_superseded(&legacy_default, &new_default));
+    assert!(!standard_policy_superseded(&new_default, &legacy_default));
+
+    // Older activated_at with older agent_plan_activated_at is superseded; newer activated_at is refused.
+    let mut older_activation = old_default.clone();
+    older_activation.activated_at = Some(DateTime::from_millis(9));
+    assert!(standard_policy_superseded(&older_activation, &new_default));
+    let mut newer_activation = old_default.clone();
+    newer_activation.activated_at = Some(DateTime::from_millis(11));
+    assert!(!standard_policy_superseded(&newer_activation, &new_default));
+
+    // Tied agent_plan_activated_at refuses both directions.
+    let mut tied = new_default.clone();
+    tied.agent_plan_activated_at = old_default.agent_plan_activated_at;
+    assert!(!standard_policy_superseded(&old_default, &tied));
+    assert!(!standard_policy_superseded(&tied, &old_default));
+
+    // Operator-created custom size (unactivated) on the same policy is never superseded by size change.
+    let mut custom_size = old_default.clone();
+    custom_size.id = "std-custom-size".into();
+    custom_size.activated_at = None;
+    custom_size.agent_plan_activated_at = None;
+    custom_size.plan.config_sha256 = "c".repeat(64);
+    assert!(!standard_policy_superseded(&custom_size, &new_default));
+}
+
+#[test]
 fn historical_candidate_filter_checks_only_activated_images() {
     let filter = historical_candidate_filter(
         doc! {"plan.deployment": "test", "machine": {"$ne": true}},
@@ -253,8 +303,20 @@ async fn racing_managers_cannot_retire_both_same_image_standard_pools() {
         Err(WarmPoolError::Conflict)
     ));
 
-    // Activate P1 then P2 under the transactional activation fence.
+    // Activate P1; a second already-activated legacy target cannot usurp it,
+    // while a fresh replacement policy P2 activates strictly above P1.
     store_a.activate(&p1.id).await.unwrap();
+    assert!(matches!(
+        store_b.activate(&p2.id).await,
+        Err(WarmPoolError::Conflict)
+    ));
+    db_a.collection::<Document>(COLLECTION)
+        .update_one(
+            doc! {"_id": &p2.id},
+            doc! {"$set": {"activated_at": mongodb::bson::Bson::Null}},
+        )
+        .await
+        .unwrap();
     store_b.activate(&p2.id).await.unwrap();
     let p1 = store_a.find(&p1.id).await.unwrap().unwrap();
     let p2 = store_b.find(&p2.id).await.unwrap().unwrap();

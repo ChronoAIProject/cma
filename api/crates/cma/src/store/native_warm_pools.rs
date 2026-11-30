@@ -412,7 +412,17 @@ impl PoolTargetStore for MongoNativeWarmPools {
                 doc! {"replicas":i64::from(body.target_replicas),"at":DateTime::now()},
             );
         }
-        let update = doc! {"$set":fields,"$inc":{"revision":1_i64}};
+        let revision = body.expected_revision as i64 + 1;
+        fields.insert("revision", revision);
+        fields.insert(
+            "operator_resize",
+            doc! {"$cond": [
+                {"$eq": [{"$type": "$binding"}, "object"]},
+                {"revision": revision, "pool_uid": "$binding.uid", "template_uid": "$binding.template_uid"},
+                mongodb::bson::Bson::Null,
+            ]},
+        );
+        let update = vec![doc! {"$set": fields}];
         let updated = self
             .targets
             .find_one_and_update(filter, update)
