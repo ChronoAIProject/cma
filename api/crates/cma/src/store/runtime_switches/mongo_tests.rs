@@ -12,6 +12,8 @@ use uuid::Uuid;
 
 use super::*;
 
+mod cancel_confirmation;
+
 #[tokio::test]
 #[ignore = "requires a disposable Mongo replica set with enableTestCommands"]
 async fn runtime_settings_transactions_reconcile_uncertain_commit_and_replay_activity() {
