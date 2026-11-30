@@ -75,6 +75,7 @@ jobs:
           python3 .github/scripts/omarchy-close-browser-tests.py
           python3 .github/scripts/omarchy-browser-input-tests.py
           node --test .github/scripts/omarchy-browser-page.test.cjs
+          node --test .github/scripts/omarchy-codex-aliases.test.mjs
           node --test .github/scripts/desktop-seccomp.test.mjs
       -
         # Warns before, and fails by name after, a key that signs a pinned
