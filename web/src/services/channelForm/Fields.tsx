@@ -51,6 +51,7 @@ export function TextField({
   pattern,
   minLength,
   maxLength,
+  type = 'text',
 }: {
   path?: string;
   label: string;
@@ -63,6 +64,7 @@ export function TextField({
   pattern?: string;
   minLength?: number;
   maxLength?: number;
+  type?: 'text' | 'url';
 } & (
   { readOnly: true; onChange?: never } | { readOnly?: false; onChange: (value: string) => void }
 )) {
@@ -107,7 +109,7 @@ export function TextField({
           pattern={pattern}
           minLength={minLength}
           maxLength={maxLength}
-          type={secret ? 'password' : 'text'}
+          type={secret ? 'password' : type}
           autoComplete={secret ? 'new-password' : 'off'}
           required={required}
         />

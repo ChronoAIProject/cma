@@ -11,6 +11,7 @@ import {
   type NewChannelDraft,
 } from './channelForm/newChannelDraft';
 import { validateConnectorFields } from './channelForm/connectorValidation';
+import { hasInvalidMcpServerUrl, validateMcpServerUrls } from './channelForm/mcpServerUrl';
 import { channelNameRequired } from './channelForm/ChannelPolicyFields';
 import { validateReplyFields } from './channelForm/replyValidation';
 import { revealInvalidField } from './channelForm/AdvancedFields';
@@ -144,6 +145,8 @@ export function ChannelEditor({
   }
   const checkingCustomSupport = create && customExecutionWaiting(discovery, draft);
   const additional = section.kind === 'consumer' && section.id !== 'default';
+  const editingProfile = create || (section.kind === 'consumer' && section.id === 'default');
+  const invalidMcpServers = editingProfile && hasInvalidMcpServerUrl(profile);
   const limitErrors = routingLimitErrors(routing);
   const invalidRoutingLimits =
     section.kind === 'channel' && Object.values(limitErrors).some(Boolean);
@@ -237,6 +240,7 @@ export function ChannelEditor({
         ? nodeCredentials(credentials, section, projected)
         : channelCredentials(credentials, projected, true);
       if (kind === 'channel') {
+        if (editingProfile) validateMcpServerUrls(projected);
         validateConnectorFields(projected);
         validateReplyFields(projected, baseline ? channelDraft(baseline) : undefined);
         validateRelayAuthoring(
@@ -379,7 +383,7 @@ export function ChannelEditor({
             <Button
               type="submit"
               variant="primary"
-              disabled={!writable || busy || checkingCustomSupport}
+              disabled={!writable || busy || checkingCustomSupport || invalidMcpServers}
             >
               {checkingCustomSupport
                 ? discovery.status === 'loading'
