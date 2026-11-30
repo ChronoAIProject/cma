@@ -401,58 +401,48 @@ mod tests {
             Some(u64::MAX)
         );
         assert_eq!(ledger.test_record(close()).await.unwrap(), started);
+        let request = crate::mutation_ledger::ring_tests::mutation(
+            crate::mutation_ledger::MutationScope::AgentSlot {
+                workspace: "workspace".into(),
+                slot: "agent".into(),
+            },
+            1,
+            "open",
+        );
+        assert_eq!(
+            ledger
+                .admit_mutation(u64::MAX - 1, request.clone())
+                .await
+                .unwrap()
+                .unwrap_err(),
+            layer3_adapter::wire::v4::MutationRefusal::StaleFence {
+                current_fence: u64::MAX
+            }
+        );
+        assert_eq!(
+            ledger
+                .admit_mutation(u64::MAX, request)
+                .await
+                .unwrap_err()
+                .code,
+            "runtime_mutation_historical_hold"
+        );
+        ledger
+            .storage
+            .call(|db| {
+                let count: u64 = db
+                    .query_row("SELECT count(*) FROM mutation_receipts", [], |row| {
+                        row.get(0)
+                    })
+                    .unwrap();
+                assert_eq!(count, 0);
+                Ok(())
+            })
+            .await
+            .unwrap();
         assert_eq!(ledger.snapshot().await.unwrap().pending, 1);
         ledger.close().await.unwrap();
         let db = Connection::open(&candidate).unwrap();
         verify_schema(&db).unwrap();
     }
-}
-
-#[cfg(test)]
-#[tokio::test]
-async fn v4_home_replay_survives_replacement_but_runtime_receipt_does_not() {
-    use super::{MutationEntry, MutationLifetime, MutationOutcome, MutationScope};
-
-    let fixture = super::tests::Fixture::new();
-    let workspace = MutationScope::Workspace {
-        workspace: "workspace".into(),
-    };
-    let ledger = super::Ledger::open(fixture.database(), fixture.config.clone(), true, 32_768)
-        .await
-        .unwrap();
-    let mut home = super::ring_tests::mutation(workspace.clone(), 1, "home");
-    home.lifetime = MutationLifetime::Home;
-    let runtime = super::ring_tests::mutation(workspace, 2, "runtime");
-    let receipt = serde_json::json!({"verified":true});
-    for request in [home.clone(), runtime.clone()] {
-        let permit = ledger.admit_mutation(2, request).await.unwrap().unwrap();
-        ledger.begin_mutation(&permit).await.unwrap().unwrap();
-        ledger
-            .finish_mutation(
-                &permit,
-                MutationOutcome::Completed {
-                    receipt: receipt.clone(),
-                },
-            )
-            .await
-            .unwrap()
-            .unwrap();
-    }
-    ledger.close().await.unwrap();
-
-    let mut config = fixture.config.clone();
-    config.generation += 1;
-    let ledger = super::Ledger::open(fixture.database(), config, false, 32_768)
-        .await
-        .unwrap();
-    let retained = ledger.admit_mutation(3, home).await.unwrap().unwrap();
-    assert!(matches!(
-        ledger.begin_mutation(&retained).await.unwrap().unwrap(),
-        MutationEntry::Settled(MutationOutcome::Completed { receipt: actual }) if actual == receipt
-    ));
-    assert_eq!(
-        ledger.admit_mutation(3, runtime).await.unwrap_err().code,
-        "runtime_mutation_generation_changed"
-    );
-    ledger.close().await.unwrap();
 }

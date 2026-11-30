@@ -31,7 +31,10 @@ pub(super) fn mutation(scope: MutationScope, origin: u64, action: &'static str) 
         originating_fence: origin,
         fingerprint: Sha256::digest(format!("immutable request {origin}")).into(),
         descendants: Descendants::Preserve,
-        lifetime: MutationLifetime::Runtime,
+        lifetime: MutationLifetime::Runtime {
+            boot_id: "a".repeat(32),
+        },
+        historical_workspace: None,
     }
 }
 

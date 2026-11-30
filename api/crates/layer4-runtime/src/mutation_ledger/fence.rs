@@ -76,3 +76,28 @@ pub(super) fn parent_superseded() -> RuntimeError {
         "the parent resource no longer authorizes this mutation",
     )
 }
+
+#[derive(Clone, Debug)]
+pub(crate) enum MutationLifetime {
+    /// A filesystem effect on the exact retained home.
+    Home,
+    /// A boot-local effect. Supply the current supervisor's verified boot ID.
+    Runtime { boot_id: String },
+}
+
+impl MutationLifetime {
+    pub(super) fn binding(&self, generation: [u8; 8]) -> Result<([u8; 8], Option<&str>)> {
+        match self {
+            Self::Home => Ok(([0; 8], None)),
+            Self::Runtime { boot_id }
+                if boot_id.len() == 32
+                    && boot_id
+                        .bytes()
+                        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) =>
+            {
+                Ok((generation, Some(boot_id)))
+            }
+            Self::Runtime { .. } => Err(invalid()),
+        }
+    }
+}

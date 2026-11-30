@@ -5,7 +5,9 @@ use std::time::Instant;
 use layer3_adapter::wire::v4::MutationRefusal;
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::{fence, invalid, storage_error, Ledger, MutationOutcome, MutationScope};
+use super::{
+    fence, invalid, storage_error, Ledger, MutationLifetime, MutationOutcome, MutationScope,
+};
 use crate::failure::{Result, RuntimeError};
 
 pub(super) const RECEIPTS_PER_SCOPE: i64 = 256;
@@ -24,6 +26,8 @@ pub(crate) struct Mutation {
     pub(crate) fingerprint: [u8; 32],
     pub(crate) descendants: Descendants,
     pub(crate) lifetime: MutationLifetime,
+    /// Physical workspace name from the verified route or local slot binding.
+    pub(crate) historical_workspace: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,23 +35,6 @@ pub(crate) enum Descendants {
     Preserve,
     Invalidate,
     ActivateOnSuccess,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum MutationLifetime {
-    /// The receipt proves a filesystem effect on the exact retained home.
-    Home,
-    /// The receipt also proves an effect on this runtime generation.
-    Runtime,
-}
-
-impl MutationLifetime {
-    fn binding(self, generation: [u8; 8]) -> [u8; 8] {
-        match self {
-            Self::Home => [0; 8],
-            Self::Runtime => generation,
-        }
-    }
 }
 
 /// A permit is scoped to the accepted fence, store incarnation, runtime generation,
@@ -101,6 +88,7 @@ struct StoredIdentity {
     fingerprint: Vec<u8>,
     parents: [i64; 2],
     generation: Vec<u8>,
+    boot_id: Option<String>,
     rank: i64,
     descendants: i64,
 }
@@ -229,6 +217,13 @@ impl Ledger {
                     Ok(current) if current != permit.fence => return Err(invalid()),
                     Ok(_) => {}
                 }
+                let historical = super::authority::historical(&tx, &permit.mutation)?;
+                if permit.fence < historical.fence {
+                    return Ok(Err(MutationRefusal::StaleFence {
+                        current_fence: historical.fence,
+                    }));
+                }
+                historical.require_reconciled()?;
                 if store_id(&tx)? != permit.store {
                     return Err(invalid());
                 }
@@ -275,14 +270,22 @@ fn admit(
     {
         return Err(invalid());
     }
-    if let Err(refusal) = check_fence(db, &scope, accepted)? {
-        return Ok(Err(refusal));
+    let current = match check_fence(db, &scope, accepted)? {
+        Err(refusal) => return Ok(Err(refusal)),
+        Ok(current) => current,
+    };
+    let historical = super::authority::historical(db, &mutation)?;
+    if accepted < historical.fence {
+        return Ok(Err(MutationRefusal::StaleFence {
+            current_fence: current.max(historical.fence),
+        }));
     }
+    historical.require_reconciled()?;
     let parents = mutation.scope.parent_barriers(db)?;
     let stored = identity(db, &mutation.rt_op_id)?;
     let new = stored.is_none();
     let origin = fence::encode(mutation.originating_fence);
-    let binding = mutation.lifetime.binding(generation);
+    let (binding, boot_id) = mutation.lifetime.binding(generation)?;
     let rank = if let Some(stored) = stored {
         if stored.scope != scope
             || stored.action != mutation.action
@@ -298,7 +301,7 @@ fn admit(
         if stored.parents != parents {
             return Err(fence::parent_superseded());
         }
-        if stored.generation != binding {
+        if stored.generation != binding || stored.boot_id.as_deref() != boot_id {
             return Err(generation_changed());
         }
         stored.rank
@@ -341,10 +344,10 @@ fn admit(
         .map_err(|_| storage_error())?;
         db.execute(
             "INSERT INTO mutation_receipts
-                (scope,operation,action,origin,fingerprint,sandbox_barrier,workspace_barrier,generation,admission_rank,descendants)
-             VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (scope,operation,action,origin,fingerprint,sandbox_barrier,workspace_barrier,generation,boot_id,admission_rank,descendants)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             params![scope, mutation.rt_op_id, mutation.action, origin.as_slice(), mutation.fingerprint.as_slice(),
-                parents[0], parents[1], binding.as_slice(), current_rank, mutation.descendants.value()],
+                parents[0], parents[1], binding.as_slice(), boot_id, current_rank, mutation.descendants.value()],
         ).map_err(|_| storage_error())?;
         current_rank
     } else {
@@ -386,12 +389,12 @@ fn check_fence(db: &Connection, scope: &str, accepted: u64) -> Fenced<u64> {
 
 fn identity(db: &Connection, id: &str) -> Result<Option<StoredIdentity>> {
     db.query_row(
-        "SELECT scope,action,origin,fingerprint,sandbox_barrier,workspace_barrier,generation,admission_rank,descendants
+        "SELECT scope,action,origin,fingerprint,sandbox_barrier,workspace_barrier,generation,boot_id,admission_rank,descendants
          FROM mutation_receipts WHERE operation=?",
         [id],
         |row| Ok(StoredIdentity {
             scope: row.get(0)?, action: row.get(1)?, origin: row.get(2)?, fingerprint: row.get(3)?,
-            parents: [row.get(4)?, row.get(5)?], generation: row.get(6)?, rank: row.get(7)?, descendants: row.get(8)?,
+            parents: [row.get(4)?, row.get(5)?], generation: row.get(6)?, boot_id: row.get(7)?, rank: row.get(8)?, descendants: row.get(9)?,
         }),
     ).optional().map_err(|_| storage_error())
 }
@@ -405,8 +408,8 @@ fn store_id(db: &Connection) -> Result<Vec<u8>> {
 
 fn generation_changed() -> RuntimeError {
     RuntimeError::rejected(
-        "runtime_mutation_generation_changed",
-        "the original mutation belongs to another runtime generation",
+        "runtime_mutation_runtime_changed",
+        "the original mutation belongs to another runtime generation or boot",
     )
 }
 
