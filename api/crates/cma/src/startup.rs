@@ -102,6 +102,9 @@ async fn start_pool_recovery(
 ) -> Result<(), String> {
     #[cfg(test)]
     hold_pool_recovery_for_test().await?;
+    if admission.is_draining() {
+        return Ok(());
+    }
     if let Some(controller) = pointer {
         let (writer_ready, booting) = watch::channel(false);
         controller.register_boot().await?;
@@ -109,6 +112,9 @@ async fn start_pool_recovery(
             "runtime_pointer_heartbeat",
             controller.spawn_heartbeat(booting, shutdown.subscribe()),
         );
+        if admission.is_draining() {
+            return Ok(());
+        }
         if !controller.following_configured() {
             controller
                 .set_following(false)
