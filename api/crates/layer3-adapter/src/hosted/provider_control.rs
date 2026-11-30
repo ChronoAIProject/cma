@@ -281,30 +281,6 @@ impl ProviderHostedControlTransport {
         Ok(Some(lease))
     }
 
-    pub(super) async fn open_on_receiver_lease(
-        &self,
-        endpoint: &RuntimeEndpoint,
-        launch: &FencedRequest<AgentLaunch>,
-        ownership: &ownership::ReceiverLease,
-    ) -> crate::Result<ResponseFrame> {
-        let request = RequestFrame::OpenAgent(launch.clone());
-        self.require_supported_operation(&request)?;
-        tracing::debug!(
-            stage = "open_receiver_lease_reuse",
-            "Open reuses its live receiver lease"
-        );
-        crate::reopen_diagnostics::measure(
-            "open_wire",
-            self.exchange_on_receiver(
-                endpoint,
-                Some(ownership),
-                Some(&launch.request.agent_id),
-                || self.control_exchange(endpoint, &request),
-            ),
-        )
-        .await
-    }
-
     fn control_exchange<'a>(
         &'a self,
         endpoint: &'a RuntimeEndpoint,
@@ -318,14 +294,6 @@ impl ProviderHostedControlTransport {
             let reads_status = matches!(request, RequestFrame::RuntimeStatus(_));
             let exchange = async {
                 if endpoint.native_binding().is_some() {
-                    let lane = if self.native_close_agent_lane
-                        && matches!(request, RequestFrame::CloseAgent(_))
-                        && crate::owner_protocol::current_authority().is_some()
-                    {
-                        native_pool::NativeHttpLane::CloseAgent
-                    } else {
-                        native_pool::NativeHttpLane::Control
-                    };
                     let body = serde_json::to_vec(request).map_err(|_| {
                         AdapterError::Rejected("runtime request could not be encoded".into())
                     })?;
@@ -337,7 +305,10 @@ impl ProviderHostedControlTransport {
                             url,
                             body,
                             super::super::provider_http::CONTROL_RESPONSE_BYTES,
-                            (lane, request_capacity_class(request)),
+                            (
+                                native_pool::NativeHttpLane::Control,
+                                request_capacity_class(request),
+                            ),
                         ),
                     )
                     .await?;
@@ -450,46 +421,11 @@ fn decode_native_control_reply(
     Ok(response)
 }
 
-// Exhaustive classification prevents a new operation from silently borrowing reserve.
+// Only cache publication can borrow the control reserve on the tagged route.
 fn request_capacity_class(request: &RequestFrame) -> RuntimeWorkloadClass {
-    match request {
-        RequestFrame::RuntimeStatus(_)
-        | RequestFrame::Resources
-        | RequestFrame::ToolProxyStatus(_)
-        | RequestFrame::WorkspaceRemovalSupport(_)
-        | RequestFrame::ListAgentFiles(_)
-        | RequestFrame::ReadAgentFile(_)
-        | RequestFrame::CaptureAgent(_)
-        | RequestFrame::ProveAgentProcessClosed(_)
-        | RequestFrame::OpenAgent(_)
-        | RequestFrame::BrowserControl(_)
-        | RequestFrame::Browser(_)
-        | RequestFrame::UploadAgentAttachment(_)
-        | RequestFrame::WriteAgentFile(_)
-        | RequestFrame::RenameAgentFile(_)
-        | RequestFrame::DeleteAgentFile(_) => RuntimeWorkloadClass::Ordinary,
-        RequestFrame::CacheSkillArchive(_)
-        | RequestFrame::ReconcileWorkspaceRemoval(_)
-        | RequestFrame::Install(_)
-        | RequestFrame::BootstrapRestore(_)
-        | RequestFrame::PrepareWorkspace(_)
-        | RequestFrame::RecoverWorkspacePrepare(_)
-        | RequestFrame::WorkspaceSetup(_)
-        | RequestFrame::RemoveWorkspace(_)
-        | RequestFrame::PrepareAgentResources(_)
-        | RequestFrame::AddWorktree(_)
-        | RequestFrame::RemoveWorktree(_)
-        | RequestFrame::MaterializeAgentHome(_)
-        | RequestFrame::InstallAgentSkill(_)
-        | RequestFrame::RemoveAgentHome(_)
-        | RequestFrame::CloseAgent(_)
-        | RequestFrame::FenceAgentRestart(_)
-        | RequestFrame::CloseConfirmedAgentOpen(_)
-        | RequestFrame::Checkpoint(_)
-        | RequestFrame::CheckpointForTeardown(_)
-        | RequestFrame::ResumeCheckpointWriters(_)
-        | RequestFrame::Restore(_)
-        | RequestFrame::Credential(_)
-        | RequestFrame::CredentialForReceiver { .. } => RuntimeWorkloadClass::Control,
+    if matches!(request, RequestFrame::CacheSkillArchive(_)) {
+        RuntimeWorkloadClass::Control
+    } else {
+        RuntimeWorkloadClass::Ordinary
     }
 }

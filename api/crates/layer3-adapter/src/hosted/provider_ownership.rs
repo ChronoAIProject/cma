@@ -1,7 +1,6 @@
 //! Receiving leases are renewed only after an unpredictable receiver challenge.
 use super::native_transport::NativeHttpObservation;
 use super::*;
-use crate::agent_sandbox::ReceiverIncarnation;
 use crate::owner_protocol::{
     current_authority, OwnerAcknowledgement, OwnerChallenge, OwnerConfirmation,
     OwnershipExchangeFailure, OwnershipFailure, OwnershipFailureReason as Reason,
@@ -25,7 +24,7 @@ pub(super) struct ReceiverLease {
     state: std::sync::Weak<Mutex<TransportState>>,
 }
 
-/// An Open cannot borrow a lease whose exact authority, link or endpoint changed.
+/// A control exchange cannot borrow a lease for a different receiver.
 fn rejected() -> AdapterError {
     AdapterError::Rejected("runtime ownership negotiation failed or is unsupported".into())
 }
@@ -133,27 +132,7 @@ impl ProviderHostedControlTransport {
             endpoint.retirement_receiver(),
             endpoint.native_binding()
         );
-        let lookup_deadline = attempt_deadline(deadline)?;
-        let legacy_incarnation = match tokio::time::timeout_at(
-            lookup_deadline,
-            self.legacy_receiver_incarnation(endpoint),
-        )
-        .await
-        {
-            Ok(Ok(incarnation)) => incarnation,
-            _ => {
-                tracing::debug!("Native receiver image evidence could not be captured");
-                None
-            }
-        };
-        let first_deadline = if deadline.is_some() {
-            if tokio::time::Instant::now() >= lookup_deadline {
-                return Err(negotiation_budget_expired());
-            }
-            lookup_deadline
-        } else {
-            attempt_deadline(None)?
-        };
+        let first_deadline = attempt_deadline(deadline)?;
         authority.register_receiver(Arc::new(ReceiverFence {
             identity: identity.clone(),
             template,
@@ -161,7 +140,6 @@ impl ProviderHostedControlTransport {
             endpoint: endpoint.clone(),
             owner: owner.clone(),
             authority: Arc::downgrade(&authority),
-            legacy_incarnation,
         }))?;
         self.negotiate_and_revoke_on_failure(
             endpoint,
@@ -466,7 +444,6 @@ struct ReceiverFence {
     endpoint: RuntimeEndpoint,
     owner: TransportOwner,
     authority: std::sync::Weak<dyn TransportAuthority>,
-    legacy_incarnation: Option<ReceiverIncarnation>,
 }
 
 #[path = "provider_ownership_settlement.rs"]
