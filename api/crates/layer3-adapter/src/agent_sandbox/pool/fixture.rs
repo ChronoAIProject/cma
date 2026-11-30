@@ -368,12 +368,17 @@ pub(super) fn respond(
                 json!({"apiVersion":"v1","kind":"PersistentVolumeClaimList","metadata":{"resourceVersion":state.version.to_string()},"items":items}),
             )
         }
-        "GET" => state
-            .rows
-            .get(path)
-            .cloned()
-            .map(|v| (200, v))
-            .unwrap_or((404, missing)),
+        "GET" => match state.rows.get(path) {
+            Some(row) => (200, row.clone()),
+            None => {
+                let mut missing = missing;
+                if let Some(name) = path.strip_prefix(&format!("{}/{POOL_RESOURCE}/", prefix())) {
+                    missing["details"] =
+                        json!({"group":API_GROUP,"kind":POOL_RESOURCE,"name":name});
+                }
+                (404, missing)
+            }
+        },
         "POST" => {
             let key = format!("{path}/{}", body["metadata"]["name"].as_str().unwrap());
             if state.rows.contains_key(&key) {

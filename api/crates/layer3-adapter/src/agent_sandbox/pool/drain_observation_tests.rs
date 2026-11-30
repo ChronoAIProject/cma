@@ -187,3 +187,50 @@ async fn zero_spares_confirms_legacy_home_but_defers_partial_absence() {
     );
     no_writes(&fixture);
 }
+
+#[tokio::test]
+async fn drain_requires_exact_named_pool_absence() {
+    let fixture = Fixture::new().await;
+    let binding = fixture.client.configure(&spec(), 0).await.unwrap().binding;
+    fixture.client.begin_retirement(&binding).await.unwrap();
+    zero(&fixture, &binding);
+    let path = format!("{}/sandboxwarmpools/{}", prefix(), binding.name);
+    let ambiguous = json!({
+        "apiVersion":"v1","kind":"Status","status":"Failure",
+        "reason":"NotFound","message":"route not found","code":404,
+    });
+    let pool = fixture.row("sandboxwarmpools", &binding.name);
+    fixture.state.lock().unwrap().read_replies.extend([
+        (path.clone(), 200, pool),
+        (path.clone(), 404, ambiguous.clone()),
+    ]);
+    assert!(fixture
+        .client
+        .request_spare_drain(&binding, &[], &[])
+        .await
+        .is_err());
+    {
+        let mut state = fixture.state.lock().unwrap();
+        assert!(state.rows.contains_key(&path));
+        assert!(state
+            .calls
+            .iter()
+            .any(|(call, _)| call == &format!("GET {}/sandboxwarmpools", prefix())));
+        state.read_replies.push_back((path.clone(), 404, ambiguous));
+    }
+    assert!(fixture
+        .client
+        .request_spare_drain(&binding, &[], &[])
+        .await
+        .is_err());
+    fixture.state.lock().unwrap().rows.remove(&path);
+    assert_eq!(
+        fixture
+            .client
+            .request_spare_drain(&binding, &[], &[])
+            .await
+            .unwrap(),
+        NativePoolDrainStatus::Confirmed,
+    );
+    no_writes(&fixture);
+}

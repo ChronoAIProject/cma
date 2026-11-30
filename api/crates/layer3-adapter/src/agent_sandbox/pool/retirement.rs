@@ -208,6 +208,27 @@ impl AgentSandboxPools {
 
     /// Validate each original definition independently so lost deletion replies
     /// and restarts do not require recreating an already removed definition.
+    pub(super) async fn get_original_retirement_pool(
+        &self,
+        binding: &NativePoolBinding,
+    ) -> Result<Option<DynamicObject>> {
+        match self.pools.get(&binding.name).await {
+            Ok(pool) => Ok(Some(pool)),
+            Err(kube::Error::Api(status))
+                if status.code == 404
+                    && status.reason == "NotFound"
+                    && status.details.as_ref().is_some_and(|details| {
+                        details.group == super::API_GROUP
+                            && details.kind == super::POOL_RESOURCE
+                            && details.name == binding.name
+                    }) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(api_error(error)),
+        }
+    }
+
     pub(super) async fn retirement_definitions(
         &self,
         binding: &NativePoolBinding,
@@ -226,14 +247,14 @@ impl AgentSandboxPools {
         desired_template.metadata.uid = Some(binding.template_uid.clone());
         let (template, pool) = tokio::join!(
             self.templates.get_opt(&binding.template_name),
-            self.pools.get_opt(&binding.name)
+            self.get_original_retirement_pool(binding)
         );
         let template = template.map_err(api_error)?;
         if let Some(actual) = &template {
             verify_definition_uid(actual, &binding.template_uid)?;
             verify_definition(actual, &desired_template)?;
         }
-        let pool = pool.map_err(api_error)?;
+        let pool = pool?;
         if let Some(actual) = &pool {
             verify_definition_uid(actual, &binding.uid)?;
             let desired = model::pool(

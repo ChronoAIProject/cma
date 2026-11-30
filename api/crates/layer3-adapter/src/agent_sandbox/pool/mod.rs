@@ -75,6 +75,8 @@ pub(super) use model::contains as contains_spec;
 pub(super) use runtime::RUNTIME_REQUEST_ANNOTATION;
 
 pub(super) const API_VERSION: &str = "extensions.agents.x-k8s.io/v1beta1";
+const API_GROUP: &str = "extensions.agents.x-k8s.io";
+const POOL_RESOURCE: &str = "sandboxwarmpools";
 const DIGEST_ANNOTATION: &str = "cma/native-pool-config";
 const DEFINITION_ANNOTATION: &str = "cma/native-pool-definition";
 
@@ -99,7 +101,7 @@ impl AgentSandboxPools {
             resource(
                 client.clone(),
                 &config.namespace,
-                "extensions.agents.x-k8s.io",
+                API_GROUP,
                 "v1beta1",
                 kind,
                 plural,
@@ -108,7 +110,7 @@ impl AgentSandboxPools {
         Self {
             admission: None,
             templates: extensions("SandboxTemplate", "sandboxtemplates"),
-            pools: extensions("SandboxWarmPool", "sandboxwarmpools"),
+            pools: extensions("SandboxWarmPool", POOL_RESOURCE),
             claims: extensions("SandboxClaim", "sandboxclaims"),
             seeds: resource(
                 client.clone(),

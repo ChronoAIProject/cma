@@ -88,11 +88,7 @@ impl AgentSandboxPools {
         {
             return Err(rejected("native retirement binding has another authority"));
         }
-        let pool = self
-            .pools
-            .get_opt(&binding.name)
-            .await
-            .map_err(super::api_error)?;
+        let pool = self.get_original_retirement_pool(binding).await?;
         if let Some(pool) = &pool {
             if pool.uid().as_deref() != Some(binding.uid.as_str()) {
                 return Err(AdapterError::NativePoolBindingUidMismatch);
