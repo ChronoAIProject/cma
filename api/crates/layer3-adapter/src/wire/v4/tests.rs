@@ -1,0 +1,240 @@
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+
+use super::*;
+
+const FENCE: u64 = u64::MAX;
+const OP: &str = "0000000000000000000000000000000000000000000000000000000000000001";
+
+fn assert_shape<T: DeserializeOwned + Serialize>(value: Value) {
+    let decoded: T = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), value);
+}
+
+fn assert_request<T: DeserializeOwned + Serialize>(request: Value) {
+    assert_shape::<T>(json!({"authority_fence": FENCE, "request": request}));
+
+    let mut missing_id = request.clone();
+    assert_eq!(
+        missing_id.as_object_mut().unwrap().remove("rt_op_id"),
+        Some(json!(OP))
+    );
+    assert!(
+        serde_json::from_value::<T>(json!({"authority_fence": FENCE, "request": missing_id}))
+            .is_err()
+    );
+    assert!(serde_json::from_value::<T>(json!({"request": request})).is_err());
+}
+
+fn assert_receipt<T: DeserializeOwned + Serialize>(receipt: Value) {
+    assert_shape::<T>(json!({"authority_fence": FENCE, "receipt": receipt}));
+}
+
+fn credential() -> Value {
+    json!({"value": "fixture-only", "custody_generation": 4})
+}
+
+fn commands() -> Value {
+    json!({
+        "commands": ["true"], "timeout_s": 10, "total_timeout_s": 20, "output_limit": 256
+    })
+}
+
+fn workspace() -> Value {
+    json!({
+        "workspace_id": "ws-1", "name": "repo",
+        "source": {"type": "clone", "url": "https://example.test/repo", "reference": "main"},
+        "clone_depth": 10
+    })
+}
+
+fn published_workspace() -> Value {
+    json!({
+        "workspace_id": "ws-1", "name": "repo", "path": "/fixture/repo",
+        "resolved_commit": "a".repeat(40)
+    })
+}
+
+fn resources() -> Value {
+    json!({
+        "agent_id": "agent-1", "worktree": {"workspace": "repo", "name": "branch-1"},
+        "base": "main",
+        "files": [{"path": "AGENTS.md", "bytes": [97]}],
+        "symlinks": [],
+        "skills": [{
+            "id": "review", "archive_sha256": "b".repeat(64),
+            "source_url": "https://example.test/skill.tgz"
+        }]
+    })
+}
+
+fn prepared_resources() -> Value {
+    json!({
+        "agent_id": "agent-1", "worktree_path": "/fixture/repo/branch-1",
+        "branch": "branch-1", "base_commit": "a".repeat(40), "home": "/fixture/agent-1"
+    })
+}
+
+fn launch() -> Value {
+    json!({"program": "fixture-bridge", "args": ["serve"], "env": {"FIXTURE": "example"}})
+}
+
+fn reopen() -> Value {
+    json!({
+        "agent_id": "agent-1", "conversation_id": "conversation-1",
+        "cwd": "/fixture/repo/branch-1", "home": "/fixture/agent-1", "launch": launch()
+    })
+}
+
+#[test]
+fn chapter_three_posts_have_distinct_routes() {
+    assert_eq!(
+        [
+            BOOTSTRAP_RUNTIME_PATH,
+            INITIALIZE_WORKSPACE_PATH,
+            REMOVE_WORKSPACE_PATH,
+            OPEN_AGENT_COMPLETE_PATH,
+            PURGE_AGENT_SLOT_PATH,
+            RESTORE_AND_REOPEN_BATCH_PATH,
+        ],
+        [
+            "/runtime/bootstrap",
+            "/runtime/workspaces/initialize",
+            "/runtime/workspaces/remove",
+            "/runtime/agents/open-complete",
+            "/runtime/agents/{slot}/purge",
+            "/runtime/restore-reopen-batch",
+        ]
+    );
+}
+
+#[test]
+fn bootstrap_preserves_credential_install_and_default_workspace() {
+    let request = json!({
+        "rt_op_id": OP, "credential": credential(), "install": commands(),
+        "default_workspace": workspace()
+    });
+    assert_request::<BootstrapRuntimeRequest>(request.clone());
+    assert_receipt::<BootstrapRuntimeResponse>(json!({
+        "rt_op_id": OP, "default_workspace": published_workspace(), "install_commands": []
+    }));
+
+    let request = BootstrapRuntimeRequest::new(FENCE, serde_json::from_value(request).unwrap());
+    let debug = format!("{request:?}");
+    assert!(debug.contains("<redacted>"));
+    assert!(!debug.contains("fixture-only"));
+    assert!(!debug.contains("\"true\""));
+}
+
+#[test]
+fn workspace_posts_preserve_setup_publication_and_removal_scope() {
+    assert_request::<InitializeWorkspaceRequest>(json!({
+        "rt_op_id": OP, "workspace": workspace(), "setup": commands()
+    }));
+    assert_receipt::<InitializeWorkspaceResponse>(json!({
+        "rt_op_id": OP, "workspace": published_workspace(), "setup_commands": []
+    }));
+    assert_request::<RemoveWorkspaceRequest>(json!({
+        "rt_op_id": OP, "workspace_id": "ws-1", "name": "repo", "agent_slots": ["agent-1"]
+    }));
+    assert_receipt::<RemoveWorkspaceResponse>(json!({"rt_op_id": OP, "workspace_id": "ws-1"}));
+}
+
+#[test]
+fn initialize_checkpoint_pins_all_three_stage_values() {
+    for (stage, expected) in [
+        (InitializeWorkspaceStage::Cloned, "cloned"),
+        (InitializeWorkspaceStage::SetupDone, "setup_done"),
+        (InitializeWorkspaceStage::Published, "published"),
+    ] {
+        assert_eq!(serde_json::to_value(stage).unwrap(), json!(expected));
+        assert_shape::<InitializeWorkspaceCheckpoint>(json!({
+            "rt_op_id": OP, "stage": expected, "resolved_commit": "a".repeat(40)
+        }));
+    }
+    assert!(serde_json::from_value::<InitializeWorkspaceStage>(json!("prepared")).is_err());
+}
+
+#[test]
+fn open_complete_requires_a_conversation_and_purge_names_the_slot() {
+    assert_request::<OpenAgentCompleteRequest>(json!({
+        "rt_op_id": OP, "resources": resources(), "launch": launch()
+    }));
+    assert_receipt::<OpenAgentCompleteResponse>(json!({
+        "rt_op_id": OP, "resources": prepared_resources(), "conversation_id": "conversation-1"
+    }));
+    assert!(serde_json::from_value::<OpenAgentCompleteReceipt>(json!({
+        "rt_op_id": OP, "resources": prepared_resources()
+    }))
+    .is_err());
+    assert_request::<PurgeAgentSlotRequest>(json!({
+        "rt_op_id": OP, "slot": "agent-1", "worktree": {"workspace": "repo", "name": "branch-1"}
+    }));
+    assert_request::<PurgeAgentSlotRequest>(json!({"rt_op_id": OP, "slot": "agent-1"}));
+    assert_receipt::<PurgeAgentSlotResponse>(json!({"rt_op_id": OP, "slot": "agent-1"}));
+}
+
+#[test]
+fn restore_batch_carries_tombstones_and_independent_tagged_outcomes() {
+    let mut broken = reopen();
+    broken["agent_id"] = json!("agent-2");
+    broken["conversation_id"] = json!("conversation-2");
+    assert_request::<RestoreAndReopenBatchRequest>(json!({
+        "rt_op_id": OP, "credential": credential(),
+        "pending_dir_tombstones": ["/fixture/old-repo", "/fixture/agent-3"],
+        "agents": [reopen(), broken]
+    }));
+    assert_receipt::<RestoreAndReopenBatchResponse>(json!({
+        "rt_op_id": OP,
+        "agents": [
+            {"type": "reopened", "agent_id": "agent-1", "conversation_id": "conversation-1"},
+            {"type": "agent_fault", "agent_id": "agent-2", "code": "load_failed",
+             "detail": "invalid conversation history"}
+        ]
+    }));
+    for malformed in [
+        json!({"agent_id": "agent-1", "conversation_id": "conversation-1"}),
+        json!({"type": "reopened", "agent_id": "agent-1", "code": "load_failed"}),
+        json!({"type": "agent_fault", "agent_id": "agent-2", "conversation_id": "conversation-1",
+               "code": "load_failed", "detail": "invalid conversation history"}),
+    ] {
+        assert!(serde_json::from_value::<AgentReopenOutcome>(malformed).is_err());
+    }
+}
+
+#[test]
+fn fast_prepare_and_restart_use_the_same_envelope() {
+    assert_request::<PrepareAgentResourcesRequest>(json!({
+        "rt_op_id": OP, "credential": credential(), "resources": resources(),
+        "conversation_id": "conversation-1", "launch": launch()
+    }));
+    assert_receipt::<PrepareAgentResourcesResponse>(json!({
+        "rt_op_id": OP, "resources": prepared_resources(), "conversation_id": "conversation-1"
+    }));
+    assert_request::<RestartAgentRequest>(json!({"rt_op_id": OP, "agent": reopen()}));
+    assert_receipt::<RestartAgentResponse>(json!({
+        "rt_op_id": OP, "reopened": {"agent_id": "agent-1", "conversation_id": "conversation-1"}
+    }));
+    let mut missing_conversation = reopen();
+    missing_conversation
+        .as_object_mut()
+        .unwrap()
+        .remove("conversation_id");
+    assert!(serde_json::from_value::<RestartAgentPayload>(json!({
+        "rt_op_id": OP, "agent": missing_conversation
+    }))
+    .is_err());
+}
+
+#[test]
+fn stale_fence_is_a_typed_conflict() {
+    let refusal = json!({"code": "stale_fence", "current_fence": FENCE});
+    assert_shape::<MutationRefusal>(refusal.clone());
+    assert_eq!(
+        serde_json::from_value::<MutationRefusal>(refusal).unwrap(),
+        MutationRefusal::StaleFence {
+            current_fence: FENCE
+        }
+    );
+    assert!(serde_json::from_value::<MutationRefusal>(json!({"code": "stale_fence"})).is_err());
+}

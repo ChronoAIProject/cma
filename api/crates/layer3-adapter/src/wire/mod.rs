@@ -1,7 +1,7 @@
-//! Shared contract-3 control frames.
+//! Shared runtime control wire types.
 //!
-//! Layer 4 consumes these shapes in #807. This crate defines and serializes
-//! them, but does not execute filesystem or process behavior.
+//! Layer 4 consumes these shapes. This crate defines and serializes them,
+//! while the supervisor owns filesystem and process behavior.
 
 use serde::{Deserialize, Serialize};
 
@@ -423,5 +423,7 @@ impl ResponseFrame {
 }
 
 #[cfg(test)]
-#[path = "wire_tests.rs"]
+#[path = "../wire_tests.rs"]
 mod tests;
+
+pub mod v4;
