@@ -16,6 +16,7 @@ use super::InMemorySandboxStore;
 
 mod delete;
 mod integrity;
+mod retirement_stop_tests;
 mod stop;
 
 const MINUTE: &str = "2026-09-05T00:01:00Z";

@@ -91,6 +91,7 @@ async fn quiet_batch_acks_only_last_receipt_after_unavailable_flush_retries() {
                 update: None,
             },
             &mut pending,
+            None,
         )
         .await
         .unwrap();

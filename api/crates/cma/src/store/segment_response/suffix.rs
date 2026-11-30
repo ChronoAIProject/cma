@@ -5,7 +5,8 @@ pub(super) async fn read(
     store: &MongoSandboxStore,
     agent: &Agent,
     previous: &AgentResponseLogWindow,
-) -> Result<Option<AgentResponseLogWindow>, SandboxStoreError> {
+    allow_advance: bool,
+) -> Result<Option<AgentResponseCapture<AgentResponseLogWindow>>, SandboxStoreError> {
     if !store.bounded_response_reads {
         return Ok(None);
     }
@@ -30,21 +31,36 @@ pub(super) async fn read(
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
     let (head, captured) = read_response_head(store, &agent.id, &mut session).await?;
-    if captured.revision == agent.revision && captured != *agent {
-        return Err(SandboxStoreError::SequenceConflict);
-    }
-    if head.last_seq != agent.conversation.last_seq {
-        return Err(advance::legacy(
+    if head.last_seq != agent.conversation.last_seq
+        && head.trusted
+        && advance::may_have_advanced(agent, &captured, Some(turn))
+    {
+        let retained = read_bounded(
             store,
-            agent,
-            &captured,
+            &agent.id,
+            tail.seq - 1,
+            tail.seq,
             &head,
-            Some(turn),
-            Some(tail),
             &mut session,
+            MAX_BYTES,
         )
-        .await?);
+        .await?;
+        if retained.as_deref() != Some(std::slice::from_ref(tail)) {
+            return Err(SandboxStoreError::Corrupt(
+                "retained output boundary changed".into(),
+            ));
+        }
     }
+    let advanced = advance::check_legacy(
+        store,
+        agent,
+        &captured,
+        &head,
+        Some(turn),
+        &mut session,
+        allow_advance,
+    )
+    .await?;
     if !head.trusted {
         return Ok(None);
     }
@@ -92,9 +108,12 @@ pub(super) async fn read(
     if entries.len() > MAX_ENTRIES as usize || bytes > MAX_BYTES {
         return Ok(None);
     }
-    Ok(Some(AgentResponseLogWindow {
-        through: head.last_seq,
-        turn_sequence: Some(turn),
-        entries,
+    Ok(Some(AgentResponseCapture {
+        source: AgentResponseLogWindow {
+            through: head.last_seq,
+            turn_sequence: Some(turn),
+            entries,
+        },
+        advanced: advanced.then_some(captured),
     }))
 }

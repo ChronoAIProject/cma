@@ -42,6 +42,7 @@ impl ReceiverRevocation for ReceiverFence {
                 let kind = failure.settlement_failure();
                 outcome.record(kind);
                 if let Some(authority) = self.authority.upgrade() {
+                    authority.observe_settlement_failure(&self.identity, failure.observation, kind);
                     authority.record_failure(failure.observation).await;
                 }
                 Err(kind)
@@ -58,11 +59,22 @@ impl ReceiverFence {
         let status = Arc::new(NativeHttpObservation::default());
         let operation = async {
             let mut transport = self.template.clone();
-            // A dropped link must not discard custody of a receiver that may
-            // still hold this lease. A native revoke uses independent state
-            // bound to the captured incarnation; its open fences refuse a
-            // replaced Pod or container before anything is sent.
-            transport.state = match self.state.upgrade() {
+            // A dropped link or rebound runtime identity must not discard
+            // custody of a receiver that may still hold this lease. A native
+            // revoke uses independent state bound to the captured incarnation;
+            // its open fences refuse a replaced Pod or container before
+            // anything is sent.
+            let live_state = match self.state.upgrade() {
+                Some(state) => {
+                    let guard = state.lock().await;
+                    let matches =
+                        super::native_pool::state_matches_endpoint(&guard, &self.endpoint);
+                    drop(guard);
+                    matches.then_some(state)
+                }
+                None => None,
+            };
+            transport.state = match live_state {
                 Some(state) => state,
                 None => super::native_pool::revoke_state(&self.endpoint)
                     .map(|state| Arc::new(Mutex::new(state)))

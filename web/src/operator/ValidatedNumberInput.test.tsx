@@ -38,3 +38,31 @@ it('preserves explicit server errors and permits fractional steps', () => {
   expect(input).toHaveAttribute('aria-invalid', 'false');
   expect(input).not.toHaveAttribute('aria-describedby');
 });
+
+it('supports external aggregate invalid state and aria-describedby association', () => {
+  const view = render(
+    <>
+      <ValidatedNumberInput
+        aria-label="Seconds"
+        value={0}
+        min={0}
+        max={59}
+        invalid
+        describedBy="group-error"
+        onChange={() => {}}
+      />
+      <p id="group-error">Combined threshold must be at least 60 seconds.</p>
+    </>,
+  );
+  const input = screen.getByLabelText('Seconds');
+  expect(input).toHaveAttribute('aria-invalid', 'true');
+  expect(input).toHaveAccessibleDescription('Combined threshold must be at least 60 seconds.');
+  view.rerender(
+    <>
+      <ValidatedNumberInput aria-label="Seconds" value={0} min={0} max={59} onChange={() => {}} />
+      <p id="group-error">Combined threshold must be at least 60 seconds.</p>
+    </>,
+  );
+  expect(input).toHaveAttribute('aria-invalid', 'false');
+  expect(input).not.toHaveAttribute('aria-describedby');
+});

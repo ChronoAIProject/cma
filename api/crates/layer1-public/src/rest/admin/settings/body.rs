@@ -49,7 +49,9 @@ pub(crate) struct RetentionSettingsBody {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PlatformLimitsBody {
+    #[schema(minimum = 0, maximum = 65535)]
     max_sandboxes_per_user: u32,
+    #[schema(minimum = 0, maximum = 65535)]
     visitor_max_sandboxes: u32,
     visitor_max_launches_per_day: u32,
 }

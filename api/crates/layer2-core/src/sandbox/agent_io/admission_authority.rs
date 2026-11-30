@@ -1,6 +1,26 @@
 use super::*;
 
 impl AgentCommandService {
+    pub(super) async fn read_admitted(
+        &self,
+        authorized: &AuthorizedResource,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        request: &CommandReservation,
+    ) -> Result<Option<AdmittedAgentCommand>, CommandAdmissionError> {
+        let result = self
+            .with_authority_bound(
+                authorized,
+                capability,
+                self.store
+                    .get_admitted_command(&request.scope(), &request.key_sha256),
+            )
+            .await;
+        self.fence(authorized, target, capability).await?;
+        Ok(result??
+            .filter(|record| record.receipt.envelope.source.kind == request.envelope.source.kind))
+    }
+
     /// Revalidate operation visibility before returning an older adapter's
     /// exact receipt. Input validation and execution custody are deliberately
     /// separate: a historical validation/refusal receipt is still replayable.

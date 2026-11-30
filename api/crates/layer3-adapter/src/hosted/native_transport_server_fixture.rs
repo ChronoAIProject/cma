@@ -94,6 +94,38 @@ pub(super) async fn serve_runtime(
                     .await;
                 continue;
             }
+            8 => {
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 503 Service Unavailable\r\nx-cma-desktop-state: failed\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await;
+                return;
+            }
+            9 => {
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await;
+                return;
+            }
+            10 => {
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 503 Service Unavailable\r\nx-cma-desktop-state: failed\r\nx-cma-desktop-state: failed\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await;
+                return;
+            }
+            11 => {
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 404 Not Found\r\nx-cma-desktop-state: failed\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .await;
+                return;
+            }
             fault
                 if fault >= 1000
                     && ownership_failures::respond(&mut stream, &request, &state, fault).await =>

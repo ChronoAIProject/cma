@@ -1,4 +1,26 @@
 use super::*;
+
+impl Relay {
+    pub(crate) fn observation_fixture_post_headers(
+        &self,
+        owner: &OwnershipToken,
+        uri: &axum::http::Uri,
+        headers: HeaderMap,
+        body: &[u8],
+    ) -> HeaderMap {
+        self.authentication
+            .signed_headers(
+                &self.coordinator.instance_id,
+                owner,
+                &Method::POST,
+                uri,
+                headers,
+                body,
+            )
+            .unwrap()
+    }
+}
+
 #[test]
 fn response_reads_and_concrete_submissions_use_only_the_documented_paths() {
     for path in [

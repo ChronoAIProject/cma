@@ -36,7 +36,7 @@ it('keeps usage in the settings tooltip and accessible description without a com
   });
   render(
     <CmaClientProvider client={client}>
-      <SessionSettings usage={AGENT_USAGE} agentId="agt_1" active runtimeReady busy={false} />
+      <SessionSettings usage={AGENT_USAGE} agentId="agt_1" active runtimeReady />
     </CmaClientProvider>,
   );
   const chip = await screen.findByRole('button', { name: /^Agent settings:/ });

@@ -34,7 +34,7 @@ it('renders compact hours in Thinking and days in the interrupted response statu
   vi.useFakeTimers();
   const start = '2026-11-06T00:00:00Z';
   vi.setSystemTime(Date.parse(start) + 3_900_000);
-  const view = render(<Thinking startedAt={start} />);
+  const view = render(<Thinking startedAt={start} now={Date.now()} observationAge={0} />);
   expect(screen.getByText('1h 5m')).toBeVisible();
   const finished = new Date(Date.parse(start) + 183_600_000).toISOString();
   view.rerender(

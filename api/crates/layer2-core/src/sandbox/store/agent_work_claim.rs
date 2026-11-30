@@ -3,6 +3,7 @@ use super::SandboxStoreError;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentWorkClaimDetail {
     RetryExhausted,
+    WorkspaceWaitParentFenceExhausted { revision: u64 },
     Read,
     Driver,
     PublicationCustody,

@@ -126,6 +126,10 @@ pub enum AgentLogKind {
         call_id: String,
         output: RecordedToolOutput,
     },
+    ToolExitCodeReported {
+        call_id: String,
+        exit_code: i32,
+    },
     ApprovalRequested {
         approval_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1,4 +1,12 @@
 use super::*;
+use layer3_adapter::RuntimeOutputSource;
+
+#[path = "response_shared_submission.rs"]
+mod submission;
+use submission::*;
+
+#[path = "response_shared_proof_tests.rs"]
+mod proof;
 use sha2::{Digest, Sha256};
 use std::{
     io::{self, Write},
@@ -165,4 +173,198 @@ async fn assert_unavailable(response: reqwest::Response) {
         response.json::<Value>().await.unwrap()["code"],
         "agent_owner_unavailable"
     );
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable Mongo replica-set runner"]
+async fn response_submit_trace_links_both_post_routes_without_logging_request_content() {
+    let output = Output::default();
+    let dispatch = tracing::Dispatch::new(
+        tracing_subscriber::fmt()
+            .with_env_filter("cma::agent_manager::observation_open=debug")
+            .with_writer(output.clone())
+            .json()
+            .finish(),
+    );
+    let (f, worker, sends) = submission_fixture().await;
+    let replicas = traced_servers(&f, dispatch).await;
+    let client = client();
+    let token = replicas[0]
+        .observation
+        .destination(&f.agent.id, &f.agent.created_at)
+        .await
+        .unwrap()
+        .authority
+        .token
+        .clone();
+    let peer = replicas
+        .iter()
+        .find(|replica| replica.coordinator.instance_id != token.instance_id)
+        .unwrap();
+    let owner = replicas
+        .iter()
+        .find(|replica| replica.coordinator.instance_id == token.instance_id)
+        .unwrap();
+    let paths = [
+        format!("/api/v2/agents/{}/responses", f.agent.id),
+        "/api/v2/responses".into(),
+    ];
+    let post = |path: &str, request_id: uuid::Uuid, key: uuid::Uuid| {
+        client
+            .post(format!("{}{path}", peer.address))
+            .bearer_auth(format!("observer:{}", f.agent.owner))
+            .header("x-request-id", request_id.to_string())
+            .header("idempotency-key", key.to_string())
+            .json(&serde_json::json!({
+                "conversation": {"id": f.agent.id.as_str()},
+                "input": "synthetic trace body",
+                "stream": true
+            }))
+            .send()
+    };
+    let receipt_path = format!("/api/v2/agents/{}/responses/receipt", f.agent.id);
+    let response = post(&paths[0], uuid::Uuid::new_v4(), uuid::Uuid::new_v4())
+        .await
+        .unwrap();
+    let response = assert_submit_ok(response).await;
+    assert!(output.events().is_empty());
+    let first_id = response.headers()["x-cma-command-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let first_response_id = response.headers()["x-cma-response-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let mut runtime_output = RuntimeOutputSource {
+        stream_id: uuid::Uuid::new_v4().to_string(),
+        native_conversation_id: f.agent.conversation.conversation_id.clone().unwrap(),
+        cursor: 1,
+        payload_sha256: "a".repeat(64),
+    };
+    complete_turn(
+        &f,
+        owner,
+        &worker,
+        &first_id,
+        &first_response_id,
+        response,
+        &mut runtime_output,
+    )
+    .await;
+    assert_eq!(sends.load(Ordering::SeqCst), 1);
+
+    for replica in &replicas {
+        replica.relay.enable_observation_open_trace();
+    }
+    for path in paths {
+        let prior = f
+            .store
+            .agent_commands
+            .count_documents(doc! {})
+            .await
+            .unwrap();
+        let request_id = uuid::Uuid::new_v4();
+        let key = uuid::Uuid::new_v4();
+        owner.stall.store(true, Ordering::SeqCst);
+        assert_unavailable(post(&path, uuid::Uuid::new_v4(), key).await.unwrap()).await;
+        owner.stall.store(false, Ordering::SeqCst);
+        let receipt = post(&receipt_path, uuid::Uuid::new_v4(), key)
+            .await
+            .unwrap();
+        assert_eq!(receipt.status(), reqwest::StatusCode::OK);
+        assert!(receipt.json::<Value>().await.unwrap().is_null());
+        assert_eq!(
+            f.store
+                .agent_commands
+                .count_documents(doc! {})
+                .await
+                .unwrap(),
+            prior
+        );
+
+        owner.drop_submit_head.store(true, Ordering::SeqCst);
+        assert_unavailable(post(&path, uuid::Uuid::new_v4(), key).await.unwrap()).await;
+        owner.drop_submit_head.store(false, Ordering::SeqCst);
+        let receipt = post(&receipt_path, uuid::Uuid::new_v4(), key)
+            .await
+            .unwrap();
+        assert_eq!(receipt.status(), reqwest::StatusCode::OK);
+        let receipt = receipt.json::<Value>().await.unwrap();
+        let response_id = receipt["receipt"]["response_id"].as_str().unwrap();
+
+        let response = post(&path, request_id, key).await.unwrap();
+        let response = assert_submit_ok(response).await;
+        let command_id = receipt["receipt"]["command_id"].as_str().unwrap();
+        assert_eq!(response.headers()["x-cma-command-id"], command_id);
+        assert_eq!(response.headers()["x-cma-response-id"], response_id);
+        let replay = post(&receipt_path, uuid::Uuid::new_v4(), key)
+            .await
+            .unwrap();
+        assert_eq!(replay.status(), reqwest::StatusCode::OK);
+        assert_eq!(replay.json::<Value>().await.unwrap(), receipt);
+        assert_eq!(
+            f.store
+                .agent_commands
+                .count_documents(doc! {})
+                .await
+                .unwrap(),
+            prior + 1
+        );
+        complete_turn(
+            &f,
+            owner,
+            &worker,
+            command_id,
+            response_id,
+            response,
+            &mut runtime_output,
+        )
+        .await;
+        let snapshot = request(
+            &client,
+            &f,
+            peer,
+            &format!("/api/v2/responses/{response_id}"),
+        )
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(snapshot.status(), reqwest::StatusCode::OK);
+        let snapshot = snapshot.json::<Value>().await.unwrap();
+        assert_eq!(snapshot["id"], response_id);
+        assert_eq!(snapshot["status"], "completed");
+        assert_eq!(sends.load(Ordering::SeqCst), prior as usize + 1);
+        let hash = format!("{:x}", Sha256::digest(request_id.to_string()));
+        let rows: Vec<_> = output
+            .events()
+            .into_iter()
+            .filter(|row| row["request_sha256"] == hash)
+            .collect();
+        assert!(
+            rows.iter().any(|row| {
+                row["branch"] == "public_handler_returned"
+                    && row["hop"] == "receiving_peer"
+                    && row["peer_verified"] == true
+            }),
+            "{rows:?}"
+        );
+        assert!(rows
+            .iter()
+            .any(|row| { row["branch"] == "peer_public_response" && row["hop"] == "ingress" }));
+        assert!(rows.iter().all(|row| {
+            row["route"] == "response_submit" && row["read_epoch"].as_u64() == Some(token.epoch)
+        }));
+        let emitted = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+        for private in [
+            request_id.to_string(),
+            key.to_string(),
+            f.agent.id.to_string(),
+            "synthetic trace body".into(),
+        ] {
+            assert!(!emitted.contains(&private));
+        }
+    }
+    drop(replicas);
+    f.close().await;
 }
