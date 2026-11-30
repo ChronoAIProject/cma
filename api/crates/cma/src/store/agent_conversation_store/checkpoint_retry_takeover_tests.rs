@@ -86,7 +86,8 @@ async fn retry_after_takeover(lose_terminal_reply: bool) {
         now_ms: 0,
         members: vec![member("manager-a"), member("manager-b")],
     };
-    let assigned = preferred_member(&agent.sandbox_id, &proposed)
+    let placement = store.fixture_agent_placement(&agent).await;
+    let assigned = preferred_member(&placement.sandbox_id, &proposed)
         .unwrap()
         .unwrap();
     let initial = proposed
@@ -102,7 +103,11 @@ async fn retry_after_takeover(lose_terminal_reply: bool) {
         store.agent_manager_instance = Some(first_coordinator.instance_id.clone());
         store
     };
-    let first = first_coordinator.acquire(&agent.id).await.unwrap().unwrap();
+    let first = first_coordinator
+        .acquire_target(&placement)
+        .await
+        .unwrap()
+        .unwrap();
     let (errors, mut failed) = mpsc::unbounded_channel();
     let barrier = Arc::new(RetryBarrier {
         recorder: DurableAgentUpdateRecorder::new(Arc::new(first_store)),
@@ -205,7 +210,7 @@ async fn retry_after_takeover(lose_terminal_reply: bool) {
         .await
         .unwrap();
     let successor = successor_coordinator
-        .acquire(&agent.id)
+        .acquire_target(&placement)
         .await
         .unwrap()
         .unwrap();

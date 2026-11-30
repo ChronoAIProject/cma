@@ -185,7 +185,8 @@ async fn prove(count: usize) {
         managers.push((coordinator, address));
     }
     let membership = managers[0].0.store.membership().await.unwrap();
-    let owner = preferred_member(&agent.sandbox_id, &membership)
+    let placement = store.fixture_agent_placement(&agent).await;
+    let owner = preferred_member(&placement.sandbox_id, &membership)
         .unwrap()
         .unwrap()
         .instance_id
@@ -196,7 +197,7 @@ async fn prove(count: usize) {
         .unwrap();
     let authority = managers[owner_index]
         .0
-        .acquire(&agent.id)
+        .acquire_target(&placement)
         .await
         .unwrap()
         .unwrap();

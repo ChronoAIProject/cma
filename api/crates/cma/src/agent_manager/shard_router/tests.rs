@@ -439,7 +439,7 @@ mod mongo {
                     .await
                     .unwrap();
                 assert_eq!(
-                    store.acquire(&target, "b").await,
+                    store.acquire_target(&target, "b").await,
                     Err(OwnershipError::Stale)
                 );
                 assert!(store.owner(&target.agent_id).await.unwrap().is_none());
@@ -448,33 +448,36 @@ mod mongo {
                     .await
                     .unwrap();
             }
-            assert!(store.acquire(&target, "a").await.unwrap().is_none());
+            assert!(store.acquire_target(&target, "a").await.unwrap().is_none());
             if id == "agt_e2_waiting" {
-                assert!(store.acquire(&target, "b").await.unwrap().is_none());
+                assert!(store.acquire_target(&target, "b").await.unwrap().is_none());
                 assert!(store.owner(&target.agent_id).await.unwrap().is_none());
                 continue;
             }
-            let first = store.acquire(&target, "b").await.unwrap().unwrap();
+            let first = store.acquire_target(&target, "b").await.unwrap().unwrap();
             assert_eq!(first.token.instance_id, "b");
-            let repeated = store.acquire(&target, "b").await.unwrap().unwrap();
+            let repeated = store.acquire_target(&target, "b").await.unwrap().unwrap();
             assert_eq!(repeated.token, first.token);
             let wrong = AgentPlacementTarget {
                 sandbox_id: SandboxId("sbx-e2-16".into()),
                 ..target.clone()
             };
-            assert_eq!(store.acquire(&wrong, "b").await, Err(OwnershipError::Stale));
+            assert_eq!(
+                store.acquire_target(&wrong, "b").await,
+                Err(OwnershipError::Stale)
+            );
             assert_eq!(
                 store.owner(&target.agent_id).await.unwrap().unwrap().token,
                 first.token
             );
             store.release(&first.token).await.unwrap();
-            let next = store.acquire(&target, "b").await.unwrap().unwrap();
+            let next = store.acquire_target(&target, "b").await.unwrap().unwrap();
             assert_eq!(next.token.epoch, first.token.epoch + 1);
             assert_eq!(next.token.instance_id, "b");
             incumbents.push((target, next.token));
         }
         for (target, token) in incumbents {
-            let at_capacity = store.acquire(&target, "b").await.unwrap().unwrap();
+            let at_capacity = store.acquire_target(&target, "b").await.unwrap().unwrap();
             assert_eq!(at_capacity.token, token);
         }
         let mut counts: Vec<_> = store

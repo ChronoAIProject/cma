@@ -156,7 +156,7 @@ mod native_acquisition {
             .await
             .unwrap();
 
-        let result = store.acquire(&target, "a").await;
+        let result = store.acquire_target(&target, "a").await;
         admin
             .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
             .await
@@ -174,7 +174,7 @@ mod native_acquisition {
                 .owned_agents,
             0,
         );
-        let retained = store.acquire(&target, "b").await.unwrap().unwrap();
+        let retained = store.acquire_target(&target, "b").await.unwrap().unwrap();
         assert_eq!(retained.token.instance_id, "b");
         assert_eq!(retained.token.epoch, 1);
         database.drop().await.unwrap();
