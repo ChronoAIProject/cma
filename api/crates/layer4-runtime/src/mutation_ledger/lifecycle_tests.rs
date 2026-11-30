@@ -441,7 +441,7 @@ async fn historical_sample_opener_is_create_only() {
             .await
             .is_err()
     );
-    assert_eq!(std::fs::read(database).unwrap(), before);
+    assert_eq!(std::fs::read(&database).unwrap(), before);
     let retained = Ledger::reopen_historical_sample(&reopen).await.unwrap();
     assert_eq!(retained.store_id().await.unwrap(), store);
     assert!(retained.completed(operation).await.unwrap());
