@@ -10,6 +10,7 @@ impl AgentFileService {
             task_experience: self.task_experience.clone(),
             read_timings: enabled,
             runtime_policy: self.runtime_policy.clone(),
+            rename_enabled: self.rename_enabled,
             computer_recovery: self.computer_recovery,
             recovery_desktop_admitted: self.recovery_desktop_admitted,
             environment_cache: self.environment_cache.clone(),

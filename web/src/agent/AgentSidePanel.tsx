@@ -138,7 +138,6 @@ export function AgentSidePanel({
     setErrorPanel(panel);
     fullscreen.clearScreenError();
   }
-  const select = (tab: AgentPanel) => onSelect?.(tab);
   const currentObservation =
     observation?.scope.client === client &&
     observation.scope.subject === subject &&
@@ -316,7 +315,7 @@ export function AgentSidePanel({
                 aria-controls={`computer-page-${tab}`}
                 aria-selected={panel === tab}
                 tabIndex={panel === tab ? 0 : -1}
-                onClick={() => select(tab)}
+                onClick={() => onSelect?.(tab)}
                 onKeyDown={(event) => {
                   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
                   event.preventDefault();
@@ -327,7 +326,7 @@ export function AgentSidePanel({
                         ? tabs.length - 1
                         : (index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) %
                           tabs.length;
-                  select(tabs[next]);
+                  onSelect?.(tabs[next]);
                   document.getElementById(`computer-tab-${tabs[next]}`)?.focus();
                 }}
               >
@@ -405,6 +404,7 @@ export function AgentSidePanel({
               agentId={agentId}
               viewerId={subject}
               readOnly={!mayWrite}
+              renameEnabled={features?.file_rename === true}
               onClose={onClose}
               onAccessChanged={accessChanged}
               beginDownload={shared && computerOpen ? beginFileDownload : undefined}

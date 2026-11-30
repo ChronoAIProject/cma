@@ -9,13 +9,21 @@ pub(crate) enum StartupConfig {
 
 impl StartupConfig {
     pub(crate) fn from_env() -> Result<Self, String> {
-        Self::from_lookup(strict_env)
+        Self::from_lookup_with_names(strict_env, feature_switches::env_names())
     }
 
+    #[cfg(test)]
     pub(crate) fn from_lookup(
         lookup: impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
-        let mut lookup = feature_switches::with_bundle(lookup)?;
+        Self::from_lookup_with_names(lookup, [])
+    }
+
+    fn from_lookup_with_names(
+        lookup: impl FnMut(&str) -> Result<Option<String>, String>,
+        names: impl IntoIterator<Item = String>,
+    ) -> Result<Self, String> {
+        let mut lookup = feature_switches::with_bundle(lookup, names)?;
         match runtime::RuntimeMode::from_lookup(&mut lookup)? {
             runtime::RuntimeMode::Execution(provider) => Config::with_provider(lookup, provider)
                 .map(|config| Self::Execution(Box::new(config))),

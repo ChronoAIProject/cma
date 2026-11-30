@@ -130,20 +130,9 @@ pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
                 && state.native_lark_admission_enabled
                 && state.multi_consumer_writes_enabled,
         ),
-        native_lark_controls_enabled: Some(
-            state.native_lark_controls_enabled
-                && state.native_lark_intake_enabled
-                && state.native_lark_admission_enabled,
-        ),
-        native_lark_forms_enabled: Some(
-            state.native_lark_forms_enabled
-                && state.native_lark_controls_enabled
-                && state.native_lark_intake_enabled
-                && state.native_lark_admission_enabled,
-        ),
-        native_lark_intake_enabled: Some(
-            state.native_lark_intake_enabled && state.native_lark_admission_enabled,
-        ),
+        native_lark_controls_enabled: Some(state.native_lark_admission_enabled),
+        native_lark_forms_enabled: Some(state.native_lark_admission_enabled),
+        native_lark_intake_enabled: Some(state.native_lark_admission_enabled),
         native_telegram_message_events_enabled: Some(
             state.native_telegram_message_events_writes_enabled
                 && state.native_telegram_durable_admission_enabled
@@ -168,9 +157,7 @@ pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
                 && state.multi_consumer_writes_enabled,
         ),
         native_discord_thread_history_enabled: Some(state.native_discord_thread_history_enabled),
-        native_lark_conversation_history_enabled: Some(
-            state.native_lark_conversation_history_enabled,
-        ),
+        native_lark_conversation_history_enabled: Some(true),
         native_discord_conversation_history_enabled: Some(
             state.native_discord_conversation_history_enabled,
         ),
@@ -213,8 +200,8 @@ pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
                 .is_some_and(|relay| relay.native_media_enabled()),
         ),
         relay_raw_verification_writes_enabled: state.relay_raw_verification_writes_enabled,
-        lark_resource_writes_enabled: Some(state.lark_resource_writes_enabled),
-        lark_message_effects_writes_enabled: Some(state.lark_message_effects_writes_enabled),
+        lark_resource_writes_enabled: Some(true),
+        lark_message_effects_writes_enabled: Some(true),
         multi_consumer_writes_enabled: state.multi_consumer_writes_enabled,
         native_bot_mentions_writes_enabled: state.native_bot_mentions_writes_enabled,
         thread_contract_writes_enabled: state.thread_contract_writes_enabled,

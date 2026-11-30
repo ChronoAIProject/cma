@@ -7,6 +7,7 @@ import {
   type ChannelRecordManagementOptions,
   type CreateChannelOptions,
   type ListChannelOptions,
+  type UpdateChannelOptions,
 } from './channels.js';
 import {
   CmaegConnections,
@@ -160,7 +161,7 @@ export class Cmaeg {
   ) {
     return this.#channels.retireLegacyChannelRecord(recordId, expectedVersion, options);
   }
-  updateChannel(id: string, body: ChannelUpdateRequest, options?: OperationOptions) {
+  updateChannel(id: string, body: ChannelUpdateRequest, options?: UpdateChannelOptions) {
     return this.#channels.updateChannel(id, body, options);
   }
   deleteChannel(id: string, expectedVersion: number, options?: OperationOptions) {
@@ -285,6 +286,7 @@ export type {
   ChannelRecordManagementOptions,
   CreateChannelOptions,
   ListChannelOptions,
+  UpdateChannelOptions,
 } from './channels.js';
 export type { EventOptions, StreamEventOptions } from './events.js';
 export type { GatewayStreamEvent, GatewayMediaStreamEvent } from './stream.js';

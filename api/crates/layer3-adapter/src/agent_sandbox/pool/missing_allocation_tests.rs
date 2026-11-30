@@ -53,6 +53,17 @@ async fn missing_allocation_requires_complete_read_only_absence() {
             .rows
             .remove(&format!("{PVCS}/home-warm-member"))
             .unwrap();
+        let foreign_config = "a".repeat(52);
+        let foreign_member = format!("{}-spare", super::super::model::pool_name(&foreign_config));
+        state.rows.insert(
+            format!("{PODS}/{foreign_member}"),
+            json!({"apiVersion":"v1","kind":"Pod","metadata":{
+                "namespace":"cma-test","name":foreign_member,"uid":"foreign-pod-uid",
+                "labels":{"cma/control-plane":"other-control-plane","cma/pool-config":foreign_config},
+                "ownerReferences":[{"apiVersion":"agents.x-k8s.io/v1beta1","kind":"Sandbox",
+                    "name":foreign_member,"uid":"foreign-member-uid","controller":true}]
+            }}),
+        );
         state.list_replies.push_back((
             403,
             json!({

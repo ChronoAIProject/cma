@@ -261,24 +261,6 @@ fn parse_public_repository_images(raw: Option<String>) -> Result<BTreeSet<String
 }
 
 impl Config {
-    /// Read and validate configuration exactly once at process startup.
-    #[cfg(test)]
-    pub fn from_env() -> Result<Self, String> {
-        Self::from_lookup(strict_env)
-    }
-
-    #[cfg(test)]
-    fn from_lookup(
-        lookup: impl FnMut(&str) -> Result<Option<String>, String>,
-    ) -> Result<Self, String> {
-        match StartupConfig::from_lookup(lookup)? {
-            StartupConfig::Execution(config) => Ok(*config),
-            StartupConfig::BackendFree(_) => {
-                Err("an execution backend is required for runtime configuration".into())
-            }
-        }
-    }
-
     fn with_provider(
         lookup: impl FnMut(&str) -> Result<Option<String>, String>,
         provider: runtime::Provider,

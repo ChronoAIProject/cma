@@ -261,6 +261,7 @@ impl SandboxReconciler {
         sandbox: &Sandbox,
         inventory: &[RuntimeObservation],
         now: SystemTime,
+        startup: bool,
     ) -> Result<bool, SandboxStoreError> {
         // A durable suspension intent may have stopped the Pod before its DB
         // acknowledgement. Let the same worker retry and verify Pod absence.
@@ -285,7 +286,9 @@ impl SandboxReconciler {
                 if boundary.stale {
                     return Ok(false);
                 }
-                return self.recover_missing(sandbox, boundary.observed_at).await;
+                return self
+                    .recover_missing(sandbox, boundary.observed_at, startup)
+                    .await;
             }
             return Ok(true);
         };
@@ -335,7 +338,9 @@ impl SandboxReconciler {
             return Ok(false);
         }
         if sandbox.requires_runtime_loss_recovery() {
-            return self.recover_missing(sandbox, boundary.observed_at).await;
+            return self
+                .recover_missing(sandbox, boundary.observed_at, startup)
+                .await;
         }
         Ok(true)
     }

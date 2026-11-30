@@ -204,6 +204,7 @@ pub(super) fn agent_files(
             config.agent_manager_replicas.is_some(),
         )
         .with_background_environment(config.features.agent_environment_async)
+        .with_file_rename(config.features.agent_file_rename)
         .with_runtime_policy(config.runtime_policy()),
     ))
     .merge(layer1_public::rest::agent_artifacts_router(

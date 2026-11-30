@@ -210,6 +210,7 @@ async fn history(
 }
 
 #[utoipa::path(get, path = "/api/v1/cmaeg/platform-runtime-switches", tag = "runtime settings",
+    description = "Requires a bearer token for the bound Event Gateway service with the configured audience and current platform-runtime:read permission.",
     responses((status = 200, body = contract::GatewayProjection), (status = 401), (status = 403), (status = 503)))]
 async fn projection(
     State(service): State<Arc<RuntimeSwitchService>>,
