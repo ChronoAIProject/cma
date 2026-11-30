@@ -22,7 +22,7 @@ pub(crate) fn initialize() {
 #[allow(dead_code)]
 pub(crate) mod lifecycle {
     use cma_am_mongo_primitives::guarded::{PreemptionOutcome, TransitionOutcome};
-    pub(crate) use layer2_core::sandbox::lifecycle_v2::MajorOpKind;
+    pub(crate) use layer2_core::sandbox::lifecycle::MajorOpKind;
     use std::time::Instant;
 
     const TRANSACTION_SECONDS: &str = "cma_lifecycle_transaction_seconds";
