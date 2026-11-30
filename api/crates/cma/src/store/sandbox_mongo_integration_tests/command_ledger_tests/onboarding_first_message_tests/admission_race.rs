@@ -319,7 +319,10 @@ async fn admission_case(order: Order) {
         let problem: serde_json::Value =
             serde_json::from_slice(&to_bytes(first.into_body(), 4096).await.unwrap()).unwrap();
         let reserve_count = race.reserves.load(Ordering::SeqCst);
-        eprintln!("{order:?}: {status}, problem={}, reserves={reserve_count}", problem["error"]["code"]);
+        eprintln!(
+            "{order:?}: {status}, problem={}, reserves={reserve_count}",
+            problem["error"]["code"]
+        );
         assert_eq!(
             reserve_count,
             if order == Order::SecondAbort { 2 } else { 1 }
