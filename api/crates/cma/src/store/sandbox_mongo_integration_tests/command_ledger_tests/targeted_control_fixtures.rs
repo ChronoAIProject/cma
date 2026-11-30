@@ -64,6 +64,7 @@ pub(super) async fn composed(
             turn_sequence: source.work.dispatch.as_ref().unwrap().turn_sequence,
         },
         observed_agent_revision: agent.revision,
+        allow_cancel_output_advance: false,
         agent_created_at: agent.created_at.clone(),
         retry_deadline: None,
     };
