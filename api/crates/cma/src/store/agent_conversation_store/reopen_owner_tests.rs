@@ -1,8 +1,9 @@
+use crate::agent_manager::shard_router::preferred_member;
 use crate::store::MongoSandboxStore;
 use layer2_core::{
     agent_ownership::{
-        candidates, observe_transport, transport_observation_scope, Authority, Member,
-        OwnershipStore, PROTOCOL_VERSION,
+        observe_transport, transport_observation_scope, Authority, Member, OwnershipStore,
+        PROTOCOL_VERSION,
     },
     sandbox::{
         store::{SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxStoreError},
@@ -51,7 +52,9 @@ pub(super) async fn setup(
             .await
             .unwrap();
     }
-    let member = candidates(&agent.id, &ownership.membership().await.unwrap(), None).unwrap()[0]
+    let member = preferred_member(&agent.sandbox_id, &ownership.membership().await.unwrap())
+        .unwrap()
+        .unwrap()
         .instance_id
         .clone();
     let token = ownership
@@ -93,12 +96,9 @@ pub(super) async fn publish(
         .heartbeat(&initial.token.instance_id, true)
         .await
         .unwrap();
-    let member = candidates(
-        &initial.token.agent_id,
-        &ownership.membership().await.unwrap(),
-        None,
-    )
-    .unwrap()[0]
+    let member = preferred_member(&mutation.sandbox.id, &ownership.membership().await.unwrap())
+        .unwrap()
+        .unwrap()
         .instance_id
         .clone();
     let next = ownership

@@ -1,11 +1,15 @@
 use super::*;
+use crate::agent_manager::shard_router::preferred_member;
 use axum::{http::StatusCode, routing::get, Router};
 use layer2_core::{
     agent_ownership::{
-        candidates, test_support::MemoryOwnershipStore, Member, OwnershipCoordinator,
-        OwnershipStore, PROTOCOL_VERSION,
+        test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, OwnershipStore,
+        PROTOCOL_VERSION,
     },
-    sandbox::{store::InMemorySandboxStore, DurableAgentUpdateRecorder},
+    sandbox::{
+        store::{AgentStore, InMemorySandboxStore},
+        DurableAgentUpdateRecorder,
+    },
 };
 use tower::ServiceExt;
 
@@ -84,6 +88,7 @@ async fn anonymous_handler() -> StatusCode {
 #[tokio::test]
 async fn a_forwarded_request_charges_the_operation_budget_only_at_the_owner() {
     let ownership = Arc::new(MemoryOwnershipStore::default());
+    let id = layer2_core::AgentId("agt-budget".into());
     let admission = || Quota::per_minute(NonZeroU32::new(100).unwrap());
     let operation = || Quota::per_minute(NonZeroU32::new(1).unwrap());
     let limits = Arc::new(RateLimiters::from_quotas(
@@ -128,10 +133,17 @@ async fn a_forwarded_request_charges_the_operation_budget_only_at_the_owner() {
         );
         let fixture = crate::agent_manager::relay::public_access::fixture::fixture(
             auth.clone(),
-            "agt-budget",
+            id.as_str(),
             "synthetic-caller",
         )
         .await;
+        let parent = fixture
+            .store
+            .get_agent(&id)
+            .await
+            .unwrap()
+            .unwrap()
+            .sandbox_id;
         relay.install_public_access(fixture.policy).unwrap();
         let routes = Router::new()
             .route(
@@ -147,15 +159,17 @@ async fn a_forwarded_request_charges_the_operation_budget_only_at_the_owner() {
             .layer(axum::middleware::from_fn_with_state(limits.clone(), admit));
         let serving = routes.clone();
         let server = tokio::spawn(async move { axum::serve(listener, serving).await.unwrap() });
-        instances.push((coordinator, routes, server));
+        instances.push((coordinator, routes, server, parent));
     }
-    let id = layer2_core::AgentId("agt-budget".into());
-    let preferred = candidates(&id, &ownership.membership().await.unwrap(), None).unwrap()[0]
+    assert_eq!(instances[0].3, instances[1].3);
+    let preferred = preferred_member(&instances[0].3, &ownership.membership().await.unwrap())
+        .unwrap()
+        .unwrap()
         .instance_id
         .clone();
     let owner = instances
         .iter()
-        .position(|(coordinator, _, _)| coordinator.instance_id == preferred)
+        .position(|(coordinator, _, _, _)| coordinator.instance_id == preferred)
         .unwrap();
     let _authority = instances[owner].0.acquire(&id).await.unwrap().unwrap();
     let source = &instances[1 - owner].1;
@@ -174,7 +188,7 @@ async fn a_forwarded_request_charges_the_operation_budget_only_at_the_owner() {
         .await
         .unwrap();
     assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
-    for (_, _, server) in instances {
+    for (_, _, server, _) in instances {
         server.abort();
     }
 }

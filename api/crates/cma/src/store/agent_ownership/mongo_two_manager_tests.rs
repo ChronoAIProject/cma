@@ -89,7 +89,11 @@ async fn scoped_fixture() -> MongoAgentOwnership {
 fn assigned_agent(membership: &Membership, prefix: &str, manager: &str) -> AgentId {
     (0..100)
         .map(|index| AgentId(format!("{prefix}-{index}")))
-        .find(|id| candidates(id, membership, None).unwrap()[0].instance_id == manager)
+        .find(|id| {
+            preferred_member(&fixture_parent(id), membership)
+                .unwrap()
+                .is_some_and(|member| member.instance_id == manager)
+        })
         .expect("fixture has an Agent assigned to each actual manager")
 }
 
@@ -112,21 +116,15 @@ async fn two_managers_keep_serving_through_one_members_bounded_effect_contention
         .await
         .unwrap();
     let membership = store.membership().await.unwrap();
-    let effect_owner = a
-        .acquire(&assigned_agent(&membership, "effect", "manager-a"))
-        .await
-        .unwrap()
-        .unwrap();
-    let renewing_owner = a
-        .acquire(&assigned_agent(&membership, "renew", "manager-a"))
-        .await
-        .unwrap()
-        .unwrap();
-    let peer_owner = b
-        .acquire(&assigned_agent(&membership, "peer", "manager-b"))
-        .await
-        .unwrap()
-        .unwrap();
+    let effect = assigned_agent(&membership, "effect", "manager-a");
+    let renewing = assigned_agent(&membership, "renew", "manager-a");
+    let peer = assigned_agent(&membership, "peer", "manager-b");
+    for id in [&effect, &renewing, &peer] {
+        seed_fixture_agent(&store, id).await;
+    }
+    let effect_owner = a.acquire(&effect).await.unwrap().unwrap();
+    let renewing_owner = a.acquire(&renewing).await.unwrap().unwrap();
+    let peer_owner = b.acquire(&peer).await.unwrap().unwrap();
     store
         .database
         .create_collection("test_fenced_effects")
