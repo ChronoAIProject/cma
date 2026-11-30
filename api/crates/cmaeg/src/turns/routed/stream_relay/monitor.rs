@@ -3,10 +3,15 @@
 use crate::{
     delivery::{custom::CustomDelivery, local_stream::LocalStreamOutcome},
     ingress::routing_store::{AdmittedPlan, StoredTarget},
-    turns::routed::{journal, model::delivery_event, ExecutionError, Journal, TargetState},
+    turns::routed::{
+        expiry::EXPIRED_BEFORE_START, journal, model::delivery_event, ExecutionError, Journal,
+        Phase, TargetState,
+    },
 };
-use cmaeg_core::seal::ReplyAddress;
-use serde_json::json;
+use cmaeg_core::{
+    problem::{Problem, ProblemCode},
+    seal::ReplyAddress,
+};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 
@@ -56,23 +61,21 @@ impl StreamMonitor {
             while monitor.custom.waiters.contains(&waiter) {
                 let observation =
                     tokio::time::timeout(READ_BUDGET, monitor.observe(&plan, &target)).await;
-                let detail = match observation {
-                    Ok(Ok(false)) => {
+                let problem = match observation {
+                    Ok(Ok(None)) => {
                         tokio::time::sleep(POLL).await;
                         continue;
                     }
-                    Ok(Ok(true)) => "sync_delivery_lost",
+                    Ok(Ok(Some(problem))) => problem,
                     // A failed observation is uncertainty, not proof of loss.
                     // Close this connection without changing the provider work.
-                    _ => "sync_delivery_observation_unavailable",
+                    _ => Problem::new(
+                        ProblemCode::Internal,
+                        503,
+                        "sync_delivery_observation_unavailable",
+                    ),
                 };
-                monitor.custom.waiters.emit(
-                    &waiter,
-                    "cmaeg.failed",
-                    &json!({"event_id":event.event_id,"conversation_id":event.conversation_id,
-                        "error":{"code":"internal","detail":detail}}),
-                    true,
-                );
+                monitor.custom.refuse_local(&event, problem);
                 break;
             }
         });
@@ -82,7 +85,7 @@ impl StreamMonitor {
         &self,
         plan: &AdmittedPlan,
         target: &StoredTarget,
-    ) -> Result<bool, ExecutionError> {
+    ) -> Result<Option<Problem>, ExecutionError> {
         let _permit = self
             .reads
             .acquire()
@@ -94,16 +97,27 @@ impl StreamMonitor {
         let Some((state, _)) = self.journal.read::<TargetState>(&target.id).await? else {
             // An admitted target may not have been claimed yet. There is no
             // short total deadline for valid queued or executing work.
-            return Ok(false);
+            return Ok(None);
         };
         journal::validate(&state, plan, target)?;
-        Ok(state.phase.terminal()
+        if matches!(&state.phase, Phase::Refused { code } if code == EXPIRED_BEFORE_START)
+            && state.event_expires_at <= (self.journal.clock)()
+            && super::super::expiry::unstarted(&state)
+        {
+            return Ok(Some(Problem::new(
+                ProblemCode::EventRefExpired,
+                410,
+                EXPIRED_BEFORE_START,
+            )));
+        }
+        let terminal = state.phase.terminal()
             || state.delivery.as_ref().is_some_and(|checkpoint| {
                 checkpoint.terminal
                     && matches!(
                         checkpoint.custom.as_ref().and_then(|custom| custom.local),
                         Some(LocalStreamOutcome::Lost | LocalStreamOutcome::Unavailable)
                     )
-            }))
+            });
+        Ok(terminal.then(|| Problem::new(ProblemCode::Internal, 503, "sync_delivery_lost")))
     }
 }

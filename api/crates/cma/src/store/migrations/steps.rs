@@ -3,8 +3,8 @@ use super::{
     activity_audit_index, activity_indexes, activity_page_index, agent_log_active_proofs,
     agent_log_segments, agent_log_source_keys, agent_owner_index, binding_indexes,
     collection_indexes, command_cohort_index, command_review_index, measured_batches,
-    measured_custody, measured_index, opening_index, sandbox_usage_capture, turn_policy_index,
-    usage_projections, Result,
+    measured_custody, measured_index, opening_index, runtime_switches, sandbox_usage_capture,
+    turn_policy_index, usage_projections, Result,
 };
 use mongodb::bson::{doc, Document};
 
@@ -26,6 +26,7 @@ pub(super) enum Step {
     CommandCohort,
     CommandReview,
     SandboxUsageCapture,
+    PlatformRuntimeSwitches,
     MeasuredCustody,
     UsageProjections,
     MeasuredBatches,
@@ -34,12 +35,13 @@ pub(super) enum Step {
 }
 
 impl Step {
-    pub(super) const ALL: [Self; 19] = [
+    pub(super) const ALL: [Self; 20] = [
         Self::AgentLogActiveProofs,
         Self::MeasuredIndex,
         Self::MeasuredBatches,
         Self::MeasuredCustody,
         Self::SandboxUsageCapture,
+        Self::PlatformRuntimeSwitches,
         Self::Activity,
         Self::ActivityPage,
         Self::ActivityAudit,
@@ -71,6 +73,7 @@ impl Step {
             Self::MeasuredBatches => measured_batches::ID,
             Self::MeasuredIndex => measured_index::ID,
             Self::SandboxUsageCapture => sandbox_usage_capture::ID,
+            Self::PlatformRuntimeSwitches => runtime_switches::ID,
             Self::BindingIndexes => binding_indexes::ID,
             Self::Activity => activity_indexes::ID,
             Self::ActivityPage => activity_page_index::ID,
@@ -94,6 +97,7 @@ impl Step {
             Self::MeasuredBatches => measured_batches::checksum(),
             Self::MeasuredIndex => measured_index::checksum(),
             Self::SandboxUsageCapture => sandbox_usage_capture::checksum(),
+            Self::PlatformRuntimeSwitches => runtime_switches::checksum(),
             Self::BindingIndexes => binding_indexes::checksum(),
             Self::Activity => activity_indexes::checksum(),
             Self::ActivityPage => activity_page_index::checksum(),
@@ -118,6 +122,7 @@ impl Step {
             Self::MeasuredIndex => 5,
             Self::UsageProjections => usage_projections::INDEX_COUNT,
             Self::SandboxUsageCapture => crate::store::sandbox_usage_export::schema::MAX_STEPS,
+            Self::PlatformRuntimeSwitches => runtime_switches::MAX_STEPS,
             Self::BindingIndexes => 11,
             Self::Activity => 2,
             Self::ActivityPage | Self::ActivityAudit => 1,
@@ -142,6 +147,7 @@ impl Step {
             ],
             Self::AgentLogActiveProofs => &[agent_log_active_proofs::COLLECTION],
             Self::SandboxUsageCapture => crate::store::sandbox_usage_export::COLLECTIONS,
+            Self::PlatformRuntimeSwitches => crate::store::runtime_switches::schema::COLLECTIONS,
             Self::BindingIndexes => crate::store::bindings::schema::COLLECTIONS,
             Self::Activity | Self::ActivityPage | Self::ActivityAudit => &["activity"],
             Self::LedgerCollection => &collection_indexes::COLLECTIONS,
@@ -154,7 +160,9 @@ impl Step {
     }
     pub(super) fn effect_field(self) -> &'static str {
         match self {
-            Self::AgentLogSegments | Self::SandboxUsageCapture => "applied_schema_steps",
+            Self::AgentLogSegments | Self::SandboxUsageCapture | Self::PlatformRuntimeSwitches => {
+                "applied_schema_steps"
+            }
             Self::Activity
             | Self::ActivityPage
             | Self::ActivityAudit
@@ -195,7 +203,9 @@ impl Step {
             Self::MeasuredBatches => measured_batches::inspect(database).await,
             Self::MeasuredIndex => measured_index::inspect(database).await,
             Self::AgentLogActiveProofs => agent_log_active_proofs::inspect(database).await,
-            Self::SandboxUsageCapture => Err("usage migration requires schema-unit inspection"),
+            Self::SandboxUsageCapture | Self::PlatformRuntimeSwitches => {
+                Err("migration requires schema-unit inspection")
+            }
             Self::BindingIndexes => binding_indexes::inspect(database).await,
             Self::Activity => Ok(activity_indexes::inspect(database)
                 .await?

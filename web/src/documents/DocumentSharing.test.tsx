@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 import { DocumentSharing } from './DocumentSharing';
@@ -48,6 +49,22 @@ async function choose(input: HTMLElement) {
 }
 
 describe('Document share recipient selection', () => {
+  it('announces an unresolved recipient and keeps the keyboard user in the search', async () => {
+    const { input, submit, grant, search } = setup();
+    search.mockResolvedValue([]);
+    const user = userEvent.setup();
+    const status = screen.getByRole('status');
+    await user.click(input);
+    await user.type(input, 'missing@example.test');
+    await waitFor(() => expect(status).toHaveTextContent('No matching people.'));
+    await user.keyboard('{Enter}');
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('missing@example.test');
+    expect(submit).toBeDisabled();
+    expect(grant).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toBe(status);
+  });
+
   it.each([1, 255])('can select an exact %i-character subject without a name', async (length) => {
     const { input, submit, grant, search } = setup();
     const subject = 'Q'.repeat(length);

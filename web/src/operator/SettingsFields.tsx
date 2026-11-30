@@ -108,6 +108,7 @@ export function NumberField({
         max={maximum}
         step={step}
         required
+        announceErrors
         disabled={disabled}
         error={error}
         invalid={invalid}
