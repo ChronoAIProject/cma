@@ -3,10 +3,7 @@ use super::{
     api_error, management, model, rejected, retirement, AgentSandboxPools, NativePoolBinding,
     NativePoolStatus, Result,
 };
-use kube::{
-    api::{DynamicObject, Patch, PatchParams},
-    ResourceExt,
-};
+use kube::{api::DynamicObject, ResourceExt};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -149,7 +146,7 @@ impl AgentSandboxPools {
             "uid":actual.uid(),"resourceVersion":actual.resource_version(),
             "annotations":{ANNOTATION:encoded}},"spec":{"replicas":target.replicas}});
         let permit = self.reserve_target(&binding.config_sha256).await?;
-        let mut outcome = super::admission::DispatchOutcome::default();
+        let mut outcome = self.dispatch_outcome(permit.as_deref());
         let result = self
             .patch_target(binding, target, &actual, &desired, patch, &mut outcome)
             .await;
@@ -165,11 +162,7 @@ impl AgentSandboxPools {
         patch: serde_json::Value,
         outcome: &mut super::admission::DispatchOutcome,
     ) -> Result<NativePoolStatus> {
-        let response = self
-            .pools
-            .patch(&binding.name, &PatchParams::default(), &Patch::Merge(patch))
-            .await;
-        outcome.observe_write(&response);
+        let response = outcome.patch(&self.pools, &binding.name, patch).await?;
         let updated = match response {
             Ok(updated) => updated,
             Err(error) => {
