@@ -1,7 +1,7 @@
-use std::{net::SocketAddr, path::PathBuf, sync::Arc};
+use std::{net::SocketAddr, path::PathBuf};
 
 use axum::http::StatusCode;
-use layer3_adapter::{owner_protocol::*, wire::v4::*, AgentSlot};
+use layer3_adapter::{owner_protocol::*, wire::v4::*};
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
 
