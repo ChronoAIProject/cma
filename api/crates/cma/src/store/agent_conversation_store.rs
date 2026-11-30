@@ -98,6 +98,7 @@ async fn commit_conversation_inner(
     store: &MongoSandboxStore,
     mutation: AgentConversationMutation,
 ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+    let previous_revision = mutation.expected_agent_revision;
     ensure_append_batch_size(mutation.agent_logs.len())?;
     store.prepare_fleet_log(&mutation.agent.id).await;
     let _writer = store.agent_writes.lock(&mutation.agent.id).await;
@@ -184,6 +185,13 @@ async fn commit_conversation_inner(
         admission::require_current(&mutation, &mut session).await?;
         match commit_transaction(&mut session).await {
             CommitOutcome::Committed => {
+                crate::telemetry::work::admission_writer_committed(
+                    &receipt.agent,
+                    previous_revision,
+                    &receipt.logs,
+                    "conversation",
+                    "committed",
+                );
                 publish_work(store, &receipt.logs, "committed");
                 return Ok(receipt.logs);
             }
@@ -205,6 +213,13 @@ async fn commit_conversation_inner(
                     ))
                     .await?
                     {
+                        crate::telemetry::work::admission_writer_committed(
+                            &receipt.agent,
+                            previous_revision,
+                            &receipt.logs,
+                            "conversation",
+                            "reconciled",
+                        );
                         publish_work(&store, &receipt.logs, "reconciled");
                         Ok(receipt.logs)
                     } else {
