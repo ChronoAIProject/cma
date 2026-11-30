@@ -10,6 +10,8 @@ interface Intent {
   readonly receipt?: Receipt;
   readonly message?: string;
   readonly refused?: boolean;
+  readonly parkedConversation?: boolean;
+  readonly recoveryConflict?: { readonly requestId?: string };
 }
 
 // Keep exact unresolved requests through navigation within this authenticated client.
@@ -82,13 +84,20 @@ export function useRuntimeUpdate(
       if (!request.signal.aborted) {
         const refused =
           error instanceof ApiError && error.status < 500 && ![408, 429].includes(error.status);
+        const recoveryConflict =
+          refused && error.status === 409 && next.parkedConversation
+            ? { requestId: error.requestId }
+            : undefined;
         publish({
           ...next,
           refused,
+          recoveryConflict,
           message: refused
-            ? error.status === 409
-              ? 'The available runtime or Sandbox status changed. Review the latest status before requesting an update again.'
-              : error.message
+            ? recoveryConflict
+              ? undefined
+              : error.status === 409
+                ? 'The available runtime or Sandbox status changed. Review the latest status before requesting an update again.'
+                : error.message
             : 'The update request is not yet confirmed. Retry to check this same request.',
         });
       }
@@ -102,9 +111,9 @@ export function useRuntimeUpdate(
   return {
     intent,
     busy: running !== undefined && !running.signal.aborted,
-    start: (target: string) => {
+    start: (target: string, parkedConversation: boolean) => {
       if (intent && !intent.refused) return;
-      void submit({ target, key: new CommandKeys().for('runtime-update') });
+      void submit({ target, key: new CommandKeys().for('runtime-update'), parkedConversation });
     },
     retry: () => {
       if (intent && !intent.receipt && !intent.refused) void submit(intent);

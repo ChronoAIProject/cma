@@ -37,7 +37,8 @@ impl Partitions {
         value: &impl Serialize,
     ) -> Result<u64, Error> {
         self.membership.check_admission()?;
-        self.store
+        let version = self
+            .store
             .write(
                 id,
                 owner,
@@ -48,7 +49,9 @@ impl Partitions {
                     ..Default::default()
                 },
             )
-            .await
+            .await?;
+        self.notify_discovery();
+        Ok(version)
     }
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn write_effect_fenced(

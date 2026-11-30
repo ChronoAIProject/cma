@@ -6,7 +6,7 @@ use layer3_adapter::{
     agent_sandbox::{
         ColdPoolMutationGuard, NativePoolBinding, NativePoolControl, NativePoolRetirement,
     },
-    AdapterError, HomeVolumeScope, SandboxAdapter,
+    AdapterError, HomeVolumeScope, ReleasedRuntime, SandboxAdapter,
 };
 use tokio::{sync::watch, task::JoinHandle, time::MissedTickBehavior};
 
@@ -14,7 +14,7 @@ use super::{NativeWarmPools, RELEASE_SETTLE};
 use crate::{
     config::runtime_canary::Catalog,
     store::native_cold_pool_retirements::{
-        MongoColdPoolRetirements, MutationMode, Phase, SweepLease,
+        same_image, Hold, MongoColdPoolRetirements, MutationMode, Phase, SweepLease,
     },
 };
 
@@ -27,6 +27,7 @@ pub(super) struct Worker {
     store: MongoColdPoolRetirements,
     canaries: Catalog,
     mutation_scope: Option<HomeVolumeScope>,
+    fixed_release: Option<ReleasedRuntime>,
 }
 
 struct MutationGuard<'a> {
@@ -77,11 +78,13 @@ impl NativeWarmPools {
         store: MongoColdPoolRetirements,
         canaries: Catalog,
         mutation_scope: Option<HomeVolumeScope>,
+        fixed_release: Option<ReleasedRuntime>,
     ) -> Arc<Self> {
         Arc::make_mut(&mut self).cold_retirements = Some(Arc::new(Worker {
             store,
             canaries,
             mutation_scope,
+            fixed_release,
         }));
         self
     }
@@ -160,11 +163,23 @@ impl Worker {
             return Err(AdapterError::Rejected("incomplete cold pool discovery".into()).into());
         }
         let mut counts = BTreeMap::new();
+        let mut provider_counts = BTreeMap::new();
+        let mut reference_counts = BTreeMap::new();
         for (binding, provider_hold) in candidates.iter().zip(provider_holds) {
-            let disposition = match self.durable_disposition(&lease, binding).await {
-                Ok(Disposition::Eligible) => provider_hold.map_or(Disposition::Eligible, |hold| {
-                    Disposition::Held(format!("provider_{hold:?}"))
-                }),
+            let provider_reason = provider_hold.map(|hold| format!("provider_{hold:?}"));
+            *provider_counts
+                .entry(provider_reason.as_deref().unwrap_or("clear").to_owned())
+                .or_insert(0_u32) += 1;
+            let durable = if let Some(fixed) = &self.fixed_release {
+                self.fixed_pin_disposition(&lease, binding, fixed, &mut reference_counts)
+                    .await
+            } else {
+                self.durable_disposition(&lease, binding).await
+            };
+            let disposition = match durable {
+                Ok(Disposition::Eligible) => {
+                    provider_reason.map_or(Disposition::Eligible, Disposition::Held)
+                }
                 Ok(held) => held,
                 Err(error) => {
                     tracing::warn!(%error, config_sha256 = %binding.config_sha256,
@@ -192,6 +207,8 @@ impl Worker {
         self.store.advance(&lease, after).await?;
         tracing::info!(
             ?counts,
+            ?provider_counts,
+            ?reference_counts,
             discovery_only = mode == (MutationMode::Discovery {}),
             "classified native cold pool definitions"
         );
@@ -230,6 +247,45 @@ impl Worker {
             return Ok(Disposition::Held(format!("{hold:?}")));
         }
         Ok(Disposition::Eligible)
+    }
+
+    async fn fixed_pin_disposition(
+        &self,
+        lease: &SweepLease,
+        binding: &NativePoolBinding,
+        fixed: &ReleasedRuntime,
+        reference_counts: &mut BTreeMap<String, u32>,
+    ) -> Result<Disposition, SweepError> {
+        let reference = self.store.reference_hold(binding).await;
+        let reason = match &reference {
+            Ok(Some(hold)) => format!("{hold:?}"),
+            Ok(None) => "clear".into(),
+            Err(error) => {
+                tracing::warn!(%error, config_sha256 = %binding.config_sha256,
+                    "native cold pool reference evidence unavailable");
+                "inconclusive".into()
+            }
+        };
+        *reference_counts.entry(reason).or_default() += 1;
+
+        if let Some(hold) = self.store.release_evidence_hold(lease, binding).await? {
+            return Ok(Disposition::Held(format!("{hold:?}")));
+        }
+        let image = &binding.spec.image.uri;
+        if same_image(&fixed.agent, image)
+            || fixed
+                .machine
+                .as_ref()
+                .is_some_and(|pin| same_image(pin, image))
+        {
+            return Ok(Disposition::Held(format!("{:?}", Hold::ReleaseSelected)));
+        }
+        if self.canaries.protects_cold_pool(&binding.spec) {
+            return Ok(Disposition::Held("configured_canary".into()));
+        }
+        Ok(reference?.map_or(Disposition::Eligible, |hold| {
+            Disposition::Held(format!("{hold:?}"))
+        }))
     }
 
     async fn retire(

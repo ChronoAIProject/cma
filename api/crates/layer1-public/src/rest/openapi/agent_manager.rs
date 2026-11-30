@@ -136,6 +136,7 @@ const OPERATIONS: &[(&str, &[&str])] = &[
     ("/api/v2", &["get"]),
     ("/api/v2/agents/{agent_id}/responses", &["post"]),
     ("/api/v2/responses/{response_id}", &["get"]),
+    ("/api/v2/responses/{response_id}/cancel", &["post"]),
     ("/api/v2/responses/{response_id}/events", &["get"]),
     ("/api/v2/conversations/{conversation_id}", &["get"]),
     ("/api/v2/conversations/{conversation_id}/items", &["get"]),

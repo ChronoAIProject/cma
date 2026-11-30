@@ -5,7 +5,7 @@ use layer3_adapter::{
 };
 use std::{
     future::Future,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::time::Instant;
 
@@ -17,6 +17,38 @@ pub(super) async fn observe<T, E>(
     let result = operation.await;
     timer.outcome = if result.is_ok() { "success" } else { "failure" };
     result
+}
+
+pub(super) async fn observe_receiver_challenge<T>(
+    operation: impl Future<Output = layer3_adapter::Result<T>>,
+) -> Result<T, super::DesktopError> {
+    let mut timer = Timer::new("receiver_challenge");
+    let attempt_id = uuid::Uuid::new_v4();
+    timer.attempt_id = Some(attempt_id);
+    timer.request_hash = Some(crate::diagnostic_context::DiagnosticContext::current().request_hash);
+    timer.failure_reason = Some("cancelled");
+    match tokio::time::timeout(
+        Duration::from_secs(3),
+        diagnostics::scope_receiver_challenge(attempt_id, operation),
+    )
+    .await
+    {
+        Ok(Ok(value)) => {
+            timer.outcome = "success";
+            timer.failure_reason = None;
+            Ok(value)
+        }
+        Ok(Err(error)) => {
+            timer.outcome = "failure";
+            timer.failure_reason = Some(diagnostics::adapter_reason(&error));
+            Err(super::DesktopError::adapter(error))
+        }
+        Err(_) => {
+            timer.outcome = "failure";
+            timer.failure_reason = Some("deadline");
+            Err(super::DesktopError::RuntimeUnavailable)
+        }
+    }
 }
 
 pub(super) async fn observe_runtime_open<T>(

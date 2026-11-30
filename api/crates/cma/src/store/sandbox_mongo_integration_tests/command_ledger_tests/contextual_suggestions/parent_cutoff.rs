@@ -6,6 +6,7 @@ use mongodb::bson::Document;
 
 mod fixture;
 mod gate;
+mod late_ready;
 mod uncertainty;
 use fixture::Fixture;
 use gate::{Gate, Point};
