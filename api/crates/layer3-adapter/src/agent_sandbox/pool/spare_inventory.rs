@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const POOL_LABEL: &str = "agents.x-k8s.io/warm-pool-sandbox";
 const ASSIGNMENT: &str = "agents.x-k8s.io/sandbox-name";
-const CLAIM_UID_LABEL: &str = "agents.x-k8s.io/claim-uid";
+pub(super) const CLAIM_UID_LABEL: &str = "agents.x-k8s.io/claim-uid";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct UnclaimedSpare {
