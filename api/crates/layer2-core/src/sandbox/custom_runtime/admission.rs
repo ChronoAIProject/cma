@@ -65,8 +65,16 @@ impl Sandbox {
             StoredSandboxStatus::Paused => SandboxStatus::Paused,
             _ => return Err(invalid()),
         };
+        let in_flight_update_target = self
+            .runtime_update_request()
+            .filter(|update| update.completed_at.is_none())
+            .map(|update| update.target_version.as_str());
         let admission = admit(
-            AdmissionState::new(status),
+            AdmissionState {
+                sandbox: status,
+                in_flight_update_target,
+                has_working_agent: false,
+            },
             AdmissionRequest::Update {
                 target_image: &request.target_image,
             },
@@ -83,9 +91,7 @@ impl Sandbox {
                 self.work.step,
                 SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
             )
-            || self
-                .runtime_update_request()
-                .is_some_and(|update| update.completed_at.is_none())
+            || in_flight_update_target.is_some()
         {
             return Err(invalid());
         }
