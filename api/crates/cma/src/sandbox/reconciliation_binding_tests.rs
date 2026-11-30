@@ -313,3 +313,58 @@ async fn retired_sandbox_with_hold_or_live_runtime_rereads_and_clears_hold() {
     complete(&reconciler).await;
     assert_eq!(store.keys("get").len(), before_sweep3);
 }
+
+#[tokio::test(start_paused = true)]
+async fn runtime_policy_toggles_hold_reporting_without_changing_protection() {
+    use cma_runtime_policy::{RuntimeSwitchKey::SandboxBindingHoldMetrics, Scope, SnapshotCell};
+    use std::sync::Arc;
+
+    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    let _recording = metrics::set_default_local_recorder(&recorder);
+    let policy = Arc::new(SnapshotCell::platform(Scope::AgentManager));
+    let epoch = uuid::Uuid::new_v4();
+    let (store, reconciler) = setup(1, Duration::ZERO).await;
+    let reconciler = reconciler.with_runtime_policy(policy.clone());
+    let id = SandboxId("sbx_000".into());
+    for (revision, enabled) in [(1, false), (2, true), (3, false)] {
+        crate::runtime_policy::install_test_policy(
+            &policy,
+            epoch,
+            revision,
+            [(SandboxBindingHoldMetrics, enabled)],
+        );
+        if revision == 1 {
+            store.fail("get", "sbx_000", Failure::Unavailable);
+        }
+        complete(&reconciler).await;
+        assert!(reconciler.binding_is_held(&id));
+        assert_eq!(
+            store.keys("get"),
+            ["sbx_000"],
+            "the hold must keep its retry deadline"
+        );
+        let metrics = handle.render();
+        let available = u8::from(enabled);
+        assert!(
+            metrics
+                .lines()
+                .any(|line| line
+                    == format!("cma_sandbox_binding_holds_metrics_available {available}"))
+        );
+        if revision == 1 {
+            assert!(!metrics.contains("cma_sandbox_binding_holds_local"));
+        } else {
+            assert!(metrics
+                .lines()
+                .any(|line| line == "cma_sandbox_binding_holds_local 1"));
+        }
+    }
+    tokio::time::advance(Duration::from_secs(30)).await;
+    complete(&reconciler).await;
+    assert!(!reconciler.binding_is_held(&id));
+    assert!(handle
+        .render()
+        .lines()
+        .any(|line| line == "cma_sandbox_binding_holds_local 1"));
+}

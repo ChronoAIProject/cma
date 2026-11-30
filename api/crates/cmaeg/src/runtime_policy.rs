@@ -53,3 +53,10 @@ pub(crate) fn providers(
     }
     Ok((Arc::new(provider), None))
 }
+
+#[cfg(feature = "test-support")]
+pub(crate) mod fixture;
+
+#[cfg(test)]
+#[path = "runtime_policy/environment_tests.rs"]
+mod environment_tests;

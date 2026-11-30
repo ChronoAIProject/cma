@@ -106,26 +106,38 @@ mod tests {
 
     #[test]
     fn environment_policy_captures_actual_configuration_without_expiry() {
-        use RuntimeSwitchKey::*;
-        let config = crate::config::configured_fixture(&[
-            ("CHRONO_SILENT_SIGN_IN_ENABLED", "true"),
-            ("CHRONO_SANDBOX_DETAIL_TIMINGS_ENABLED", "false"),
-            ("CHRONO_AGENT_FILE_READ_TIMINGS_ENABLED", "true"),
-        ])
-        .unwrap();
-        let cell = config.runtime_policy();
-        assert!(Arc::ptr_eq(&cell, &config.clone().runtime_policy()));
-        cell.mark_stale();
-        let policy = cell.for_operation(Instant::now() + Duration::from_secs(120));
-        assert_eq!(policy.source(), SourceMode::Environment);
-        assert_eq!(
-            policy.freshness(),
-            cma_runtime_policy::Freshness::Environment
-        );
-        assert_eq!(policy.enabled(SilentSignIn), Some(true));
-        assert_eq!(policy.enabled(SandboxDetailTimings), Some(false));
-        assert_eq!(policy.enabled(AgentFileReadTimings), Some(true));
-        assert!(!config.runtime_switch_writes);
+        let manager_keys = RuntimeSwitchKey::ALL
+            .into_iter()
+            .filter(|key| key.spec().owner == Scope::AgentManager)
+            .collect::<Vec<_>>();
+        assert_eq!(manager_keys.len(), 10);
+        for changed in std::iter::once(None).chain(manager_keys.iter().copied().map(Some)) {
+            let overrides = changed.map(|key| {
+                (
+                    key.spec().name,
+                    if key.spec().default { "false" } else { "true" },
+                )
+            });
+            let config = crate::config::configured_fixture(overrides.as_slice()).unwrap();
+            let cell = config.runtime_policy();
+            assert!(Arc::ptr_eq(&cell, &config.clone().runtime_policy()));
+            cell.mark_stale();
+            let policy = cell.for_operation(Instant::now() + Duration::from_secs(120));
+            assert_eq!(policy.source(), SourceMode::Environment);
+            assert_eq!(
+                policy.freshness(),
+                cma_runtime_policy::Freshness::Environment
+            );
+            for &key in &manager_keys {
+                assert_eq!(
+                    policy.enabled(key),
+                    Some(key.spec().default ^ (changed == Some(key))),
+                    "{}",
+                    key.spec().name
+                );
+            }
+            assert!(!config.runtime_switch_writes);
+        }
     }
 
     #[test]
