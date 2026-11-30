@@ -99,6 +99,21 @@ pub(super) fn read(
         .map_err(|_| invalid())?;
     let Some(length) = length else {
         collection::require_slot(db, &reference.operation_id)?;
+        // Before preparation, the original artifacts alone hold the slot.
+        // After preparation, recovery must also prove the same indexed source.
+        if let Some(proof) = lookup_proof(db, reference)? {
+            let receipt = super::existing(db, &proof)?.ok_or_else(invalid)?;
+            if receipt.complete {
+                return Err(invalid());
+            }
+            let context = super::indexed::verification::group(db, config, &proof, &receipt, None)
+                .map_err(|_| invalid())?;
+            evidence.validate_source(
+                &context.scoped_config(config)?,
+                &proof,
+                context.revision()?,
+            )?;
+        }
         return Ok(None);
     };
     if !(1..=16_384).contains(&length) {
@@ -112,11 +127,7 @@ pub(super) fn read(
         )
         .map_err(|_| invalid())?;
     let completion: CollectionCompletion = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-    let proof = db.query_row(
-        "SELECT source_sha256,observation_sha256,records FROM retired_groups WHERE group_key=? AND complete=1",
-        [&reference.group_key], |r| Ok(GroupProof { key:reference.group_key.clone(),
-            source_sha256:r.get(0)?,observation_sha256:r.get(1)?,records:r.get(2)? }))
-        .map_err(|_| invalid())?;
+    let proof = lookup_proof(db, reference)?.ok_or_else(invalid)?;
     completion.validate(reference, &evidence, &proof)?;
     if completion.receipt_sha256 != hash {
         return Err(invalid());
@@ -132,6 +143,9 @@ pub(super) fn read(
         return Err(invalid());
     }
     let receipt = super::existing(db, &proof)?.ok_or_else(invalid)?;
+    if !receipt.complete {
+        return Err(invalid());
+    }
     let context = super::indexed::verification::group(db, config, &proof, &receipt, None)
         .map_err(|_| invalid())?;
     verify_source(config, &evidence, &proof, &context, &completion)?;
@@ -146,6 +160,23 @@ pub(super) fn read(
         return Err(invalid());
     }
     Ok(Some(completion))
+}
+
+fn lookup_proof(db: &Connection, reference: &CollectionReference) -> Result<Option<GroupProof>> {
+    db.query_row(
+        "SELECT source_sha256,observation_sha256,records FROM retired_groups WHERE group_key=?",
+        [&reference.group_key],
+        |row| {
+            Ok(GroupProof {
+                key: reference.group_key.clone(),
+                source_sha256: row.get(0)?,
+                observation_sha256: row.get(1)?,
+                records: row.get(2)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(|_| invalid())
 }
 
 fn verify_source(

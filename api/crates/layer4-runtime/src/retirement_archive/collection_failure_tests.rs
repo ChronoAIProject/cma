@@ -65,6 +65,7 @@ async fn collection_corrupt_pending_slot_or_artifact_holds_without_changing_sour
         "UPDATE collection_artifacts SET ordinal=1 WHERE kind=1",
         "UPDATE collection_evidence SET request_bytes=request_bytes+1",
         "UPDATE collection_evidence SET artifacts_sha256=printf('%064d',0)",
+        "UPDATE indexed_contexts SET sha256=printf('%064d',0)",
     ] {
         let fixture = Fixture::new();
         let intent = fixture.intent("selected", true).await;
@@ -80,6 +81,10 @@ async fn collection_corrupt_pending_slot_or_artifact_holds_without_changing_sour
             .await
             .unwrap();
         assert!(archive.require_ready().await.is_err());
+        assert!(archive
+            .pending_collection(intent.binding.clone())
+            .await
+            .is_err());
         assert!(complete_collection_held(
             archive,
             fixture.source(false).await,

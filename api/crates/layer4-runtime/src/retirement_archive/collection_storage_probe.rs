@@ -129,7 +129,6 @@ pub(super) async fn run(path: &Path, config: &RuntimeConfig) -> Result<()> {
     // Retry the first operation after a later group's source revision and cold
     // acknowledgement. It must return exactly the original receipt.
     let (binding, reference, proof, expected) = original.ok_or_else(invalid)?;
-    let source = Ledger::open(path.with_extension("source"), config.clone(), false, 16_384).await?;
     let archive = Archive::open_version(
         path.into(),
         config.clone(),
@@ -139,11 +138,12 @@ pub(super) async fn run(path: &Path, config: &RuntimeConfig) -> Result<()> {
         Version::Collection,
     )
     .await?;
-    if super::complete_collection_held(archive, source, binding, reference, proof, ()).await?
-        != expected
+    if archive.collection_completion(binding, reference).await? != Some(expected)
+        || !archive.verify_indexed(proof).await?.complete
     {
         return Err(invalid());
     }
+    archive.close().await?;
     if let Ok(old) = Archive::open_version(
         path.into(),
         config.clone(),
