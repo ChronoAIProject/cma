@@ -7,10 +7,10 @@ use layer1_public::rest::creation_outcomes::{
     self as contract, Backend, Begin, Identity, LookupRequest, Operation, Outcome, RefusalCode,
     ValidationRefusal,
 };
-use layer1_public::rest::AgentLifecycleFailure;
+use layer1_public::rest::AgentLifecycleCreateRequest;
 use layer2_core::{sandbox::store::CreationFence, StoreError, SubjectId};
 use mongodb::{
-    bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime, Document},
+    bson::{doc, Bson, DateTime, Document},
     options::{IndexOptions, ReturnDocument},
     ClientSession, Collection, Database, IndexModel,
 };
@@ -30,73 +30,7 @@ pub(super) use publication::{
     refuse_with_operation, write_claimed_outcome,
 };
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub(in crate::store) struct TerminalReceipt {
-    status: i32,
-    body: Binary,
-}
-
-impl TerminalReceipt {
-    pub(in crate::store) fn from_outcome(
-        id: &str,
-        agent_id: Option<&str>,
-        error: Option<&str>,
-        failure: Option<&AgentLifecycleFailure>,
-        status_override: Option<StatusCode>,
-    ) -> Result<Self, StoreError> {
-        #[derive(Serialize)]
-        struct Body<'a> {
-            id: &'a str,
-            status: &'static str,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            agent_id: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            error: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            failure: Option<&'a AgentLifecycleFailure>,
-        }
-        let (state, status) = match (error, failure, agent_id) {
-            (_, Some(AgentLifecycleFailure::SandboxLimitReached { .. }), _) => {
-                ("failed", StatusCode::TOO_MANY_REQUESTS)
-            }
-            (Some(_), _, _) => ("failed", StatusCode::CONFLICT),
-            (None, None, Some(_)) => ("ready", StatusCode::OK),
-            (None, None, None) => {
-                return Err(StoreError::Malformed(
-                    "creation outcome is incomplete".into(),
-                ));
-            }
-        };
-        let bytes = serde_json::to_vec(&Body {
-            id,
-            status: state,
-            agent_id,
-            error,
-            failure,
-        })
-        .map_err(|error| StoreError::Malformed(error.to_string()))?;
-        Ok(Self {
-            status: i32::from(status_override.unwrap_or(status).as_u16()),
-            body: Binary {
-                subtype: BinarySubtype::Generic,
-                bytes,
-            },
-        })
-    }
-
-    pub(in crate::store) fn into_parts(self) -> Result<(u16, Vec<u8>), StoreError> {
-        let status = u16::try_from(self.status)
-            .ok()
-            .and_then(|code| StatusCode::from_u16(code).ok())
-            .ok_or_else(|| StoreError::Malformed("invalid terminal creation HTTP status".into()))?;
-        Ok((status.as_u16(), self.body.bytes))
-    }
-
-    pub(in crate::store) fn into_bson(self) -> Result<Bson, StoreError> {
-        mongodb::bson::serialize_to_bson(&self)
-            .map_err(|error| StoreError::Malformed(error.to_string()))
-    }
-}
+pub(super) use crate::agent_lifecycle::TerminalReceipt;
 
 pub(super) const COLLECTION: &str = "sandbox_creation_proofs";
 const VERSION: i64 = schema::DOCUMENT_SCHEMA_VERSION;
@@ -350,6 +284,75 @@ impl Backend for CreationOutcomes {
             "Sandbox creation lookup"
         );
         result
+    }
+
+    async fn admitted_bootstrap_key_has_different_payload(
+        &self,
+        identity: &Identity<'_>,
+        request: &AgentLifecycleCreateRequest,
+    ) -> Result<bool, StatusCode> {
+        use super::agent_lifecycle_operations::{LifecycleRecord, COLLECTION as OPERATIONS};
+        use crate::agent_lifecycle::payload_digest;
+
+        if identity.operation != Operation::AgentBootstrap
+            || identity.deployment != self.deployment()
+        {
+            return Ok(false);
+        }
+        let id = record_id(identity);
+        let Some(raw) = self
+            .records
+            .find_one(doc! {
+                "_id": &id, "owner": identity.owner.as_str(), "deployment": identity.deployment,
+                "operation": "agent_bootstrap", "document_schema_version": VERSION,
+            })
+            .max_time(IO_BUDGET)
+            .await
+            .map_err(unavailable)?
+        else {
+            return Ok(false);
+        };
+        let proof: Record = mongodb::bson::deserialize_from_document(raw).map_err(unavailable)?;
+        let Some(operation_id) = proof.operation_id.as_deref() else {
+            return Ok(false);
+        };
+        let operations = majority_collection::<LifecycleRecord>(&self.database, OPERATIONS);
+        let Some(operation) = operations
+            .find_one(doc! {
+                "_id": operation_id, "owner": identity.owner.as_str(), "key": identity.key,
+                "document_schema_version": VERSION,
+            })
+            .max_time(IO_BUDGET)
+            .await
+            .map_err(unavailable)?
+        else {
+            return Ok(false);
+        };
+        let (Some(wire), Some(fence)) = (&operation.creation_wire, &operation.creation_fence)
+        else {
+            return Ok(false);
+        };
+        let original = Identity {
+            wire_digest: &wire.digest,
+            ..*identity
+        };
+        let trusted = wire.deployment == identity.deployment
+            && fence.record_id == id
+            && fence.generation == proof.generation
+            && fence.epoch == proof.epoch
+            && contract::lower_hex(&proof.generation, 32)
+            && contract::lower_hex(operation_id, 32)
+            && original.period().is_ok_and(|period| {
+                period.is_some_and(|period| period.epoch == proof.epoch && period.day == proof.day)
+            })
+            && original.digest() == proof.identity;
+        if !trusted {
+            return Ok(false);
+        }
+        Ok(
+            payload_digest(&operation.input.request).map_err(unavailable)?
+                != payload_digest(request).map_err(unavailable)?,
+        )
     }
 
     async fn begin(&self, identity: &Identity<'_>) -> Result<Begin, StatusCode> {

@@ -52,6 +52,7 @@ mod bootstrap;
 mod existing_sandbox;
 #[path = "agent_lifecycle_progress.rs"]
 mod progress;
+pub(crate) use progress::TerminalReceipt;
 #[path = "agent_lifecycle_tasks.rs"]
 mod tasks;
 #[path = "agent_lifecycle_worker.rs"]
