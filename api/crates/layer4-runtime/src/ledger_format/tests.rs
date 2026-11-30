@@ -1,6 +1,6 @@
 use super::*;
-use crate::mutation_journal::Operation;
-use layer3_adapter::{AgentCloseRequest, AgentSlot};
+use crate::mutation_journal::{Operation, Subject};
+use layer3_adapter::AgentSlot;
 use std::path::PathBuf;
 
 static FAIL: std::sync::Mutex<std::collections::BTreeMap<PathBuf, String>> =
@@ -65,10 +65,9 @@ async fn close(ledger: Arc<Ledger>) {
     Arc::try_unwrap(ledger).ok().unwrap().close().await.unwrap();
 }
 fn operation() -> Operation {
-    Operation::close_agent(&AgentCloseRequest::new(
-        "agent:format:close:v1",
-        AgentSlot::new("format"),
-    ))
+    v1_reader::historical_agent_operation(Subject::CloseAgent {
+        agent_id: "format".into(),
+    })
 }
 
 #[tokio::test]
@@ -150,10 +149,9 @@ async fn generation_transition_preserves_persistent_tombstones_and_refuses_missi
 ) {
     let mut fixture = Fixture::new();
     let ledger = fixture.open().await.unwrap().unwrap();
-    let removal = Operation::remove_agent_home(&layer3_adapter::AgentHomeRemoveRequest::new(
-        "agent:format:home:remove:v1",
-        AgentSlot::new("format"),
-    ));
+    let removal = v1_reader::historical_agent_operation(Subject::RemoveAgentHome {
+        agent_id: "format".into(),
+    });
     ledger.admit(1, vec![removal.clone()]).await.unwrap();
     let store = ledger.store_id().await.unwrap();
     close(ledger).await;
@@ -232,9 +230,7 @@ async fn frozen_v1_reader_refuses_before_installation_recovery_and_all_mutation_
     let ledger = fixture.open().await.unwrap().unwrap();
     // The exact old install scan runs before desktop/Agent launch or workspace
     // recovery. Keep a Started install untouched to prove refusal precedes it.
-    let request = layer3_adapter::InstallRequest::new("install-downgrade-test", vec![]);
-    let record = crate::install_state::InstallRecord::started(&fixture.config, &request);
-    crate::install_state::write_initial(&fixture.config, &record).unwrap();
+    v1_reader::write_started_fixture(&fixture.config, "install-downgrade-test");
     let path = fixture
         .config
         .checkpoint_root
