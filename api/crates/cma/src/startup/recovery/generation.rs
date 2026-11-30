@@ -137,7 +137,7 @@ pub(super) async fn serve(
         composition.agent_relay.clone(),
         Some(dependency.clone()),
     )
-    .with_startup((number, startup_started));
+    .with_execution((number, startup_started), composition.shard_router.clone());
     let activation_started = Clock::now();
     let initialized = finish_startup(
         gate,
@@ -391,6 +391,7 @@ async fn teardown(
     shutdown: ShutdownCoordinator,
 ) -> Result<(), String> {
     gate.withdraw();
+    service.drain_placement();
     if !config.features.am_failure_containment_enabled {
         return finish_legacy_drain(gate, async {
             let drained = shutdown.drain_agent_manager(manager.map(Arc::as_ref)).await;

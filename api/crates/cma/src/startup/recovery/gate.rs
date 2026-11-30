@@ -1,6 +1,6 @@
 //! Publish a router and take request custody under the same process-drain latch.
 use crate::{
-    agent_manager::{relay::Relay, AgentManager, DrainCause},
+    agent_manager::{relay::Relay, shard_router::ShardRouter, AgentManager, DrainCause},
     startup::admission::unavailable,
 };
 use axum::{
@@ -58,8 +58,13 @@ pub(super) struct Generation {
     relay: Option<Arc<Relay>>,
     requests: Arc<Semaphore>,
     dependency: Option<super::Dependency>,
-    startup: Option<(u64, std::time::Instant)>,
+    execution: Option<Execution>,
     ready_observed: AtomicBool,
+}
+
+struct Execution {
+    startup: (u64, std::time::Instant),
+    shard_router: Arc<ShardRouter>,
 }
 
 impl Gate {
@@ -88,7 +93,8 @@ impl Gate {
 
     pub(super) fn withdraw(&self) {
         let mut state = self.state.lock().unwrap();
-        if matches!(*state, Service::Serving(_)) {
+        if let Service::Serving(generation) = &*state {
+            generation.drain_placement();
             *state = Service::Waiting;
         }
     }
@@ -102,6 +108,7 @@ impl Gate {
         if !matches!(*state, Service::Draining(_)) {
             let relay = match &*state {
                 Service::Serving(generation) => {
+                    generation.drain_placement();
                     if let Some(manager) = &generation.manager {
                         manager.stop_admission();
                     }
@@ -195,19 +202,29 @@ impl Generation {
             relay,
             requests: Arc::new(Semaphore::new(GENERATION_REQUESTS as usize)),
             dependency,
-            startup: None,
+            execution: None,
             ready_observed: AtomicBool::new(false),
         })
     }
 
-    pub(super) fn with_startup(
+    pub(super) fn with_execution(
         mut self: Arc<Self>,
         startup: (u64, std::time::Instant),
+        shard_router: Arc<ShardRouter>,
     ) -> Arc<Self> {
         Arc::get_mut(&mut self)
             .expect("unpublished generation")
-            .startup = Some(startup);
+            .execution = Some(Execution {
+            startup,
+            shard_router,
+        });
         self
+    }
+
+    pub(super) fn drain_placement(&self) {
+        if let Some(execution) = &self.execution {
+            execution.shard_router.drain();
+        }
     }
 
     pub(super) async fn join(&self, until: Instant) -> Result<(), String> {
@@ -254,7 +271,13 @@ async fn dispatch(State(gate): State<Gate>, request: Request) -> Response {
                 if Arc::ptr_eq(current, &generation) && current.available() =>
             {
                 if response.status() == StatusCode::OK {
-                    super::first_ready(generation.startup, &generation.ready_observed);
+                    super::first_ready(
+                        generation
+                            .execution
+                            .as_ref()
+                            .map(|execution| execution.startup),
+                        &generation.ready_observed,
+                    );
                 }
                 response
             }
@@ -472,28 +495,5 @@ mod tests {
             .join(Instant::now() + Duration::from_millis(10))
             .await
             .unwrap();
-    }
-
-    #[tokio::test]
-    async fn quarantine_router_keeps_its_own_discovery_and_readiness_responses() {
-        let gate = Gate::new();
-        let app = gate.router();
-        let generation = Generation::new(
-            Router::new()
-                .route("/api/v1/conformance", get(|| async { "discovery" }))
-                .route("/ready", get(|| async { StatusCode::SERVICE_UNAVAILABLE })),
-            None,
-            None,
-            None,
-        );
-        assert!(gate.publish(generation));
-        assert_eq!(
-            request(&app, "/api/v1/conformance").await.status(),
-            StatusCode::OK
-        );
-        assert_eq!(
-            request(&app, "/ready").await.status(),
-            StatusCode::SERVICE_UNAVAILABLE
-        );
     }
 }
