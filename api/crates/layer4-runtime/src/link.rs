@@ -64,10 +64,6 @@ pub(crate) fn router(supervisor: Arc<Supervisor>) -> Router {
             post(ownership::revoke),
         )
         .route(
-            "/runtime/agents/{agent_id}/manager-ownership/legacy",
-            post(ownership::reset_legacy),
-        )
-        .route(
             "/runtime/agents/{agent_id}/capacity-recovery",
             post(capacity_recovery),
         )

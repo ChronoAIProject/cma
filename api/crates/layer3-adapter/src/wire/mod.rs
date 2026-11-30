@@ -49,6 +49,8 @@ pub struct FencedRequest<T> {
     pub authority_fence: u64,
     pub request: T,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<v4::MutationProvenance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restart_runtime: Option<crate::AgentRestartRuntime>,
 }
 
@@ -57,6 +59,16 @@ impl<T> FencedRequest<T> {
         Self {
             authority_fence,
             request,
+            provenance: None,
+            restart_runtime: None,
+        }
+    }
+
+    pub fn new_v4(authority_fence: u64, request: T, provenance: v4::MutationProvenance) -> Self {
+        Self {
+            authority_fence,
+            request,
+            provenance: Some(provenance),
             restart_runtime: None,
         }
     }

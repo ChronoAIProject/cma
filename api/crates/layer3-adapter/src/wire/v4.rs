@@ -10,8 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{FencedReceipt, FencedRequest};
 use crate::{
-    AgentSkill, AgentSlot, CommandReceipt, ConversationId, GithubCredentialRoute, HomeFile,
-    HomeSymlink, RuntimeCredential, WorkspaceSource,
+    AgentSkill, AgentSkillInstallReceipt, AgentSkillInstallRequest, AgentSlot, CommandReceipt,
+    ConversationId, GithubCredentialRoute, HomeFile, HomeSymlink, RuntimeCredential,
+    WorkspaceSource,
 };
 
 pub const BOOTSTRAP_RUNTIME_PATH: &str = "/runtime/bootstrap";
@@ -20,6 +21,29 @@ pub const REMOVE_WORKSPACE_PATH: &str = "/runtime/workspaces/remove";
 pub const OPEN_AGENT_COMPLETE_PATH: &str = "/runtime/agents/open-complete";
 pub const PURGE_AGENT_SLOT_PATH: &str = "/runtime/agents/{slot}/purge";
 pub const RESTORE_AND_REOPEN_BATCH_PATH: &str = "/runtime/restore-reopen-batch";
+
+/// Identifies the receiver selected for this attempt. A new receiver must be
+/// verified independently before an already-issued operation is retried.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeIdentity {
+    pub sandbox_id: String,
+    pub generation: u64,
+    pub home_identity: String,
+    pub boot_id: String,
+}
+
+/// Origin is immutable across retries. The current fence and receiver are
+/// checked on every request, including completed receipt replay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MutationProvenance {
+    pub originating_fence: u64,
+    pub runtime: RuntimeIdentity,
+    /// Canonical parent Workspace ID, required for a slot-scoped mutation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
+}
 
 /// The HTTP 409 body emitted when a request loses authority.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -357,6 +381,90 @@ pub struct RestartAgentPayload {
 pub struct RestartAgentReceipt {
     pub rt_op_id: String,
     pub reopened: Reopened,
+}
+
+pub type StopAgentRequest = FencedRequest<StopAgentPayload>;
+pub type StopAgentResponse = FencedReceipt<StopAgentReceipt>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StopAgentPayload {
+    pub rt_op_id: String,
+    pub slot: AgentSlot,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StopAgentReceipt {
+    pub rt_op_id: String,
+    pub slot: AgentSlot,
+    pub live_processes: u32,
+}
+
+pub type InstallSkillRequest = FencedRequest<InstallSkillPayload>;
+pub type InstallSkillResponse = FencedReceipt<InstallSkillReceipt>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstallSkillPayload {
+    pub rt_op_id: String,
+    pub install: AgentSkillInstallRequest,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstallSkillReceipt {
+    pub rt_op_id: String,
+    pub installed: AgentSkillInstallReceipt,
+}
+
+pub type RotateCredentialRequest = FencedRequest<RotateCredentialPayload>;
+pub type RotateCredentialResponse = FencedReceipt<RotateCredentialReceipt>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RotateCredentialPayload {
+    pub rt_op_id: String,
+    pub credential: CredentialPlan,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RotateCredentialReceipt {
+    pub rt_op_id: String,
+    pub installed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "t",
+    content = "d",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum ControlRequest {
+    #[serde(rename = "prepare_agent_resources_v4")]
+    PrepareAgentResources(PrepareAgentResourcesRequest),
+    RestartAgent(RestartAgentRequest),
+    StopAgent(StopAgentRequest),
+    InstallSkill(InstallSkillRequest),
+    RotateCredential(RotateCredentialRequest),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "t",
+    content = "d",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum ControlResponse {
+    #[serde(rename = "prepare_agent_resources_v4")]
+    PrepareAgentResources(PrepareAgentResourcesResponse),
+    RestartAgent(RestartAgentResponse),
+    StopAgent(StopAgentResponse),
+    InstallSkill(InstallSkillResponse),
+    RotateCredential(RotateCredentialResponse),
 }
 
 #[cfg(test)]
