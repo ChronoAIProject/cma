@@ -386,9 +386,10 @@ fn revision_overflow_leaves_aggregates_unchanged() {
     sandbox.status = SandboxStatus::Provisioning;
     sandbox.revision = u64::MAX;
     let original = sandbox.clone();
-    assert!(sandbox
-        .transition(SandboxStatus::Installing, "later".into(), None)
-        .is_err());
+    assert_eq!(
+        sandbox.transition(SandboxStatus::Retiring, "2026-01-02T00:00:00Z".into(), None),
+        Err(SandboxModelError::invalid_value("sandbox.revision"))
+    );
     assert_eq!(sandbox, original);
 
     let mut workspace = workspace();

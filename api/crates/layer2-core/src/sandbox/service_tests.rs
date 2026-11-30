@@ -1602,12 +1602,10 @@ async fn reads_require_capability_and_hide_another_owner() {
 async fn delete_is_idempotent_and_schedules_cleanup_from_every_live_status() {
     let statuses = [
         SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
         SandboxStatus::Active,
         SandboxStatus::Pausing,
         SandboxStatus::Paused,
         SandboxStatus::Reviving,
-        SandboxStatus::CredentialRotating,
         SandboxStatus::Rotating,
         SandboxStatus::Failed,
     ];

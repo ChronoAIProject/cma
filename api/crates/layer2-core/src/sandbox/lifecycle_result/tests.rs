@@ -314,12 +314,13 @@ fn history_recovers_admission_and_rejects_ambiguous_or_completed_work() {
 }
 
 #[test]
-fn provisioning_and_installing_share_the_creation_deadline() {
+fn runtime_binding_does_not_reset_the_provisioning_deadline() {
     let mut sandbox = lifecycle_test_support::sandbox();
+    let runtime = sandbox.runtime.take().expect("fixture runtime binding");
     sandbox.created_at = lifecycle_test_support::NOW.into();
     sandbox.status = SandboxStatus::Provisioning;
     let first = SandboxLifecycleResult::observe(&sandbox, None, at(90), true).unwrap();
-    sandbox.status = SandboxStatus::Installing;
+    sandbox.runtime = Some(runtime);
     sandbox.updated_at = crate::rfc3339_at(at(200));
     assert_eq!(
         SandboxLifecycleResult::observe(&sandbox, None, at(200), true).unwrap(),
