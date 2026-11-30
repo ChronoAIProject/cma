@@ -16,6 +16,50 @@ pub(super) fn readiness_delay(started: tokio::time::Instant) -> Duration {
     }
 }
 
+#[cfg(test)]
+pub(crate) async fn settle_connected_fixture(
+    operations: &MongoAgentLifecycleStore,
+    database: &mongodb::Database,
+    id: &str,
+) {
+    use layer2_core::sandbox::{FixedSandboxCredentialPrerequisite, SandboxCredentialPrerequisite};
+    use mongodb::bson::{doc, DateTime, Document};
+
+    assert!(operations.claim(id).await.unwrap().is_none());
+    let owner = SubjectId::new("owner");
+    let services = [layer2_core::ServiceId::new("fixture-service")];
+    assert!(FixedSandboxCredentialPrerequisite::SetupRequired
+        .check_services(&owner, &services)
+        .await
+        .is_err());
+    let rows = database.collection::<Document>("agent_lifecycle_operations");
+    assert_eq!(
+        rows.update_one(
+            doc! { "_id": id, "status": "waiting_for_connection" },
+            doc! { "$set": { "retry_at": DateTime::from_millis(0) } },
+        )
+        .await
+        .unwrap()
+        .matched_count,
+        1
+    );
+    let claimed = operations.claim_connection_wait(id).await.unwrap().unwrap();
+    assert_eq!(claimed.sandbox_id.as_deref(), Some("sbx_replay_fixture"));
+    assert!(operations
+        .claim_connection_wait(id)
+        .await
+        .unwrap()
+        .is_none());
+    FixedSandboxCredentialPrerequisite::Ready
+        .check_services(&owner, &services)
+        .await
+        .unwrap();
+    operations
+        .succeed(&claimed.lease().unwrap(), "fixture-agent")
+        .await
+        .unwrap();
+}
+
 impl InlineAgentLifecycle {
     async fn record_terminal_failure(
         &self,
@@ -147,7 +191,10 @@ impl InlineAgentLifecycle {
         self.run_claimed(operation_id, false).await
     }
 
-    async fn recheck_connection(&self, operation_id: &str) -> Result<(), layer2_core::StoreError> {
+    pub(super) async fn recheck_connection(
+        &self,
+        operation_id: &str,
+    ) -> Result<(), layer2_core::StoreError> {
         // The worker rechecks repository and Sandbox connection authority
         // through the normal preparation path before allocating anything.
         self.run_claimed(operation_id, true).await
@@ -343,5 +390,34 @@ impl InlineAgentLifecycle {
                 .await
             }
         }
+    }
+}
+
+#[cfg(test)]
+impl InlineAgentLifecycle {
+    pub(super) async fn resume_fixture_worker(
+        &self,
+        owner: &SubjectId,
+        pending_id: &str,
+    ) -> crate::store::LifecycleRecord {
+        let progress = async {
+            loop {
+                let row = self
+                    .operations
+                    .read_for_owner(owner, pending_id)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                if row.agent_id.is_some() {
+                    break row;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let resumed = tokio::select! {
+            result = self.recheck_connection(pending_id) => panic!("worker exited before binding its Agent: {result:?}"),
+            row = tokio::time::timeout(Duration::from_secs(10), progress) => row.unwrap(),
+        };
+        resumed
     }
 }

@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::sandbox::store::{InMemorySandboxStore, SandboxStore};
+use layer2_core::sandbox::store::{InMemorySandboxStore, SandboxStore, WorkspaceStore};
 use layer2_core::sandbox::{FixedSandboxCredentialPrerequisite, SandboxQuotaUsage, SandboxStatus};
 use mongodb::bson::{doc, Document};
 
@@ -144,6 +144,84 @@ async fn quota_preflight_preserves_replay_and_existing_targets_without_preparati
             .sum::<u64>(),
         1
     );
+    let app = fixture::creation_routes(&db, store.clone(), profiles, service.clone()).await;
+    let connected_body =
+        json!({"name":"Connected replay", "workspace_id":workspace.id.as_str()}).to_string();
+    let connected_key = "workspace-recheck-connection";
+    let (status, accepted) = test_post(app.clone(), connected_key, &connected_body).await;
+    assert_eq!(status, axum::http::StatusCode::ACCEPTED);
+    let accepted: serde_json::Value = serde_json::from_slice(&accepted).unwrap();
+    let pending_id = accepted["id"].as_str().unwrap();
+    let lease = operations
+        .claim(pending_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .lease()
+        .unwrap();
+    operations
+        .wait_for_connection(&lease, vec!["fixture-service".into()], json!({}), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        test_post(app.clone(), connected_key, &connected_body)
+            .await
+            .0,
+        axum::http::StatusCode::ACCEPTED
+    );
+    let rows = db.collection::<Document>("agent_lifecycle_operations");
+    assert_eq!(
+        rows.update_one(
+            doc! {"_id":pending_id, "status":"waiting_for_connection"},
+            doc! {"$set":{"retry_at":mongodb::bson::DateTime::from_millis(0)}}
+        )
+        .await
+        .unwrap()
+        .matched_count,
+        1
+    );
+    let resumed = service
+        .resume_fixture_worker(&owner.caller.subject, pending_id)
+        .await;
+    assert_eq!(resumed.attempts, 2);
+    assert_eq!(
+        resumed.sandbox_id.as_deref(),
+        Some(workspace.sandbox_id.as_str())
+    );
+    let body = json!({"name":"Workspace replay", "workspace_id":workspace.id.as_str()}).to_string();
+    let key = "workspace-replay-after-transfer";
+    let (status, accepted) = test_post(app.clone(), key, &body).await;
+    assert_eq!(status, axum::http::StatusCode::ACCEPTED);
+    let accepted: serde_json::Value = serde_json::from_slice(&accepted).unwrap();
+    let id = accepted["id"].as_str().unwrap();
+    let lease = operations
+        .claim(id)
+        .await
+        .unwrap()
+        .unwrap()
+        .lease()
+        .unwrap();
+    operations.succeed(&lease, "fixture-agent").await.unwrap();
+    let mut workspace = workspace;
+    workspace.status = WorkspaceStatus::Preparing;
+    workspace.revision += 1;
+    store
+        .save_workspace(workspace.revision - 1, workspace.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        test_post(app.clone(), key, &body).await.0,
+        axum::http::StatusCode::OK
+    );
+    workspace.owner = SubjectId::new("foreign");
+    workspace.revision += 1;
+    store
+        .save_workspace(workspace.revision - 1, workspace)
+        .await
+        .unwrap();
+    let (status, denied) = test_post(app, key, &body).await;
+    assert_eq!(status, axum::http::StatusCode::FORBIDDEN);
+    assert!(!String::from_utf8_lossy(&denied).contains("fixture-agent"));
     db.drop().await.unwrap();
 }
 

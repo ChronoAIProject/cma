@@ -109,8 +109,15 @@ async fn original_create_replay_resumes_a_waiting_operation_without_allocating_a
         StatusCode::CONFLICT,
     )
     .await;
-    assert_eq!(submit(&app, &request).await, first);
-    assert_eq!(read_operation(&app, id).await["status"], "queued");
+    let waiting = submit(&app, &request).await;
+    assert_eq!(waiting["id"], id);
+    assert_eq!(waiting["status"], "waiting_for_connection");
+    assert_eq!(
+        read_operation(&app, id).await["status"],
+        "waiting_for_connection"
+    );
+    crate::agent_lifecycle::settle_connected_fixture(&operations, &store.database, id).await;
+    assert_eq!(read_operation(&app, id).await["status"], "succeeded");
     assert_eq!(
         sandboxes
             .sandboxes
