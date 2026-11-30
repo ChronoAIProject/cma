@@ -34,10 +34,9 @@ impl LaunchWorker {
         match sandbox.status {
             SandboxStatus::Active => self.record_sandbox_ready(launch, context, now).await,
             SandboxStatus::Paused => self.revive_waiting_sandbox(launch, id, reused, now).await,
-            SandboxStatus::Pausing if sandbox.can_cancel_pause() => {
-                self.revive_waiting_sandbox(launch, id, reused, now).await
-            }
-            SandboxStatus::Reviving => {
+            // Pause owns the transition until it publishes Paused. Only then
+            // can a waiting launch admit a revive of the retained home.
+            SandboxStatus::Pausing | SandboxStatus::Reviving => {
                 self.block(
                     launch,
                     LaunchBlockedReason::SandboxPausedReviving,
@@ -49,7 +48,6 @@ impl LaunchWorker {
             }
             SandboxStatus::Provisioning
             | SandboxStatus::Installing
-            | SandboxStatus::Pausing
             | SandboxStatus::CredentialRotating
             | SandboxStatus::Rotating => self.defer(launch, now).await,
             SandboxStatus::Failed if reused => {
