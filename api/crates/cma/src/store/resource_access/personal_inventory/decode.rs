@@ -91,7 +91,7 @@ impl Sources {
     )]
     pub fn page(
         self,
-        mut orphaned: Option<&mut Vec<Agent>>,
+        mut orphaned: Option<&mut Vec<layer2_core::sandbox::store::AgentProvenanceOmission>>,
     ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
         let Sources {
             agents,
@@ -146,7 +146,11 @@ impl Sources {
                         return Err(ResourceAccessStoreError::Corrupt);
                     }
                     ResourceLineage::validate_agent_parent_records(&agent, &workspace, &tree)?;
-                    orphaned.push(agent);
+                    orphaned.push(layer2_core::sandbox::store::AgentProvenanceOmission {
+                        agent,
+                        workspace,
+                        worktree: tree,
+                    });
                     continue;
                 }
             }
