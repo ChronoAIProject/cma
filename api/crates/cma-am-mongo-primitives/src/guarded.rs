@@ -280,3 +280,7 @@ macro_rules! guarded_update {
 #[cfg(test)]
 #[path = "guarded_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "guarded_mongo_tests.rs"]
+mod mongo_tests;
