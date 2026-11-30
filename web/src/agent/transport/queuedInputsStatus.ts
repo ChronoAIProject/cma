@@ -8,6 +8,7 @@ import { observeRead } from './readObserver';
 import { QueuedCommandTracker } from './queuedCommandTracker';
 import type { QueuedInputOutcome } from './queuedCommandOutcomes';
 import { useActiveCommandReview } from './activeCommandReview';
+import { useCommandReviews } from './commandReviews';
 import type { ConversationMessage, ConversationState } from '../model';
 
 export interface QueuedInputRow {
@@ -43,7 +44,15 @@ export function useQueuedInputs(
   messages?: readonly ConversationMessage[],
   binding?: ConversationState['responseBinding'],
 ): QueuedInputsControl {
-  const review = useActiveCommandReview(enabled ? session : undefined, binding, onIdentityChange);
+  const { current: discovery, setRevision: setReviewRevision } = useCommandReviews(
+    enabled ? session : undefined,
+    onIdentityChange,
+  );
+  const review = useActiveCommandReview(
+    discovery?.absent ? session : undefined,
+    binding,
+    onIdentityChange,
+  );
   const tracker = useMemo(
     () => (session && enabled ? new QueuedCommandTracker(session) : undefined),
     [session, enabled],
@@ -69,7 +78,8 @@ export function useQueuedInputs(
   const refresh = useCallback(() => {
     tracker?.refresh();
     schedule.current?.refresh();
-  }, [tracker]);
+    setReviewRevision((revision) => revision + 1);
+  }, [tracker, setReviewRevision]);
   const observed = useRef({ session, eventRevision, activeTurn, requestRevision });
   const current = stored?.tracker === tracker ? stored?.view : undefined;
   const bump = useCallback(
@@ -266,10 +276,21 @@ export function useQueuedInputs(
     }
   };
   const outcomes = current?.outcomes ?? [];
+  const reviews = review ? [review] : (discovery?.reviews ?? []);
+  const reviewedIds = new Set(reviews.map((item) => item.commandId));
   return {
     managedCommandIds: enabled ? (current?.managedCommandIds ?? new Set()) : new Set(),
-    outcomes: review
-      ? [...outcomes.filter((outcome) => outcome.commandId !== review.commandId), review]
+    outcomes: reviews.length
+      ? [
+          ...outcomes.filter((outcome) => !reviewedIds.has(outcome.commandId)),
+          ...reviews.map((item) => ({
+            ...item,
+            input: outcomes.find(
+              (outcome) =>
+                outcome.commandId === item.commandId && outcome.responseId === item.responseId,
+            )?.input,
+          })),
+        ]
       : outcomes,
     items: enabled
       ? items.map((item) => {

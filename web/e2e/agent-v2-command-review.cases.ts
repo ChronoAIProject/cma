@@ -69,3 +69,80 @@ for (const outcome of ['parked', 'healthy', 'denied', 'wrong response', 'wrong t
     }
   });
 }
+
+for (const permitted of [true, false]) {
+  test(`LOCAL: ledger-only command review is ${permitted ? 'visible to its owner' : 'hidden on denial'}`, async ({
+    page,
+    baseURL,
+  }) => {
+    const fixture = new LocalAgentV2();
+    const input = 'A replacement turn with a reused sequence';
+    fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+    fixture.append({ type: 'message', role: 'user', content: input });
+    const endpoint = '/api/v2/agents/agt_contract/command-reviews';
+    const calls: (string | null)[] = [];
+    const older = '9007199254740992';
+    const newer = '9007199254740993';
+    try {
+      await fixture.route(page, baseURL!);
+      await page.route(`**${endpoint}*`, (route) => {
+        const after = new URL(route.request().url()).searchParams.get('after');
+        calls.push(after);
+        expect(route.request().method()).toBe('GET');
+        if (!permitted)
+          return route.fulfill({
+            status: 404,
+            json: {
+              error: {
+                type: 'invalid_request_error',
+                code: 'response_not_found',
+                message: 'Unavailable',
+                param: null,
+              },
+            },
+          });
+        return route.fulfill({
+          json: {
+            object: 'cma.agent.command_reviews',
+            agent_id: 'agt_contract',
+            data:
+              after === newer
+                ? [
+                    {
+                      command_id: 'cmd_parked',
+                      response_id: 'resp_parked',
+                      status: 'in_progress',
+                      delivery: 'dispatch_fenced',
+                      review_required: true,
+                    },
+                  ]
+                : [],
+            next_after: after === null ? older : after === older ? newer : null,
+          },
+        });
+      });
+      const observed = page.waitForResponse(
+        (response) => new URL(response.url()).pathname === endpoint,
+      );
+      await page.goto('/agents/agt_contract');
+      await (await observed).finished();
+      await expect(page.getByText(input, { exact: true })).toHaveCount(1);
+      if (permitted) {
+        const review = page.getByRole('article', { name: 'Previously submitted message' });
+        await expect(review.getByText('Needs review')).toBeVisible();
+        expect(calls).toEqual([null, older, newer]);
+      } else {
+        await expect(page.getByText('Needs review', { exact: true })).toHaveCount(0);
+        expect(calls).toEqual([null]);
+      }
+      expect(
+        fixture.reads.filter((path) => /^\/api\/v2\/(commands|responses)\//.test(path)),
+      ).toEqual([]);
+      expect(fixture.writes).toEqual([]);
+      expect(fixture.receiptReads).toEqual([]);
+      expect(fixture.errors).toEqual([]);
+    } finally {
+      await fixture.close(page);
+    }
+  });
+}
