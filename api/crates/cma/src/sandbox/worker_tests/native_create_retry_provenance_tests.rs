@@ -1,5 +1,77 @@
 use super::*;
 
+#[derive(Clone, Default)]
+struct TraceOutput(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for TraceOutput {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn provision_retry_receipt_identifies_the_phase_and_persisted_schedule() {
+    use sha2::{Digest, Sha256};
+    use tracing::instrument::WithSubscriber;
+
+    let private_detail = "private fixture transport detail";
+    for (error, delay_ms, fast_retry) in [
+        (pending_deadline(), 1_000, true),
+        (
+            AdapterError::Unavailable(private_detail.into()),
+            30_000,
+            false,
+        ),
+    ] {
+        let h = Harness::new(vec![], 0, Duration::from_secs(60)).await;
+        let created = h.create().await;
+        let pools = pools(&h, &[]);
+        pools.pending_claim.store(true, Ordering::SeqCst);
+        *pools.observe_error.lock().unwrap() = Some(error);
+        let worker = cold_worker(&h, pools, true);
+        let output = TraceOutput::default();
+        let writer = output.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .without_time()
+            .with_writer(move || writer.clone())
+            .finish();
+        assert!(worker
+            .run_one(&created.id, start_time(&created))
+            .with_subscriber(subscriber)
+            .await
+            .unwrap());
+
+        let persisted = h.stored(&created.id).await;
+        let output = output.0.lock().unwrap();
+        let events: Vec<serde_json::Value> = std::str::from_utf8(&output)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|event| event["fields"]["message"] == "Sandbox provision retry committed")
+            .collect();
+        let [event] = events.as_slice() else {
+            panic!("expected one committed retry receipt, got {events:?}");
+        };
+        let fields = &event["fields"];
+        assert_eq!(fields["phase"], "home_claim_assignment");
+        assert_eq!(fields["retry_ready_at"], persisted.work.ready_at);
+        assert_eq!(fields["attempt"], persisted.work.attempts);
+        assert_eq!(fields["retry_delay_ms"], delay_ms);
+        assert_eq!(fields["native_fast_retry"], fast_retry);
+        assert_eq!(fields["failure_kind"], "transient");
+        let digest = format!("{:x}", Sha256::digest(created.id.as_str().as_bytes()));
+        assert_eq!(fields["sandbox_sha256"], digest);
+        assert!(!event.to_string().contains(created.id.as_str()));
+        assert!(!event.to_string().contains(private_detail));
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn native_create_retry_observation_failure_keeps_ordinary_delay_even_after_pending() {
     for prior_pending in [false, true] {
