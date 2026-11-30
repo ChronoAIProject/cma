@@ -38,18 +38,10 @@ pub(super) fn lark_history() -> Result<
 }
 
 pub(super) fn discord_history(
-    enabled: bool,
-) -> Result<
-    Option<Arc<crate::tools::DiscordConversationHistory>>,
-    Box<dyn std::error::Error + Send + Sync>,
-> {
-    Ok(enabled
-        .then(|| {
-            crate::discord::DiscordRest::new()
-                .map(crate::tools::DiscordConversationHistory::new)
-                .map(Arc::new)
-        })
-        .transpose()?)
+) -> Result<Arc<crate::tools::DiscordConversationHistory>, crate::ConfigError> {
+    Ok(Arc::new(crate::tools::DiscordConversationHistory::new(
+        crate::discord::DiscordRest::new()?,
+    )))
 }
 
 /// Return Forms storage readiness independently of issuance so recovery can run.
@@ -84,14 +76,14 @@ pub(super) async fn configure(
     state.native_whatsapp_groups_writes_enabled = config.native_whatsapp_groups_writes_enabled;
     state.native_whatsapp_admission_enabled =
         config.routing.admission_enabled && config.routing.recovery_enabled;
-    state.native_discord_writes_enabled = config.native_discord_writes_enabled;
+    state.native_discord_writes_enabled = true;
     state.native_telegram_member_joins_enabled = config.native_telegram_member_joins_enabled;
     state.relay_telegram_member_joins_enabled = config.relay_telegram_member_joins_enabled;
     state.native_telegram_message_events_writes_enabled =
         config.native_telegram_message_events_writes_enabled;
     state.native_telegram_durable_admission_enabled =
         config.routing.recovery_enabled && config.routing.admission_enabled;
-    state.native_discord_thread_history_enabled = config.native_discord_thread_history_enabled;
+    state.native_discord_thread_history_enabled = true;
     state.native_telegram_topic_lifecycle_enabled = config.native_telegram_topic_lifecycle_enabled
         && state.native_telegram_durable_admission_enabled
         && state.records.thread_fences_ready().await;
@@ -101,11 +93,9 @@ pub(super) async fn configure(
     state.native_telegram_general_topic_lifecycle_enabled = config
         .native_telegram_general_topic_lifecycle_enabled
         && state.native_telegram_topic_lifecycle_enabled;
-    state.native_discord_thread_lifecycle_enabled =
-        config.native_discord_thread_lifecycle_enabled && state.records.thread_fences_ready().await;
-    state.native_discord_conversation_history_enabled =
-        config.native_discord_conversation_history_enabled;
-    state.native_discord_reactions_enabled = config.native_discord_reactions_enabled;
+    state.native_discord_thread_lifecycle_enabled = state.records.thread_fences_ready().await;
+    state.native_discord_conversation_history_enabled = true;
+    state.native_discord_reactions_enabled = true;
     state.native_discord_rich_content_enabled = config.native_discord.rich_content_enabled;
     state.native_discord_forwards_enabled = config.native_discord.forwards_enabled;
     state.native_discord = crate::discord::selection::Selection::new(&config.native_discord);

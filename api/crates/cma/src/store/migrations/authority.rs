@@ -32,6 +32,7 @@ pub(super) fn role_for(database: &str, apply: bool, step: Step) -> Document {
                 | Step::UsageProjections
                 | Step::MeasuredBatches
                 | Step::MeasuredIndex
+                | Step::PlatformRuntimeSwitches
                 | Step::AgentLogActiveProofs
         ) {
             vec!["listIndexes", "createIndex", "createCollection"]
@@ -49,6 +50,7 @@ pub(super) fn role_for(database: &str, apply: bool, step: Step) -> Document {
             | Step::UsageProjections
             | Step::MeasuredBatches
             | Step::MeasuredIndex
+            | Step::PlatformRuntimeSwitches
             | Step::AgentLogActiveProofs
     ) {
         grants
