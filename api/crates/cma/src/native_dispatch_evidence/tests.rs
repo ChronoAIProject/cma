@@ -23,10 +23,14 @@ fn patch_evidence() -> Value {
         .as_object_mut()
         .unwrap()
         .extend(annotations.as_object().unwrap().clone());
+    let expected_spec = json!({
+        "replicas":0, "sandboxTemplateRef":{"name":"fixture-template"},
+        "updateStrategy":{"type":"OnReplenish"},
+    });
     let response = json!({
         "apiVersion":"extensions.agents.x-k8s.io/v1beta1", "kind":"SandboxWarmPool",
         "metadata":response_metadata,
-        "spec":{"replicas":0, "template":"fixture"},
+        "spec":expected_spec,
     });
     let collection = format!("{PROVIDER_PATH}fixture/sandboxwarmpools");
     let path = format!("{collection}/pool");
@@ -36,7 +40,7 @@ fn patch_evidence() -> Value {
             "requests":[{
                 "sequence":1,"audit_id":audit_id,"method":"PATCH","path":path,"name":"pool",
                 "request_digest":layer3_adapter::provider_request_digest(&request).unwrap(),
-                "receiver_uid":"same-uid","receiver_version":"100","marker":{"id":marker,"checkpoint":"100","patch_identity":expected_metadata}
+                "receiver_uid":"same-uid","receiver_version":"100","marker":{"id":marker,"checkpoint":"100","patch_identity":expected_metadata,"patch_spec":expected_spec}
             }]},
         "completions":[{
             "scope":scope,"auditID":audit_id,"stage":"ResponseComplete","user":{"username":"fixture"},
@@ -140,6 +144,10 @@ fn create_evidence() -> Value {
         .as_object_mut()
         .unwrap()
         .remove("patch_identity");
+    entry["marker"]
+        .as_object_mut()
+        .unwrap()
+        .remove("patch_spec");
     let audit = &mut evidence["completions"][0];
     audit["verb"] = json!("create");
     audit["requestURI"] = json!(collection);
@@ -196,4 +204,33 @@ fn holds_legacy_marked_patch_without_pre_dispatch_identity() {
         .unwrap()
         .remove("patch_identity");
     assert!(read(&evidence).is_err());
+}
+
+#[test]
+fn resize_requires_the_recorded_template_and_update_strategy() {
+    let evidence = patch_evidence();
+    assert_eq!(read(&evidence), Ok(1));
+    for (field, changed_value) in [
+        ("sandboxTemplateRef", json!({"name":"replacement-template"})),
+        ("updateStrategy", json!({"type":"RollingUpdate"})),
+    ] {
+        let mut changed = evidence.clone();
+        changed["completions"][0]["responseObject"]["spec"][field] = changed_value.clone();
+        changed["watches"][0]["events"][0]["object"]["spec"][field] = changed_value;
+        assert!(read(&changed).is_err(), "{field}");
+    }
+
+    let mut legacy = evidence.clone();
+    legacy["dispatch_audit"]["requests"][0]["marker"]
+        .as_object_mut()
+        .unwrap()
+        .remove("patch_spec");
+    assert!(read(&legacy).is_err());
+
+    let mut incomplete = evidence;
+    incomplete["dispatch_audit"]["requests"][0]["marker"]["patch_spec"]
+        .as_object_mut()
+        .unwrap()
+        .remove("sandboxTemplateRef");
+    assert!(read(&incomplete).is_err());
 }
