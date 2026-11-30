@@ -257,13 +257,25 @@ async fn publish(
         admission,
     )
     .await?;
+    let mut fields = crate::store::agents::agent_replacement_fields(&next)?;
+    if !matches!(
+        entry.kind,
+        AgentLogKind::AgentMessage { .. } | AgentLogKind::AgentMessageDelta { .. }
+    ) {
+        crate::store::agent_conversation_store::carry_checkpoint_fields(
+            &row,
+            current,
+            &next,
+            &mut fields,
+        )?;
+    }
     let publication = writer_commit::persist(
         store,
         scope,
         plan,
         AggregateUpdate {
             filter: doc! {"_id":current.id.as_str()},
-            fields: crate::store::agents::agent_replacement_fields(&next)?,
+            fields,
         },
     )
     .await?;

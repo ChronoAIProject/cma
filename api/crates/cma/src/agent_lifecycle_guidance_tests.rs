@@ -460,3 +460,28 @@ fn current_guidance_preserves_github_bytes_and_bounds_memory_management() {
         );
     }
 }
+
+#[test]
+fn computer_recovery_guidance_is_opt_in_and_round_trips_the_owner_prompt() {
+    let flags = crate::config::FeatureFlags::from_lookup(&mut |key| {
+        Ok((key == "CHRONO_COMPUTER_RECOVERY_ENABLED").then(|| "true".to_owned()))
+    })
+    .unwrap();
+    assert_eq!(
+        configured_admission_instructions(&Default::default()),
+        managed_v3()
+    );
+    assert_eq!(configured_admission_instructions(&flags), managed_v9());
+    assert_eq!(
+        managed_v9()
+            .strip_prefix(BROWSER_RECOVERY_V1)
+            .unwrap()
+            .trim_start(),
+        managed_v8()
+    );
+    let composed = compose_managed(Some(managed_v9()), "Owner prompt");
+    assert_eq!(
+        split_managed(&composed),
+        (Some(managed_v9()), "Owner prompt")
+    );
+}

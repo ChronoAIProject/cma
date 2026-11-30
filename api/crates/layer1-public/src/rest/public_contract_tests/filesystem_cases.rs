@@ -26,6 +26,8 @@ mod scope_tests;
 mod browser_cases;
 #[path = "browser_control_cases.rs"]
 mod browser_control_cases;
+#[path = "computer_recovery_cases.rs"]
+mod computer_recovery_cases;
 #[path = "native_browser_chain.rs"]
 mod native_browser_chain;
 
@@ -187,6 +189,9 @@ async fn scenario_with_runtime_store(
     assert!([
         "owner",
         "policy_off",
+        "recovery_owner",
+        "recovery_async",
+        "recovery_viewer",
         "viewer",
         "writer",
         "revoked",
@@ -238,14 +243,14 @@ async fn scenario_with_runtime_store(
         sandbox.status = layer2_core::sandbox::SandboxStatus::Paused;
     }
     fixture.store.save_sandbox(revision, sandbox).await.unwrap();
-    let subject = if matches!(kind, "viewer" | "writer" | "revoked") {
+    let subject = if matches!(kind, "viewer" | "writer" | "revoked" | "recovery_viewer") {
         "link-recipient"
     } else if kind == "foreign" {
         "foreign"
     } else {
         "owner-a"
     };
-    if matches!(kind, "viewer" | "writer" | "revoked") {
+    if matches!(kind, "viewer" | "writer" | "revoked" | "recovery_viewer") {
         let owner = context("owner-a");
         let token = "c".repeat(64);
         let link = access
@@ -255,7 +260,7 @@ async fn scenario_with_runtime_store(
                 CreateAgentShareLink {
                     agent_id: AgentId("agt_shared_read".into()),
                     audience: AgentShareAudience::Public,
-                    mode: if kind == "viewer" {
+                    mode: if matches!(kind, "viewer" | "recovery_viewer") {
                         ShareMode::View
                     } else {
                         ShareMode::ViewWrite
@@ -295,7 +300,11 @@ async fn scenario_with_runtime_store(
     }
     let caller = context(subject);
     let service = AgentFileService::new(access, adapter).with_task_experience(Arc::new(
-        if kind == "policy_off" {
+        if matches!(kind, "recovery_owner" | "recovery_viewer") {
+            serde_json::from_value(serde_json::json!({"mode":"all","accounts":[],
+                "capabilities":["desktop_enable"]}))
+            .unwrap()
+        } else if kind == "policy_off" {
             Default::default()
         } else {
             serde_json::from_value(serde_json::json!({"mode":"all","accounts":[],
@@ -303,6 +312,9 @@ async fn scenario_with_runtime_store(
             .unwrap()
         },
     ));
+    let service = service
+        .with_background_environment(kind == "recovery_async")
+        .with_computer_recovery(kind.starts_with("recovery_"), false);
     let mut router = super::super::agent_filesystem_router(service);
     if kind != "anonymous" {
         router = router.layer(Extension(caller.clone())).layer(Extension(

@@ -122,14 +122,19 @@ it('ignores a late response from the previous selection', async () => {
   await act(async () => resolveOld(reportFixture(false, 'old-report')));
   expect(result.current.report?.report_id).toBe('new-report');
 });
-it.each([401, 403, 404])('clears retained report data after access refusal %s', async (status) => {
+it.each([
+  [401, 'signInRequired'],
+  [403, 'denied'],
+  [404, 'denied'],
+] as const)('clears retained report data after HTTP %s', async (status, classification) => {
   const api = metricsClient();
   const { result } = renderHook(() => useUsageReport(api, defaultSelection, false));
   await waitFor(() => expect(result.current.report).toBeDefined());
   api.create.mockRejectedValueOnce(new ApiError(status, 'Refused'));
   act(() => result.current.refresh());
-  await waitFor(() => expect(result.current.error?.denied).toBe(true));
+  await waitFor(() => expect(result.current.error?.[classification]).toBe(true));
   expect(result.current.report).toBeUndefined();
+  expect(result.current.fallback).toBeUndefined();
 });
 it('honors backoff before automatically retrying without showing a zero total', async () => {
   const api = metricsClient();

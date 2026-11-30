@@ -128,13 +128,9 @@ impl AuthState {
         {
             return Err(StatusCode::FORBIDDEN);
         }
-        if owner
-            .tokens
-            .as_ref()
-            .is_none_or(|tokens| tokens.expires_at <= SystemTime::now())
-        {
+        let Some(tokens) = owner.usable_tokens(SystemTime::now()) else {
             return Err(StatusCode::SERVICE_UNAVAILABLE);
-        }
+        };
         let verified =
             cookie_authorization::request_for_browser_cookie(self, &owner.subject, owner.clone())
                 .await
@@ -151,18 +147,6 @@ impl AuthState {
         {
             return Err(StatusCode::FORBIDDEN);
         }
-        if let Some(session) = &authority.session {
-            let current = self
-                .store
-                .browser_login(session)
-                .await
-                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-            if !current.is_some_and(|login| {
-                login.subject == owner.subject && login.expires_at > SystemTime::now()
-            }) {
-                return Err(StatusCode::FORBIDDEN);
-            }
-        }
         if self
             .standing
             .authoritative(&owner.subject)
@@ -171,9 +155,24 @@ impl AuthState {
         {
             return Err(StatusCode::FORBIDDEN);
         }
-        cookie_authorization::require_current_custody(self, owner)
-            .await
-            .map_err(unavailable)?;
+        if let Some(session) = &authority.session {
+            let (login, current) = self
+                .store
+                .browser_session(session)
+                .await
+                .map_err(unavailable)?
+                .ok_or(StatusCode::FORBIDDEN)?;
+            if !super::browser_session::live_login_matches(&login, session, &owner.subject) {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            let current = current.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+            cookie_authorization::require_matching_custody(owner, tokens, &current, false)
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        } else {
+            cookie_authorization::require_current_custody(self, owner)
+                .await
+                .map_err(unavailable)?;
+        }
         if authority.expires_at <= SystemTime::now() {
             return Err(StatusCode::FORBIDDEN);
         }

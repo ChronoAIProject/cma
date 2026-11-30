@@ -204,8 +204,16 @@ impl Observer {
 }
 
 pub(super) fn observe(options: &mut ClientOptions) {
-    let pool_observer = observer(options, "application");
-    let diagnostics = super::mongo_diagnostics::install(options, "general");
+    observe_pool(options, "application", "general");
+}
+
+pub(super) fn observe_pool(
+    options: &mut ClientOptions,
+    pool: &'static str,
+    diagnostic_pool: &'static str,
+) {
+    let pool_observer = observer(options, pool);
+    let diagnostics = super::mongo_diagnostics::install(options, diagnostic_pool);
     options.cmap_event_handler = Some(EventHandler::callback(move |event| {
         if let Some(diagnostics) = &diagnostics {
             diagnostics.cmap(&event);

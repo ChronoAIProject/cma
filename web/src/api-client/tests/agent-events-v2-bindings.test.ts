@@ -17,6 +17,7 @@ it.each([
   [{ toolOutput: false, messageBindings: false }, null],
   [{ toolOutput: true }, 'cma-tool-output'],
   [{ toolOutput: true, messageBindings: true }, 'cma-message-bindings, cma-tool-output'],
+  [{ toolExitCodes: true }, 'cma-tool-exit-codes'],
 ] as const)('sends only requested replay preferences for %j', async (options, expected) => {
   const test = harness();
   test.fetch.mockResolvedValueOnce(json(page(1)));

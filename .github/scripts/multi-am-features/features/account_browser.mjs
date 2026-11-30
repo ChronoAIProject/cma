@@ -42,7 +42,8 @@ export async function accountSignOut(page, peerOrigin, publicHost) {
   await account(page).click({timeout});
   await Promise.all([
     page.waitForRequest(request => new URL(request.url()).pathname === '/auth/logout'
-      && request.method() === 'GET', {timeout}),
+      && request.method() === 'POST'
+      && request.headers()['x-cma-logout'] === '1', {timeout}),
     page.getByRole('menuitem', {name: 'Sign out', exact: true}).click({timeout}),
   ]);
   await page.getByRole('button', {name: 'Get Started', exact: true}).waitFor({timeout});

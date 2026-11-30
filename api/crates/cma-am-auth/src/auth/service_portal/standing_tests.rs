@@ -13,6 +13,26 @@ impl layer2_core::account_deletion::AccountStanding for Standing {
         Ok(self.0.load(Ordering::SeqCst))
     }
 }
+#[derive(Default)]
+struct StandingPause {
+    armed: AtomicBool,
+    gate: Gate,
+}
+
+#[async_trait::async_trait]
+impl layer2_core::account_deletion::AccountStanding for StandingPause {
+    async fn erasing(
+        &self,
+        _: &SubjectId,
+    ) -> Result<bool, layer2_core::account_deletion::AccountDeletionError> {
+        if self.armed.swap(false, Ordering::SeqCst) {
+            self.gate.reached.notify_one();
+            self.gate.release.notified().await;
+        }
+        Ok(false)
+    }
+}
+
 async fn assert_deleted(response: Response) {
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(
@@ -167,4 +187,34 @@ async fn standing_portal_stops_open_stream_before_next_frame() {
         typed,
         "the stream error must retain the typed refusal source"
     );
+}
+
+#[tokio::test]
+async fn portal_refuses_the_next_frame_after_logout_during_its_standing_read() {
+    let standing = Arc::new(StandingPause::default());
+    let fixture = Fixture::with_standing(standing.clone()).await;
+    let upstream = Arc::new(Gate::default());
+    *fixture.control.gate.write().await = Some(upstream.clone());
+    let response = fixture
+        .send(fixture.request(Method::GET, "/v1/channels/channel/activity/stream"))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body().into_data_stream();
+    let first = body.next().await.unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&first).contains("cursor-0"));
+
+    standing.armed.store(true, Ordering::SeqCst);
+    upstream.release.notify_one();
+    let next = tokio::spawn(async move { body.next().await });
+    tokio::time::timeout(Duration::from_secs(2), standing.gate.reached.notified())
+        .await
+        .unwrap();
+    fixture
+        .auth
+        .revoke_browser_login(&fixture.cookie)
+        .await
+        .unwrap();
+    standing.gate.release.notify_one();
+    let error = next.await.unwrap().unwrap().unwrap_err();
+    assert!(error.to_string().contains("portal_login_revoked"));
 }

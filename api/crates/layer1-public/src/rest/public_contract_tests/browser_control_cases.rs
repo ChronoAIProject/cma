@@ -86,8 +86,14 @@ pub(super) async fn runtime_reply(
     if runtime.kind.ends_with("unavailable") {
         return Err(AdapterError::Unavailable("control unavailable".into()));
     }
-    assert_eq!(request.actor.len(), 64);
-    assert_ne!(request.actor, "owner-a");
+    if request.client_id == "capability" && request.context_id.is_none() {
+        assert_eq!(request.actor, "capability");
+        assert_eq!(request.command, BrowserControlCommand::Status);
+        assert!(request.operation_id.is_none());
+    } else {
+        assert_eq!(request.actor.len(), 64);
+        assert_ne!(request.actor, "owner-a");
+    }
     assert!(request.valid());
     let receipt = request.operation_id.is_some();
     let user = receipt && request.command != BrowserControlCommand::Return;

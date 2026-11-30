@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ActiveThinking } from './ActiveThinking';
 import { conversationFromTranscript, foldAgentEvent, foldLiveEvent } from './conversation';
@@ -13,26 +13,26 @@ const waiting = () =>
   });
 afterEach(() => vi.useRealTimers());
 
-it('shows a recorded waiting start immediately on reload, without claiming a cause or terminal', () => {
+it('shows elapsed time without claiming an old turn stalled before this page opened', () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-01-01T01:23:32Z'));
   const state = waiting();
   const before = structuredClone(state);
   const view = render(<ActiveThinking conversation={state} />);
-  expect(screen.getByText('Waiting for a response')).toBeVisible();
-  expect(screen.getByText(/Still waiting for this turn to finish/)).toBeVisible();
-  expect(view.container.querySelector('time')).toHaveAttribute('datetime', at);
-  expect(screen.queryByText('Thinking')).toBeNull();
-  expect(document.body).not.toHaveTextContent(/approval|timed out|has ended|stuck/i);
-  fireEvent.focus(window);
+  expect(screen.getByText('Working')).toBeVisible();
+  expect(view.container.querySelector('.thinking__elapsed')).toHaveAttribute('aria-live', 'off');
+  expect(view.container.querySelector('time')).toBeNull();
+  expect(document.body).not.toHaveTextContent(/still waiting|approval|timed out|has ended|stuck/i);
   act(() => vi.advanceTimersByTime(600_000));
   view.rerender(
     <ActiveThinking conversation={{ ...structuredClone(state), agentCursor: 'reconnected' }} />,
   );
-  expect(view.container.querySelector('time')).toHaveAttribute('datetime', at);
+  expect(screen.getByText('No new activity seen here')).toBeVisible();
+  expect(screen.getByText('for 10m')).toBeVisible();
   view.unmount();
-  const next = render(<ActiveThinking conversation={state} />);
-  expect(next.container.querySelector('time')).toHaveAttribute('datetime', at);
+  render(<ActiveThinking conversation={state} />);
+  expect(screen.getByText('Working')).toBeVisible();
+  expect(screen.queryByText('No new activity seen here')).toBeNull();
   expect(state).toEqual(before);
 });
 
@@ -40,7 +40,8 @@ it.each([undefined, 'invalid'])(
   'does not manufacture a missing start time %#',
   (activeRunStartedAt) => {
     const view = render(<ActiveThinking conversation={{ ...waiting(), activeRunStartedAt }} />);
-    expect(screen.getByText(/start time is unavailable/)).toBeVisible();
+    expect(screen.getByText('Working')).toBeVisible();
+    expect(view.container.querySelector('.thinking__elapsed')).toBeNull();
     expect(view.container.querySelector('time')).toBeNull();
   },
 );
@@ -79,9 +80,13 @@ it.each(['reply', 'reasoning', 'tool', 'plan'] as const)(
           });
     expect(hasVisibleTurnProgress(state)).toBe(true);
     render(<ActiveThinking conversation={state} />);
-    expect(screen.queryByText('Waiting for a response')).toBeNull();
-    expect(screen.getByText('Thinking')).toBeVisible();
-    expect(screen.getByText(/Still waiting for this turn to finish/)).toBeVisible();
+    const phase = {
+      reasoning: 'Thinking',
+      tool: 'Running a tool',
+      reply: 'Working',
+      plan: 'Working',
+    }[kind];
+    expect(screen.getByRole('status')).toHaveTextContent(phase);
   },
 );
 
@@ -118,7 +123,6 @@ it.each(['turn_failed', 'turn_completed', 'turn_interrupted'])(
       kind: { type, turn_sequence: 1, failure: { class: 'agent_turn_timeout', detail: '' } },
     });
     render(<ActiveThinking conversation={state} />);
-    expect(screen.queryByText('Waiting for a response')).toBeNull();
-    expect(screen.queryByText(/Still waiting for this turn to finish/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'View activity' })).toBeNull();
   },
 );

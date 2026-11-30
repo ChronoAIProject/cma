@@ -3,7 +3,7 @@ import { orderEntries } from './chronology';
 export { conversationFromTranscript } from './transcript';
 import { durableUsage } from './usage';
 import { clearLiveGapRun, durableAssistantMessage, liveMessage } from './liveMessage';
-import { liveTool, updateTool } from './toolCalls';
+import { liveTool, reportToolExitCode, updateTool } from './toolCalls';
 import { setPlan } from './plans';
 import { descriptionSource, durableRuntimeMetadata, mergeRuntimeMetadata } from './runtimeMetadata';
 import { sessionCommands } from './slashCommands';
@@ -91,6 +91,8 @@ function foldDurableEvent(state: ConversationState, event: AgentEvent): Conversa
         true,
       );
     }
+    case 'tool_exit_code_reported':
+      return reportToolExitCode(next, kind.call_id, kind.exit_code);
     case 'tool_output_reported':
     case 'tool_call_updated': {
       const id = text(kind.call_id);
@@ -427,6 +429,10 @@ function foldLive(
   if (event.type === 'CUSTOM' && event.name === 'cma.tool_output_reported') {
     const value = object(event.value);
     return liveTool(next, { ...event, toolCallId: value?.toolCallId, 'cma:output': value?.output });
+  }
+  if (event.type === 'CUSTOM' && event.name === 'cma.tool_exit_code_reported') {
+    const value = object(event.value);
+    return reportToolExitCode(next, value?.toolCallId, value?.exit_code);
   }
   if (event.type.startsWith('TOOL_CALL_')) return liveTool(next, event);
   if (event.type.includes('REASONING') || event.type.startsWith('THINKING_')) {

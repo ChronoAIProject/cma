@@ -7,6 +7,30 @@ import {
   type UploadAttachment,
 } from './attachments';
 
+function mergePickedFiles(
+  items: readonly DraftAttachment[],
+  picked: readonly { readonly key: string; readonly file: File }[],
+): readonly DraftAttachment[] {
+  const next = [...items];
+  for (const { key, file } of picked) {
+    const index = next.findIndex(
+      (item) =>
+        item.status === 'reselect' &&
+        item.description.name === file.name &&
+        item.description.size === file.size &&
+        item.description.mediaType === file.type,
+    );
+    const original = next[index];
+    if (original === undefined) {
+      next.push({ key, file, status: 'queued' });
+    } else {
+      // An interrupted request may have stored the file before losing its receipt.
+      next[index] = { key: original.key, file, status: 'queued' };
+    }
+  }
+  return next;
+}
+
 /** Two uploads at a time; each retry keeps the same logical upload identity. */
 export function useComposerAttachments(
   draft: AgentDraft | undefined,
@@ -110,8 +134,15 @@ export function useComposerAttachments(
         setNotice({ message: 'Attachments are available when this sandbox is ready.' });
         return;
       }
-      if (items.length + files.length > attachmentLimit) {
-        setNotice({ message: `Attach up to ${String(attachmentLimit)} files per message.` });
+      const limitNotice = { message: `Attach up to ${String(attachmentLimit)} files per message.` };
+      if (files.length > attachmentLimit) {
+        setNotice(limitNotice);
+        return;
+      }
+      const picked = files.map((file) => ({ key: crypto.randomUUID(), file }));
+      const next = mergePickedFiles(items, picked);
+      if (next.length > attachmentLimit) {
+        setNotice(limitNotice);
         return;
       }
       if (files.some((file) => file.size > attachmentSizeLimit)) {
@@ -119,16 +150,12 @@ export function useComposerAttachments(
         return;
       }
       setNotice(undefined);
-      const added = files.map((file) => ({
-        key: crypto.randomUUID(),
-        file,
-        status: 'queued' as const,
-      }));
-      setItems((current) =>
-        current.length + added.length <= attachmentLimit ? [...current, ...added] : current,
-      );
+      setItems((current) => {
+        const updated = current === items ? next : mergePickedFiles(current, picked);
+        return updated.length <= attachmentLimit ? updated : current;
+      });
     },
-    [enabled, items.length, setItems, upload],
+    [enabled, items, setItems, upload],
   );
   const remove = (key: string) => {
     active.current.get(key)?.abort();
