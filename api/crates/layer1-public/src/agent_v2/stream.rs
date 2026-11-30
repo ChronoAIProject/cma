@@ -22,8 +22,10 @@ use layer2_core::{
     terminal_observation::{self, Correlation, Outcome, WaitMode},
     AgentId,
 };
-use sha2::{Digest, Sha256};
 use std::{collections::VecDeque, convert::Infallible, time::Duration};
+use uuid::Uuid;
+#[path = "stream_diagnostics.rs"]
+mod diagnostics;
 #[cfg(test)]
 #[path = "stream_reattach_tests.rs"]
 mod reattach_tests;
@@ -392,7 +394,8 @@ impl Following {
 
 fn response(open: Following) -> Response {
     let external = open.external.clone();
-    let stream = futures_util::stream::unfold(open, |mut open| async move {
+    let trace_id = read_diagnostics::enabled().then(Uuid::new_v4);
+    let stream = futures_util::stream::unfold(open, move |mut open| async move {
         loop {
             if let Some(frame) = open.pending.pop_front() {
                 if !open.release(&frame).await {
@@ -423,9 +426,11 @@ fn response(open: Following) -> Response {
             if open.ended {
                 return None;
             }
-            let (result, failure) = if let Some(interruption) = open.interruption.take() {
-                (Box::pin(open.reattach(interruption)).await, None)
-            } else if open.state.event_wake
+            if let Some(interruption) = open.interruption.take() {
+                Box::pin(open.reattach(interruption, trace_id)).await;
+                continue;
+            }
+            let (result, failure) = if open.state.event_wake
                 && open.follow
                 && open.after == open.header.head
                 && !open.needs_catchup
@@ -455,17 +460,8 @@ fn response(open: Following) -> Response {
                     .validate_event_stream(&open.authorization)
                     .await
                     .is_ok();
-                if let Some(failure) = failure {
-                    tracing::debug!(target: read_diagnostics::TARGET, parent: None,
-                        request_hash = %layer2_core::diagnostic_context::DiagnosticContext::current().request_hash,
-                        agent_sha256 = %format_args!("{:x}", Sha256::digest(open.header.id.as_str())),
-                        after_sequence = open.after,
-                        phase = failure.phase,
-                        cause = failure.cause,
-                        public_code = error.code(),
-                        error_frame_emitted = authorized,
-                        "Agent event stream read failed"
-                    );
+                if let (Some(trace_id), Some(failure)) = (trace_id, failure) {
+                    open.trace_read_failure(trace_id, failure, error, authorized);
                 }
                 if !authorized {
                     return None;
@@ -485,6 +481,13 @@ fn response(open: Following) -> Response {
     let mut response = Sse::new(stream_telemetry::observe(stream, Kind::AgentEventsV2))
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
         .into_response();
+    if let Some(trace_id) = trace_id {
+        response.headers_mut().insert(
+            "x-cma-agent-event-trace",
+            axum::http::HeaderValue::from_str(&trace_id.to_string())
+                .expect("a UUID is a valid header value"),
+        );
+    }
     response
         .headers_mut()
         .insert("cache-control", "private, no-store".parse().unwrap());
