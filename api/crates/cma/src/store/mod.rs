@@ -102,6 +102,7 @@ mod durability;
 mod empty_discovery;
 mod encryption;
 mod execution_sections;
+mod initial_worktree_claim;
 pub(crate) mod legal_consents;
 mod media_uploads;
 mod online_backfill;
