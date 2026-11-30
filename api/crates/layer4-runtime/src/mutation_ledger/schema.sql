@@ -97,12 +97,14 @@ CREATE TABLE mutation_receipts (
     sandbox_barrier INTEGER NOT NULL CHECK(sandbox_barrier>=0),
     workspace_barrier INTEGER NOT NULL CHECK(workspace_barrier>=0),
     generation BLOB NOT NULL CHECK(length(generation)=8),
+    boot_id TEXT CHECK(length(boot_id)=32),
     admission_rank INTEGER NOT NULL CHECK(admission_rank>0),
     descendants INTEGER NOT NULL CHECK(descendants BETWEEN 0 AND 2),
     state INTEGER NOT NULL DEFAULT 0 CHECK(state BETWEEN 0 AND 4),
     terminal_rank INTEGER CHECK(terminal_rank>0),
     outcome BLOB CHECK(length(outcome) BETWEEN 1 AND 1048576),
     PRIMARY KEY(scope,operation),
+    CHECK((generation=zeroblob(8))=(boot_id IS NULL)),
     CHECK((state IN (2,3))=(terminal_rank IS NOT NULL)),
     CHECK((state>=2)=(outcome IS NOT NULL))
 ) STRICT, WITHOUT ROWID;

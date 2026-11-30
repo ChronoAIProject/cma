@@ -140,3 +140,83 @@ pub(super) fn decode(
     }
     Ok(records)
 }
+
+pub(super) struct Historical {
+    pub(super) fence: u64,
+    unresolved: bool,
+}
+
+impl Historical {
+    pub(super) fn require_reconciled(&self) -> Result<()> {
+        if self.unresolved {
+            return Err(crate::failure::RuntimeError::rejected(
+                "runtime_mutation_historical_hold",
+                "historical authority or unfinished effects require reconciliation",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The old workspace key is a physical name. Agent keys use the durable slot ID.
+/// A missing name cannot exclude a legacy workspace effect from the target.
+pub(super) fn historical(db: &Connection, mutation: &super::Mutation) -> Result<Historical> {
+    use super::MutationScope;
+
+    let workspace = mutation.historical_workspace.as_deref();
+    if let Some(name) = workspace {
+        crate::paths::safe_component(name, "historical workspace")?;
+    }
+    let slot = match &mutation.scope {
+        MutationScope::AgentSlot { slot, .. } => Some(slot.as_str()),
+        MutationScope::Workspace { .. } => None,
+        MutationScope::Sandbox => {
+            let unresolved = mutation.descendants == super::Descendants::Invalidate
+                && db
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM operations WHERE status IN (0,1,4))",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .map_err(|_| storage_error())?;
+            return Ok(Historical {
+                fence: 0,
+                unresolved,
+            });
+        }
+    };
+    let (high, held): (Option<Vec<u8>>, bool) = db
+        .query_row(
+            "SELECT max(CASE WHEN json_extract(resource,'$.agent_id')=?1 THEN high_water END),
+                coalesce(max(
+                    (json_extract(resource,'$.kind')='agent_home' AND last_absent IS NOT NULL)
+                    OR (json_extract(resource,'$.kind')='worktree' AND ?2 IS NULL)
+                ),0)
+         FROM authority
+         WHERE json_extract(resource,'$.agent_id')=?1
+            OR (json_extract(resource,'$.kind')='worktree'
+                AND (?2 IS NULL OR json_extract(resource,'$.workspace')=?2))",
+            params![slot, workspace],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|_| storage_error())?;
+
+    let pending = db
+        .query_row(
+            "SELECT EXISTS(
+             SELECT 1 FROM operations WHERE status IN (0,1,4) AND (
+                 coalesce(json_extract(CAST(identity AS TEXT),'$.subject.agent_id'),
+                          json_extract(CAST(identity AS TEXT),'$.subject.request.agent_id'))=?1
+                 OR (json_extract(CAST(identity AS TEXT),'$.subject.workspace') IS NOT NULL
+                     AND (?2 IS NULL OR json_extract(CAST(identity AS TEXT),'$.subject.workspace')=?2))
+             )
+         )",
+            params![slot, workspace],
+            |row| row.get(0),
+        )
+        .map_err(|_| storage_error())?;
+    Ok(Historical {
+        fence: high.as_deref().map(fence::decode).transpose()?.unwrap_or(0),
+        unresolved: held || pending,
+    })
+}

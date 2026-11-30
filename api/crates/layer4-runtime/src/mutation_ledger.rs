@@ -25,11 +25,9 @@ mod processes_tests;
 mod ring;
 #[cfg(test)]
 mod ring_tests;
-pub(crate) use fence::MutationScope;
+pub(crate) use fence::{MutationLifetime, MutationScope};
 pub(crate) use journal::MutationOutcome;
-pub(crate) use ring::{
-    Descendants, Fenced, Mutation, MutationEntry, MutationLifetime, MutationPermit,
-};
+pub(crate) use ring::{Descendants, Fenced, Mutation, MutationEntry, MutationPermit};
 mod schema;
 #[cfg(test)]
 mod scope_budget_tests;

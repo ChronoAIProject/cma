@@ -121,8 +121,11 @@ fn make_operation(
         lifetime: if matches!(action, "initialize" | "remove") {
             MutationLifetime::Home
         } else {
-            MutationLifetime::Runtime
+            MutationLifetime::Runtime {
+                boot_id: "a".repeat(32),
+            }
         },
+        historical_workspace: None,
     }
 }
 
