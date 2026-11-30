@@ -331,9 +331,8 @@ impl ProviderHostedControlTransport {
                     let body = serde_json::to_vec(request).map_err(|_| {
                         AdapterError::Rejected("runtime request could not be encoded".into())
                     })?;
-                    let reply = crate::workspace_prepare_observation::native_rpc(
-                        request.operation(),
-                        self.native_http_for(
+                    let reply = self
+                        .native_http_for(
                             endpoint,
                             http::Method::POST,
                             url,
@@ -343,9 +342,8 @@ impl ProviderHostedControlTransport {
                                 native_pool::NativeHttpLane::Control,
                                 request_capacity_class(request),
                             ),
-                        ),
-                    )
-                    .await?;
+                        )
+                        .await?;
                     if reads_status {
                         crate::receiver_failure::record_status(reply.status);
                     }
@@ -373,9 +371,6 @@ impl ProviderHostedControlTransport {
                         request_builder.header(crate::owner_protocol::OWNER_HEADER, owner);
                 }
                 let response = request_builder.send().await.map_err(|error| {
-                    if error.is_connect() || error.is_timeout() || error.is_request() {
-                        crate::workspace_prepare_observation::transport(request.operation());
-                    }
                     AdapterError::Unavailable(format!("runtime control request failed: {error}"))
                 })?;
                 if reads_status {
@@ -390,7 +385,6 @@ impl ProviderHostedControlTransport {
                     tokio::time::timeout(CONTROL_DEADLINE, exchange)
                         .await
                         .map_err(|_| {
-                            crate::workspace_prepare_observation::transport(request.operation());
                             AdapterError::Unavailable("runtime control request timed out".into())
                         })?
                 },
