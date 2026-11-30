@@ -323,7 +323,7 @@ pub(super) async fn exercise_revive_release() {
     assert_eq!(
         store
             .agent_commands
-            .count_documents(doc! {"status": records::ADMITTED})
+            .count_documents(doc! {"status": super::records::ADMITTED})
             .await
             .unwrap(),
         2,
