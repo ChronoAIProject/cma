@@ -223,10 +223,12 @@ it('keeps an empty-query failure and Retry visible through equivalent whitespace
   await advance();
   change('report');
   await advance(200);
-  api.list.mockRejectedValueOnce(new Error('Artifacts are unavailable'));
+  api.list.mockRejectedValueOnce(new TypeError('Failed to fetch'));
   change('   ');
   await advance();
-  expect(screen.getByRole('alert')).toHaveTextContent('Artifacts are unavailable');
+  const alert = screen.getByRole('alert');
+  expect(alert).toHaveTextContent('Couldn’t load Artifacts. Check your connection and try again.');
+  expect(alert).not.toHaveTextContent('Failed to fetch');
   expect(screen.queryByText('A place for your next idea')).not.toBeInTheDocument();
   expect(screen.queryByText('No matching documents')).not.toBeInTheDocument();
   const calls = api.list.mock.calls.length;

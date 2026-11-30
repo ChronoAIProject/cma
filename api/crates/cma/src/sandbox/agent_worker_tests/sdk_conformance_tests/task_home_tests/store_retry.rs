@@ -149,6 +149,8 @@ fn error_class(error: &SandboxStoreError) -> &'static str {
         LifecycleBusy { .. } => "LifecycleBusy",
         SequenceConflict => "SequenceConflict",
         CaptureAdvanced => "CaptureAdvanced",
+        CommandOutputMismatch => "CommandOutputMismatch",
+
         AgentMessageUpdateUnpublished(_) => "AgentMessageUpdateUnpublished",
         AgentLogCapacityExceeded => "AgentLogCapacityExceeded",
         LimitReached { .. } => "LimitReached",

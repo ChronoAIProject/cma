@@ -118,6 +118,7 @@ impl BindingMediaService for Service {
             })
         );
         Ok(AgentResponseReading {
+            output_binding: None,
             deferred_failure_detail: None,
             command: CommandStatusView {
                 review_required: false,

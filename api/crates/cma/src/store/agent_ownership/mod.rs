@@ -15,6 +15,7 @@ use super::sandbox_mongo::{
 };
 
 mod acquisition;
+pub(super) mod admission;
 mod binding_diagnostics;
 mod effects;
 mod failure;
@@ -38,6 +39,7 @@ pub(crate) struct MongoAgentOwnership {
     owners: Collection<Document>,
     receiver_diagnostics_enabled: bool,
     startup_document_containment: bool,
+    admission: Option<std::sync::Arc<admission::MemberAdmission>>,
 }
 
 /// Preserve driver labels until the owning transaction decides whether it can retry.
@@ -142,17 +144,34 @@ impl MongoAgentOwnership {
             }
             FenceError::Driver(error)
         };
-        let member = self
-            .members
-            .update_one(
-                doc! {
-                    "_id": &token.instance_id, "draining": false,
-                    "protocol": i64::from(PROTOCOL_VERSION),
-                    "$expr": {"$gt": ["$expires_at", "$$NOW"]},
-                },
-                doc! {"$inc": {"effect_revision": 1_i64}},
+        let operation = if admission::PUBLISH_CONNECTION_DEADLINE
+            .try_with(|_| ())
+            .is_ok()
+        {
+            "publish_connection"
+        } else {
+            "agent_effect"
+        };
+        let trace = super::member_write_diagnostics::MemberWrite::start(
+            operation,
+            &token.instance_id,
+            None,
+            Some(token),
+            Some(session.id()),
+        );
+        let member = trace
+            .observe(
+                self.members
+                    .update_one(
+                        doc! {
+                            "_id": &token.instance_id, "draining": false,
+                            "protocol": i64::from(PROTOCOL_VERSION),
+                            "$expr": {"$gt": ["$expires_at", "$$NOW"]},
+                        },
+                        doc! {"$inc": {"effect_revision": 1_i64}},
+                    )
+                    .session(&mut *session),
             )
-            .session(&mut *session)
             .await
             .map_err(|error| write_error("manager_member", error))?;
         if member.matched_count != 1 {

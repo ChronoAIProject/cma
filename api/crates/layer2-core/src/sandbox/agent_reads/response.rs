@@ -1,6 +1,7 @@
 //! Response-specific reads retain the stream's nonrenewing release authority.
 use super::*;
 use crate::sandbox::{
+    agent_io::CommandOutputBinding,
     store::{AgentResponseCapture, AgentResponseLogWindow},
     AgentLogKind,
 };
@@ -145,7 +146,7 @@ impl AgentReadService {
                 &'a mut indexed::AgentOutputObservation<'b>,
             ) -> indexed::OutputReadFuture<'a, T>,
     {
-        self.read_response_observation(authorization, turn, None, operation)
+        self.read_response_observation(authorization, turn, None, None, operation)
             .await
             .map_err(AgentResponseObservationError::public_error)
     }
@@ -155,6 +156,7 @@ impl AgentReadService {
         authorization: &AgentEventStreamAuthorization,
         turn: u64,
         operation_key: Option<[u8; 32]>,
+        binding: Option<&CommandOutputBinding>,
         operation: F,
     ) -> Result<AgentResponseObservation<T>, AgentResponseObservationError>
     where
@@ -167,6 +169,7 @@ impl AgentReadService {
             authorization,
             turn,
             indexed::OutputCapture::Exact(operation_key),
+            binding,
             operation,
         )
         .await
@@ -177,6 +180,7 @@ impl AgentReadService {
         authorization: &AgentEventStreamAuthorization,
         turn: u64,
         operation_key: [u8; 32],
+        binding: Option<&CommandOutputBinding>,
         operation: F,
     ) -> Result<AgentResponseObservation<T>, AgentResponseObservationError>
     where
@@ -189,6 +193,7 @@ impl AgentReadService {
             authorization,
             turn,
             indexed::OutputCapture::Live(operation_key),
+            binding,
             operation,
         )
         .await
@@ -199,6 +204,7 @@ impl AgentReadService {
         authorization: &AgentEventStreamAuthorization,
         turn: u64,
         capture: indexed::OutputCapture,
+        binding: Option<&CommandOutputBinding>,
         operation: F,
     ) -> Result<AgentResponseObservation<T>, AgentResponseObservationError>
     where
@@ -217,10 +223,28 @@ impl AgentReadService {
                 let result = async {
                     let personal = authorization.resource().2;
                     if let Some(result) = self
-                        .read_output_observation(&agent, Some(turn), personal, capture, operation)
+                        .read_output_observation(
+                            &agent,
+                            Some(turn),
+                            personal,
+                            capture,
+                            binding,
+                            operation,
+                        )
                         .await?
                     {
                         return Ok(AgentResponseObservation::Indexed(result));
+                    }
+                    if let Some(binding) = binding {
+                        let snapshot = self
+                            .read_bound_response_window(
+                                agent,
+                                binding,
+                                personal,
+                                matches!(capture, indexed::OutputCapture::Live(_)),
+                            )
+                            .await?;
+                        return Ok(AgentResponseObservation::Legacy(snapshot));
                     }
                     let snapshot = match self
                         .read_response_window(
@@ -245,6 +269,35 @@ impl AgentReadService {
             })
             .await
             .map_err(AgentResponseObservationError::Authorization)?
+    }
+
+    async fn read_bound_response_window(
+        &self,
+        mut agent: Agent,
+        binding: &CommandOutputBinding,
+        personal: bool,
+        allow_advance: bool,
+    ) -> Result<AgentEventStreamSnapshot, AgentReadError> {
+        if let Some(store) = &self.response_logs {
+            let capture = store
+                .agent_bound_response_window(&agent, binding, allow_advance)
+                .await
+                .map_err(capture_open_error)?;
+            if let Some(captured) = capture.advanced {
+                agent = captured;
+            }
+            if let Some(window) = capture.source {
+                return project_window(&agent, Some(binding.turn_sequence), window, personal);
+            }
+        }
+        // The entire fallback prefix must come from one capture. A paged
+        // compatibility fold could otherwise stitch together repaired rows.
+        let entries = self
+            .store
+            .agent_bound_log_prefix(&agent, binding)
+            .await
+            .map_err(log_store_error)?;
+        Self::project_complete_snapshot(agent, entries, personal)
     }
 
     async fn read_response_window(

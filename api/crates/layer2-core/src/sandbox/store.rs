@@ -58,7 +58,7 @@ pub use agent_control::{
     AgentDeleteRequest, AgentStopRequest,
 };
 mod agent_reads;
-pub use agent_reads::AgentReadQueryStore;
+pub use agent_reads::{AgentReadQueryStore, AgentRetainedOutputCapture};
 mod reconciliation;
 pub use reconciliation::{
     apply_sandbox_runtime_loss, precheck_runtime_loss_agents, precheck_sandbox_runtime_loss,

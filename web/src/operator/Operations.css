@@ -53,6 +53,10 @@
   flex-wrap: wrap;
   margin-bottom: 16px;
 }
+.operator-filters > .operator-failure {
+  flex-basis: 100%;
+  margin: 0;
+}
 .operator-field {
   display: grid;
   min-width: 0;

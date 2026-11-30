@@ -134,7 +134,7 @@ async fn malformed_evidence_and_nonretryable_http_errors_never_retry_or_fallback
 }
 
 #[tokio::test]
-async fn logout_clears_records_and_does_not_restore_them_from_pending_success() {
+async fn logout_revokes_the_login_while_pinned_verification_retains_its_authority() {
     let fixture = Fixture::new().await;
     let state = fixture.seed().await;
     let (app, login) = browser(&fixture).await;
@@ -142,8 +142,12 @@ async fn logout_clears_records_and_does_not_restore_them_from_pending_success() 
     let (gate, pending) = fixture.blocked_request(state.clone()).await;
     fixture.auth.revoke_browser_login(&login).await.unwrap();
     gate.release.notify_one();
-    assert_unavailable(pending.await.unwrap());
+    assert_eq!(pending.await.unwrap().unwrap().subject, state.subject);
     fixture.control.introspection.write().await.gate = None;
+    assert_eq!(
+        call(&app, &login, "/auth/session").await.0,
+        StatusCode::UNAUTHORIZED
+    );
     // A new browser cookie with the same retained access token must verify anew.
     let new_login = fixture
         .auth
