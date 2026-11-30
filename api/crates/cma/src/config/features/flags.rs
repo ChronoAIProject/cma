@@ -26,6 +26,7 @@ pub(crate) struct FeatureFlags {
     pub agent_environment_async: bool,
     pub agent_settings_owner_relay: bool,
     pub agent_file_write_handoff: bool,
+    pub agent_file_rename: bool,
     pub agent_event_stream_wake: bool,
     pub agui_bounded_replay: bool,
     pub agent_shared_observation: bool,

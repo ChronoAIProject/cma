@@ -12,7 +12,11 @@ const RUNTIME_UNAVAILABLE_CODES = new Set([
 export type FileBlockReason = 'denied' | 'runtime_unavailable' | 'read_only';
 
 function isDeniedFileError(error: AgentFileError): boolean {
-  return [401, 403].includes(error.status) || error.code === 'resource_not_found';
+  return (
+    (error.status === 403 && error.code !== 'file_rename_permission') ||
+    error.status === 401 ||
+    error.code === 'resource_not_found'
+  );
 }
 
 export function isAccessDeniedError(cause: unknown): cause is AgentFileError {

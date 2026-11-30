@@ -436,6 +436,7 @@ fn request_capacity_class(request: &RequestFrame) -> RuntimeWorkloadClass {
         | RequestFrame::Browser(_)
         | RequestFrame::UploadAgentAttachment(_)
         | RequestFrame::WriteAgentFile(_)
+        | RequestFrame::RenameAgentFile(_)
         | RequestFrame::DeleteAgentFile(_) => RuntimeWorkloadClass::Ordinary,
         RequestFrame::CacheSkillArchive(_)
         | RequestFrame::ReconcileWorkspaceRemoval(_)

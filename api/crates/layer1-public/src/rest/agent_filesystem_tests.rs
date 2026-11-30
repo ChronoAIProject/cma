@@ -16,6 +16,7 @@ fn filesystem_openapi_contains_the_editor_and_download_contracts() {
         ("/api/v1/agents/{id}/files/tree", "get"),
         ("/api/v1/agents/{id}/files/content", "get"),
         ("/api/v1/agents/{id}/files/download", "get"),
+        ("/api/v1/agents/{id}/files/rename", "post"),
     ] {
         assert!(
             document["paths"][path][method].is_object(),
@@ -30,6 +31,7 @@ fn filesystem_openapi_contains_the_editor_and_download_contracts() {
         document["components"]["schemas"]["WriteFileRequest"]["properties"]["directory"]
             .is_object()
     );
+    assert!(document["components"]["schemas"]["FileRenameView"].is_object());
 }
 
 #[tokio::test]

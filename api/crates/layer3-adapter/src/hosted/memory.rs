@@ -228,6 +228,7 @@ impl HostedBackend for InMemoryHostedBackend {
             RequestFrame::ListAgentFiles(_)
             | RequestFrame::ReadAgentFile(_)
             | RequestFrame::WriteAgentFile(_)
+            | RequestFrame::RenameAgentFile(_)
             | RequestFrame::DeleteAgentFile(_) => {
                 return refused(operation, "filesystem_unsupported")
             }

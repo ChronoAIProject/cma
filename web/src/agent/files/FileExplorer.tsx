@@ -3,7 +3,6 @@ import { FileRoots } from './FilePaths';
 import { absoluteFilePath } from './filePath';
 import { homeFilePath, type FileChange } from '../fileChanges';
 import { ChangedFiles } from './ChangedFiles';
-import { saveAgentDownload } from '../saveDelivery';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   PREVIEW_BYTES,
@@ -25,7 +24,7 @@ import { FileToolbar } from './FileToolbar';
 import { FileRail } from './FileRail';
 import { canPreviewFile, FilePreview, imageType, textContent } from './FilePreview';
 import { ImagePreview } from './ImagePreview';
-import { useDownloadInterruption } from './useDownloadInterruption';
+import { useFileDownload } from './useFileDownload';
 import { useInitialFileListing } from './useInitialFileListing';
 import { useFileUpload } from './useFileUpload';
 import './AgentFiles.css';
@@ -35,6 +34,7 @@ export function FileExplorer({
   agentId,
   viewerId,
   readOnly,
+  renameEnabled = false,
   onClose,
   onAccessChanged,
   beginDownload,
@@ -57,6 +57,7 @@ export function FileExplorer({
   readonly agentId: string;
   readonly viewerId?: string;
   readonly readOnly: boolean;
+  readonly renameEnabled?: boolean;
   readonly onClose: () => void;
   readonly onAccessChanged?: (downloadMessage?: string) => void;
   readonly beginDownload?: () => (message: string) => void;
@@ -82,7 +83,6 @@ export function FileExplorer({
   const [draft, setDraft] = useState<string>();
   const [reading, setReading] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [downloading, setDownloading] = useState(false);
   const { recovery, dismissRecovery, upload } = useFileUpload(client, agentId, viewerId);
   const [notice, setNotice] = useState<string>();
   const [create, setCreate] = useState<'file' | 'directory'>();
@@ -138,7 +138,6 @@ export function FileExplorer({
     onDenied: handleDenied,
     onRuntimeUnavailable: dismissInteractive,
   });
-  const beginInterruptionNotice = useDownloadInterruption(setError, beginDownload);
   const dirty = draft !== undefined && content !== undefined && draft !== textContent(content);
   const imageMime = selected && imageType(selected.name);
   const imageSource =
@@ -276,24 +275,15 @@ export function FileExplorer({
       await load(pending.file.path.split('/').slice(0, -1).join('/'), signal);
     });
   };
-  const download = () => {
-    if (!selected) return;
-    const file = selected;
-    void run(async (signal) => {
-      const finishInterruption = beginInterruptionNotice(signal);
-      setDownloading(true);
-      setNotice(undefined);
-      try {
-        const blob = await client.download(agentId, file.path, { signal });
-        signal.throwIfAborted();
-        markRuntimeReady();
-        saveAgentDownload(blob, file.name);
-      } finally {
-        finishInterruption();
-        setDownloading(false);
-      }
-    }, true);
-  };
+  const { download, downloading } = useFileDownload({
+    client,
+    agentId,
+    run,
+    markRuntimeReady,
+    setNotice,
+    setError,
+    beginDownload,
+  });
   const remove = (path: string, folder: boolean) => {
     if (blocked) return;
     setConfirm({
@@ -342,6 +332,20 @@ export function FileExplorer({
       if (!folder)
         await openFile({ path, name, kind: 'file', hidden: name.startsWith('.'), size_bytes: 0 });
       setNotice(folder ? 'Folder created.' : 'File created.');
+    });
+  };
+  const rename = (file: AgentFileEntry, name: string) => {
+    const renameFile = client.rename;
+    if (!renameEnabled || blocked || !renameFile) return;
+    const parent = file.path.split('/').slice(0, -1).join('/');
+    const newPath = parent ? `${parent}/${name}` : name;
+    void run(async (signal) => {
+      await renameFile(agentId, { path: file.path, new_path: newPath }, { signal });
+      signal.throwIfAborted();
+      setNotice('File renamed.');
+      await load(parent, signal);
+      if (!signal.aborted)
+        await openFile({ ...file, path: newPath, name, hidden: name.startsWith('.') });
     });
   };
   const uploadFiles = (files: readonly File[]) => {
@@ -479,10 +483,11 @@ export function FileExplorer({
           onReload={() => {
             if (selected) guardDraft(() => void openFile(selected));
           }}
-          onDownload={download}
+          onDownload={() => selected && download(selected)}
           onDelete={() => {
             if (selected) remove(selected.path, false);
           }}
+          onRename={renameEnabled && client.rename ? rename : undefined}
         />
       </div>
       <FileLocation
