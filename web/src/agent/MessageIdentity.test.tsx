@@ -72,9 +72,16 @@ it('retains copy and timestamps without votes when no owned final answer is conf
     expect(row.querySelector('time')).toBeNull();
   }
   for (const row of screen.getAllByRole('article', { name: 'Chrono Agent' })) {
-    expect(within(row).getByRole('button', { name: 'Helpful' })).toBeDisabled();
-    expect(within(row).getByRole('button', { name: 'Needs improvement' })).toBeDisabled();
-    expect(within(row).getByRole('button', { name: 'Copy content' })).toBeEnabled();
+    const assistant = within(row);
+    const copy = assistant.queryByRole('button', { name: 'Copy content' });
+    if (row.hasAttribute('data-streaming')) {
+      expect(assistant.queryByRole('group', { name: 'Message actions' })).not.toBeInTheDocument();
+      expect(copy).not.toBeInTheDocument();
+    } else {
+      expect(assistant.getByRole('button', { name: 'Helpful' })).toBeDisabled();
+      expect(assistant.getByRole('button', { name: 'Needs improvement' })).toBeDisabled();
+      expect(copy).toBeEnabled();
+    }
   }
 });
 

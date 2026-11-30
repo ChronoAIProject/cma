@@ -3,6 +3,72 @@ import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 import { metricRow } from '../src/usage/metrics/fixtures.test-support';
 
+for (const theme of ['light', 'dark'] as const) {
+  for (const width of [390, 1600]) {
+    test(`LOCAL 24-hour missing allocation scope ${theme} ${width}px`, async ({
+      page,
+      baseURL,
+    }) => {
+      const boundary = new LocalStartup();
+      const metrics = new LocalUsageMetrics();
+      metrics.presentationRows = Array.from({ length: 9 }, (_, index) => ({
+        ...metricRow,
+        sandbox_id: `sbx-coverage-${index}`,
+        name: `Coverage Sandbox ${index + 1}`,
+        allocated_period: {
+          ...metricRow.allocated_period,
+          complete: false,
+          cpu_core_hours: 21 - index,
+          unknown_seconds: 3 * 3600,
+          projected_tail_seconds: 0,
+        },
+      }));
+      await page.setViewportSize({ width, height: 1000 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      await boundary.route(page, baseURL!);
+      await metrics.route(page);
+      await metrics.session(page);
+      await page.goto('/usage');
+
+      const usage = page.getByRole('dialog', { name: 'Your usage' });
+      await expect(usage.getByRole('button', { name: 'Usage time range' })).toHaveText(
+        'Last 24 hours',
+      );
+      const overview = usage.getByRole('region', { name: 'Allocation and history overview' });
+      await expect(overview.getByRole('note')).toContainText(
+        'Confirmed missing duration (sum across Sandboxes): 1d 3h',
+      );
+      await expect(overview.getByRole('note')).toContainText('can exceed the report period');
+      await expect(
+        usage.getByRole('region', { name: 'Allocated resource-hours' }).locator('summary'),
+      ).toContainText('Confirmed missing duration (sum across Sandboxes): 1d 3h');
+
+      const chart = usage.getByRole('region', { name: 'Allocation comparison chart' });
+      await expect(chart.getByRole('note', { name: 'Plotted Sandboxes coverage' })).toContainText(
+        'Confirmed missing duration (sum across Sandboxes): 1d',
+      );
+      await expect(chart).toContainText(
+        'Chart coverage includes only the 8 Sandboxes with the largest allocation on this page.',
+      );
+
+      await usage.getByRole('button', { name: 'Coverage Sandbox 9', exact: true }).click();
+      const detail = page.getByRole('region', { name: 'Sandbox usage details' });
+      await expect(detail.locator('.usage-allocation-history summary')).toContainText(
+        'Confirmed missing duration for this Sandbox: 3h',
+      );
+      await expect(detail).not.toContainText('sum across Sandboxes');
+      await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(theme === 'dark' ? 1 : 0);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+      ).toBe(true);
+      expect(boundary.errors).toEqual([]);
+      expect(boundary.unexpected).toEqual([]);
+      expect(boundary.writes).toEqual([]);
+    });
+  }
+}
+
 for (const admin of [false, true]) {
   for (const width of [1440, 390]) {
     test(`LOCAL coverage and projection agree across usage views admin=${admin} width=${width}`, async ({
@@ -96,7 +162,7 @@ for (const admin of [false, true]) {
           await expect(
             history
               .locator('dt')
-              .filter({ hasText: 'Missing intervals' })
+              .filter({ hasText: 'Missing intervals across Sandboxes' })
               .locator('..')
               .locator('dd'),
           ).toHaveText(unknown ? '1h' : complete ? 'None' : 'None confirmed');
@@ -138,13 +204,17 @@ for (const admin of [false, true]) {
         ];
         await page.getByRole('button', { name: 'Refresh usage', exact: true }).click();
         const reportCoverage = chart.getByRole('note', { name: 'Report allocation coverage' });
-        await expect(reportCoverage).toContainText('Confirmed missing duration: 1h');
+        await expect(reportCoverage).toContainText(
+          'Confirmed missing duration (sum across Sandboxes): 1h',
+        );
         await chart.getByRole('button', { name: 'Allocation chart grouping' }).click();
         await page.getByRole('menuitemradio', { name: 'By owner', exact: true }).click();
         const note = chart.getByRole('note', { name: 'Selected owners coverage' });
         await expect(note).toContainText('Coverage unverified');
         await expect(note).not.toContainText('No missing interval has been established');
-        await expect(reportCoverage).toContainText('Confirmed missing duration: 1h');
+        await expect(reportCoverage).toContainText(
+          'Confirmed missing duration (sum across Sandboxes): 1h',
+        );
         await expect(note).toContainText(
           'Missing-interval durations are unavailable for this scope',
         );

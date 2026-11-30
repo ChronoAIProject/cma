@@ -176,5 +176,12 @@ impl Drop for DesktopRuntimeGuard {
 }
 
 #[cfg(test)]
+pub(in crate::sandbox) fn invalidate_activity_for_test(id: &SandboxId) {
+    if let Ok(tracker) = tracker(id) {
+        *tracker.activity.lock().unwrap() = None;
+    }
+}
+
+#[cfg(test)]
 #[path = "runtime_migration_guard_tests.rs"]
 mod tests;

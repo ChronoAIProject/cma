@@ -1,6 +1,19 @@
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+impl TaskScope {
+    pub(crate) async fn join_fixture_task(&self) {
+        std::future::poll_fn(|cx| {
+            let mut state = self.0.tasks.lock().unwrap();
+            let tasks = state.as_mut().expect("fixture task admission is open");
+            tasks.poll_join_next(cx)
+        })
+        .await
+        .expect("fixture has one tracked task to join")
+        .expect("fixture task completed without panicking");
+    }
+}
+
 struct Dropped(Arc<AtomicUsize>);
 impl Drop for Dropped {
     fn drop(&mut self) {

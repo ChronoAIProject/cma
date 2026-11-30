@@ -12,6 +12,14 @@
       "candidate_sha256": "eee389a1fcecdde9bd6383b996396c5559dbf3b420ed5d80cead274341b0ab39",
       "classification": "public-material",
       "reason": "Rust text laid out contiguously in the first-party Agent Manager binary: the panic location of crates/cma/src/agent_access_worker.rs, its line number, a short static string, then the core message for an entered unreachable code path. The rule reads access in the path as a keyword; no credential is present."
+    },
+    {
+      "component": "eg",
+      "path": "usr/local/bin/cmaeg",
+      "rule": "gitleaks.generic-api-key",
+      "candidate_sha256": "1a24b29f4a2d5d135ac5c75aac5f7be7dcd980f465ad358bfd373cff3eff0ecc",
+      "classification": "public-material",
+      "reason": "Contiguous read-only Rust text comprising the JWKS response struct name, the public PKCE S256 method, and the WebP EXIF and XMP chunk identifiers."
     }
   ],
   "bundle_candidates": [

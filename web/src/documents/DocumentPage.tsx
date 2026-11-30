@@ -118,8 +118,15 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
       );
       setError(undefined);
     })().catch((cause) => {
-      if (!request.signal.aborted)
-        setError(cause instanceof Error ? cause.message : 'This document could not be loaded.');
+      if (request.signal.aborted) return;
+      const status = cause instanceof DocumentError ? cause.status : undefined;
+      console.warn('Document read failed.', { status });
+      // A missing document and an inaccessible document can share the same response.
+      setError(
+        status !== undefined && [400, 403, 404, 410].includes(status)
+          ? 'Check the link or ask the sender for access.'
+          : 'Try again in a moment.',
+      );
     });
     return () => {
       request.abort();
@@ -193,6 +200,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   };
   const reloadLatest = () => {
     setLoaded(undefined);
+    setError(undefined);
     setRevision((value) => value + 1);
   };
   const download = () => {
@@ -275,7 +283,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
               onChange={(event) => setTitle(event.target.value)}
             />
           ) : (
-            <h1>Opening document</h1>
+            <h1>{error ? 'Document unavailable' : 'Opening document'}</h1>
           )}
         </div>
         {loaded ? (
@@ -283,81 +291,83 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
             Artifacts · {owner ? (preview ? 'You’re previewing' : 'You’re editing') : 'Read only'}
           </p>
         ) : null}
-        <div className="document-page__controls">
-          <span
-            className="document-workspace__save-status document-page__save-status"
-            role="status"
-            data-dirty={dirty || undefined}
-            data-unconfirmed={(intent !== undefined && !busy) || undefined}
-          >
-            {busy
-              ? 'Saving…'
-              : conflict
-                ? 'Version changed'
-                : intent
-                  ? 'Save not confirmed'
-                  : dirty
-                    ? 'Unsaved changes'
-                    : loaded
-                      ? 'Saved'
-                      : ''}
-            {preview && dirty && !busy && !conflict ? (
-              <>
-                {' · '}
-                <span>Switch to Edit to save</span>
-              </>
-            ) : null}
-          </span>
-          <div className="document-page__actions">
-            {owner ? (
-              <div className="document-workspace__mode" role="group" aria-label="Document mode">
-                <Button size="sm" aria-pressed={!preview} onClick={() => setPreview(false)}>
-                  Edit
-                </Button>
-                <Button size="sm" aria-pressed={preview} onClick={() => setPreview(true)}>
-                  Preview
-                </Button>
-              </div>
-            ) : null}
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-expanded={commentsOpen}
-              onClick={() => setCommentsOpen(!commentsOpen)}
+        {loaded ? (
+          <div className="document-page__controls">
+            <span
+              className="document-workspace__save-status document-page__save-status"
+              role="status"
+              data-dirty={dirty || undefined}
+              data-unconfirmed={(intent !== undefined && !busy) || undefined}
             >
-              Comments
-            </Button>
-            {owner ? (
+              {busy
+                ? 'Saving…'
+                : conflict
+                  ? 'Version changed'
+                  : intent
+                    ? 'Save not confirmed'
+                    : dirty
+                      ? 'Unsaved changes'
+                      : 'Saved'}
+              {preview && dirty && !busy && !conflict ? (
+                <>
+                  {' · '}
+                  <span>Switch to Edit to save</span>
+                </>
+              ) : null}
+            </span>
+            <div className="document-page__actions">
+              {owner ? (
+                <div className="document-workspace__mode" role="group" aria-label="Document mode">
+                  <Button size="sm" aria-pressed={!preview} onClick={() => setPreview(false)}>
+                    Edit
+                  </Button>
+                  <Button size="sm" aria-pressed={preview} onClick={() => setPreview(true)}>
+                    Preview
+                  </Button>
+                </div>
+              ) : null}
               <Button
                 size="sm"
-                icon={<IconShareOutline16 />}
-                disabled={busy || intent !== undefined}
-                onClick={() => setShareOpen(true)}
+                variant="ghost"
+                aria-expanded={commentsOpen}
+                onClick={() => setCommentsOpen(!commentsOpen)}
               >
-                Share
+                Comments
               </Button>
-            ) : null}
-            {savedDocumentExportEnabled() &&
-            loaded?.document.id === id &&
-            ownsSavedDocument(loaded.document, viewer) ? (
-              <Button
-                size="sm"
-                icon={<IconDownloadOutline16 />}
-                disabled={(exporting && !exporting.signal.aborted) || busy || intent !== undefined}
-                onClick={() => void exportSaved()}
-              >
-                {exporting && !exporting.signal.aborted
-                  ? 'Exporting saved JSON…'
-                  : 'Export saved JSON'}
-              </Button>
-            ) : null}
-            {owner && !intent ? (
-              <Button size="sm" variant="primary" disabled={!canSave} onClick={() => void save()}>
-                Save
-              </Button>
-            ) : null}
+              {owner ? (
+                <Button
+                  size="sm"
+                  icon={<IconShareOutline16 />}
+                  disabled={busy || intent !== undefined}
+                  onClick={() => setShareOpen(true)}
+                >
+                  Share
+                </Button>
+              ) : null}
+              {savedDocumentExportEnabled() &&
+              loaded.document.id === id &&
+              ownsSavedDocument(loaded.document, viewer) ? (
+                <Button
+                  size="sm"
+                  icon={<IconDownloadOutline16 />}
+                  disabled={
+                    (exporting && !exporting.signal.aborted) || busy || intent !== undefined
+                  }
+                  onClick={() => void exportSaved()}
+                >
+                  {exporting && !exporting.signal.aborted
+                    ? 'Exporting saved JSON…'
+                    : 'Export saved JSON'}
+                </Button>
+              ) : null}
+              {owner && !intent ? (
+                <Button size="sm" variant="primary" disabled={!canSave} onClick={() => void save()}>
+                  Save
+                </Button>
+              ) : null}
+            </div>
           </div>
-        </div>
+        ) : null}
       </header>
       {owner && new TextEncoder().encode(title.trim()).length > 240 ? (
         <Alert tone="warning">Keep the document title within 240 bytes.</Alert>
@@ -384,7 +394,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
           {error}
         </Alert>
       ) : null}
-      {conflict && !error ? (
+      {loaded && conflict && !error ? (
         <Alert
           tone="warning"
           actions={
@@ -406,45 +416,47 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
           onRetry={() => void save()}
         />
       ) : null}
-      <div
-        className="document-workspace__body document-page__body"
-        data-comments={commentsOpen || undefined}
-      >
-        <div className="document-workspace__canvas document-page__canvas">
-          {loaded ? (
-            <Suspense
-              fallback={
-                <div className="document-editor__paper">
-                  <SkeletonRows rows={6} label="Opening editor" />
-                </div>
-              }
-            >
-              <RichDocumentEditor
-                key={`${id}:${revision}`}
-                source={markdown}
-                editable={canEdit}
-                onChange={setMarkdown}
-                onSave={() => void save()}
-              />
-            </Suspense>
-          ) : !error ? (
-            <div className="document-editor__paper">
-              <SkeletonRows rows={6} label="Loading document" />
-            </div>
+      {loaded || !error ? (
+        <div
+          className="document-workspace__body document-page__body"
+          data-comments={commentsOpen || undefined}
+        >
+          <div className="document-workspace__canvas document-page__canvas">
+            {loaded ? (
+              <Suspense
+                fallback={
+                  <div className="document-editor__paper">
+                    <SkeletonRows rows={6} label="Opening editor" />
+                  </div>
+                }
+              >
+                <RichDocumentEditor
+                  key={`${id}:${revision}`}
+                  source={markdown}
+                  editable={canEdit}
+                  onChange={setMarkdown}
+                  onSave={() => void save()}
+                />
+              </Suspense>
+            ) : (
+              <div className="document-editor__paper">
+                <SkeletonRows rows={6} label="Loading document" />
+              </div>
+            )}
+          </div>
+          {loaded && commentsPresence.present ? (
+            <DocumentComments
+              client={client}
+              exiting={commentsPresence.exiting}
+              document={loaded.document}
+              viewer={viewer}
+              shareToken={shareToken}
+              onUpdated={updateMetadata}
+              onClose={() => setCommentsOpen(false)}
+            />
           ) : null}
         </div>
-        {loaded && commentsPresence.present ? (
-          <DocumentComments
-            client={client}
-            exiting={commentsPresence.exiting}
-            document={loaded.document}
-            viewer={viewer}
-            shareToken={shareToken}
-            onUpdated={updateMetadata}
-            onClose={() => setCommentsOpen(false)}
-          />
-        ) : null}
-      </div>
+      ) : null}
       {loaded && owner ? (
         <DocumentSharing
           key={loaded.document.id}
@@ -469,8 +481,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
                   retainDocumentDraft(viewer, id);
                   setDiscardOpen(false);
                   setIntent(undefined);
-                  setLoaded(undefined);
-                  setRevision((value) => value + 1);
+                  reloadLatest();
                 }}
               >
                 Discard draft and reload

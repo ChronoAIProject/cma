@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { StoredPlatformSettings } from '@cma/client';
 import { Button } from '../ui/Button';
 import { Timestamp } from './records';
@@ -42,21 +42,38 @@ export function SettingCard({
   change,
   canReadAudit,
   disabled,
+  onCancel,
+  showCancel = false,
   children,
 }: {
   readonly setting: Setting;
   readonly change?: Change;
   readonly canReadAudit: boolean;
   readonly disabled: boolean;
+  readonly onCancel?: () => void;
+  readonly showCancel?: boolean;
   readonly children?: ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
   const [showItems, setShowItems] = useState(false);
+  const headerRef = useRef<HTMLElement>(null);
+  const restoreEditFocus = useRef(false);
   const heading = 'setting-' + setting.id;
   const focusEditor = useCallback((editor: HTMLDivElement | null) => editor?.focus(), []);
+  useLayoutEffect(() => {
+    if (editing || !restoreEditFocus.current) return;
+    restoreEditFocus.current = false;
+    headerRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
+  }, [editing]);
+  const cancel = () => {
+    if (disabled || !onCancel) return;
+    restoreEditFocus.current = true;
+    onCancel();
+    setEditing(false);
+  };
   return (
     <section className="operator-setting-card" aria-labelledby={heading}>
-      <header>
+      <header ref={headerRef}>
         <div>
           <h3 id={heading} tabIndex={-1}>
             {setting.title}
@@ -112,8 +129,24 @@ export function SettingCard({
       </p>
       {setting.readOnly && <p className="operator-notice">{setting.readOnly}</p>}
       {editing && (
-        <div className="operator-setting-editor" ref={focusEditor} tabIndex={-1}>
+        <div
+          className="operator-setting-editor"
+          ref={focusEditor}
+          tabIndex={-1}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || !onCancel || disabled) return;
+            event.preventDefault();
+            cancel();
+          }}
+        >
           {children}
+          {showCancel && onCancel ? (
+            <div className="operator-actions">
+              <Button variant="outline" disabled={disabled} onClick={cancel}>
+                Cancel
+              </Button>
+            </div>
+          ) : null}
         </div>
       )}
     </section>

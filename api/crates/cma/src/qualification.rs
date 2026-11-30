@@ -11,6 +11,7 @@ const PLAN: &str = "--qualification-plan";
 const SOCKET: &str = "--qualification-control-socket";
 const USAGE: &str = "usage: cma --qualification-plan PLAN --qualification-control-socket SOCKET";
 
+#[derive(Clone)]
 pub(crate) struct Options {
     plan: Plan,
     socket: PathBuf,

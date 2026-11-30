@@ -251,6 +251,44 @@ pub(in crate::store) async fn stale_turn_segment_bytes(
         // The writer would reopen a sealed tail to locate its latest entry.
         return Err(SandboxStoreError::Conflict.into());
     }
+    if store.active_log_proofs {
+        let revision = row.get_i64("revision").map_err(|_| super::corrupt())?;
+        let proofs = super::collections::collection(store, super::active_proof::COLLECTION);
+        if let Some(sized) = scope
+            .find_projected(
+                &proofs,
+                doc! {
+                    "_id": &head.agent_id,
+                    "head.incarnation": &head.incarnation,
+                    "head.revision": head.revision,
+                    "agent_revision": revision,
+                },
+                doc! {"_id": 0, "proof_bytes": {"$bsonSize": "$$ROOT"}},
+            )
+            .await
+            .map_err(TransactionLogError::Driver)?
+        {
+            let proof_bytes =
+                i64::from(sized.get_i32("proof_bytes").map_err(|_| super::corrupt())?);
+            if proof_bytes > remaining {
+                return Ok(proof_bytes);
+            }
+            let latest = scope
+                .find_projected(
+                    &store.agent_log,
+                    doc! {"_id": crate::store::agent_log_codec::log_id(id, head.last_seq as u64)},
+                    doc! {"_id": 0, "proof_bytes": {"$bsonSize": "$$ROOT"}},
+                )
+                .await
+                .map_err(TransactionLogError::Driver)?
+                .ok_or_else(super::corrupt)?;
+            return Ok(i64::from(
+                latest
+                    .get_i32("proof_bytes")
+                    .map_err(|_| super::corrupt())?,
+            ));
+        }
+    }
     if head.active_bytes > remaining {
         return Ok(head.active_bytes);
     }

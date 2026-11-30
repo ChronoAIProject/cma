@@ -13,6 +13,7 @@ import { reopenAgent } from './reopenAgent';
 import { agentReadRetryAt } from './controllerError';
 import { WorkspaceReadUnavailable } from '../api/rest/workspaceRead';
 import { rateLimitDelay } from './transport/readRetry';
+import { discardOpeningReads } from './transport/openingReads';
 
 interface Options {
   readonly client: CmaWebClient;
@@ -151,6 +152,7 @@ export function useAgentDetailRefresh({
 
 /** Explicit Retry keeps the established full-load and cooldown behavior. */
 export function useAgentReload(
+  client: CmaWebClient,
   agentId: string | undefined,
   stateRef: RefObject<AgentResourceState>,
   setState: Dispatch<SetStateAction<AgentResourceState>>,
@@ -160,9 +162,11 @@ export function useAgentReload(
 ) {
   return useCallback(() => {
     if (agentReadRetryAt(stateRef.current) > Date.now()) return;
+    // A deliberate recheck needs a fresh history read even if navigation warmed this Agent.
+    if (agentId !== undefined) discardOpeningReads(client, agentId);
     setActionError(undefined);
     setStreamError(undefined);
     setState(agentId === undefined ? { status: 'idle' } : { status: 'loading' });
     setRevision((value) => value + 1);
-  }, [agentId, setState, stateRef, setRevision, setActionError, setStreamError]);
+  }, [client, agentId, setState, stateRef, setRevision, setActionError, setStreamError]);
 }

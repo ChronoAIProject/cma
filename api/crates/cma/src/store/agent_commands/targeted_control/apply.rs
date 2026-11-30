@@ -145,7 +145,9 @@ pub(super) async fn apply(
     Ok(TargetedControlInspection::Existing(Box::new(result)))
 }
 
-fn binding(document: &Document) -> Result<Option<TargetedControlBinding>, CommandLedgerError> {
+pub(super) fn binding(
+    document: &Document,
+) -> Result<Option<TargetedControlBinding>, CommandLedgerError> {
     document
         .get("explicit_control")
         .map(|value| {

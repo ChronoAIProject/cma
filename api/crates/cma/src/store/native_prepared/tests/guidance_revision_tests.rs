@@ -240,3 +240,104 @@ async fn native_prepared_guidance_revision_replaces_only_unclaimed_older_homes()
         client.database(&name).drop().await.unwrap();
     }
 }
+
+#[test]
+fn native_prepared_guidance_alignment_assigns_monotonic_revisions_and_gates_phase_one() {
+    use crate::agent_lifecycle::{guidance, prepared_default_agent_profile_for};
+    use crate::config::FeatureFlags;
+
+    let base = plan();
+    let expected = [
+        (5_u32, guidance::managed_v3()),
+        (6, guidance::managed_v4()),
+        (7, guidance::managed_v5()),
+        (8, guidance::managed_v6()),
+        (9, guidance::managed_v7()),
+        (10, guidance::managed_v8()),
+        (11, guidance::managed_v9()),
+    ];
+    let mut plans = Vec::new();
+    for (revision, prompt) in expected {
+        assert!(guidance::is_prepared_prompt(prompt));
+        let mut sandbox = base.warm.profile.content.clone();
+        sandbox.workspace_profiles.clear();
+        let mut workspace = base.warm.workspaces[0].profile.content.clone();
+        workspace.agent_profiles.clear();
+        let mut agent = base.warm.workspaces[0].agents[0].content.clone();
+        agent.system_prompt = prompt.into();
+        let candidate = NativePreparedPlan::new(
+            sandbox,
+            workspace,
+            agent,
+            vec![],
+            base.warm.runtime_version.clone(),
+            Default::default(),
+            base.home_policy.clone(),
+        )
+        .unwrap();
+        assert_eq!(candidate.warm.workspaces[0].agents[0].revision, revision);
+        assert!(candidate.renders_current_home_for(prompt));
+        assert!(!candidate.renders_current_home_for(guidance::managed_v2()));
+        plans.push((revision, prompt, candidate));
+    }
+
+    // Cross-version rendering and profile matching remain strictly isolated.
+    for (_, prompt_a, plan_a) in &plans {
+        let (sandbox_a, workspace_a) = actual_profiles(plan_a);
+        let agent_a = &plan_a.warm.workspaces[0].agents[0].content;
+        assert!(plan_a.matches(&sandbox_a, &workspace_a, agent_a, &[]));
+        for (_, prompt_b, plan_b) in &plans {
+            if prompt_a != prompt_b {
+                assert!(!plan_a.renders_current_home_for(prompt_b));
+                assert!(!plan_b.matches(&sandbox_a, &workspace_a, agent_a, &[]));
+            }
+        }
+    }
+
+    // Forged prompt/revision mismatch is rejected by renders_current_home_for.
+    let v8_plan = &plans.iter().find(|(rev, _, _)| *rev == 10).unwrap().2;
+    let mut forged = v8_plan.clone();
+    forged.warm.workspaces[0].agents[0].revision = 5;
+    assert!(!forged.renders_current_home_for(guidance::managed_v8()));
+    assert!(!forged.renders_current_home_for(guidance::managed_v3()));
+
+    // Phase 1 (switch OFF): v8 flags still prepare v3 while v8 plans validate cleanly.
+    let mut phase1 = FeatureFlags {
+        session_guidance_v8: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        prepared_default_agent_profile_for(&phase1)
+            .unwrap()
+            .system_prompt,
+        guidance::managed_v3()
+    );
+    v8_plan.validate().unwrap();
+
+    // Phase 2 (switch ON): v8 and computer_recovery (v9) align preparation to admission.
+    phase1.native_prepared_guidance_alignment_enabled = true;
+    assert_eq!(
+        prepared_default_agent_profile_for(&phase1)
+            .unwrap()
+            .system_prompt,
+        guidance::managed_v8()
+    );
+    let phase2_v9 = FeatureFlags {
+        session_guidance_v8: true,
+        computer_recovery_enabled: true,
+        native_prepared_guidance_alignment_enabled: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        prepared_default_agent_profile_for(&phase2_v9)
+            .unwrap()
+            .system_prompt,
+        guidance::managed_v9()
+    );
+
+    // Owner-customized prompts remain refused as prepared defaults.
+    assert!(!guidance::is_prepared_prompt(&format!(
+        "{}\n\nCustom user prompt",
+        guidance::managed_v8()
+    )));
+}

@@ -100,15 +100,25 @@ fn fast_claim_rechecks_preserve_controls_and_other_sources() {
         subject: SubjectId::new("owner"),
         delegation_id: None,
     };
-    assert_eq!(
-        api_message_recheck_delay(&api, &at, &deadline, &at),
-        Duration::from_secs(1)
-    );
-    for source in [
-        AgentSourceKind::UserInterface,
-        AgentSourceKind::Trigger,
-        AgentSourceKind::Channel,
-    ] {
+    for source in [AgentSourceKind::Api, AgentSourceKind::UserInterface] {
+        let mut interactive = api.clone();
+        interactive.source.kind = source;
+        assert_eq!(
+            api_message_recheck_delay(&interactive, &at, &deadline, &at),
+            Duration::from_secs(1)
+        );
+        let aged = rfc3339_at(base + Duration::from_secs(30));
+        assert_eq!(
+            api_message_recheck_delay(&interactive, &at, &deadline, &aged),
+            Duration::from_secs(5)
+        );
+        let stale = rfc3339_at(base + Duration::from_secs(120));
+        assert_eq!(
+            api_message_recheck_delay(&interactive, &at, &deadline, &stale),
+            Duration::from_secs(15)
+        );
+    }
+    for source in [AgentSourceKind::Trigger, AgentSourceKind::Channel] {
         let mut other = api.clone();
         other.source.kind = source;
         assert_eq!(
