@@ -178,7 +178,7 @@ export function ChannelEditor({
         body: request.body,
         headers: { 'Idempotency-Key': request.key },
       });
-      if (baseline && hasChannelAddress(value) && !channelResponseMatches(baseline, value))
+      if (baseline && (!hasChannelAddress(value) || !channelResponseMatches(baseline, value)))
         throw new Error(
           'The saved channel identity or version could not be confirmed. Keep the original request and refresh.',
         );
