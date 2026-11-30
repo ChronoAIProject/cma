@@ -364,3 +364,107 @@ async fn acquisition_retry_rechecks_assignment_after_known_abort() {
     assert_eq!(retained.token.epoch, 1);
     database.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires the disposable Mongo replica-set runner"]
+async fn same_parent_agents_use_one_placement_for_acquisition_and_retry() {
+    use layer2_core::sandbox_shard_id;
+    use mongodb::bson::Bson;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
+        .expect("CHRONO_TEST_MONGODB_URI must name a MongoDB replica set");
+    let name = format!("cma_e2_placement_{}", uuid::Uuid::new_v4().simple());
+    let client = Client::with_uri_str(uri).await.unwrap();
+    let database = client.database(&name);
+    database.create_collection("agents").await.unwrap();
+    let store = MongoAgentOwnership::open(&client, &name).await.unwrap();
+    store.register(member("a")).await.unwrap();
+    let mut assigned = member("b");
+    assigned.max_owned_agents = 2;
+    store.register(assigned).await.unwrap();
+    let parent = SandboxId("sbx-e2-rebalance-0731".into());
+    let shard = sandbox_shard_id(parent.as_str());
+    assert_eq!(shard, 4);
+    let agents = database.collection::<Document>("agents");
+    let mut incumbents = Vec::new();
+    for (id, bucket) in [
+        ("agt_e2_first", Bson::Int32(i32::from(shard))),
+        ("agt_e2_second", Bson::Int64(i64::from(shard))),
+        ("agt_e2_waiting", Bson::Int32(i32::from(shard))),
+    ] {
+        let lineage = doc! {
+            "sandbox_id": parent.as_str(),
+            "record": {"sandbox_id": parent.as_str()},
+            "shard_id": bucket,
+        };
+        let mut record = lineage.clone();
+        record.insert("_id", id);
+        agents.insert_one(record).await.unwrap();
+        let target = AgentPlacementTarget {
+            agent_id: AgentId(id.into()),
+            sandbox_id: parent.clone(),
+        };
+        for malformed in [
+            doc! {"sandbox_id": [parent.as_str()]},
+            doc! {"record.sandbox_id": [parent.as_str()]},
+            doc! {"shard_id": [i32::from(shard)]},
+            doc! {"shard_id": f64::from(shard)},
+        ] {
+            agents
+                .update_one(doc! {"_id": id}, doc! {"$set": malformed})
+                .await
+                .unwrap();
+            assert_eq!(
+                store.acquire_target(&target, "b").await,
+                Err(OwnershipError::Stale)
+            );
+            assert!(store.owner(&target.agent_id).await.unwrap().is_none());
+            agents
+                .update_one(doc! {"_id": id}, doc! {"$set": &lineage})
+                .await
+                .unwrap();
+        }
+        assert!(store.acquire_target(&target, "a").await.unwrap().is_none());
+        if id == "agt_e2_waiting" {
+            assert!(store.acquire_target(&target, "b").await.unwrap().is_none());
+            assert!(store.owner(&target.agent_id).await.unwrap().is_none());
+            continue;
+        }
+        let first = store.acquire_target(&target, "b").await.unwrap().unwrap();
+        assert_eq!(first.token.instance_id, "b");
+        let repeated = store.acquire_target(&target, "b").await.unwrap().unwrap();
+        assert_eq!(repeated.token, first.token);
+        let wrong = AgentPlacementTarget {
+            sandbox_id: SandboxId("sbx-e2-16".into()),
+            ..target.clone()
+        };
+        assert_eq!(
+            store.acquire_target(&wrong, "b").await,
+            Err(OwnershipError::Stale)
+        );
+        assert_eq!(
+            store.owner(&target.agent_id).await.unwrap().unwrap().token,
+            first.token
+        );
+        store.release(&first.token).await.unwrap();
+        let next = store.acquire_target(&target, "b").await.unwrap().unwrap();
+        assert_eq!(next.token.epoch, first.token.epoch + 1);
+        assert_eq!(next.token.instance_id, "b");
+        incumbents.push((target, next.token));
+    }
+    for (target, token) in incumbents {
+        let at_capacity = store.acquire_target(&target, "b").await.unwrap().unwrap();
+        assert_eq!(at_capacity.token, token);
+    }
+    let mut counts: Vec<_> = store
+        .membership()
+        .await
+        .unwrap()
+        .members
+        .into_iter()
+        .map(|member| (member.instance_id, member.owned_agents))
+        .collect();
+    counts.sort_unstable();
+    assert_eq!(counts, [("a".into(), 0), ("b".into(), 2)]);
+    database.drop().await.unwrap();
+}
