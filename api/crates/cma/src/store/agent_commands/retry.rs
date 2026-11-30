@@ -155,15 +155,12 @@ pub(super) async fn exercise_replay_race() {
     use crate::store::sandbox_maintenance::mongo_integration_tests::{
         active_sandbox, database, insert_agent, ready_agent,
     };
-    use crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION;
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
-    use layer2_core::budget::{
-        BudgetPolicy, BudgetSettings, OwnerBudget, OwnerBudgetPolicy, PlatformBudgetPolicy,
-    };
+    use layer2_core::budget::OwnerBudget;
     use layer2_core::sandbox::agent_io::{AgentCommand, AgentCommandStore};
     use layer2_core::sandbox::store::SandboxStore as _;
-    use layer2_core::{PlatformSettings, RuntimeCapabilities, RuntimeCapability};
-    use mongodb::bson::{doc, serialize_to_bson};
+    use layer2_core::{RuntimeCapabilities, RuntimeCapability};
+    use mongodb::bson::doc;
 
     let (client, name, store) = database().await;
     let parent = active_sandbox("sbx_command_replay");
@@ -172,50 +169,7 @@ pub(super) async fn exercise_replay_race() {
         RuntimeCapabilities::new([RuntimeCapability::Conversation, RuntimeCapability::Usage]);
     store.create_sandbox(parent.clone()).await.unwrap();
     insert_agent(&store, &agent, &agent.updated_at).await;
-    let settings = PlatformSettings {
-        model_budget: BudgetSettings {
-            enabled: true,
-            platform: Some(PlatformBudgetPolicy {
-                period_cap: 10_000,
-                period_start: "2026-01-01T00:00:00Z".into(),
-                period_end: "2100-01-01T00:00:00Z".into(),
-                warning_percent: 80,
-                stop_percent: 100,
-                protected_reserve: 0,
-                lag_allowance: 0,
-                cloud: None,
-            }),
-            owners: vec![OwnerBudgetPolicy {
-                owner: agent.owner.clone(),
-                policy: BudgetPolicy {
-                    owner_day_limit: 100,
-                    turn_limit: 100,
-                    max_calls_per_turn: 10,
-                    day_timezone: "UTC".into(),
-                    input_token_units: 1,
-                    output_token_units: 1,
-                    max_unobserved_units: 1,
-                    usage_timeout_seconds: 60,
-                },
-            }],
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    store
-        .budget_settings
-        .replace_one(
-            doc! {"_id": "platform"},
-            doc! {
-                "_id": "platform",
-                "revision": 1_i64,
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "settings": serialize_to_bson(&settings).unwrap(),
-            },
-        )
-        .upsert(true)
-        .await
-        .unwrap();
+    super::lane_records::configure_test_budget(&store, &agent.owner, 100).await;
 
     let stores = [
         store,
@@ -239,10 +193,33 @@ pub(super) async fn exercise_replay_race() {
     let original = record(results[0].clone());
     assert!(results.into_iter().all(|result| record(result) == original));
 
+    let store = &stores[0];
+    for status in [super::records::ADMITTED, super::records::PENDING_STARTUP] {
+        store
+            .agent_commands
+            .update_one(
+                doc! {"_id": original.receipt.envelope.command_id.as_str()},
+                doc! {"$set": {"status": status, "record.status": status}},
+            )
+            .await
+            .unwrap();
+        let mut replay = request(&agent, &parent, "same-key");
+        replay.queue_capacity = 1;
+        assert_eq!(
+            store.reserve_command(replay).await.unwrap(),
+            CommandReservationResult::Existing(Box::new(original.clone())),
+        );
+        let mut newcomer = request(&agent, &parent, "full-queue");
+        newcomer.queue_capacity = 1;
+        assert_eq!(
+            store.reserve_command(newcomer).await,
+            Err(CommandLedgerError::QueueFull)
+        );
+    }
+
     let mut mismatch = request(&agent, &parent, "same-key");
     mismatch.envelope.command = AgentCommand::message("A different input.");
     mismatch.envelope.request_fingerprint = mismatch.envelope.command.fingerprint().unwrap();
-    let store = &stores[0];
     assert_eq!(
         store.reserve_command(mismatch).await,
         Err(CommandLedgerError::IdempotencyConflict),
@@ -265,5 +242,166 @@ pub(super) async fn exercise_replay_race() {
         mongodb::bson::deserialize_from_document(owner.get_document("record").unwrap().clone())
             .unwrap();
     assert_eq!((budget.reserved, budget.spent), (100, 0));
+    client.database(&name).drop().await.unwrap();
+}
+
+#[cfg(test)]
+pub(super) async fn exercise_revive_release() {
+    use super::binding::{CommandReviveOperation, ReviveSettlement};
+    use crate::store::sandbox_maintenance::mongo_integration_tests::{
+        active_sandbox, database, insert_agent, ready_agent,
+    };
+    use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+    use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
+    use cma_am_mongo_primitives::guarded::{
+        preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome,
+    };
+    use layer2_core::sandbox::agent_io::AgentCommandStore as _;
+    use layer2_core::sandbox::agent_io::AgentResponseStatus;
+    use layer2_core::sandbox::lifecycle::ActiveOpLease;
+    use layer2_core::sandbox::lifecycle::{MajorOpKind, SandboxStatus};
+    use layer2_core::sandbox::store::SandboxStore as _;
+    use mongodb::bson::doc;
+
+    let (client, name, store) = database().await;
+    let parent = active_sandbox("sbx_command_revive_contract");
+    let agent = ready_agent(&parent, "agt_command_revive_contract");
+    store.create_sandbox(parent.clone()).await.unwrap();
+    insert_agent(&store, &agent, &agent.updated_at).await;
+    let mut pending = Vec::new();
+    for key in ["first", "second"] {
+        pending.push(record(
+            store
+                .reserve_command(request(&agent, &parent, key))
+                .await
+                .unwrap(),
+        ));
+    }
+    let lease = ActiveOpLease::successor(
+        None,
+        "revive-receipt".into(),
+        MajorOpKind::ReviveSandbox,
+        "fixture-member".into(),
+        10,
+    )
+    .unwrap();
+    let operation = |op_id, op_fence| CommandReviveOperation {
+        sandbox_id: &parent.id,
+        op_id,
+        op_fence,
+    };
+    let mut tx = client.start_session().await.unwrap();
+    start_transaction(&mut tx).await.unwrap();
+    assert_eq!(
+        preempt_with_fence(
+            &store.sandboxes,
+            &mut tx,
+            parent.id.as_str(),
+            mongodb::bson::serialize_to_document(&lease).unwrap(),
+            doc! {"$set": {"status": SandboxStatus::Reviving.as_str()}},
+        )
+        .await
+        .unwrap(),
+        PreemptionOutcome::Applied {
+            fence: lease.op_fence
+        },
+    );
+    for command in &pending {
+        store
+            .park_for_revive(
+                &mut tx,
+                operation(&lease.op_id, lease.op_fence),
+                command.clone(),
+            )
+            .await
+            .unwrap();
+    }
+    assert!(matches!(
+        commit_transaction(&mut tx).await,
+        CommitOutcome::Committed
+    ));
+    assert_eq!(
+        store
+            .agent_commands
+            .count_documents(doc! {"status": records::ADMITTED})
+            .await
+            .unwrap(),
+        2,
+    );
+
+    start_transaction(&mut tx).await.unwrap();
+    let successor = lease
+        .take_over("successor".into(), lease.lease_until_ms)
+        .unwrap();
+    assert_eq!(
+        preempt_with_fence(
+            &store.sandboxes,
+            &mut tx,
+            parent.id.as_str(),
+            mongodb::bson::serialize_to_document(&successor).unwrap(),
+            doc! {},
+        )
+        .await
+        .unwrap(),
+        PreemptionOutcome::Applied {
+            fence: successor.op_fence
+        },
+    );
+    assert_eq!(
+        transition_with_fence(
+            &store.sandboxes,
+            &mut tx,
+            parent.id.as_str(),
+            successor.op_fence,
+            SandboxStatus::Reviving.as_str(),
+            doc! {"$set": {"status": SandboxStatus::Active.as_str()}},
+        )
+        .await
+        .unwrap(),
+        TransitionOutcome::Applied,
+    );
+    for rejected in [
+        operation("other-revive", successor.op_fence),
+        operation(&lease.op_id, lease.op_fence),
+    ] {
+        assert!(matches!(
+            store
+                .settle_revive(
+                    &mut tx,
+                    rejected,
+                    &agent.id,
+                    SandboxStatus::Active,
+                    ReviveSettlement::Runnable,
+                )
+                .await,
+            Err(ApplyError::Domain(CommandLedgerError::StaleClaim)),
+        ));
+    }
+    for expected in [2, 0] {
+        assert_eq!(
+            store
+                .settle_revive(
+                    &mut tx,
+                    operation(&lease.op_id, successor.op_fence),
+                    &agent.id,
+                    SandboxStatus::Active,
+                    ReviveSettlement::Runnable
+                )
+                .await
+                .unwrap(),
+            expected,
+        );
+    }
+    assert!(matches!(
+        commit_transaction(&mut tx).await,
+        CommitOutcome::Committed
+    ));
+    for command in pending {
+        let id = &command.receipt.envelope.command_id;
+        let observed = store.get_command(id).await.unwrap().unwrap();
+        assert_eq!(observed.receipt, command.receipt);
+        assert_eq!(observed.revision, command.revision + 2);
+        assert_eq!(observed.status, AgentResponseStatus::Queued);
+    }
     client.database(&name).drop().await.unwrap();
 }

@@ -14,6 +14,28 @@ use mongodb::ClientSession;
 use super::super::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
 use super::{records, worker_apply, ApplyError};
 
+pub(super) fn startup_identity(agent: &Document) -> Result<Document, CommandLedgerError> {
+    use layer2_core::sandbox::lifecycle::ActiveOpLease;
+    let lease: ActiveOpLease = mongodb::bson::deserialize_from_document(
+        agent
+            .get_document("op_lease")
+            .map_err(|_| CommandLedgerError::StaleClaim)?
+            .clone(),
+    )
+    .map_err(|_| CommandLedgerError::Corrupt)?;
+    if lease.op_kind != MajorOpKind::StartAgent || lease.op_id.is_empty() || lease.op_fence == 0 {
+        return Err(CommandLedgerError::StaleClaim);
+    }
+    let identity = lease
+        .effect_keys(
+            agent
+                .get_str("_id")
+                .map_err(|_| CommandLedgerError::Corrupt)?,
+        )
+        .supervisor_operation_key("open_agent_complete");
+    Ok(doc! {"op_id": lease.op_id, "admission_key": identity.as_str()})
+}
+
 pub struct CommandReviveOperation<'a> {
     pub sandbox_id: &'a SandboxId,
     pub op_id: &'a str,
@@ -55,16 +77,26 @@ impl CommandReviveOperation<'_> {
                 "op_lease.op_id": self.op_id, "op_lease.op_kind": op_kind,
                 "op_lease.op_fence": op_fence,
             })
-            .projection(doc! {"_id": 1})
+            .projection(doc! {"op_lease.admitted_fence": 1})
             .session(tx)
-            .await?;
-        if operation.is_none() {
-            return Err(CommandLedgerError::StaleClaim.into());
+            .await?
+            .ok_or(CommandLedgerError::StaleClaim)?;
+        // Takeover advances the write fence while leaving the parked command
+        // attached to the original admission.
+        let admitted_fence = operation
+            .get_document("op_lease")
+            .ok()
+            .and_then(|lease| lease.get("admitted_fence"))
+            .map(|value| value.as_i64().ok_or(CommandLedgerError::Corrupt))
+            .transpose()?
+            .unwrap_or(op_fence);
+        if !(1..=op_fence).contains(&admitted_fence) {
+            return Err(CommandLedgerError::Corrupt.into());
         }
         Ok(doc! {
             "sandbox_id": self.sandbox_id.as_str(),
             "op_id": self.op_id,
-            "op_fence": op_fence,
+            "op_fence": admitted_fence,
         })
     }
 }
@@ -192,7 +224,7 @@ impl MongoSandboxStore {
         let agent = self
             .agents
             .find_one(doc! {"_id": agent_id.as_str()})
-            .projection(doc! {"status": 1})
+            .projection(doc! {"status": 1, "op_lease": 1})
             .session(&mut *tx)
             .await?
             .ok_or(CommandLedgerError::StaleClaim)?;
@@ -203,6 +235,10 @@ impl MongoSandboxStore {
             .await?
             .ok_or(CommandLedgerError::NotFound)?;
         let command = records::read(&row)?;
+        let startup = startup_identity(&agent)?;
+        if row.get_document("startup_operation").ok() != Some(&startup) {
+            return Err(CommandLedgerError::StaleClaim.into());
+        }
         if row.get_str("status").ok() != Some(records::PENDING_STARTUP) {
             return if row.get_i64("startup_release_fence").ok()
                 == Some(
@@ -226,16 +262,21 @@ impl MongoSandboxStore {
         let next = revision.checked_add(1).ok_or(CommandLedgerError::Corrupt)?;
         let fence =
             signed(agent_fence, "startup fence").map_err(|_| CommandLedgerError::Invalid)?;
-        let result = self.agent_commands.update_one(
-            doc! {"_id": command_id.as_str(), "status": records::PENDING_STARTUP, "revision": revision},
-            doc! {"$set": {
-                "status": "queued",
-                "record.status": "queued",
-                "revision": next,
-                "record.revision": next,
-                "startup_release_fence": fence,
-            }},
-        ).session(tx).await?;
+        let result = self
+            .agent_commands
+            .update_one(
+                doc! {"_id": command_id.as_str(), "status": records::PENDING_STARTUP,
+                "revision": revision, "startup_operation": startup},
+                doc! {"$set": {
+                    "status": "queued",
+                    "record.status": "queued",
+                    "revision": next,
+                    "record.revision": next,
+                    "startup_release_fence": fence,
+                }},
+            )
+            .session(tx)
+            .await?;
         if result.matched_count != 1 {
             return Err(CommandLedgerError::Conflict.into());
         }

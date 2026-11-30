@@ -207,24 +207,6 @@ async fn apply_reservation(
         policy.as_ref(),
     )?;
 
-    if matches!(
-        request.envelope.command,
-        layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
-    ) {
-        let now = layer2_core::seconds_from_rfc3339(&request.admitted_at)
-            .ok_or(CommandLedgerError::Invalid)?;
-        super::super::budget::reserve_command(
-            store,
-            &agent,
-            request.envelope.command_id.as_str(),
-            now,
-            cause,
-            request.binding.is_some(),
-            session,
-        )
-        .await?;
-    }
-
     // Real writes serialize resource retirement and policy changes against the observation. These
     // additive top-level fences do not change the old aggregate wire records.
     super::super::agent_log_segments::ordinary::source(store, &agent, &agent_row, session)
@@ -273,7 +255,7 @@ async fn apply_reservation(
     let waiting = store
         .agent_commands
         .count_documents(doc! { "agent_id": agent.id.as_str(), "$or": [
-            {"status": "queued"},
+            {"status": {"$in": ["queued", records::ADMITTED, records::PENDING_STARTUP]}},
             {"status": "waiting_action", "channel_admission.execution_hold": "worker_unavailable"},
             {"status": "waiting_action", "channel_control_admission.execution_hold": "worker_unavailable"}
         ] })
@@ -281,6 +263,23 @@ async fn apply_reservation(
         .await?;
     if waiting >= u64::from(request.queue_capacity) {
         return Err(CommandLedgerError::QueueFull.into());
+    }
+    if matches!(
+        request.envelope.command,
+        layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
+    ) {
+        let now = layer2_core::seconds_from_rfc3339(&request.admitted_at)
+            .ok_or(CommandLedgerError::Invalid)?;
+        super::super::budget::reserve_command(
+            store,
+            &agent,
+            request.envelope.command_id.as_str(),
+            now,
+            cause,
+            request.binding.is_some(),
+            session,
+        )
+        .await?;
     }
     if let Some(expected) =
         layer2_core::sandbox::agent_io::AnswerContext::from_command(&request.envelope.command)?
@@ -448,6 +447,10 @@ async fn apply_reservation(
     let mut document = records::document(&record)?;
     if pending_startup {
         records::set_status(&mut document, records::PENDING_STARTUP)?;
+        document.insert(
+            "startup_operation",
+            super::binding::startup_identity(&agent_row)?,
+        );
     }
     store
         .agent_commands
