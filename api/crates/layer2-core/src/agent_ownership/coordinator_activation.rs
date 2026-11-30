@@ -41,8 +41,8 @@ impl OwnershipCoordinator {
         let capacity = member.max_owned_agents as usize;
         Arc::new(Self {
             instance_id: member.instance_id.clone(),
-            batch_maintenance: (batch_renewal && store.supports_batch_renewal())
-                .then(Mutex::default),
+            batch_maintenance: batch_renewal && store.supports_batch_renewal(),
+            maintenance: Mutex::new(()),
             store,
             policy,
             capacity,
@@ -141,3 +141,83 @@ impl OwnershipCoordinator {
 #[cfg(test)]
 #[path = "coordinator_activation_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+pub(super) mod membership_test_support {
+    use super::super::super::Membership;
+    use super::*;
+
+    pub(in crate::agent_ownership) struct SampleStore {
+        initial: Membership,
+        replies: std::sync::Mutex<
+            std::collections::VecDeque<tokio::sync::oneshot::Receiver<Membership>>,
+        >,
+        pub started: tokio::sync::Semaphore,
+    }
+
+    impl SampleStore {
+        pub fn new(initial: Membership) -> Arc<Self> {
+            Arc::new(Self {
+                initial,
+                replies: std::sync::Mutex::default(),
+                started: tokio::sync::Semaphore::new(0),
+            })
+        }
+
+        pub fn enqueue(&self) -> tokio::sync::oneshot::Sender<Membership> {
+            let (send, receive) = tokio::sync::oneshot::channel();
+            self.replies.lock().unwrap().push_back(receive);
+            send
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl OwnershipStore for SampleStore {
+        async fn register(&self, _: Member) -> Result<Membership, OwnershipError> {
+            self.membership().await
+        }
+
+        async fn heartbeat(&self, _: &str, _: bool) -> Result<Membership, OwnershipError> {
+            let reply = self
+                .replies
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("scripted heartbeat");
+            self.started.add_permits(1);
+            Ok(reply.await.expect("heartbeat response"))
+        }
+
+        async fn membership(&self) -> Result<Membership, OwnershipError> {
+            Ok(self.initial.clone())
+        }
+
+        async fn owner(&self, _: &AgentId) -> Result<Option<OwnershipLease>, OwnershipError> {
+            unreachable!("membership-only fixture")
+        }
+
+        async fn has_owner_history(&self, _: &AgentId) -> Result<bool, OwnershipError> {
+            unreachable!("membership-only fixture")
+        }
+
+        async fn acquire(
+            &self,
+            _: &AgentId,
+            _: &str,
+        ) -> Result<Option<OwnershipLease>, OwnershipError> {
+            unreachable!("membership-only fixture")
+        }
+
+        async fn renew(&self, _: &OwnershipToken) -> Result<OwnershipLease, OwnershipError> {
+            unreachable!("membership-only fixture")
+        }
+
+        async fn release(&self, _: &OwnershipToken) -> Result<(), OwnershipError> {
+            unreachable!("membership-only fixture")
+        }
+
+        async fn check(&self, _: &OwnershipToken) -> Result<(), OwnershipError> {
+            unreachable!("membership-only fixture")
+        }
+    }
+}

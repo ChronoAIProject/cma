@@ -86,7 +86,8 @@ pub struct OwnershipCoordinator {
     lifecycle: watch::Sender<Lifecycle>,
     retry: Mutex<super::heartbeat_retry::RetryState>,
     failed: watch::Sender<bool>,
-    batch_maintenance: Option<Mutex<()>>,
+    maintenance: Mutex<()>,
+    batch_maintenance: bool,
     pub(super) cleanup_pacing: super::cleanup_pacing::CleanupPacing,
     registration: std::sync::Mutex<Option<Member>>,
     registered: AtomicBool,
@@ -229,10 +230,7 @@ impl OwnershipCoordinator {
     }
 
     async fn maintain_legacy(&self) -> Result<Vec<Arc<Authority>>, OwnershipError> {
-        let _batch_guard = match &self.batch_maintenance {
-            Some(lock) => Some(lock.lock().await),
-            None => None,
-        };
+        let _maintenance = self.maintenance.lock().await;
         let result = self.maintain_inner().await;
         if result.is_err() {
             self.fail().await;
@@ -293,7 +291,7 @@ impl OwnershipCoordinator {
             .values()
             .filter_map(|slot| slot.authority.clone())
             .collect();
-        if self.batch_maintenance.is_some() {
+        if self.batch_maintenance {
             let mut heartbeat = heartbeat::RenewalHeartbeat {
                 started,
                 membership: membership.clone(),

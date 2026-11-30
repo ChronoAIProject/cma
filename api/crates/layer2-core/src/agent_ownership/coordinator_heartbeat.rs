@@ -192,12 +192,19 @@ impl OwnershipCoordinator {
         member_deadline: Instant,
     ) -> Result<(), OwnershipError> {
         membership.require_compatible()?;
-        let eligible = eligible_ids(membership);
-        if eligible.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(OwnershipError::Invalid(
-                "duplicate member incarnation".into(),
-            ));
+        let mut live_ids = std::collections::BTreeSet::new();
+        for member in membership
+            .members
+            .iter()
+            .filter(|member| member.is_live(membership.now_ms))
+        {
+            if !live_ids.insert(&member.instance_id) {
+                return Err(OwnershipError::Invalid(
+                    "duplicate live member incarnation".into(),
+                ));
+            }
         }
+        let eligible = eligible_ids(membership);
         let mut valid_until = member_deadline;
         for member in eligible_members(membership) {
             let remaining = member
@@ -275,6 +282,7 @@ fn eligible_ids(membership: &Membership) -> Vec<&str> {
 
 #[cfg(test)]
 mod membership_tests {
+    use super::super::activation::membership_test_support::SampleStore;
     use super::*;
 
     fn member(id: &str, expires_at_ms: i64) -> Member {
@@ -349,5 +357,84 @@ mod membership_tests {
                 .await
                 .is_err()
         );
+    }
+
+    fn sample(members: Vec<Member>) -> Membership {
+        Membership { now_ms: 0, members }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn contradictory_live_membership_refuses_activation_and_withdraws_heartbeat() {
+        let local = member("local", 10_000);
+        let peer = member("peer", 10_000);
+        let contradictory = sample(vec![
+            local.clone(),
+            peer.clone(),
+            Member {
+                draining: true,
+                ..peer.clone()
+            },
+        ]);
+        let invalid_store = SampleStore::new(contradictory.clone());
+        let invalid = OwnershipCoordinator::prepare(invalid_store, local.clone());
+        let updates = invalid.subscribe_membership();
+        assert!(matches!(
+            invalid.activate().await,
+            Err(OwnershipError::Invalid(_))
+        ));
+        assert!(!invalid.is_registered());
+        assert!(matches!(
+            *updates.borrow(),
+            MembershipUpdate::Unavailable { .. }
+        ));
+
+        let store = SampleStore::new(sample(vec![local.clone(), peer]));
+        let coordinator = OwnershipCoordinator::register(store.clone(), local)
+            .await
+            .unwrap();
+        let updates = coordinator.subscribe_membership();
+        assert!(matches!(*updates.borrow(), MembershipUpdate::Confirmed(_)));
+        store.enqueue().send(contradictory).unwrap();
+        assert!(matches!(
+            coordinator.maintain().await,
+            Err(OwnershipError::Invalid(_))
+        ));
+        assert!(!coordinator.is_ready());
+        assert_eq!(updates.borrow().counters(), (2, 2));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn overlapping_non_batch_heartbeats_cannot_publish_out_of_order() {
+        let local = member("local", 10_000);
+        let store = SampleStore::new(sample(vec![local.clone()]));
+        let coordinator = OwnershipCoordinator::register(store.clone(), local.clone())
+            .await
+            .unwrap();
+        let updates = coordinator.subscribe_membership();
+        let old = store.enqueue();
+        store
+            .enqueue()
+            .send(sample(vec![local.clone(), member("newer", 19_000)]))
+            .unwrap();
+
+        let first = tokio::spawn({
+            let coordinator = coordinator.clone();
+            async move { coordinator.maintain().await }
+        });
+        store.started.acquire().await.unwrap().forget();
+        let mut second = Box::pin(coordinator.maintain());
+        assert!(futures_util::poll!(&mut second).is_pending());
+        assert_eq!(store.started.available_permits(), 0);
+
+        old.send(sample(vec![local, member("older", 13_000)]))
+            .unwrap();
+        first.await.unwrap().unwrap();
+        assert_eq!(updates.borrow().counters(), (2, 2));
+        second.await.unwrap();
+        let MembershipUpdate::Confirmed(current) = updates.borrow().clone() else {
+            panic!("expected confirmed membership");
+        };
+        assert_eq!(eligible_ids(&current.membership), ["local", "newer"]);
+        assert_eq!((current.sequence, current.routing_generation), (3, 3));
     }
 }
