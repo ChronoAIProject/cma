@@ -14,6 +14,37 @@ pub(super) enum Policy {
 use crate::store::native_cold_pool_retirements::COLLECTION as COLD_POOL_RETIREMENTS;
 use Policy::*;
 
+// Operational recovery authority is checked in the census snapshot and has
+// no archive payload. Leaving it out of the descriptor preserves old receipts.
+pub(super) const OPERATIONAL_ONLY: &[&str] = &[
+    cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS,
+    cma_service_migrations::lifecycle_v2::LEDGER,
+];
+
+pub(super) async fn require_settled_debt(
+    db: &mongodb::Database,
+    sandbox: &str,
+    session: &mut mongodb::ClientSession,
+) -> super::Result<()> {
+    use mongodb::bson::{doc, Document};
+
+    let unsettled = db
+        .collection::<Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS)
+        .find_one(doc! {
+            "status": {"$ne": "settled"},
+            "$or": [{"sandbox_id": sandbox}, {"sandbox_id": {"$not": {"$type": "string"}}}, {"sandbox_id": ""}],
+        })
+        .projection(doc! {"_id": 1})
+        .max_time(std::time::Duration::from_secs(5))
+        .session(session)
+        .await
+        .map_err(|_| super::REFUSED)?;
+    if unsettled.is_some() {
+        return Err(super::REFUSED);
+    }
+    Ok(())
+}
+
 // Deployment release and pool retirement authority is independent of any Sandbox. Keep it out
 // of the persisted census so the preceding build can read these archives.
 pub(super) const DEPLOYMENT_ONLY: &[&str] = &[

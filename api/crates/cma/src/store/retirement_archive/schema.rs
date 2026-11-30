@@ -1,6 +1,6 @@
 //! Exact archive census versions. Compatibility never means an arbitrary subset.
 use super::{
-    census_catalog::{AUDIT, DEPLOYMENT_ONLY, OUTSIDE_MANIFEST},
+    census_catalog::{AUDIT, DEPLOYMENT_ONLY, OPERATIONAL_ONLY, OUTSIDE_MANIFEST},
     *,
 };
 use crate::retirement_archive::Manifest;
@@ -58,6 +58,7 @@ pub(crate) fn manifest_collections() -> &'static [&'static str] {
                 *name != CREATION_PROOFS
                     && !OUTSIDE_MANIFEST.contains(name)
                     && !DEPLOYMENT_ONLY.contains(name)
+                    && !OPERATIONAL_ONLY.contains(name)
             })
             .collect()
     });
@@ -119,7 +120,7 @@ pub(crate) fn validate_manifest_census(manifest: &Manifest) -> Result<()> {
 
 /// Reconcile a pending old archive with a fresh CURRENT census. A new namespace
 /// may be removed from this comparison only when its complete owned inventory is
-/// canonically empty. New captures always publish the current schema and census.
+/// canonically empty. Operational debt remains outside archive custody.
 pub(crate) fn matches_current(manifest: &Manifest, mut current: Manifest) -> Result<bool> {
     validate_manifest_census(manifest)?;
     validate_manifest_census(&current)?;

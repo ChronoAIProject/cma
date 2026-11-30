@@ -16,13 +16,7 @@ pub(in crate::store) async fn prepare_source(
         .unwrap()
         .unwrap();
     let mut parent = read_sandbox(&source).unwrap();
-    if parent.status == SandboxStatus::Reviving {
-        parent.begin_retirement(layer2_core::now_rfc3339()).unwrap();
-    } else {
-        parent.status = SandboxStatus::Retiring;
-        parent.work.step = SandboxWorkStep::StopAgents;
-        parent.work.lease = None;
-    }
+    parent.begin_retirement(layer2_core::now_rfc3339()).unwrap();
     let mut home = SandboxHome::reserve(
         &parent.id,
         HomeVolumePolicy {
@@ -123,6 +117,16 @@ pub(super) async fn roundtrip_with_blobs(
     let manifest = export::publish(&store, &request, &bytes, &custody, blobs)
         .await
         .unwrap();
+    let frozen = verify::load(&custody, &manifest, &request, &bytes)
+        .await
+        .unwrap();
+    let (database, external) = super::super::super::export::read_census(
+        &store, &request, &bytes, &custody, blobs, &frozen,
+    )
+    .await
+    .unwrap();
+    assert_eq!(database, frozen.database);
+    assert_eq!(external, frozen.external);
     let restored = verify::restore(
         &custody,
         &manifest,

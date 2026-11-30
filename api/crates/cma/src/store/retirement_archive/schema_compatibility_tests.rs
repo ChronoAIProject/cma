@@ -372,3 +372,67 @@ async fn pre_proof_manifest_reconciles_without_capturing_live_creation_evidence(
         .is_err());
     store.database.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn historical_readback_refuses_unsettled_or_ambiguous_debt_without_replaying_it() {
+    let (_temp, store, request, bytes) = fixture().await;
+    store.admit(&request, &bytes).await.unwrap();
+    let custody = Custody::default();
+    let historical = export::build(&store, &request, &bytes, &custody, None)
+        .await
+        .unwrap();
+    let before = custody.0.lock().unwrap().clone();
+    let debts = store
+        .database
+        .collection::<Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS);
+    let held = store.inspect(&request.sandbox_id).await.unwrap();
+    for status in [
+        "guard_pending",
+        "pending",
+        "dead_letter",
+        "unknown",
+        "settled",
+    ] {
+        let debt = doc! {"_id": status, "sandbox_id": &request.sandbox_id, "status": status};
+        debts.insert_one(&debt).await.unwrap();
+        let readback = super::super::export::read_census(
+            &store,
+            &request,
+            &bytes,
+            &custody,
+            None,
+            &historical,
+        )
+        .await;
+        if status == "settled" {
+            let (rows, external) = readback.unwrap();
+            assert_eq!(rows, historical.database);
+            assert_eq!(external, historical.external);
+        } else {
+            assert!(readback.is_err());
+        }
+        assert_eq!(
+            debts.find_one(doc! {"_id": status}).await.unwrap(),
+            Some(debt)
+        );
+        assert_eq!(store.inspect(&request.sandbox_id).await.unwrap(), held);
+        debts.delete_one(doc! {"_id":status}).await.unwrap();
+    }
+    debts
+        .insert_one(doc! {"_id": "ambiguous", "status": "pending"})
+        .await
+        .unwrap();
+    assert!(super::super::export::read_census(
+        &store,
+        &request,
+        &bytes,
+        &custody,
+        None,
+        &historical
+    )
+    .await
+    .is_err());
+    assert_eq!(*custody.0.lock().unwrap(), before);
+    store.database.drop().await.unwrap();
+}
