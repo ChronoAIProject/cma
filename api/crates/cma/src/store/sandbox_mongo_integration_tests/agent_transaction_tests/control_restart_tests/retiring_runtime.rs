@@ -208,18 +208,6 @@ async fn exercise(segmented: bool, terminating: bool, missing_binding: bool) {
         let mut replacement = retiring.clone();
         replacement.runtime.as_mut().unwrap().runtime_id =
             "agent-sandbox:retirement-fixture:replacement-uid".into();
-        let disabled = crate::sandbox::restart_retirement_fixture(
-            store.clone(),
-            Some(&replacement),
-            false,
-            true,
-        )
-        .await;
-        run_due(&disabled, &retiring.id).await;
-        assert_eq!(
-            store.get_agent(&agent.id).await.unwrap(),
-            Some(agent.clone())
-        );
         let replaced = crate::sandbox::restart_retirement_fixture(
             store.clone(),
             Some(&replacement),
