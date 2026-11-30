@@ -10,6 +10,7 @@ fn parse(entries: &[(&str, &str)]) -> Result<ViewPolicy, String> {
 #[test]
 fn retained_usage_views_and_warmer_require_separate_explicit_activation() {
     let policy = parse(&[]).unwrap();
+    assert!(!policy.receipts_enabled);
     assert!(!policy.enabled && !policy.warm_enabled && policy.warm_scopes.is_empty());
     assert_eq!(
         (
@@ -46,6 +47,14 @@ fn retained_usage_views_and_warmer_require_separate_explicit_activation() {
         assert!(parse(&entries).is_err());
     }
     assert!(ViewPolicy::from_lookup(&mut |_| Err("lookup failed".into())).is_err());
+}
+
+#[test]
+fn usage_receipts_have_independent_explicit_activation() {
+    let policy = parse(&[("CHRONO_USAGE_RECEIPTS_ENABLED", "true")]).unwrap();
+    assert!(policy.receipts_enabled);
+    assert!(!policy.enabled && !policy.warm_enabled);
+    assert!(parse(&[("CHRONO_USAGE_RECEIPTS_ENABLED", "yes")]).is_err());
 }
 
 #[test]

@@ -27,7 +27,7 @@ type LegacyMetricsClient = Pick<
   | 'ownerAllocations'
 >;
 type InitialMetricsClient = Partial<
-  Pick<Cma['usageMetrics'], 'createInitial' | 'initialReport' | 'latestInitial'>
+  Pick<Cma['usageMetrics'], 'createInitial' | 'initialReport' | 'latestInitial' | 'receipt'>
 >;
 export type MetricsClient = LegacyMetricsClient & InitialMetricsClient;
 export type {
