@@ -28,7 +28,7 @@ jobs:
             image: cma-runtime-omarchy
             desktop: 1
     env:
-      REVISION: 90491b7430b2962b79f6f01a91b4c74cf545a7f5
+      REVISION: 7fa7021836bf9c48b615d1f488a09bb7c9e0b6dd
       CD_COMPONENT: ${{ matrix.component }}
       IMAGE: ${{ matrix.image }}
     steps:
@@ -72,6 +72,24 @@ jobs:
           cache-from: type=gha,version=2,scope=${{ matrix.component }}
       - name: Release disposable build cache
         run: docker buildx prune --all --force
+      - name: Retain OS package inventory
+        run: |
+          mkdir -p "$RUNNER_TEMP/receipt"
+          if [ "$CD_COMPONENT" = runtime ]; then
+            docker run --rm --entrypoint dpkg-query "${IMAGE}:ci" -W --showformat='${Package}\t${Version}\n' |
+              jq -Rn '[inputs | split("\t") | {package: .[0], version: .[1]}]' > "$RUNNER_TEMP/receipt/os-packages.json"
+          fi
+      - name: Retain the complete Runtime vulnerability report
+        if: matrix.component == 'runtime'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          cache: false
+          image-ref: ${{ matrix.image }}:ci
+          format: json
+          output: ${{ runner.temp }}/receipt/vulnerabilities.json
+          severity: HIGH,CRITICAL
+          exit-code: "0"
+          ignore-unfixed: true
       - name: Install pinned scanner
         timeout-minutes: 8
         run: |
