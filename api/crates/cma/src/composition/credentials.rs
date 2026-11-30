@@ -89,7 +89,7 @@ pub(super) fn agent_access_tools(
     .map(|source| source.with_account_standing(standing))
 }
 
-pub(super) fn key_issuer(config: &Config) -> Option<Arc<KeyIssuer>> {
+fn key_issuer(config: &Config) -> Option<Arc<KeyIssuer>> {
     let AuthMode::Provider { base_url, .. } = &config.auth_mode else {
         return None;
     };
@@ -104,25 +104,43 @@ pub(super) fn key_issuer(config: &Config) -> Option<Arc<KeyIssuer>> {
     )))
 }
 
-pub(super) fn sandbox_credentials(
+pub(super) struct ManagedCredentialAuthority {
+    pub(super) issuer: Arc<KeyIssuer>,
+    pub(super) tokens: Arc<crate::sandbox::ServiceAccessOwnerTokens>,
+}
+
+pub(super) fn managed_credential_authority(
     config: &Config,
     auth: Arc<crate::auth::AuthState>,
     stores: &crate::store::MongoStores,
+) -> Option<ManagedCredentialAuthority> {
+    let issuer = key_issuer(config)?;
+    let tokens = crate::sandbox::ServiceAccessOwnerTokens::new(auth, stores.sandbox_model.clone());
+    Some(ManagedCredentialAuthority { issuer, tokens })
+}
+
+pub(super) fn sandbox_credentials(
+    config: &Config,
+    auth: &crate::auth::AuthState,
+    stores: &crate::store::MongoStores,
     broker: Arc<crate::trigger::CmaServiceConnectionBroker>,
+    authority: Option<&ManagedCredentialAuthority>,
 ) -> Arc<dyn crate::sandbox::SandboxCredentialController> {
     use crate::sandbox::{
         ManagedSandboxCredentials, SandboxCredentialController, UnavailableSandboxCredentials,
     };
-    let ordinary: Arc<dyn SandboxCredentialController> = match key_issuer(config) {
-        Some(issuer) => {
+    let ordinary: Arc<dyn SandboxCredentialController> = match authority {
+        Some(authority) => {
             let retirement_reauthorization = config.features.retirement_reauthorization
                 && auth.service_authorization_recovery_available();
-            let tokens =
-                crate::sandbox::ServiceAccessOwnerTokens::new(auth, stores.sandbox_model.clone());
-            ManagedSandboxCredentials::new(issuer, tokens, stores.sandbox_credentials.clone())
-                .with_exact_connections(broker)
-                .with_retirement_receipts(config.features.credential_retirement_receipts)
-                .with_retirement_reauthorization(retirement_reauthorization)
+            ManagedSandboxCredentials::new(
+                authority.issuer.clone(),
+                authority.tokens.clone(),
+                stores.sandbox_credentials.clone(),
+            )
+            .with_exact_connections(broker)
+            .with_retirement_receipts(config.features.credential_retirement_receipts)
+            .with_retirement_reauthorization(retirement_reauthorization)
         }
         None => Arc::new(UnavailableSandboxCredentials),
     };
