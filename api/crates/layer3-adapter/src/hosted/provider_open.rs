@@ -4,7 +4,7 @@ use super::*;
 impl ProviderHostedControlTransport {
     pub(super) async fn open_and_connect(
         &self,
-        handle: &RuntimeHandle,
+        _handle: &RuntimeHandle,
         endpoint: &RuntimeEndpoint,
         launch: &FencedRequest<AgentLaunch>,
         ownership: Option<&ownership::ReceiverLease>,
@@ -12,16 +12,17 @@ impl ProviderHostedControlTransport {
         class: RuntimeWorkloadClass,
     ) -> crate::Result<(FencedReceipt<AgentOpenReceipt>, Socket)> {
         let opening = async {
-            let response = match ownership {
-                Some(lease) => self.open_on_receiver_lease(endpoint, launch, lease).await?,
-                None => {
-                    crate::reopen_diagnostics::measure(
-                        "open_wire",
-                        self.exchange_at(handle, endpoint, RequestFrame::OpenAgent(launch.clone())),
-                    )
-                    .await?
-                }
-            };
+            let request = RequestFrame::OpenAgent(launch.clone());
+            let response = crate::reopen_diagnostics::measure(
+                "open_wire",
+                self.exchange_on_receiver(
+                    endpoint,
+                    ownership,
+                    ownership.map(|_| &launch.request.agent_id),
+                    || self.control_exchange(endpoint, &request),
+                ),
+            )
+            .await?;
             let receipt = match response {
                 ResponseFrame::OpenAgent(receipt) => receipt,
                 ResponseFrame::Failure(failure) => {
