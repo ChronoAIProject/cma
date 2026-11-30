@@ -100,7 +100,10 @@ it('discards a retained view when its fresh metadata read denies access', async 
   vi.mocked(client.readAgent).mockRejectedValueOnce(new ApiError(403, 'Access removed'));
   view.rerender({ id: 'agt_1' });
   await waitFor(() =>
-    expect(view.result.current.state).toEqual({ status: 'error', message: 'Access removed' }),
+    expect(view.result.current.state).toEqual({
+      status: 'error',
+      message: 'You do not have access to this Agent.',
+    }),
   );
   expect(client.runAgent).not.toHaveBeenCalled();
   view.unmount();

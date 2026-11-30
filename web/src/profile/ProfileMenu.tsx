@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { ConsentDocuments } from '../auth/ConsentDocuments';
 import type { User } from '../auth/types';
 import { canOpenOperations } from '../operator/capabilities';
 import type { AppRoute } from '../routing/routes';
@@ -50,6 +51,8 @@ export function initialsFor(user: Pick<User, 'displayName' | 'email' | 'handle'>
 }
 
 export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: ProfileMenuProps) {
+  const consentDocuments = useContext(ConsentDocuments);
+  const legalTerms = consentDocuments === undefined ? user.legalTerms : consentDocuments;
   const [open, setOpen] = useState(false);
   const [authorizationOwner, setAuthorizationOwner] = useState<string>();
   const [exportOwner, setExportOwner] = useState<string>();
@@ -93,20 +96,20 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
   const items: MenuEntry[] = [
     { id: 'docs', icon: <IconBrowseOutline16 />, label: 'Docs' },
     { id: 'usage', icon: <IconSettingsOutline16 />, label: 'Usage' },
-    ...(user.legalTerms === undefined
+    ...(legalTerms == null
       ? []
       : [
           {
             id: 'legal-terms',
             icon: <IconBrowseOutline16 />,
             label: 'Terms of Service',
-            href: user.legalTerms.termsUrl,
+            href: legalTerms.termsUrl,
           },
           {
             id: 'legal-privacy',
             icon: <IconBrowseOutline16 />,
             label: 'Privacy Notice',
-            href: user.legalTerms.privacyUrl,
+            href: legalTerms.privacyUrl,
           },
         ]),
     ...(user.serviceAuthorization === true
@@ -170,9 +173,9 @@ export function ProfileMenu({ user, onSignOut, onNavigate, collapsed = false }: 
   const choose = (id: string) => {
     const document =
       id === 'legal-terms'
-        ? user.legalTerms?.termsUrl
+        ? legalTerms?.termsUrl
         : id === 'legal-privacy'
-          ? user.legalTerms?.privacyUrl
+          ? legalTerms?.privacyUrl
           : undefined;
     if (document !== undefined) {
       setOpen(false);

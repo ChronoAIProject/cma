@@ -15,6 +15,35 @@ import {
 export const WORKSPACE_READ_RECONNECTING =
   'Workspace status is temporarily unavailable (HTTP 503). Reconnecting.';
 
+function agentDetailReadMessage(error: unknown): string {
+  if (error instanceof ApiError && error.status === 401)
+    return 'Your sign-in has expired. Reload the page to sign in again.';
+  if (error instanceof ApiError && error.status === 404)
+    return 'This Agent is no longer available. Return to Agents to select another.';
+  if (error instanceof ApiError && error.status === 403)
+    return 'You do not have access to this Agent.';
+  if (
+    error instanceof WorkspaceReadUnavailable ||
+    isIdentityChanged(error) ||
+    approvalBaselineMessage(error) !== undefined ||
+    (typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError')
+  )
+    return errorMessage(error);
+  return 'CMA could not open this Agent. Try again or return to Agents.';
+}
+
+export function agentReadFailure(
+  error: unknown,
+  retryAt?: number,
+): Extract<AgentResourceState, { status: 'error' }> {
+  return {
+    status: 'error',
+    message: agentDetailReadMessage(error),
+    ...(error instanceof WorkspaceReadUnavailable ? { workspaceUnavailable: true } : {}),
+    ...(retryAt === undefined ? {} : { retryAt }),
+  };
+}
+
 export function agentHistoryIssue(
   state: Extract<AgentResourceState, { status: 'ready' }>,
 ): string | undefined {

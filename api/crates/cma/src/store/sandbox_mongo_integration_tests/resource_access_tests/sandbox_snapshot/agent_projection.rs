@@ -3,6 +3,190 @@ use layer2_core::sandbox::HierarchyReadError;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn runtime_policy_refreshes_two_manager_cells_and_resumes_after_worker_faults() {
+    use crate::{
+        runtime_policy::Refresh,
+        shutdown::ShutdownCoordinator,
+        store::runtime_switches::{schema, MongoRuntimeSwitchStore, SeedPlan},
+        worker_supervision::{panic_next_poll, Workers},
+    };
+    use cma_runtime_policy::{
+        Freshness, RegistryV1, RuntimePolicyReader, RuntimeSwitchKey, Scope, SnapshotCell,
+    };
+    use layer2_core::runtime_switches::{
+        ChangeCommand, ChangeId, ReasonCode, RuntimeSwitchService,
+    };
+    use std::time::{Duration, Instant};
+    use uuid::Uuid;
+
+    let (client, name) = database("runtime_switch_refresh").await;
+    let db = client.database(&name);
+    let config =
+        crate::config::configured_fixture(&[("CHRONO_RUNTIME_SWITCH_SOURCE", "platform")]).unwrap();
+    let primary = config.runtime_policy();
+    let peer = Arc::new(SnapshotCell::platform(Scope::AgentManager));
+    assert!(Arc::ptr_eq(&primary, &config.clone().runtime_policy()));
+    assert!(Refresh::compose(db.clone(), primary.clone(), false)
+        .await
+        .is_err());
+    while schema::apply_next(&db).await.unwrap() {}
+    let (_, primary_refresh) = Refresh::compose(db.clone(), primary.clone(), false)
+        .await
+        .unwrap();
+    let (_, peer_refresh) = Refresh::compose(db.clone(), peer.clone(), false)
+        .await
+        .unwrap();
+    let mut primary_shutdown = ShutdownCoordinator::new();
+    let mut peer_shutdown = ShutdownCoordinator::new();
+    let peer_workers = Workers::new();
+    primary_refresh
+        .unwrap()
+        .spawn(&mut primary_shutdown, &Workers::new());
+    peer_refresh
+        .unwrap()
+        .spawn(&mut peer_shutdown, &peer_workers);
+    assert_eq!(
+        peer.for_operation(Instant::now()).freshness(),
+        Freshness::ColdFallback
+    );
+
+    let store = Arc::new(MongoRuntimeSwitchStore::connect(db.clone()).await.unwrap());
+    let operator = Caller::new(
+        SubjectId::new("switch-operator"),
+        Authorization::new([Capability::ConfigurePlatform]),
+    );
+    let epoch = Uuid::new_v4();
+    let seed = SeedPlan::dry_run(&[RegistryV1::defaults(Scope::AgentManager)])
+        .unwrap()
+        .initialize(
+            &store,
+            ChangeId {
+                epoch,
+                operation_id: Uuid::new_v4(),
+            },
+            operator.subject.clone(),
+        )
+        .await
+        .unwrap();
+    let service = RuntimeSwitchService::new(store, primary.clone()).with_writes_enabled(true);
+    let key = RuntimeSwitchKey::GatewayContextRetry;
+    let changed = service
+        .change(
+            &operator,
+            ChangeCommand {
+                expected_epoch: epoch,
+                expected_revision: seed.version.revision,
+                operation_id: Uuid::new_v4(),
+                set: [(key, true)].into_iter().collect(),
+                reset_keys: Vec::new(),
+                reason_code: ReasonCode::Configure,
+                issue_number: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        primary.for_operation(Instant::now()).enabled(key),
+        Some(true)
+    );
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let policy = peer.for_operation(Instant::now());
+            if policy.version() == Some(&changed.version) {
+                assert_eq!(policy.enabled(key), Some(true));
+                assert_eq!(policy.freshness(), Freshness::Fresh);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    for cell in [&primary, &peer] {
+        let projection = cell.event_gateway_projection(Instant::now()).unwrap();
+        assert_eq!(projection.version, changed.version);
+    }
+    assert_eq!(primary_shutdown.drain().await, 0);
+    let checkpoint = db.collection::<Document>(schema::CHECKPOINTS);
+    let checkpoint_id = doc! { "_id": epoch.to_string() };
+    let checkpoint_revision = || async {
+        checkpoint
+            .find_one(checkpoint_id.clone())
+            .await
+            .unwrap()
+            .and_then(|row| row.get_i64("revision").ok())
+    };
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while checkpoint_revision().await != Some(changed.version.revision.get()) {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the first Activity checkpoint must be durable");
+
+    let refresh = peer_workers.get("runtime_switch_refresh");
+    let projector = peer_workers.get("runtime_switch_activity");
+    panic_next_poll(&refresh);
+    panic_next_poll(&projector);
+    let wait_for_refresh = async {
+        while refresh.snapshot().state != "backoff" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let held = peer.for_operation(Instant::now());
+        assert_eq!(held.freshness(), Freshness::Stale);
+        assert_eq!(held.version(), Some(&changed.version));
+        assert_eq!(held.enabled(key), Some(true));
+    };
+    let wait_for_projector = async {
+        while projector.snapshot().state != "backoff" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::join!(wait_for_refresh, wait_for_projector);
+    })
+    .await
+    .expect("both supervisors must observe the faults");
+
+    let recovered = service
+        .change(
+            &operator,
+            ChangeCommand {
+                expected_epoch: epoch,
+                expected_revision: changed.version.revision,
+                operation_id: Uuid::new_v4(),
+                set: [(key, false)].into_iter().collect(),
+                reset_keys: Vec::new(),
+                reason_code: ReasonCode::Configure,
+                issue_number: None,
+            },
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let policy = peer.for_operation(Instant::now());
+            if policy.version() == Some(&recovered.version)
+                && checkpoint_revision().await == Some(recovered.version.revision.get())
+            {
+                assert_eq!(policy.freshness(), Freshness::Fresh);
+                assert_eq!(policy.enabled(key), Some(false));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("both workers must recover on the original snapshot cell");
+    assert_eq!(peer_shutdown.drain().await, 0);
+    assert_eq!(refresh.snapshot().state, "stopped");
+    assert_eq!(projector.snapshot().state, "stopped");
+    db.drop().await.unwrap();
+    client.shutdown().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn projected_agents_keep_detail_parity_without_unused_payload_bytes() {
     let (admin, name) = database("sandbox_agent_projection_bytes").await;
     let trace = Arc::new(meter::Meter::default());
@@ -85,11 +269,24 @@ async fn projection_omits_conversation_checks_only_for_sandbox_details() {
         )
         .await
         .unwrap();
+    use cma_runtime_policy::{RuntimePolicyReader, RuntimeSwitchKey, Scope, SnapshotCell};
     for hierarchy_mode in 0..3 {
-        for projected in [false, true] {
-            let configured = mode(&store, hierarchy_mode).with_sandbox_agent_projection(projected);
-            let reader = service(configured.clone());
-            let detail = reader.sandbox(&caller, &record.sandbox.id).await;
+        let policy = Arc::new(SnapshotCell::platform(Scope::AgentManager));
+        let epoch = uuid::Uuid::new_v4();
+        let configured = mode(&store, hierarchy_mode).with_runtime_policy(policy.clone());
+        let reader = service(configured.clone());
+        for (revision, projected) in [(1, false), (2, true), (3, false)] {
+            crate::runtime_policy::install_test_policy(
+                &policy,
+                epoch,
+                revision,
+                [(RuntimeSwitchKey::SandboxAgentProjection, projected)],
+            );
+            let observed = policy.for_operation(std::time::Instant::now());
+            let detail = reader
+                .with_detail_policy(&observed)
+                .sandbox(&caller, &record.sandbox.id)
+                .await;
             if projected {
                 assert_eq!(detail.unwrap(), expected);
             } else {
@@ -214,3 +411,6 @@ async fn projected_detail_keeps_empty_hierarchies_and_concealment() {
     }
     client.database(&name).drop().await.unwrap();
 }
+
+#[path = "runtime_policy_propagation.rs"]
+mod propagation;

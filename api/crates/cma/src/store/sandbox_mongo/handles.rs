@@ -52,6 +52,7 @@ impl MongoSandboxStore {
             access_snapshot_session: false,
             resource_list_batch_reads: false,
             sandbox_agent_projection: false,
+            runtime_policy: None,
             sandbox_snapshot_reads: false,
             sandbox_batched_reads: false,
             bounded_response_reads: false,
