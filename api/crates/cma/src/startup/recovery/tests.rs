@@ -297,6 +297,22 @@ pub(super) mod mongo {
         }
     }
 
+    async fn fixture_user(db: &Database, uri: &str, user: &str, role: Document) -> url::Url {
+        let role_name = role.get_str("createRole").unwrap().to_owned();
+        db.run_command(role).await.unwrap();
+        let password = uuid::Uuid::new_v4().simple().to_string();
+        db.run_command(doc! {"createUser":user,"pwd":&password,"roles":[role_name]})
+            .await
+            .unwrap();
+        let mut authenticated = url::Url::parse(uri).unwrap();
+        authenticated.set_username(user).unwrap();
+        authenticated.set_password(Some(&password)).unwrap();
+        authenticated
+            .query_pairs_mut()
+            .append_pair("authSource", db.name());
+        authenticated
+    }
+
     pub(in crate::startup::recovery) struct Fixture {
         pub db: Database,
         pub uri: String,
@@ -317,8 +333,33 @@ pub(super) mod mongo {
             let client = Client::with_options(options).unwrap();
             let id = uuid::Uuid::new_v4().simple().to_string();
             let db = client.database(&format!("cma_e1_{id}"));
-            let runner = lifecycle_v2::runner(&db).await.unwrap();
-            let manifest = lifecycle_v2::manifest(&db).await.unwrap();
+            let operator_uri = fixture_user(
+                &db,
+                &uri,
+                "fixture_operator",
+                cma_service_migrations::operator_role(db.name(), lifecycle_v2::LEDGER),
+            )
+            .await;
+            let operator = Client::with_uri_str(operator_uri.as_str()).await.unwrap();
+            lifecycle_v2::runner(&operator.database(db.name()))
+                .await
+                .unwrap()
+                .activate("Disposable fixture with drained legacy writers")
+                .await
+                .unwrap();
+
+            let writer_uri = fixture_user(
+                &db,
+                &uri,
+                "fixture_migrator",
+                lifecycle_v2::role(db.name(), true),
+            )
+            .await;
+            let writer = Client::with_uri_str(writer_uri.as_str()).await.unwrap();
+            let runner = lifecycle_v2::runner(&writer.database(db.name()))
+                .await
+                .unwrap();
+            let manifest = runner.manifest(lifecycle_v2::MIGRATION_ID).unwrap();
             let image = format!(
                 "ghcr.io/fixture/cma-agent-manager@sha256:{}",
                 "b".repeat(64)
@@ -348,19 +389,8 @@ pub(super) mod mongo {
                 u64::from(count)
             );
             let role = generation::tests::test_runtime_role(db.name(), omit_ledger);
-            db.run_command(role).await.unwrap();
-            let password = uuid::Uuid::new_v4().simple().to_string();
-            db.run_command(
-                doc! {"createUser":"fixture", "pwd":&password, "roles":["cma_am_runtime"]},
-            )
-            .await
-            .unwrap();
-            let mut uri = url::Url::parse(&uri).unwrap();
-            uri.set_username("fixture").unwrap();
-            uri.set_password(Some(&password)).unwrap();
-            uri.query_pairs_mut()
-                .append_pair("authSource", db.name())
-                .append_pair("appName", profile::APP);
+            let mut uri = fixture_user(&db, &uri, "fixture", role).await;
+            uri.query_pairs_mut().append_pair("appName", profile::APP);
             let files = std::env::temp_dir().join(format!("cma-e1-{id}"));
             std::fs::create_dir(&files).unwrap();
             std::fs::write(
