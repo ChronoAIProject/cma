@@ -5,7 +5,7 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder};
 
-mod recorder;
+pub(super) mod recorder;
 mod transport;
 use transport::Policy::{self, Coordinated, Legacy, Shared};
 
