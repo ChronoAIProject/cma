@@ -185,6 +185,7 @@ pub(super) fn outcome_name(result: &Result<Outcome, StatusCode>) -> &'static str
         Ok(Outcome::Refused { .. }) => "refused",
         Ok(Outcome::NeverReceived { .. }) => "never_received",
         Ok(Outcome::InProgress { .. }) => "in_progress",
+        Ok(Outcome::WorkspaceAgent { .. }) => "workspace_agent",
         Ok(Outcome::Unknown { .. }) => "unknown",
         Err(_) => "error",
     }

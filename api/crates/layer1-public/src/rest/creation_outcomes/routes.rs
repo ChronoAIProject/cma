@@ -35,6 +35,10 @@ pub enum Begin {
 pub trait Backend: Send + Sync {
     fn deployment(&self) -> &str;
 
+    fn workspace_receipts_enabled(&self) -> bool {
+        false
+    }
+
     fn terminal_settlement_enabled(&self) -> bool;
 
     fn validation_settlement_enabled(&self) -> bool;
@@ -73,6 +77,7 @@ pub fn router(backend: Arc<dyn Backend>) -> Router {
     path = "/api/v1/sandbox-creation-outcomes/lookup",
     tag = "sandboxes",
     operation_id = "lookupSandboxCreationOutcome",
+    description = "Observe an exact creation receipt using the original owner through a verified browser session or signed NyxID proxy. Obtain the deployment fingerprint from the operator of the original deployment. For opaque-key Agent creation in an existing Workspace, include workspace_id and the nyxid-wire-v1 digest of the original request bytes. A workspace_agent result reports Agent provisioning state. Missing historical evidence returns unknown.",
     request_body = LookupRequest,
     responses(
         (status = 200, body = LookupResponse),

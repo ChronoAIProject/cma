@@ -2,6 +2,7 @@ use layer1_public::rest::creation_outcomes::lower_hex;
 
 const TERMINAL_SETTLEMENT: &str = "CHRONO_SANDBOX_CREATION_TERMINAL_SETTLEMENT_ENABLED";
 const VALIDATION_SETTLEMENT: &str = "CHRONO_SANDBOX_CREATION_VALIDATION_SETTLEMENT_ENABLED";
+const WORKSPACE_RECEIPTS: &str = "CHRONO_WORKSPACE_AGENT_CREATION_RECEIPTS_ENABLED";
 
 #[derive(Clone)]
 pub(crate) struct CreationOutcomesConfig {
@@ -11,6 +12,7 @@ pub(crate) struct CreationOutcomesConfig {
     pub(crate) legacy_custody: bool,
     pub(crate) terminal_settlement: bool,
     pub(crate) validation_settlement: bool,
+    pub(crate) workspace_receipts: bool,
 }
 
 impl CreationOutcomesConfig {
@@ -58,6 +60,7 @@ impl CreationOutcomesConfig {
             _ => return Err(format!("{TERMINAL_SETTLEMENT} must be true or false")),
         };
         let validation_settlement = super::features::flag(lookup, VALIDATION_SETTLEMENT)?;
+        let workspace_receipts = super::features::flag(lookup, WORKSPACE_RECEIPTS)?;
         Ok(Some(Self {
             deployment,
             epoch,
@@ -65,6 +68,7 @@ impl CreationOutcomesConfig {
             legacy_custody,
             terminal_settlement,
             validation_settlement,
+            workspace_receipts,
         }))
     }
 }
@@ -96,8 +100,12 @@ mod tests {
             })
             .unwrap();
             assert_eq!(
-                config.map(|config| (config.terminal_settlement, config.validation_settlement)),
-                expected.map(|enabled| (enabled, false))
+                config.map(|config| (
+                    config.terminal_settlement,
+                    config.validation_settlement,
+                    config.workspace_receipts,
+                )),
+                expected.map(|enabled| (enabled, false, false))
             );
         }
     }

@@ -238,6 +238,10 @@ impl Backend for CreationOutcomes {
         &self.config.deployment
     }
 
+    fn workspace_receipts_enabled(&self) -> bool {
+        self.config.workspace_receipts
+    }
+
     fn terminal_settlement_enabled(&self) -> bool {
         self.config.terminal_settlement
     }

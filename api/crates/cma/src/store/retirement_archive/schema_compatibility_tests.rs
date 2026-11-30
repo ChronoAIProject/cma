@@ -293,6 +293,7 @@ async fn pre_proof_manifest_reconciles_without_capturing_live_creation_evidence(
         },
         claim_id: None,
         operation_id: None,
+        workspace_id: None,
     };
     let identity = lookup.identity(&owner, &deployment).unwrap();
     let record_id = hash_fields(&[
@@ -320,6 +321,7 @@ async fn pre_proof_manifest_reconciles_without_capturing_live_creation_evidence(
             legacy_custody: false,
             terminal_settlement: true,
             validation_settlement: false,
+            workspace_receipts: false,
         },
     )
     .await

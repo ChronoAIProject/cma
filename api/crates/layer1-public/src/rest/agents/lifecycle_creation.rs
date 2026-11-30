@@ -118,7 +118,9 @@ pub(crate) async fn create_lifecycle(
     if covered && !caller.authorization.allows(Capability::CreateSandbox) {
         return problem(StatusCode::FORBIDDEN);
     }
-    let submission = if new_sandbox {
+    let capture_workspace_receipt = request.workspace_id.is_some()
+        && backend.is_some_and(|backend| backend.workspace_receipts_enabled());
+    let submission = if new_sandbox || capture_workspace_receipt {
         match begin_submission(
             backend,
             &caller,

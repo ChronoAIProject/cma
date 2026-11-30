@@ -6,6 +6,8 @@ use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, Sandbo
 mod mongo_lifecycle_route_tests;
 #[path = "mongo_lookup_tests.rs"]
 mod mongo_lookup_tests;
+#[path = "mongo_workspace_receipt_tests.rs"]
+mod mongo_workspace_receipt_tests;
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -23,6 +25,7 @@ async fn fixture() -> (CreationOutcomes, CreationOutcomes, i64) {
         legacy_custody: true,
         terminal_settlement: true,
         validation_settlement: false,
+        workspace_receipts: false,
     };
     let id = format!("coverage:{}:{}", config.deployment, config.epoch);
     database.collection::<Document>(COLLECTION).insert_one(doc! {
@@ -79,6 +82,7 @@ fn query(
         },
         claim_id: None,
         operation_id: None,
+        workspace_id: None,
     }
 }
 
@@ -203,6 +207,7 @@ async fn legacy_receipt_requires_original_generation_owner_and_live_bounded_evid
         },
         claim_id: Some(claim.clone()),
         operation_id: None,
+        workspace_id: None,
     };
     let id = doc! {"subject":owner.as_str(), "operation":"sandbox:create", "key":key};
     let claims = store

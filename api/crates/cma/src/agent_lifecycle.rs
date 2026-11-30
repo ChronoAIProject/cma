@@ -58,7 +58,9 @@ pub(crate) use tasks::{DrainTimeout as LifecycleDrainTimeout, TaskScope as Lifec
 mod workspace;
 
 #[cfg(test)]
-pub(crate) use workspace::tests::fixture::creation_test_router;
+pub(crate) use workspace::tests::fixture::{
+    creation_test_router, creation_test_router_with_context,
+};
 
 #[path = "agent_lifecycle_admission.rs"]
 mod admission;
