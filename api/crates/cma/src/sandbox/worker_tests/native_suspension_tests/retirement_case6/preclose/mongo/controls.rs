@@ -7,7 +7,7 @@ use layer2_core::sandbox::store::{AgentControlStore, AgentControlTarget, AgentSt
 use layer2_core::sandbox::AgentStopReason;
 use layer3_adapter::receiver_failure::RetirementReceiver;
 
-async fn run_child_due(
+pub(super) async fn run_child_due(
     worker: &AgentWorker,
     child: &layer2_core::AgentId,
 ) -> Result<bool, SandboxStoreError> {

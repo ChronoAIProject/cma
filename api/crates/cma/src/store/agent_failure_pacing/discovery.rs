@@ -1,4 +1,6 @@
 //! Filter held IDs before the page limit; optional ownership hints join their parent.
+use super::discovery_probe::pacing_latest;
+pub(in crate::store) use super::discovery_probe::{pipeline_hint, probe_scope, DiscoveryScope};
 use super::*;
 use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter};
 
@@ -17,13 +19,24 @@ pub(in crate::store) fn pipeline(
     )
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::store) fn filtered_pipeline(
     store: &MongoSandboxStore,
     now: &str,
     limit: u16,
     filter: AgentWorkDiscovery<'_>,
 ) -> Vec<Document> {
-    build(store, now, limit, None, false, filter)
+    filtered_pipeline_scoped(store, now, limit, filter, DiscoveryScope::all(store))
+}
+
+pub(in crate::store) fn filtered_pipeline_scoped(
+    store: &MongoSandboxStore,
+    now: &str,
+    limit: u16,
+    filter: AgentWorkDiscovery<'_>,
+    scope: DiscoveryScope,
+) -> Vec<Document> {
+    build_scoped(store, now, limit, None, false, filter, scope)
 }
 
 /// Ownership recovery may replace a previous epoch's live worker claim. Keep
@@ -45,6 +58,7 @@ pub(in crate::store) fn owned_pipeline(
     )
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::store) fn filtered_owned_pipeline(
     store: &MongoSandboxStore,
     now: &str,
@@ -52,24 +66,72 @@ pub(in crate::store) fn filtered_owned_pipeline(
     after: Option<&str>,
     filter: AgentWorkDiscovery<'_>,
 ) -> Vec<Document> {
-    build(store, now, limit, after, true, filter)
+    filtered_owned_pipeline_scoped(store, now, limit, after, filter, DiscoveryScope::all(store))
 }
 
-fn build(
+pub(in crate::store) fn filtered_owned_pipeline_scoped(
+    store: &MongoSandboxStore,
+    now: &str,
+    limit: u16,
+    after: Option<&str>,
+    filter: AgentWorkDiscovery<'_>,
+    scope: DiscoveryScope,
+) -> Vec<Document> {
+    build_scoped(store, now, limit, after, true, filter, scope)
+}
+
+/// Owned discovery needs claim metadata (`work_lease_expires_at`, work epoch,
+/// and step). On single-arm ordinary sweeps, project those fields directly from
+/// the scanned Agent document instead of self-joining `agents` via `$lookup`.
+pub(in crate::store) fn filtered_owned_candidates_pipeline_scoped(
+    store: &MongoSandboxStore,
+    now: &str,
+    limit: u16,
+    after: Option<&str>,
+    filter: AgentWorkDiscovery<'_>,
+    scope: DiscoveryScope,
+    projection: Document,
+) -> Vec<Document> {
+    let mut pipeline = filtered_owned_pipeline_scoped(store, now, limit, after, filter, scope);
+    if scope.is_empty() {
+        return pipeline;
+    }
+    if scope.ordinary && !scope.paced {
+        if let Some(last) = pipeline.last_mut() {
+            *last = doc! {"$project": projection};
+        }
+        return pipeline;
+    }
+    pipeline.extend([
+        doc! {"$lookup": {
+            "from": store.agents.name(),
+            "localField": "_id",
+            "foreignField": "_id",
+            "pipeline": [{"$project": projection}],
+            "as": "owned_candidate",
+        }},
+        doc! {"$unwind": "$owned_candidate"},
+        doc! {"$replaceWith": "$owned_candidate"},
+    ]);
+    pipeline
+}
+
+fn build_scoped(
     store: &MongoSandboxStore,
     now: &str,
     limit: u16,
     after: Option<&str>,
     include_claimed: bool,
     filter: AgentWorkDiscovery<'_>,
+    scope: DiscoveryScope,
 ) -> Vec<Document> {
-    let latest = layer2_core::seconds_from_rfc3339(now)
-        .map(|seconds| {
-            layer2_core::rfc3339_at(
-                SystemTime::UNIX_EPOCH + Duration::from_secs(seconds.saturating_add(MAX_DELAY)),
-            )
-        })
-        .unwrap_or_else(|| now.to_owned());
+    if scope.is_empty() {
+        return vec![
+            doc! {"$match": {"_id": {"$in": Vec::<Bson>::new()}}},
+            doc! {"$project": {"_id": 1}},
+        ];
+    }
+    let latest = pacing_latest(now);
     let hint = format!("${FIELD}");
     let candidate = doc! {"$and": [
         {"$in": [format!("{hint}.class"), [CLASS, PARENT_CLASS]]},
@@ -142,20 +204,34 @@ fn build(
     if let Some(after) = after {
         available.insert("_id", doc! {"$gt": after});
     }
-    let mut ordinary = available.clone();
-    ordinary.insert("work_ready_at", doc! {"$lte": now});
-    ordinary.insert("$expr", doc! {"$not": [candidate.clone()]});
-    let mut pipeline = vec![doc! {"$match": ordinary}];
-    pipeline.extend(crate::store::agent_inspection_park::filter(store, false));
-    pipeline.extend(super::ownership::discovery::filter(store));
-    pipeline.extend(page(limit));
+    let include_ownership_hints = scope.ownership_hints && store.ownership_retry_hints_active();
+    let ordinary_arm = scope.ordinary.then(|| {
+        let mut ordinary = available.clone();
+        ordinary.insert("work_ready_at", doc! {"$lte": now});
+        ordinary.insert("$expr", doc! {"$not": [candidate.clone()]});
+        let mut arm = vec![doc! {"$match": ordinary}];
+        if scope.inspection_park {
+            arm.extend(crate::store::agent_inspection_park::filter(store, false));
+        }
+        if include_ownership_hints {
+            arm.extend(super::ownership::discovery::filter(store));
+        }
+        arm.extend(page(limit));
+        arm
+    });
+    if !scope.paced {
+        return ordinary_arm.expect("non-empty scope has at least one arm");
+    }
 
     // Only future paced work needs the three exact parent-index probes. Both
     // arms have their own LIMIT before their bounded union is sorted again.
     let mut paced = available;
-    paced.insert(format!("{FIELD}.until"), doc! {"$gt": now, "$lte": latest});
+    paced.insert(
+        format!("{FIELD}.until"),
+        doc! {"$exists": true, "$gt": now, "$lte": latest},
+    );
     paced.insert("$expr", candidate);
-    let projection = if store.ownership_retry_hints_active() {
+    let projection = if include_ownership_hints {
         doc! {"_id": 1, "revision": 1, FIELD: 1, "agent_command_admission_fence": 1,
         super::ownership::FIELD: 1, "record.owner": 1, "record.sandbox_id": 1,
         "record.workspace_id": 1, "record.worktree_id": 1, "record.status": 1,
@@ -167,7 +243,9 @@ fn build(
         "record.sandbox_id": 1, "record.workspace_id": 1, "record.worktree_id": 1}
     };
     let mut wake = vec![doc! {"$match": paced}];
-    wake.extend(crate::store::agent_inspection_park::filter(store, false));
+    if scope.inspection_park {
+        wake.extend(crate::store::agent_inspection_park::filter(store, false));
+    }
     wake.push(doc! {"$project": projection});
     let mut holds = vec![
         Bson::Document(doc! {
@@ -200,8 +278,13 @@ fn build(
         }
     }
     wake.push(doc! {"$match": {"$expr": {"$not": [{"$and": holds}]}}});
-    wake.extend(super::ownership::discovery::filter(store));
+    if include_ownership_hints {
+        wake.extend(super::ownership::discovery::filter(store));
+    }
     wake.extend(page(limit));
+    let Some(mut pipeline) = ordinary_arm else {
+        return wake;
+    };
     pipeline.push(doc! {"$unionWith": {"coll": store.agents.name(), "pipeline": wake}});
     // An advisory read race between arms may yield one ID twice; claims remain
     // authoritative, but discovery still promises unique, sorted IDs.

@@ -88,6 +88,10 @@ pub enum AgentEventKind {
         call_id: String,
         output: super::super::RecordedToolOutput,
     },
+    ToolExitCodeReported {
+        call_id: String,
+        exit_code: i32,
+    },
     ApprovalRequested {
         approval_id: String,
         action: Option<String>,
@@ -246,6 +250,9 @@ impl TryFrom<AgentLogEntry> for AgentEvent {
             },
             AgentLogKind::ToolOutputReported { call_id, output } => {
                 AgentEventKind::ToolOutputReported { call_id, output }
+            }
+            AgentLogKind::ToolExitCodeReported { call_id, exit_code } => {
+                AgentEventKind::ToolExitCodeReported { call_id, exit_code }
             }
             AgentLogKind::ApprovalRequested {
                 approval_id,

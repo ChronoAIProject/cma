@@ -12,11 +12,55 @@ impl AgentSandboxPools {
         self.bound_resources_with(binding, |_| Ok(())).await
     }
 
+    /// Verify explicit template policy for an already-claimed home. Once a
+    /// retiring `SandboxWarmPool` is orphan-deleted to drain unused spares,
+    /// retained homes still validate the original `SandboxTemplate` (and still
+    /// fail closed if the pool exists with a replaced UID or drifted spec).
+    pub(super) async fn bound_template_policy(&self, binding: &NativePoolBinding) -> Result<()> {
+        let (desired, template, pool, desired_pool) =
+            self.load_bound_definitions(binding, |_| Ok(())).await?;
+        match (template, pool, desired_pool) {
+            (Some(template), Some(pool), Some(desired_pool)) => {
+                Self::verify_pool_specs(&template, &desired, &pool, &desired_pool)?;
+                Ok(())
+            }
+            (Some(template), None, None) => model::verify_spec(&template, &desired),
+            (template, pool, _) => Err(crate::AdapterError::NativePoolDefinitionAbsent {
+                pool: pool.is_none(),
+                template: template.is_none(),
+            }),
+        }
+    }
+
     pub(super) async fn bound_resources_with(
         &self,
         binding: &NativePoolBinding,
         authority: impl FnOnce(&DynamicObject) -> Result<()>,
     ) -> Result<(DynamicObject, DynamicObject)> {
+        let (desired, template, pool, desired_pool) =
+            self.load_bound_definitions(binding, authority).await?;
+        match (template, pool, desired_pool) {
+            (Some(template), Some(pool), Some(desired_pool)) => {
+                Self::verify_pool_specs(&template, &desired, &pool, &desired_pool)?;
+                Ok((template, pool))
+            }
+            (template, pool, _) => Err(crate::AdapterError::NativePoolDefinitionAbsent {
+                pool: pool.is_none(),
+                template: template.is_none(),
+            }),
+        }
+    }
+
+    async fn load_bound_definitions(
+        &self,
+        binding: &NativePoolBinding,
+        authority: impl FnOnce(&DynamicObject) -> Result<()>,
+    ) -> Result<(
+        DynamicObject,
+        Option<DynamicObject>,
+        Option<DynamicObject>,
+        Option<DynamicObject>,
+    )> {
         let config = model::binding_config(&self.config, binding);
         let desired = model::template(&config, &binding.spec)?;
         if binding.config_sha256 != model::digest(&config, &binding.spec)?
@@ -59,15 +103,6 @@ impl AgentSandboxPools {
         } else {
             None
         };
-        match (template, pool, desired_pool) {
-            (Some(template), Some(pool), Some(desired_pool)) => {
-                Self::verify_pool_specs(&template, &desired, &pool, &desired_pool)?;
-                Ok((template, pool))
-            }
-            (template, pool, _) => Err(crate::AdapterError::NativePoolDefinitionAbsent {
-                pool: pool.is_none(),
-                template: template.is_none(),
-            }),
-        }
+        Ok((desired, template, pool, desired_pool))
     }
 }

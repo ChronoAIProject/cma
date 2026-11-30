@@ -238,7 +238,7 @@ async fn async_mode_preserves_event_time_status_actor_and_health_exclusions() {
     let end = layer2_core::now_rfc3339();
     assert_eq!(store.calls.load(Ordering::SeqCst), 0);
     let mut shutdown = crate::shutdown::ShutdownCoordinator::new();
-    shutdown.push(worker.spawn(shutdown.subscribe()));
+    shutdown.push("fixture", worker.spawn(shutdown.subscribe()));
     assert_eq!(shutdown.drain().await, 0);
     let records = store.records.lock().unwrap();
     assert_eq!(records.len(), 1);

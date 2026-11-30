@@ -21,12 +21,17 @@ impl Write for LogWriter {
 }
 
 fn trace_terminal(admitted: bool, value: Value) -> String {
+    trace_terminal_at(tracing::Level::INFO, admitted, value)
+}
+
+fn trace_terminal_at(level: tracing::Level, admitted: bool, value: Value) -> String {
     let mut fixture = fixture();
     let output = Arc::new(Mutex::new(Vec::new()));
     let sink = output.clone();
     let subscriber = tracing_subscriber::fmt()
         .without_time()
         .with_ansi(false)
+        .with_max_level(level)
         .with_writer(move || LogWriter(sink.clone()))
         .finish();
     tracing::subscriber::with_default(subscriber, || {
@@ -43,6 +48,31 @@ fn trace_terminal(admitted: bool, value: Value) -> String {
     });
     let bytes = std::mem::take(&mut *output.lock().unwrap());
     String::from_utf8(bytes).unwrap()
+}
+
+#[test]
+fn terminal_observation_labels_the_acp_receive_boundary() {
+    use crate::terminal_observation::{active, enable};
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .finish();
+    assert!(tracing::subscriber::with_default(subscriber, active).is_none());
+    enable("fixture");
+    for admitted in [false, true] {
+        let prompt = PromptIdentity::new("synthetic conversation", 1, u64::from(admitted) + 1);
+        let output = trace_terminal_at(
+            tracing::Level::DEBUG,
+            admitted,
+            json!({"id": prompt.as_str(), "result": {"stopReason": "end_turn"}}),
+        );
+        assert!(
+            output.contains("stage=\"acp_terminal_received\""),
+            "{output}"
+        );
+        assert!(output.contains("boundary=\"acp_receive\""), "{output}");
+        assert!(!output.contains("native_terminal"), "{output}");
+        assert!(!output.contains(prompt.as_str()), "{output}");
+    }
 }
 
 #[test]

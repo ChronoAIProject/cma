@@ -1,5 +1,12 @@
 //! Select the joined reader without changing the default request chain.
-use super::{persistence::BrowserLogin, *};
+use super::{
+    cookie_authorization::{
+        self, BrowserVerification, CustodyError, PROVIDER_VERIFICATION_TIMEOUT,
+    },
+    persistence::BrowserLogin,
+    *,
+};
+use tokio::time::{timeout_at, Instant};
 
 impl AuthState {
     pub fn with_browser_session_join(mut self: Arc<Self>, enabled: bool) -> Arc<Self> {
@@ -29,17 +36,18 @@ impl AuthState {
         login: BrowserLogin,
         state: Option<SubjectAuthState>,
         browser_proof: Option<&mut Option<relay::BrowserRelayProof>>,
+        read_only: bool,
     ) -> Result<Option<RequestAuth>, StoreError> {
         if login.expires_at <= SystemTime::now() {
-            let _ = self.store.delete_browser_login(&id).await;
+            if !read_only {
+                let _ = self.store.delete_browser_login(&id).await;
+            }
             return Ok(None);
         }
-        let state = if self.browser_session_join_enabled {
-            state
-        } else {
-            self.store.subject(&login.subject).await?
-        };
-        let Some(mut state) = state else {
+        let Some(mut state) = self.browser_subject(&login, state).await? else {
+            if !self.browser_login_is_current(&id, &login.subject).await? {
+                return Ok(None);
+            }
             return Ok(Some(RequestAuth {
                 binding: None,
                 credential_source: layer2_core::resource_access::CredentialSource::Retained,
@@ -55,30 +63,188 @@ impl AuthState {
             ));
         }
         let had_tokens = state.tokens.is_some();
-        refresh::refresh_if_needed(self, &mut state).await?;
-        if had_tokens && state.tokens.is_none() {
+        let incarnation = state.incarnation.clone();
+        if !read_only {
+            refresh::refresh_if_needed(self, &mut state).await?;
+        }
+        if state.incarnation != incarnation || (had_tokens && state.tokens.is_none()) {
             return Ok(None);
+        }
+        let deadline = Instant::now() + PROVIDER_VERIFICATION_TIMEOUT;
+        let result = match self
+            .verify_browser_attempt(&id, &login, &state, deadline)
+            .await
+        {
+            Ok(result) => result,
+            Err(error @ (CustodyError::Store(_) | CustodyError::ConsumptionChanged)) => {
+                return Err(error.into_store());
+            }
+            Err(error @ (CustodyError::Changed | CustodyError::PublicationChanged(_))) => {
+                let allow_current = matches!(error, CustodyError::PublicationChanged(_));
+                let counter = if allow_current {
+                    "cma_browser_cookie_publication_recovery_total"
+                } else {
+                    "cma_browser_cookie_rotation_total"
+                };
+                // This is a restart of authentication. The handler has not been dispatched.
+                let retried = timeout_at(
+                    deadline,
+                    self.retry_browser_authority(&id, &state, deadline, allow_current, counter),
+                )
+                .await;
+                match retried {
+                    Ok(Ok(Some(result))) if Instant::now() < deadline => {
+                        metrics::counter!(counter, "outcome" => "recovered").increment(1);
+                        Some(result)
+                    }
+                    Ok(Err(CustodyError::Store(error))) => return Err(error),
+                    _ => {
+                        metrics::counter!(counter, "outcome" => "sign_in_required").increment(1);
+                        None
+                    }
+                }
+            }
+        };
+        let Some((request, receipt)) = result else {
+            return Ok(None);
+        };
+        if let Some(receipt) = receipt {
+            identity_lifetime::retain(&receipt.evidence);
+            if let Some(slot) = browser_proof.filter(|_| request.delegated_credential.is_some()) {
+                *slot = Some(relay::BrowserRelayProof::capture(id, receipt));
+            }
+        }
+        Ok(Some(request))
+    }
+
+    async fn browser_subject(
+        &self,
+        login: &BrowserLogin,
+        joined: Option<SubjectAuthState>,
+    ) -> Result<Option<SubjectAuthState>, StoreError> {
+        if self.browser_session_join_enabled {
+            Ok(joined)
+        } else {
+            self.store.subject(&login.subject).await
+        }
+    }
+
+    async fn retry_browser_authority(
+        &self,
+        id: &SecretDigest,
+        previous: &SubjectAuthState,
+        deadline: Instant,
+        allow_current: bool,
+        counter: &'static str,
+    ) -> Result<Option<(RequestAuth, Option<BrowserVerification>)>, CustodyError> {
+        let Some((login, Some(state))) = self.store.browser_session(id).await? else {
+            return Ok(None);
+        };
+        if !live_login_matches(&login, id, &previous.subject) {
+            return Ok(None);
+        }
+        let eligible = usable_successor(previous, &state)
+            || (allow_current
+                && previous
+                    .usable_tokens(SystemTime::now())
+                    .is_some_and(|tokens| {
+                        cookie_authorization::require_matching_custody(
+                            previous, tokens, &state, true,
+                        )
+                        .is_ok()
+                    }));
+        if !eligible {
+            return Ok(None);
+        }
+        metrics::counter!(counter, "outcome" => "retry").increment(1);
+        // A token may expire between the generation check and verification.
+        Ok(self
+            .verify_browser_attempt(id, &login, &state, deadline)
+            .await?
+            .filter(|(_, receipt)| receipt.is_some()))
+    }
+
+    async fn verify_browser_attempt(
+        &self,
+        id: &SecretDigest,
+        login: &BrowserLogin,
+        state: &SubjectAuthState,
+        deadline: Instant,
+    ) -> Result<Option<(RequestAuth, Option<BrowserVerification>)>, CustodyError> {
+        let budget = deadline.saturating_duration_since(Instant::now());
+        if budget.is_zero() {
+            return Err(CustodyError::Changed);
         }
         let mut receipt = None;
         let resolved = cookie_authorization::request_for_browser_cookie_with_receipt(
             self,
             &login.subject,
             state,
-            browser_proof.is_some().then_some(&mut receipt),
+            budget,
+            &mut receipt,
         )
         .await?;
-        // Every browser verification rechecks logout after IO, including logout
-        // committed by another replica.
-        if !self.store.browser_login(&id).await?.is_some_and(|current| {
-            current.subject == login.subject && current.expires_at > SystemTime::now()
-        }) {
+        // Check the live login and selected token in the same final store read.
+        // A local provider receipt cannot see durable rotation on another replica.
+        if resolved.is_none() || receipt.is_some() {
+            let Some((current_login, current_subject)) = self.store.browser_session(id).await?
+            else {
+                return Ok(None);
+            };
+            if !live_login_matches(&current_login, id, &login.subject) {
+                return Ok(None);
+            }
+            let Some(current_subject) = current_subject else {
+                return Ok(None);
+            };
+            let custody = cookie_authorization::require_matching_custody(
+                state,
+                state.tokens.as_ref().ok_or(CustodyError::Changed)?,
+                &current_subject,
+                true,
+            );
+            if custody.is_err() {
+                return if usable_successor(state, &current_subject) {
+                    Err(CustodyError::Changed)
+                } else {
+                    Ok(None)
+                };
+            }
+        } else if !self.browser_login_is_current(id, &login.subject).await? {
             return Ok(None);
         }
-        if let (Some(slot), Some(receipt)) = (browser_proof, receipt) {
-            *slot = Some(relay::BrowserRelayProof::capture(id, receipt));
+        if let Some(receipt) = &receipt {
+            cookie_authorization::check_evidence_lifetime(self, &receipt.evidence)?;
         }
-        Ok(resolved)
+        Ok(resolved.map(|request| (request, receipt)))
     }
+
+    async fn browser_login_is_current(
+        &self,
+        id: &SecretDigest,
+        subject: &SubjectId,
+    ) -> Result<bool, StoreError> {
+        Ok(self
+            .store
+            .browser_login(id)
+            .await?
+            .is_some_and(|current| live_login_matches(&current, id, subject)))
+    }
+}
+
+pub(super) fn live_login_matches(
+    login: &BrowserLogin,
+    id: &SecretDigest,
+    subject: &SubjectId,
+) -> bool {
+    &login.id == id && &login.subject == subject && login.expires_at > SystemTime::now()
+}
+
+fn usable_successor(previous: &SubjectAuthState, current: &SubjectAuthState) -> bool {
+    current.subject == previous.subject
+        && current.incarnation == previous.incarnation
+        && current.token_generation > previous.token_generation
+        && current.usable_tokens(SystemTime::now()).is_some()
 }
 
 #[cfg(test)]

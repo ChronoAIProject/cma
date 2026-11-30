@@ -31,6 +31,7 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
             ),
             released: Some(released.clone()),
             runtime_pointer_required: config.runtime.runtime_pointer.is_some(),
+            startup_document_containment: config.features.startup_document_containment,
         },
     )
     .await
@@ -57,12 +58,21 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
             .with_launch_admission_policy(config.features.launch_admission_policy()),
     );
     let mut sandbox_model = (*stores.sandbox_model).clone();
+    sandbox_model.retirement_stop_wake_enabled = config.features.retirement_reauthorization;
+    sandbox_model.missing_runtime_stop_enabled = config.features.native_retirement_finality_enabled;
     sandbox_model.suggestion_control = config.runtime.suggestion_control.clone().map(|target| {
         crate::store::suggestion_control::SuggestionControl::new(&sandbox_model, target)
     });
     sandbox_model.runtime_image_origin_enabled = config.features.runtime_image_origin_enabled;
+    let fresh_machine_image_origin_enabled = config.features.runtime_image_origin_enabled
+        && config.features.fresh_machine_image_origin_enabled;
+    sandbox_model.fresh_machine_image_origin_enabled = fresh_machine_image_origin_enabled;
+    Arc::make_mut(&mut stores.agent_lifecycle).fresh_machine_image_origin_enabled =
+        fresh_machine_image_origin_enabled;
     sandbox_model.managed_machine_updates = config.features.managed_machine_updates;
     sandbox_model.desktop_verified_runtime_image = config.desktop_verified_runtime_image.clone();
+    sandbox_model.prepared_guidance =
+        crate::agent_lifecycle::guidance::prepared_admission_instructions(&config.features);
     let sandbox_model = sandbox_model
         .configure_active_log_proofs(config.features.active_log_proofs)
         .await?;
@@ -89,7 +99,6 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
             .with_bounded_approval_reads(config.features.bounded_approval_reads)
             .with_fleet_log_percentage(config.agent_log_fleet_percent)
             .with_segment_adoption_enabled(config.features.segment_adoption_enabled)
-            .with_onboarding_command_admission(config.features.onboarding_command_admission)
             .with_bounded_title_reads(config.features.bounded_title_reads)
             .with_access_snapshot_session(config.features.access_snapshot_session)
             .with_resource_list_batch_reads(config.features.resource_list_batch_reads)
@@ -106,7 +115,10 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
         stores.sandbox_model = Arc::new(
             (*stores.sandbox_model)
                 .clone()
-                .enable_agent_ownership(uuid::Uuid::new_v4().to_string())
+                .enable_agent_ownership_with_admission(
+                    uuid::Uuid::new_v4().to_string(),
+                    config.features.am_member_write_admission,
+                )
                 .await
                 .map_err(|_| "Agent Manager ownership store is unavailable")?,
         );

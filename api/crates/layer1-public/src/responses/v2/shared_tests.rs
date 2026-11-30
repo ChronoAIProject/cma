@@ -176,6 +176,7 @@ async fn personal_response_resumes_at_the_same_cursor_after_shared_custody_is_lo
         true,
         true,
         Arc::new(layer2_core::account_deletion::AvailableAccounts),
+        false,
     )
     .await;
     let response = create(&f, false).await;
@@ -225,6 +226,7 @@ async fn personal_replay_keeps_shared_subscription_refusals() {
         true,
         true,
         Arc::new(layer2_core::account_deletion::AvailableAccounts),
+        false,
     )
     .await;
     let response = create(&f, false).await;
@@ -364,6 +366,7 @@ async fn queued_snapshot_custody_loss(fresh_call: usize) {
         true,
         true,
         Arc::new(layer2_core::account_deletion::AvailableAccounts),
+        false,
     )
     .await;
     let response = create(&f, false).await;

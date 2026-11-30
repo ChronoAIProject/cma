@@ -12,6 +12,11 @@ import {
   type Output,
 } from '../schema.js';
 
+const u16 = (value: unknown) => {
+  const number = integer(value);
+  if (number > 65_535) throw new ProtocolError('sandbox limit must be between 0 and 65535');
+  return number;
+};
 const u32 = (value: unknown) => {
   const number = integer(value);
   if (number > 4_294_967_295) throw new ProtocolError('expected an unsigned 32-bit integer');
@@ -37,8 +42,8 @@ const sections = {
   }),
   retention: object({ agent_log_days: u32 }),
   limits: object({
-    max_sandboxes_per_user: u32,
-    visitor_max_sandboxes: u32,
+    max_sandboxes_per_user: u16,
+    visitor_max_sandboxes: u16,
     visitor_max_launches_per_day: u32,
   }),
   triggers: object({ enabled: boolean, orchestration_paused: boolean }),

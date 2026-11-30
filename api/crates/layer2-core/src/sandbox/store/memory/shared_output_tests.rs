@@ -6,6 +6,7 @@ async fn shared_output_recovers_lost_commit_without_duplicate_content_or_schema_
     let flaky = Arc::new(LostCommitReply {
         store: store.clone(),
         fail_next: AtomicBool::new(true),
+        publication_error: Default::default(),
         advance_on_read: AtomicBool::new(false),
         publish_on_commit: AtomicBool::new(false),
     });

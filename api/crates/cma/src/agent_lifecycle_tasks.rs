@@ -27,7 +27,7 @@ impl TaskScope {
         self.spawn(task)
     }
 
-    pub(super) fn new(capacity: usize) -> Self {
+    pub(crate) fn new(capacity: usize) -> Self {
         Self::with_close_policy(capacity, true)
     }
 

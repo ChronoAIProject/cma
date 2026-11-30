@@ -94,6 +94,7 @@ impl Partitions {
         work: &str,
         root: &impl Serialize,
     ) -> Result<(), Error> {
+        self.membership.check_admission()?;
         if !self
             .membership
             .capabilities(&self.store)
@@ -187,6 +188,7 @@ impl Partitions {
                     },
                 )?,
             ];
+            self.membership.check_admission()?;
             match self.store.batch(&writes).await {
                 Ok(_) => return Ok(()),
                 Err(Error::Busy) => {

@@ -278,7 +278,14 @@ impl MongoReleasedRuntimes {
             {
                 return Err(SandboxStoreError::Conflict);
             }
-            let fenced = members_collection(&self.database)
+            let trace = crate::store::member_write_diagnostics::MemberWrite::start(
+                "runtime_release",
+                &id,
+                None,
+                None,
+                Some(session.id()),
+            );
+            let fenced = trace.observe(members_collection(&self.database)
                 .update_one(
                     doc! {
                         "_id": id, "draining": false,
@@ -287,7 +294,7 @@ impl MongoReleasedRuntimes {
                     },
                     doc! {"$inc": {"runtime_release_fence": 1_i64}},
                 )
-                .session(&mut *session)
+                .session(&mut *session))
                 .await
                 .map_err(unavailable)?;
             matched(fenced.matched_count)?;

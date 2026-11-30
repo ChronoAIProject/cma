@@ -146,6 +146,7 @@ const OPERATIONS: &[(&str, &[&str])] = &[
         "/api/v2/agents/{agent_id}/responses/{response_id}/controls",
         &["get", "post"],
     ),
+    (crate::responses::v2::CONTROL_RECEIPT_PATH, &["post"]),
     (
         "/api/v2/agents/{agent_id}/responses/{response_id}/interrupt",
         &["post"],
