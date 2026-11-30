@@ -242,3 +242,74 @@ async fn v4_home_replay_survives_replacement_but_runtime_receipt_does_not() {
     );
     ledger.close().await.unwrap();
 }
+
+#[tokio::test]
+async fn v4_converted_workspace_removal_holds_unresolved_legacy_children() {
+    let source = Fixture::new();
+    let ledger = source.open_historical(true).await;
+    let store = ledger.store_id().await.unwrap();
+    let opening = lifecycle(&source.config, "agent").swap_remove(2).0;
+    ledger.admit(7, vec![opening.clone()]).await.unwrap();
+    let started = ledger.begin(opening.clone()).await.unwrap().record;
+    ledger.close().await.unwrap();
+    let stage = source.copy_closed_database();
+    let config = source.config.clone();
+    Ledger::upgrade_staged_indexed_copy(stage.database(), config.clone(), 32_768, store)
+        .await
+        .unwrap();
+    let ledger = Ledger::open(stage.database(), config, false, 32_768)
+        .await
+        .unwrap();
+
+    let removal = |id: &str, physical: Option<&str>| Mutation {
+        historical_workspace: physical.map(str::to_owned),
+        descendants: Descendants::Invalidate,
+        lifetime: MutationLifetime::Home,
+        ..ring_tests::mutation(
+            MutationScope::Workspace {
+                workspace: id.into(),
+            },
+            8,
+            "remove_workspace",
+        )
+    };
+    for physical in [Some("workspace"), None] {
+        assert_eq!(
+            ledger
+                .admit_mutation(8, removal("workspace-id", physical))
+                .await
+                .unwrap_err()
+                .code,
+            "runtime_mutation_historical_hold"
+        );
+    }
+    let other = ledger
+        .admit_mutation(8, removal("other-id", Some("other")))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        ledger.begin_mutation(&other).await.unwrap().unwrap(),
+        MutationEntry::New
+    ));
+    ledger
+        .publish_mutation(&other, || Ok(()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ledger.test_record(opening).await.unwrap(), started);
+    ledger
+        .storage
+        .call(|db| {
+            let count: i64 = db
+                .query_row("SELECT count(*) FROM mutation_receipts", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(count, 1);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    ledger.close().await.unwrap();
+}

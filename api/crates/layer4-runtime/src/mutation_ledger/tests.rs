@@ -31,6 +31,19 @@ impl Fixture {
             .unwrap()
     }
 
+    pub(super) fn copy_closed_database(&self) -> Self {
+        use std::os::unix::fs::DirBuilderExt;
+        let stage = Self::new();
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(stage.database())
+            .unwrap();
+        for file in ["ledger.sqlite3", "emergency.reserve", "writer.lock"] {
+            std::fs::copy(self.database().join(file), stage.database().join(file)).unwrap();
+        }
+        stage
+    }
+
     pub(super) async fn open_historical(&self, create: bool) -> Ledger {
         let directory = self.database();
         let config = self.config.clone();
