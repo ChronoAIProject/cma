@@ -196,7 +196,7 @@ async fn authorize(database: &Database, scope: &HomeVolumeScope, authorization: 
     );
     rows.update_one(
         doc! {"_id":{"mutation_scope": mongodb::bson::serialize_to_bson(scope).unwrap()}},
-        doc! {"$set":{"document_schema_version":1_i64,"authorization":authorization}},
+        doc! {"$set":{"document_schema_version":1_i64,"authorization":authorization,"collector_principal":"fixture-collector","journal_deployment":"test"},"$inc":{"authorization_epoch":1_i64}},
     )
     .upsert(true)
     .await
