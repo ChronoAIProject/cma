@@ -43,6 +43,7 @@ impl OwnershipCoordinator {
             instance_id: member.instance_id.clone(),
             batch_maintenance: batch_renewal && store.supports_batch_renewal(),
             maintenance: Mutex::new(()),
+            lifecycle_claims: Default::default(),
             store,
             policy,
             capacity,
@@ -62,6 +63,7 @@ impl OwnershipCoordinator {
             })
             .0,
             membership_refresh: tokio::sync::Notify::new(),
+            membership_sample_started: std::sync::Mutex::new(Instant::now()),
             skipped_heartbeats: AtomicU32::new(0),
             dependency_hold: AtomicBool::new(false),
             draining: AtomicBool::new(false),

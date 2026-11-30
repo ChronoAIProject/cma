@@ -2,8 +2,9 @@
 
 use futures_util::TryStreamExt;
 use layer2_core::agent_ownership::{
-    Member, Membership, OwnershipError, OwnershipFailure, OwnershipLease, OwnershipStore,
-    OwnershipToken, ReconciliationOwner, DEFAULT_LEASE_MS, PROTOCOL_VERSION,
+    LifecycleLeaseClaim, LifecycleResource, Member, Membership, OwnershipError, OwnershipFailure,
+    OwnershipLease, OwnershipStore, OwnershipToken, ReconciliationOwner, DEFAULT_LEASE_MS,
+    PROTOCOL_VERSION,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::AgentId;
@@ -332,6 +333,21 @@ impl OwnershipStore for MongoAgentOwnership {
         self.renew_owner_batch(tokens).await
     }
 
+    async fn observe_renewal_batch(
+        &self,
+        tokens: &[OwnershipToken],
+    ) -> Result<Vec<OwnershipLease>, OwnershipError> {
+        self.observe_batch(tokens).await
+    }
+
+    async fn renew_lifecycle_leases(
+        &self,
+        member: &str,
+        claims: &[LifecycleLeaseClaim],
+    ) -> Result<Vec<LifecycleLeaseClaim>, OwnershipError> {
+        self.renew_observed_lifecycle_leases(member, claims).await
+    }
+
     async fn release(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
         self.release_owner(token).await
     }
@@ -429,3 +445,41 @@ fn known_aborted(error: &mongodb::error::Error) -> bool {
 pub(crate) mod command_test_support;
 #[cfg(test)]
 mod fence_error_tests;
+
+#[cfg(test)]
+mod lifecycle_renewal_tests {
+    use super::{membership::lifecycle_renewal_sets, *};
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+    #[test]
+    fn lifecycle_batch_preserves_incumbent_fence_and_absolute_deadline() {
+        let mut lease = ActiveOpLease::successor(
+            None,
+            "admission".into(),
+            MajorOpKind::StopAgent,
+            "member".into(),
+            0,
+        )
+        .unwrap();
+        lease.deadline_at_ms = 5_300;
+        let claim = LifecycleLeaseClaim {
+            resource: LifecycleResource::Agent,
+            resource_id: "agent".into(),
+            status: "stopping".into(),
+            lease,
+        };
+        let claims = [claim.clone()];
+        let groups = lifecycle_renewal_sets("member", &claims, 2_000).unwrap();
+        let renewed = &groups[&LifecycleResource::Agent][0].1.lease;
+        let key =
+            |lease: &ActiveOpLease| lease.effect_keys("agent").supervisor_operation_key("close");
+        let mut expected = claim.lease.clone();
+        expected.lease_until_ms = 5_300;
+        assert_eq!(renewed, &expected);
+        assert_eq!(key(renewed), key(&claim.lease));
+        assert!(lifecycle_renewal_sets("other", &claims, 2_000).is_err());
+        assert!(lifecycle_renewal_sets("member", &claims, 5_000)
+            .unwrap()
+            .is_empty());
+    }
+}

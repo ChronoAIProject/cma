@@ -26,6 +26,7 @@ mod acquisition;
 mod activation;
 #[path = "coordinator_batch_renewal.rs"]
 mod batch;
+pub use batch::{LifecycleLeaseClaim, LifecycleResource, TrackedLifecycleLease};
 #[path = "coordinator_custody.rs"]
 mod custody;
 #[path = "coordinator_handoff.rs"]
@@ -79,6 +80,7 @@ pub struct OwnershipCoordinator {
     cancelled_cursor: AtomicUsize,
     member_deadline: std::sync::Mutex<Instant>,
     membership_updates: watch::Sender<MembershipUpdate>,
+    membership_sample_started: std::sync::Mutex<Instant>,
     membership_refresh: tokio::sync::Notify,
     skipped_heartbeats: AtomicU32,
     dependency_hold: AtomicBool,
@@ -88,6 +90,7 @@ pub struct OwnershipCoordinator {
     failed: watch::Sender<bool>,
     maintenance: Mutex<()>,
     batch_maintenance: bool,
+    lifecycle_claims: batch::LifecycleClaims,
     pub(super) cleanup_pacing: super::cleanup_pacing::CleanupPacing,
     registration: std::sync::Mutex<Option<Member>>,
     registered: AtomicBool,
@@ -239,51 +242,14 @@ impl OwnershipCoordinator {
     }
 
     async fn maintain_inner(&self) -> Result<Vec<Arc<Authority>>, OwnershipError> {
-        if !self.is_ready() {
-            return Err(self.maintenance_error("member_readiness", None, OwnershipError::Stale));
-        }
-        let started = Instant::now();
-        let established_deadline = *self.member_deadline.lock().unwrap();
-        let store_until = started + Duration::from_millis(STORE_DEADLINE_MS);
-        let heartbeat = tokio::time::timeout_at(
-            store_until,
-            self.store
-                .heartbeat_until(&self.instance_id, store_until.min(established_deadline)),
-        );
-        let heartbeat = tokio::time::timeout_at(established_deadline, heartbeat)
-            .await
-            .map_err(|_| {
-                self.maintenance_error("member_local_deadline", None, OwnershipError::Stale)
-            })?;
-        // Neither membership nor any authority is extended by a skipped tick.
-        let Some(membership) = self.heartbeat_membership(heartbeat)? else {
+        let Some(heartbeat) = self.refresh_membership().await? else {
             return Ok(Vec::new());
         };
-        membership
-            .require_compatible()
-            .map_err(|error| self.maintenance_error("member_protocol", None, error))?;
-        let member = membership
-            .members
-            .iter()
-            .find(|member| member.instance_id == self.instance_id)
-            .ok_or_else(|| self.maintenance_error("member_lookup", None, OwnershipError::Stale))?;
-        if member.draining {
-            return Err(self.maintenance_error("member_drain", None, OwnershipError::Stale));
-        }
-        let member_deadline = deadline(started, membership.now_ms, member.expires_at_ms)
-            .map_err(|error| self.maintenance_error("member_store_deadline", None, error))?;
-        {
-            let mut current = self.member_deadline.lock().unwrap();
-            if *current <= Instant::now() || self.is_draining() || *self.failed.borrow() {
-                return Err(self.maintenance_error(
-                    "member_local_deadline",
-                    None,
-                    OwnershipError::Stale,
-                ));
-            }
-            self.publish_membership(started, &membership, member_deadline)?;
-            *current = member_deadline;
-        }
+        let heartbeat::RenewalHeartbeat {
+            started,
+            membership,
+            member_deadline,
+        } = &heartbeat;
         let owned: Vec<_> = self
             .owned
             .lock()
@@ -292,25 +258,19 @@ impl OwnershipCoordinator {
             .filter_map(|slot| slot.authority.clone())
             .collect();
         if self.batch_maintenance {
-            let mut heartbeat = heartbeat::RenewalHeartbeat {
-                started,
-                membership: membership.clone(),
-                member_deadline,
-            };
-            if !self.renew_in_batches(&owned, &mut heartbeat).await? {
-                return Ok(Vec::new());
-            }
+            self.renew_all(&owned, &heartbeat, None).await?;
         } else {
+            // Lightweight stores can implement the individual port for tests.
+            let now_ms = membership.now_ms;
             let renewals = stream::iter(owned.clone())
-                .map(|authority| async move {
-                    self.renew_owned(&authority, started, membership.now_ms)
-                        .await
-                })
+                .map(
+                    |authority| async move { self.renew_owned(&authority, *started, now_ms).await },
+                )
                 .buffer_unordered(4)
                 .try_collect::<Vec<_>>();
             tokio::select! {
                 biased;
-                _ = tokio::time::sleep_until(member_deadline) => {
+                _ = tokio::time::sleep_until(*member_deadline) => {
                     return Err(self.maintenance_error("member_batch_deadline", None, OwnershipError::Stale));
                 }
                 result = renewals => { result?; }
@@ -332,7 +292,7 @@ impl OwnershipCoordinator {
             }
             if candidates(
                 &authority.token.agent_id,
-                &membership,
+                membership,
                 Some(&self.instance_id),
             )?
             .first()

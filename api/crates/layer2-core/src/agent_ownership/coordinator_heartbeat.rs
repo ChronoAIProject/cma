@@ -177,11 +177,33 @@ impl OwnershipCoordinator {
     /// Withdraw an expired view without extending any local or durable lease.
     pub fn expire_membership_view(&self) {
         let _deadline = self.member_deadline.lock().unwrap();
-        if matches!(&*self.membership_updates.borrow(),
-            MembershipUpdate::Confirmed(view) if Instant::now() >= view.valid_until)
-        {
+        let expired = matches!(&*self.membership_updates.borrow(),
+            MembershipUpdate::Confirmed(view) if Instant::now() >= view.valid_until);
+        if expired {
             self.withdraw_membership();
         }
+    }
+
+    /// Refresh placement from the store without renewing membership or custody.
+    pub async fn refresh_membership_view(&self) -> Result<(), OwnershipError> {
+        let started = Instant::now();
+        let current = *self.member_deadline.lock().unwrap();
+        let until = current.min(started + Duration::from_millis(STORE_DEADLINE_MS));
+        if started >= until || self.is_draining() || *self.failed.borrow() {
+            return Err(OwnershipError::Stale);
+        }
+        let membership = tokio::time::timeout_at(until, self.store.membership())
+            .await
+            .map_err(|_| deadline_exceeded())??;
+        let current = self.member_deadline.lock().unwrap();
+        if *current <= Instant::now() || self.is_draining() || *self.failed.borrow() {
+            return Err(OwnershipError::Stale);
+        }
+        if started < *self.membership_sample_started.lock().unwrap() {
+            return Ok(());
+        }
+        let store_deadline = self.validate_heartbeat(started, &membership)?;
+        self.publish_membership(started, &membership, store_deadline.min(*current))
     }
 
     // Call with the member deadline locked so a delayed success cannot undo drain.
@@ -191,6 +213,10 @@ impl OwnershipCoordinator {
         membership: &Membership,
         member_deadline: Instant,
     ) -> Result<(), OwnershipError> {
+        let mut previous_started = self.membership_sample_started.lock().unwrap();
+        if sample_started_at < *previous_started {
+            return Ok(());
+        }
         membership.require_compatible()?;
         let mut live_ids = std::collections::BTreeSet::new();
         for member in membership
@@ -216,6 +242,7 @@ impl OwnershipCoordinator {
                 .ok_or(OwnershipError::Stale)?;
             valid_until = valid_until.min(expires);
         }
+        *previous_started = sample_started_at;
         self.membership_updates.send_modify(|update| {
             let (sequence, routing_generation) = update.counters();
             let now = Instant::now();
@@ -244,9 +271,6 @@ impl OwnershipCoordinator {
                 valid_until,
             });
         });
-        if Instant::now() >= valid_until {
-            self.request_membership_refresh();
-        }
         Ok(())
     }
 
