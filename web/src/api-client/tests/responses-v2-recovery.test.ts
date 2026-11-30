@@ -143,6 +143,35 @@ describe('Responses v2 admitted stream recovery', () => {
     );
   });
 
+  it('replays an event once when the first replay ends mid-frame', async () => {
+    vi.useFakeTimers();
+    const t = harness();
+    const frames = events();
+    const onRecovery = vi.fn();
+    // Drop the closing JSON brace and the SSE delimiter from the first text delta.
+    const partialDelta = wire(frames.slice(4, 5)).slice(0, -3);
+    t.fetch
+      .mockResolvedValueOnce(sse(wire(frames.slice(0, 2))))
+      .mockResolvedValueOnce(sse(wire(frames.slice(2, 4)) + partialDelta))
+      .mockResolvedValueOnce(sse(wire(frames.slice(4))));
+
+    const outcome = t.client.responsesV2.create(request, { onEvent: t.onEvent, onRecovery });
+    const assertion = expect(outcome).resolves.toEqual(completed);
+    await Promise.all([vi.runAllTimersAsync(), assertion]);
+
+    expect(methods(t.fetch)).toEqual(['POST', 'GET', 'GET']);
+    const replay = `https://cma.example/api/v2/responses/${responseId}/events`;
+    expect(t.fetch.mock.calls.slice(1).map(([url]) => String(url))).toEqual([
+      `${replay}?starting_after=1`,
+      `${replay}?starting_after=3`,
+    ]);
+    expect(onRecovery.mock.calls.map(([notice]) => [notice.startingAfter, notice.reason])).toEqual([
+      [1, 'premature_eof'],
+      [3, 'premature_eof'],
+    ]);
+    expect(t.onEvent.mock.calls.map(([event]) => event)).toEqual(frames);
+  });
+
   it('recovers from an admitted receipt before the first durable frame', async () => {
     const t = harness();
     t.fetch.mockResolvedValueOnce(sse(':\n\n')).mockResolvedValueOnce(sse());
@@ -475,6 +504,50 @@ describe('Responses v2 admitted stream recovery', () => {
       t.client.responsesV2.create(request, { onEvent: t.onEvent }),
     ).rejects.toBeInstanceOf(ProtocolError);
     expect(methods(t.fetch)).toEqual(['POST', 'GET']);
+    expect(t.onEvent.mock.calls.map(([event]) => event)).toEqual(events().slice(0, 5));
+  });
+
+  it('preserves caller cancellation while reading a stalled replay body', async () => {
+    vi.useFakeTimers();
+    const t = harness();
+    const caller = new AbortController();
+    const reason = new Error('caller cancelled stalled replay');
+    const onRecovery = vi.fn();
+    const cancel = vi.fn();
+    let readStarted!: () => void;
+    const reading = new Promise<void>((resolve) => {
+      readStarted = resolve;
+    });
+    const stalledBody = new ReadableStream<Uint8Array>(
+      {
+        pull() {
+          readStarted();
+          return new Promise<void>(() => {});
+        },
+        cancel,
+      },
+      { highWaterMark: 0 },
+    );
+    t.fetch.mockResolvedValueOnce(prefix()).mockResolvedValueOnce(sse(stalledBody));
+
+    const outcome = t.client.responsesV2.create(request, {
+      signal: caller.signal,
+      onEvent: t.onEvent,
+      onRecovery,
+    });
+    const rejection = outcome.catch((error: unknown) => error);
+    await reading;
+    caller.abort(reason);
+    const [error] = await Promise.all([rejection, vi.runAllTimersAsync()]);
+
+    expect(error).toBeInstanceOf(RequestAborted);
+    expect((error as RequestAborted).cause).toBe(reason);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(methods(t.fetch)).toEqual(['POST', 'GET']);
+    expect(String(t.fetch.mock.calls[1]![0])).toBe(
+      `https://cma.example/api/v2/responses/${responseId}/events?starting_after=4`,
+    );
+    expect(onRecovery).toHaveBeenCalledTimes(1);
     expect(t.onEvent.mock.calls.map(([event]) => event)).toEqual(events().slice(0, 5));
   });
 

@@ -130,6 +130,9 @@ impl NativeWarmPools {
                 }
                 image
             } else {
+                if current::is_superseded_standard_default_size(target, self.default_capacity) {
+                    return Some(false);
+                }
                 &released.agent
             };
             if target.plan.spec.image.uri != image.uri {

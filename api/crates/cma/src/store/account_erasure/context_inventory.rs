@@ -1,5 +1,5 @@
 //! Classify durable inventory in bounded pages before charging personal capacity.
-use super::{Context, Error, Set, PAGE};
+use super::{Context, Error, Set, MAX_IDS, PAGE};
 use crate::store::durability::majority_collection;
 use futures_util::TryStreamExt;
 use layer2_core::account_deletion::ErasureInventory;
@@ -8,6 +8,8 @@ use mongodb::{
     Database,
 };
 use std::collections::{BTreeMap, BTreeSet};
+
+const MAX_SNAPSHOT_BYTES: usize = 1024 * 1024;
 
 #[derive(Default)]
 struct Candidate {
@@ -251,4 +253,36 @@ fn projection() -> Document {
     "record.sandbox_id":1,"record.resolution.sandbox.id":1,"record.previous.sandbox_id":1,
     "workspace_id":1,"record.workspace_id":1,"worktree_id":1,"record.worktree_id":1,
     "agent_id":1,"record.agent_id":1,"binding_id":1,"record.binding_id":1}
+}
+
+pub(super) async fn rows(
+    db: &Database,
+    name: &str,
+    filter: Document,
+    subject: &str,
+) -> Result<Vec<Document>, Error> {
+    let collection = majority_collection::<Document>(db, name);
+    // One streaming cursor follows the selector index. There is no repeated
+    // _id sort or hint that could scan other tenants on every refresh.
+    let query = collection.find(filter).batch_size(PAGE as u32)
+        .projection(doc! {"_id":1,"sandbox_id":1,"workspace_id":1,"worktree_id":1,
+            "owner":1,"owner_kind":1,"owner_subject":1,"audit_owner_subject":1,"record.owner":1,"record.sandbox_id":1,
+            "binding_id":1,"record.binding_id":1,"record.agent_id":1,"record.workspace_id":1,"record.worktree_id":1});
+    let mut cursor = query.await?;
+    let mut result = Vec::new();
+    let mut bytes = 0_usize;
+    while let Some(row) = cursor.try_next().await? {
+        bytes += mongodb::bson::serialize_to_vec(&row)
+            .map_err(|_| Error::InvalidRecord("ownership snapshot"))?
+            .len();
+        if result.len() >= MAX_IDS || bytes > MAX_SNAPSHOT_BYTES {
+            return Err(Error::capacity(
+                subject,
+                "ownership snapshot bytes",
+                MAX_SNAPSHOT_BYTES,
+            ));
+        }
+        result.push(row);
+    }
+    Ok(result)
 }

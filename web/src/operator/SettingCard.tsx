@@ -96,7 +96,7 @@ export function SettingCard({
       {setting.fields && <Values fields={setting.fields} />}
       {!!setting.items?.length && (
         <details onToggle={(event) => setShowItems(event.currentTarget.open)}>
-          <summary>Configured values</summary>
+          <summary aria-label={`${setting.title} configured values`}>Configured values</summary>
           {showItems && (
             <ul className="operator-setting-items">
               {setting.items.map(({ label, fields }) => (
@@ -111,7 +111,7 @@ export function SettingCard({
       )}
       {setting.details && (
         <details>
-          <summary>Details</summary>
+          <summary aria-label={`${setting.title} details`}>Details</summary>
           <p className="operator-notice">{setting.details}</p>
         </details>
       )}
