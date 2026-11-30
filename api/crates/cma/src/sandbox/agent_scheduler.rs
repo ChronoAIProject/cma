@@ -23,6 +23,7 @@ mod completion;
 mod diagnostics;
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(1);
+const PACED_RECONCILIATION_INTERVAL: Duration = Duration::from_secs(5);
 const RECONCILIATION_FALLBACK_INTERVAL: Duration = Duration::from_secs(30);
 const MAX_CONCURRENT_AGENTS: usize = 50;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(25);
@@ -37,6 +38,7 @@ pub(crate) struct AgentScheduler {
     parent_ready: Arc<Notify>,
     ownership_acquired: Arc<Notify>,
     event_driven_reconciliation: bool,
+    pace_idle_reconciliation: bool,
     resume_reconciliation: bool,
 }
 
@@ -116,6 +118,7 @@ impl AgentScheduler {
             parent_ready: Arc::new(Notify::new()),
             ownership_acquired: Arc::new(Notify::new()),
             event_driven_reconciliation: false,
+            pace_idle_reconciliation: false,
             resume_reconciliation: false,
         }
     }
@@ -132,6 +135,11 @@ impl AgentScheduler {
     ) -> Self {
         self.parent_ready = parent_ready;
         self.event_driven_reconciliation = enabled;
+        self
+    }
+
+    pub(crate) fn with_idle_reconciliation_pacing(mut self, enabled: bool) -> Self {
+        self.pace_idle_reconciliation = enabled;
         self
     }
 
@@ -158,7 +166,13 @@ impl AgentScheduler {
         let admitted = self.admitted;
         let parent_ready = self.parent_ready;
         let ownership_acquired = self.ownership_acquired;
-        let event_driven_reconciliation = self.event_driven_reconciliation;
+        let separate_reconciliation =
+            self.event_driven_reconciliation || self.pace_idle_reconciliation;
+        let reconciliation_interval = if self.event_driven_reconciliation {
+            RECONCILIATION_FALLBACK_INTERVAL
+        } else {
+            PACED_RECONCILIATION_INTERVAL
+        };
         let mut work = ScheduledWork::new(self.worker, self.concurrency, self.budget);
         if self.resume_reconciliation {
             work.reconciliation_sweep = Some(Arc::new(AsyncMutex::default()));
@@ -176,8 +190,7 @@ impl AgentScheduler {
                     let telemetry = crate::telemetry::worker::Worker::start("agents");
                     let mut ticker = tokio::time::interval(interval);
                     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
-                    let mut reconciliation_ticker =
-                        tokio::time::interval(RECONCILIATION_FALLBACK_INTERVAL);
+                    let mut reconciliation_ticker = tokio::time::interval(reconciliation_interval);
                     reconciliation_ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
                     loop {
                         activity.waiting(
@@ -211,11 +224,11 @@ impl AgentScheduler {
                                     work.completed(result, (!*shutdown.borrow()).then_some(admitted.as_ref()));
                                 }
                             }
-                            _ = ticker.tick() => work.poll(!event_driven_reconciliation),
-                            _ = reconciliation_ticker.tick(), if event_driven_reconciliation => {
+                            _ = ticker.tick() => work.poll(!separate_reconciliation),
+                            _ = reconciliation_ticker.tick(), if separate_reconciliation => {
                                 work.reconcile();
                             }
-                            _ = parent_ready.notified(), if event_driven_reconciliation => {
+                            _ = parent_ready.notified(), if separate_reconciliation => {
                                 work.reconcile();
                             }
                             _ = ownership_acquired.notified(), if !work.reconciling => {
