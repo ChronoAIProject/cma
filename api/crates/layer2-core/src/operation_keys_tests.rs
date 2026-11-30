@@ -70,6 +70,47 @@ fn effect_keys_are_stable_and_include_the_full_operation_identity() {
 }
 
 #[test]
+fn compensation_effect_key_is_stable_across_reclaim_and_distinct_per_target() {
+    use CompensationDebtKind::{ChannelUnbind, CredentialRevoke};
+
+    let first_claim = DeterministicKeyTree::new("sandbox-a", "operation-a", 7);
+    let later_claim = DeterministicKeyTree::new("sandbox-a", "operation-a", 7);
+    let effect = first_claim.compensation_effect_key(ChannelUnbind, "unbind", "channel-a:1");
+
+    assert_eq!(
+        effect.as_str(),
+        "5221c23df8cf3c513ff7815a1f69328192258541d25aecd26a05d681ecd38706"
+    );
+    assert_eq!(
+        effect,
+        later_claim.compensation_effect_key(ChannelUnbind, "unbind", "channel-a:1")
+    );
+    assert_ne!(
+        effect.as_str(),
+        first_claim.compensation_debt_key(ChannelUnbind)
+    );
+    for (kind, action, target) in [
+        (ChannelUnbind, "unbind", "channel-a:2"),
+        (ChannelUnbind, "unbind", "channel-b:1"),
+        (ChannelUnbind, "inspect", "channel-a:1"),
+        (CredentialRevoke, "unbind", "channel-a:1"),
+    ] {
+        assert_ne!(
+            effect,
+            first_claim.compensation_effect_key(kind, action, target)
+        );
+    }
+    assert_ne!(
+        effect,
+        DeterministicKeyTree::new("sandbox-a", "operation-a", 8).compensation_effect_key(
+            ChannelUnbind,
+            "unbind",
+            "channel-a:1"
+        )
+    );
+}
+
+#[test]
 fn allocation_name_follows_the_sandbox() {
     assert_eq!(
         DeterministicKeyTree::runtime_allocation_name("sandbox-a"),
