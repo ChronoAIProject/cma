@@ -85,6 +85,9 @@ it('shows a reconnect suffix literally until the recorded reply fills the same r
   expect(view.getByText('Partial reply · The beginning may be missing.')).toBeVisible();
   expect(row.querySelector('.agent-content')?.textContent).toBe(suffix);
   expect(row.querySelector('a, pre, ol')).toBeNull();
+  expect(row.querySelector('.agent-content p')?.lastElementChild).toHaveAttribute(
+    'data-streaming-caret',
+  );
 
   current = foldV2Item(
     current,
@@ -99,6 +102,7 @@ it('shows a reconnect suffix literally until the recorded reply fills the same r
   expect(view.getByRole('article', { name: 'Chrono Agent' })).toBe(row);
   expect(row.querySelector('pre code')?.textContent).toBe(code);
   expect(row.querySelector('ol')).toHaveAttribute('start', '8');
+  expect(row.querySelector('[data-streaming-caret]')).toBeNull();
   expect(view.queryByText(/Partial reply/)).toBeNull();
 });
 

@@ -93,7 +93,10 @@ export const MessageContent = memo(function MessageContent({
   if (literal)
     return (
       <div className="agent-content" data-streaming={streaming ? '' : undefined}>
-        <p>{content}</p>
+        <p>
+          {content}
+          {streaming && content.trim() ? <span data-streaming-caret="" aria-hidden="true" /> : null}
+        </p>
       </div>
     );
   return (

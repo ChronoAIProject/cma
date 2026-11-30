@@ -45,6 +45,10 @@ for (const width of [390, 1600]) {
           await expect(reply.getByRole('status')).toHaveText(notice);
           expect(await reply.locator('.agent-content').textContent()).toBe(suffix);
           await expect(reply.locator('pre, ol, a')).toHaveCount(0);
+          const caret = reply.locator('.agent-content [data-streaming-caret]');
+          await expect(caret).toBeVisible();
+          await expect(caret).toHaveAttribute('aria-hidden', 'true');
+          await expect(caret).toHaveCSS('animation-name', 'none');
           await reply.evaluate((element) => element.setAttribute('data-test-original-reply', ''));
           await page.screenshot({ path: info.outputPath('partial.png'), animations: 'disabled' });
 
@@ -56,6 +60,7 @@ for (const width of [390, 1600]) {
             expect(await reply.locator('pre code').textContent()).toBe(code);
             await expect(reply.locator('ol')).toHaveAttribute('start', '9');
             await expect(reply.getByText(notice, { exact: true })).toHaveCount(0);
+            await expect(caret).toHaveCount(0);
           };
           await expectRecorded();
           await expect(reply).toHaveAttribute('data-test-original-reply', '');
