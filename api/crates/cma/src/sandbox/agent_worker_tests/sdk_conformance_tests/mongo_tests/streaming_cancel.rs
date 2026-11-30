@@ -1,19 +1,36 @@
-use super::super::cancellation_tests::cancel;
+use super::super::cancellation_tests::submit_cancel;
 use super::*;
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder};
-use layer3_adapter::{ContentBlock, ContentChunk, MessageId, SessionUpdate};
+use layer3_adapter::{ContentBlock, ContentChunk, ConversationMetadata, MessageId, SessionUpdate};
 
 const FIRST: &str = "First streamed text. ";
 const NEXT: &str = "More text before Cancel. ";
+const WORKING_DIRECTORY: &str = "/fixture/project";
+
+#[derive(Clone, Copy)]
+enum InterveningUpdate {
+    Text,
+    RuntimeMetadata,
+}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn responses_v2_cancels_after_first_streamed_delta_and_replays_interruption() {
+    with_mongo(InterveningUpdate::Text).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn responses_v2_cancel_rejects_a_non_text_advance_on_the_same_active_turn() {
+    with_mongo(InterveningUpdate::RuntimeMetadata).await;
+}
+
+async fn with_mongo(update: InterveningUpdate) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("test Mongo replica URI");
     let client = Client::with_uri_str(&uri).await.unwrap();
     let name = format!("cma_stream_cancel_{}", AgentId::generate());
-    let result = std::panic::AssertUnwindSafe(exercise(&client, &name))
+    let result = std::panic::AssertUnwindSafe(exercise(&client, &name, update))
         .catch_unwind()
         .await;
     client.database(&name).drop().await.unwrap();
@@ -22,7 +39,7 @@ async fn responses_v2_cancels_after_first_streamed_delta_and_replays_interruptio
     }
 }
 
-async fn exercise(client: &Client, name: &str) {
+async fn exercise(client: &Client, name: &str, update: InterveningUpdate) {
     let store = Arc::new(MongoSandboxStore::open(client, name).await.unwrap());
     let harness = Harness::with_store(store, Arc::new(EmptyAgentSkillResolver), 1).await;
     let agent = harness.admit("streaming-response-cancel", vec![]).await;
@@ -118,14 +135,21 @@ async fn exercise(client: &Client, name: &str) {
     assert_eq!(observed["runtime_support"]["cancel"], true);
     let revision = observed["agent_revision"].as_u64().unwrap();
 
-    // Commit another text delta after the HTTP observation and before Cancel.
+    // Commit the runtime update after the HTTP observation and before Cancel.
+    let runtime_update = match update {
+        InterveningUpdate::Text => chunk(NEXT),
+        InterveningUpdate::RuntimeMetadata => ConversationUpdate::Metadata(ConversationMetadata {
+            working_directory: Some(WORKING_DIRECTORY.into()),
+            ..Default::default()
+        }),
+    };
     harness
         .updates
         .record_update(
             &agent.id,
             generation,
             &mut assembly,
-            chunk(NEXT),
+            runtime_update,
             rfc3339_at(SystemTime::now()),
         )
         .await
@@ -133,7 +157,7 @@ async fn exercise(client: &Client, name: &str) {
     let current = harness.stored(&agent.id).await;
     assert_eq!(current.conversation.active_turn, Some(turn));
     assert_eq!(current.revision, revision + 1);
-    let accepted = cancel(
+    let (status, accepted) = submit_cancel(
         &router,
         &controls_path,
         &json!({
@@ -143,6 +167,52 @@ async fn exercise(client: &Client, name: &str) {
         }),
     )
     .await;
+    if let InterveningUpdate::RuntimeMetadata = update {
+        assert_eq!(
+            current
+                .conversation
+                .observations
+                .metadata
+                .working_directory
+                .as_deref(),
+            Some(WORKING_DIRECTORY)
+        );
+        assert_eq!(status, StatusCode::CONFLICT, "{accepted}");
+        assert_eq!(accepted["error"]["code"], "response_control_not_admitted");
+        let command_rows = client
+            .database(name)
+            .collection::<mongodb::bson::Document>("agent_commands");
+        assert_eq!(
+            command_rows
+                .count_documents(doc! { "agent_id": agent.id.as_str() })
+                .await
+                .unwrap(),
+            1,
+            "the input is the Agent's sole Command"
+        );
+        assert_eq!(
+            harness
+                .store
+                .get_command(command_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            AgentResponseStatus::InProgress
+        );
+        assert_eq!(
+            harness.stored(&agent.id).await.conversation.active_turn,
+            Some(turn)
+        );
+        let writes = probe.inputs();
+        assert_eq!(writes.len(), 1);
+        assert!(matches!(
+            writes[0].1,
+            ConversationInput::RecoverablePrompt { .. }
+        ));
+        return;
+    }
+    assert_eq!(status, StatusCode::ACCEPTED, "{accepted}");
     assert_eq!(accepted["target"], observed["target"]);
     assert_eq!(accepted["expected_agent_revision"], revision);
     let control_id = AgentCommandId(
