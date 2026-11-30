@@ -97,6 +97,7 @@ impl OutboxDebtStore {
                     member: member.to_owned(),
                     revision: next as u64,
                     expires_at_ms,
+                    invalid_payload: current.payload == DebtPayload::Invalid,
                 }))
             }
             None => Ok(ClaimOutcome::Superseded),
@@ -111,6 +112,18 @@ impl OutboxDebtStore {
     ) -> Result<WriteDisposition, WriterError> {
         if claim.expires_at_ms <= now_ms {
             return Ok(WriteDisposition::Superseded);
+        }
+        if claim.invalid_payload
+            && !matches!(
+                outcome,
+                AttemptResult::DeadLetter {
+                    error: AttemptError::InvalidPayload
+                }
+            )
+        {
+            return Err(WriterError::Invalid(
+                "malformed payload requires dead letter",
+            ));
         }
         let filter = doc! {
             "_id": &claim.debt_key, "status": PENDING.as_str(),
@@ -216,7 +229,7 @@ fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
     verify_stored_identity(row)?;
     let kind = row_kind(row)?;
     let origin = super::settlement::native_origin(row)?;
-    let payload = decode_payload(row, kind, origin.as_ref())?;
+    let payload = decode_payload(row, kind, origin.as_ref()).unwrap_or(DebtPayload::Invalid);
     let claim_revision = row
         .contains_key("claim_revision")
         .then(|| {

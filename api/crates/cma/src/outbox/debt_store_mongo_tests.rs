@@ -676,6 +676,130 @@ async fn outbox_writer_retire_transfers_mint_with_original_authority() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
+async fn d1_outbox_successful_guard_requires_verified_retirement_successor() {
+    let fixture = Fixture::open().await;
+    let original = origin("sandbox-success", 7);
+    let guard = fixture.guard(&original, true).await;
+    let winning = origin("sandbox-success", 8);
+    let mut session = fixture.tx().await;
+    fixture
+        .transition(
+            &mut session,
+            &original,
+            "provisioning",
+            doc! {"status": "active"},
+        )
+        .await;
+    let success = Op1SuccessAuthority {
+        prepared: prepared(),
+    };
+    fixture
+        .store
+        .settle_guard(&mut session, &guard, &success)
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .settled_for_owner(&mut session, &original.owner_id)
+            .await
+            .unwrap()
+            .unresolved,
+        [guard.debt_key.clone()],
+    );
+    assert_eq!(
+        preempt_with_fence(
+            &fixture.sandboxes(),
+            &mut session,
+            winning.sandbox_id.as_str(),
+            lease(&winning, "retire_sandbox"),
+            doc! {"$set": {"status": "retiring", "owner_slot_released": true}},
+        )
+        .await
+        .unwrap(),
+        PreemptionOutcome::Applied { fence: 8 }
+    );
+    let group = fixture
+        .store
+        .transfer_mint_guard(&mut session, &guard, &winning, &[known_key()], 9)
+        .await
+        .unwrap();
+    assert_eq!(
+        group.debts,
+        [debt(&original, CREDENTIAL), debt(&winning, CREDENTIAL)]
+    );
+    let open = fixture
+        .store
+        .settled_for_owner(&mut session, &winning.owner_id)
+        .await
+        .unwrap();
+    assert!(!open.is_closed());
+    session.commit_transaction().await.unwrap();
+    fixture
+        .sandboxes()
+        .delete_one(doc! {"_id": original.sandbox_id.as_str()})
+        .await
+        .unwrap();
+    let successor_key = winning.debt_key(CREDENTIAL);
+    let successor = fixture.row(&successor_key).await;
+    fixture
+        .rows()
+        .delete_one(doc! {"_id": &successor_key})
+        .await
+        .unwrap();
+    let mut session = fixture.tx().await;
+    assert_eq!(
+        fixture
+            .store
+            .settled_for_owner(&mut session, &original.owner_id)
+            .await
+            .unwrap()
+            .unresolved,
+        [guard.debt_key.clone()],
+    );
+    session.abort_transaction().await.unwrap();
+    fixture.rows().insert_one(successor).await.unwrap();
+
+    let candidate = fixture
+        .store
+        .due_in(&[winning.shard_id()], 9, 4)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|candidate| candidate.debt_key == winning.debt_key(CREDENTIAL))
+        .unwrap();
+    let ClaimOutcome::Claimed(claim) = fixture
+        .store
+        .claim_in(&candidate, "fixture-member", 9, 20)
+        .await
+        .unwrap()
+    else {
+        panic!("successor debt must be claimable")
+    };
+    fixture
+        .store
+        .finish_claim(
+            &claim,
+            AttemptResult::Settled {
+                evidence_id: "fixture-revoke-receipt".into(),
+            },
+            10,
+        )
+        .await
+        .unwrap();
+    let mut session = fixture.tx().await;
+    assert!(fixture
+        .store
+        .settled_for_owner(&mut session, &winning.owner_id)
+        .await
+        .unwrap()
+        .is_closed());
+    session.abort_transaction().await.unwrap();
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
 async fn outbox_writer_siblings_share_bucket_without_sharing_key() {
     let fixture = Fixture::open().await;
     let parent = origin("sandbox-a", 9);
@@ -797,6 +921,75 @@ async fn d1_outbox_stale_claim_cannot_publish() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
+async fn d1_outbox_invalid_payload_isolated_without_blocking_healthy_due_rows() {
+    let fixture = Fixture::open().await;
+    let invalid = origin("sandbox-invalid", 7);
+    fixture
+        .put_parent(&invalid, "retiring", "retire_sandbox")
+        .await;
+    let key = invalid.debt_key(CHANNEL);
+    fixture.rows().insert_one(doc! {
+        "_id": &key, "debt_key": &key, "resource_kind": "sandbox",
+        "resource_id": invalid.sandbox_id.as_str(), "sandbox_id": invalid.sandbox_id.as_str(),
+        "owner_id": invalid.owner_id.as_str(), "op_id": &invalid.op_id, "op_fence": 7_i64,
+        "kind": CHANNEL.as_str(), "status": "pending", "shard_id": i32::from(invalid.shard_id()),
+        "payload": {"targets": "malformed"}, "attempts": 0_i64,
+        "next_attempt_at_ms": 1_i64, "created_at_ms": 1_i64,
+    }).await.unwrap();
+    let healthy_id = (0..10_000)
+        .map(|index| format!("sandbox-healthy-{index}"))
+        .find(|id| sandbox_shard_id(id) == invalid.shard_id())
+        .expect("same shard fixture");
+    let healthy = origin(&healthy_id, 7);
+    fixture
+        .put_parent(&healthy, "retiring", "retire_sandbox")
+        .await;
+    payable(&fixture, &healthy, channel(1)).await;
+    let candidates = fixture
+        .store
+        .due_in(&[invalid.shard_id()], 2, 32)
+        .await
+        .unwrap();
+    assert_eq!(candidates.len(), 2);
+    let invalid_candidate = candidates
+        .iter()
+        .find(|candidate| candidate.debt_key == key)
+        .unwrap();
+    assert_eq!(invalid_candidate.payload, DebtPayload::Invalid);
+    let ClaimOutcome::Claimed(claim) = fixture
+        .store
+        .claim_in(invalid_candidate, "fixture-member", 2, 20)
+        .await
+        .unwrap()
+    else {
+        panic!("invalid row must be isolatable")
+    };
+    assert_eq!(
+        fixture
+            .store
+            .finish_claim(
+                &claim,
+                AttemptResult::DeadLetter {
+                    error: AttemptError::InvalidPayload
+                },
+                3
+            )
+            .await
+            .unwrap(),
+        WriteDisposition::Applied(OutboxStatus::DeadLetter)
+    );
+    assert!(fixture
+        .store
+        .due_in(&[healthy.shard_id()], 2, 32)
+        .await
+        .unwrap()
+        .iter()
+        .any(|candidate| candidate.debt_key == healthy.debt_key(CHANNEL)));
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
 async fn d1_outbox_quota_offset_acknowledges_ten_deliveries_once() {
     let fixture = Fixture::open().await;
     let origin = origin("sandbox-a", 7);
@@ -849,6 +1042,18 @@ async fn d1_outbox_exact_retire_group_requires_every_key_settled() {
     fixture
         .put_parent(&origin, "retiring", "retire_sandbox")
         .await;
+    let proof = RetirementNoEffectProof {
+        evidence_id: "fixture-no-owned-effect".into(),
+        kind: HOME,
+        owner_id: origin.owner_id.clone(),
+        sandbox_id: origin.sandbox_id.clone(),
+        op_id: origin.op_id.clone(),
+        origin_fence: origin.op_fence,
+    };
+    fixture.sandboxes().update_one(
+        doc! {"_id": origin.sandbox_id.as_str()},
+        doc! {"$set": {"retirement_no_effect_proofs": mongodb::bson::serialize_to_bson(&vec![proof]).unwrap()}},
+    ).await.unwrap();
     let channel = channel(1);
     let expected = ExpectedDebtGroups {
         credential: ExpectedDebtGroup::Debts {
@@ -912,6 +1117,71 @@ async fn d1_outbox_exact_retire_group_requires_every_key_settled() {
         .unwrap()
         .is_closed());
     session.abort_transaction().await.unwrap();
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
+async fn d1_outbox_no_effect_requires_every_scoped_retirement_proof() {
+    let fixture = Fixture::open().await;
+    let origin = origin("sandbox-no-effects", 7);
+    fixture
+        .put_parent(&origin, "retiring", "retire_sandbox")
+        .await;
+    let kinds = [CREDENTIAL, CHANNEL, HOME];
+    let ids = kinds.map(|kind| format!("fixture-proof-{}", kind.as_str()));
+    let group = |index: usize| ExpectedDebtGroup::NoEffect {
+        evidence_id: ids[index].clone(),
+    };
+    let expected = ExpectedDebtGroups {
+        credential: group(0),
+        channel: group(1),
+        home: group(2),
+    };
+    let proofs = kinds
+        .into_iter()
+        .zip(&ids)
+        .map(|(kind, id)| RetirementNoEffectProof {
+            evidence_id: id.clone(),
+            kind,
+            owner_id: origin.owner_id.clone(),
+            sandbox_id: origin.sandbox_id.clone(),
+            op_id: origin.op_id.clone(),
+            origin_fence: origin.op_fence,
+        })
+        .collect::<Vec<_>>();
+
+    let mut session = fixture.tx().await;
+    let missing = fixture
+        .store
+        .settled_for_fence(&mut session, &origin, &expected)
+        .await
+        .unwrap();
+    assert_eq!(missing.missing, ids);
+    assert!(missing.unresolved.is_empty());
+    session.abort_transaction().await.unwrap();
+
+    let mut wrong = proofs.clone();
+    wrong[0].owner_id = SubjectId::new("another-owner");
+    wrong[1].origin_fence -= 1;
+    wrong[2].op_id = "another-retirement".into();
+    for (proofs, closed) in [(wrong, false), (proofs, true)] {
+        let mut session = fixture.tx().await;
+        fixture.transition(&mut session, &origin, "retiring", doc! {
+            "retirement_no_effect_proofs": mongodb::bson::serialize_to_bson(&proofs).unwrap(),
+        }).await;
+        let gate = fixture
+            .store
+            .settled_for_fence(&mut session, &origin, &expected)
+            .await
+            .unwrap();
+        assert_eq!(gate.is_closed(), closed);
+        assert!(gate.missing.is_empty());
+        if !closed {
+            assert_eq!(gate.unresolved, ids);
+        }
+        session.abort_transaction().await.unwrap();
+    }
     fixture.cleanup().await;
 }
 

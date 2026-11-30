@@ -170,6 +170,19 @@ pub(crate) struct ExpectedDebtGroups {
     pub home: ExpectedDebtGroup,
 }
 
+/// Stored by B5 on the Sandbox as `retirement_no_effect_proofs` in its seal
+/// transaction after inventory proves a group has no owned targets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RetirementNoEffectProof {
+    pub evidence_id: String,
+    pub kind: CompensationDebtKind,
+    pub owner_id: SubjectId,
+    pub sandbox_id: SandboxId,
+    pub op_id: String,
+    pub origin_fence: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RetireCredentialGroup {
     /// Persist these exact references in the expected credential group.
@@ -223,6 +236,7 @@ pub(crate) enum DebtPayload {
         unobserved: bool,
     },
     MigratedHome(Document),
+    Invalid,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,6 +245,7 @@ pub(crate) struct ClaimToken {
     pub member: String,
     pub revision: u64,
     pub expires_at_ms: i64,
+    invalid_payload: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -259,6 +274,7 @@ pub(crate) enum AttemptError {
     ReauthorizationRequired,
     AuthorityMismatch,
     ProofUnavailable,
+    InvalidPayload,
 }
 
 impl AttemptError {
@@ -268,6 +284,7 @@ impl AttemptError {
             Self::ReauthorizationRequired => "reauthorization_required",
             Self::AuthorityMismatch => "authority_mismatch",
             Self::ProofUnavailable => "proof_unavailable",
+            Self::InvalidPayload => "invalid_payload",
         }
     }
 }

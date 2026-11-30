@@ -414,7 +414,7 @@ impl DebtWriter for OutboxDebtStore {
     ) -> Result<SettlementGate, WriterError> {
         let parent = self.aggregate(tx, retire_origin).await?;
         require_lease(&parent, &["retiring", "retired"], RETIRE_KIND, "executing")?;
-        self.check_retirement_groups(tx, retire_origin, expected)
+        self.check_retirement_groups(tx, retire_origin, &parent, expected)
             .await
     }
 

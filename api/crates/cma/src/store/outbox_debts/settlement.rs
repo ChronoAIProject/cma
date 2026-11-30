@@ -103,7 +103,9 @@ impl OutboxDebtStore {
             ) if mint.is_some() => {}
             (SETTLED, Some(GuardResolution::GuardClearedOnSuccess)) => {
                 extra.push(mint.ok_or(WriterError::Invalid("successful mint identity"))?);
-                debts.clear();
+                source_guard = Some(guard.debt_key.as_str());
+                self.link_successful_guard(tx, guard, &row, &link, &successor.key)
+                    .await?;
             }
             _ => return Err(WriterError::Superseded),
         }
@@ -123,6 +125,39 @@ impl OutboxDebtStore {
                 .await?;
         }
         Ok(RetireCredentialGroup { debts })
+    }
+
+    async fn link_successful_guard(
+        &self,
+        tx: &mut ClientSession,
+        guard: &GuardRef,
+        row: &Document,
+        retirement: &RetireLink,
+        key: &str,
+    ) -> Result<(), WriterError> {
+        let successor = doc! {"retirement": encode(retirement)?, "key": key};
+        if let Some(existing) = optional_document(row, "retirement_successor")? {
+            return if existing == &successor {
+                Ok(())
+            } else {
+                Err(WriterError::DuplicateConflict)
+            };
+        }
+        let mut filter = guard.envelope()?;
+        filter.extend(doc! {
+            "status": SETTLED.as_str(),
+            "guard_resolution": encode(&GuardResolution::GuardClearedOnSuccess)?,
+            "retirement_successor": {"$exists": false},
+        });
+        let result = self
+            .rows
+            .update_one(filter, doc! {"$set": {"retirement_successor": successor}})
+            .session(tx)
+            .await?;
+        if result.matched_count != 1 {
+            return Err(WriterError::Superseded);
+        }
+        Ok(())
     }
 }
 
@@ -202,7 +237,22 @@ impl OutboxDebtStore {
             return Ok(false);
         }
         match guard_resolution(row)? {
-            Some(GuardResolution::GuardClearedOnSuccess) => Ok(retirement.is_none()),
+            Some(GuardResolution::GuardClearedOnSuccess) => {
+                let Some(successor) = optional_document(row, "retirement_successor")? else {
+                    return Ok(false);
+                };
+                let link = successor
+                    .get_document("retirement")
+                    .map_err(|_| WriterError::Invalid("retirement successor authority"))?;
+                self.transferred_settlement(
+                    tx,
+                    row,
+                    retirement,
+                    &decode(link)?,
+                    string(successor, "key")?,
+                )
+                .await
+            }
             Some(GuardResolution::DispatchNeverReserved { retirement: link }) => {
                 if prepared(row)?.is_some() {
                     return Ok(false);
@@ -246,6 +296,9 @@ impl OutboxDebtStore {
             return Ok(false);
         };
         verify_stored_identity(&successor)?;
+        if kind(source)? != CREDENTIAL || kind(&successor)? != CREDENTIAL {
+            return Ok(false);
+        }
         let Some(destination) = native_origin(&successor)? else {
             return Ok(false);
         };
@@ -280,6 +333,7 @@ impl OutboxDebtStore {
         &self,
         tx: &mut ClientSession,
         retire: &Origin,
+        parent: &Document,
         expected: &ExpectedDebtGroups,
     ) -> Result<SettlementGate, WriterError> {
         let mut result = SettlementGate {
@@ -291,10 +345,28 @@ impl OutboxDebtStore {
             (CompensationDebtKind::ChannelUnbind, &expected.channel),
             (CompensationDebtKind::HomeStorageRelease, &expected.home),
         ];
+        let proofs = match parent.get("retirement_no_effect_proofs") {
+            None => Vec::new(),
+            Some(value) => {
+                mongodb::bson::deserialize_from_bson::<Vec<RetirementNoEffectProof>>(value.clone())
+                    .map_err(|_| WriterError::Invalid("retirement no-effect proofs"))?
+            }
+        };
         for (kind_expected, group) in groups {
             let references = match group {
                 ExpectedDebtGroup::NoEffect { evidence_id } => {
                     nonempty(evidence_id)?;
+                    let mut matching = proofs.iter().filter(|proof| proof.kind == kind_expected);
+                    match (matching.next(), matching.next()) {
+                        (None, _) => result.missing.push(evidence_id.clone()),
+                        (Some(proof), None)
+                            if proof.evidence_id == *evidence_id
+                                && proof.owner_id == retire.owner_id
+                                && proof.sandbox_id == retire.sandbox_id
+                                && proof.op_id == retire.op_id
+                                && proof.origin_fence == retire.op_fence => {}
+                        _ => result.unresolved.push(evidence_id.clone()),
+                    }
                     continue;
                 }
                 ExpectedDebtGroup::Debts { debts } if !debts.is_empty() => debts,
