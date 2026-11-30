@@ -310,13 +310,12 @@ pub(crate) async fn update_with_receipt(
     crate::native_lark::management::initialize(state, Some(&current.definition), &mut definition)?;
     crate::native_lark::management::verify(state, Some(&current.definition), &definition).await?;
     crate::whatsapp::management::verify(state, Some(&current.definition), &definition).await?;
-    // Validate the complete definition and its storage bound before the provider sees a mutation.
-    seal_definition(&state.master_keys, &definition)?;
-    let mut projected = replay
-        .filter(|_| current.definition.mutation.is_none())
-        .map(|(replay, render)| replay.prepare(&state.master_keys, &mut definition, render))
-        .transpose()?;
-    let mut reservation = super::mutation::Reservation::acquire(
+    // The keyed path preflights the final record and reservation envelope
+    // together, using the same retained receipts in both snapshots.
+    if replay.is_none() {
+        seal_definition(&state.master_keys, &definition)?;
+    }
+    let (mut reservation, projected) = super::mutation::Reservation::acquire_prepared(
         &state.records,
         &state.master_keys,
         &current.definition,
@@ -327,12 +326,16 @@ pub(crate) async fn update_with_receipt(
             fingerprint,
             desired: &definition,
         },
+        |retained, desired| {
+            replay
+                .map(|(replay, render)| {
+                    replay.prepare(&state.master_keys, retained, desired, render)
+                })
+                .transpose()
+        },
     )
     .await?;
     definition = reservation.desired.clone();
-    if let Some((replay, render)) = replay.filter(|_| projected.is_none()) {
-        projected = Some(replay.prepare(&state.master_keys, &mut definition, render)?);
-    }
     let step = format!(
         "bind:{}:{}",
         definition.provider.slug, definition.provider.binding_id

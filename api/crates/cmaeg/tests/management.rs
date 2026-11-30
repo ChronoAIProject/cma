@@ -209,6 +209,9 @@ mod reconciliation;
 #[path = "management/reconfiguration.rs"]
 mod reconfiguration;
 
+#[path = "management/update_receipt_expiry.rs"]
+mod update_receipt_expiry;
+
 #[path = "management/partitions.rs"]
 mod partitions;
 #[path = "management/targets.rs"]

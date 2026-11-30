@@ -75,18 +75,23 @@ impl Replay {
     pub(super) fn prepare(
         &self,
         keys: &MasterKeyRing,
-        definition: &mut ChannelDefinition,
+        retained: &mut ChannelDefinition,
+        desired: &mut ChannelDefinition,
         render: &(dyn Fn(&ChannelDefinition, u64) -> Result<Value, ManagementError> + Sync),
     ) -> Result<Value, ManagementError> {
         let now = now()?;
-        definition
+        retained
             .secrets
             .update_receipts
             .retain(|receipt| receipt.expires_at > now);
-        if definition.secrets.update_receipts.len() >= MAX_RECEIPTS {
+        if retained.secrets.update_receipts.len() >= MAX_RECEIPTS {
             return Err(capacity());
         }
-        let mut largest = definition.clone();
+        desired
+            .secrets
+            .update_receipts
+            .clone_from(&retained.secrets.update_receipts);
+        let mut largest = desired.clone();
         largest.version = u64::MAX;
         // The binding encoder retains at most this fixed capability token.
         if largest.provider.capabilities.is_empty() {
@@ -169,8 +174,9 @@ mod tests {
             })
             .collect();
         let response = |_: &ChannelDefinition, _| Ok(result.clone());
+        let mut desired = channel.clone();
         assert!(matches!(
-            replay.prepare(&keys, &mut channel, &response),
+            replay.prepare(&keys, &mut channel, &mut desired, &response),
             Err(ManagementError::Invalid(_))
         ));
         assert_eq!(channel.secrets.update_receipts.len(), MAX_RECEIPTS);
@@ -178,12 +184,18 @@ mod tests {
         channel.secrets.update_receipts[0] = replay.receipt(now().unwrap(), result.clone());
         assert!(replay.find(&channel, 1, 2).unwrap().is_none());
         assert_eq!(
-            replay.prepare(&keys, &mut channel, &response).unwrap(),
+            replay
+                .prepare(&keys, &mut channel, &mut desired, &response)
+                .unwrap(),
             result
         );
         assert_eq!(channel.secrets.update_receipts.len(), MAX_RECEIPTS - 1);
+        assert_eq!(
+            desired.secrets.update_receipts,
+            channel.secrets.update_receipts
+        );
         assert!(matches!(
-            replay.prepare(&keys, &mut channel, &|_, _| {
+            replay.prepare(&keys, &mut channel, &mut desired, &|_, _| {
                 Ok(json!({"large": "x".repeat(MAX_RESULT_BYTES)}))
             }),
             Err(ManagementError::Invalid(_))
