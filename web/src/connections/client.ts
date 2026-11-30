@@ -1,4 +1,5 @@
 import { ApiError, retryAfterMilliseconds } from '@cma/client';
+import type { RepositoryScopeRepair } from '../api-client/agents/lifecycle';
 
 export const subscriptionService = 'cma:codex-subscription';
 
@@ -106,8 +107,17 @@ export class ConnectionFailure extends ApiError {
   }
 }
 
-export function readRepositoryConnections(target: ConnectionTarget, signal: AbortSignal) {
-  return post<unknown>('repository-access', { target }, signal);
+export type GitHubScopeRequest = {
+  readonly github_operation: RepositoryScopeRepair['operation'];
+  readonly github_connection_id: string;
+};
+
+export function readRepositoryConnections(
+  target: ConnectionTarget,
+  signal: AbortSignal,
+  scope?: GitHubScopeRequest,
+) {
+  return post<unknown>('repository-access', { target, ...scope }, signal);
 }
 
 async function post<T>(action: string, body: unknown, signal?: AbortSignal): Promise<T> {
