@@ -15,13 +15,16 @@ import { ActivityResultCell, OUTCOMES } from './activityResult';
 import type { OperatorClient } from './client';
 import { FailureNotice, RecordControls, Timestamp, stateWord, useRecords } from './records';
 
+const ENTRY_CHANNEL_LABEL = 'Entry channel';
+const REQUEST_RESULT_LABEL = 'Request result';
+
 const COLUMNS = [
   { header: 'Event time (SGT)' },
   { header: 'Actor' },
-  { header: 'Entry channel' },
+  { header: ENTRY_CHANNEL_LABEL },
   { header: 'Action' },
   { header: 'Target' },
-  { header: 'Request result' },
+  { header: REQUEST_RESULT_LABEL },
   { header: 'Code' },
   { header: 'Request ID' },
 ];
@@ -282,9 +285,9 @@ export function Activity({
           />
         </label>
         <label className="operator-field">
-          <span>Entry channel</span>
+          <span>{ENTRY_CHANNEL_LABEL}</span>
           <Picker
-            label="Activity channel"
+            label={ENTRY_CHANNEL_LABEL}
             value={channel}
             onChange={(choice) => setChannel(choice as ActivityChannel | '')}
             options={[
@@ -294,9 +297,9 @@ export function Activity({
           />
         </label>
         <label className="operator-field">
-          <span>Request result</span>
+          <span>{REQUEST_RESULT_LABEL}</span>
           <Picker
-            label="Activity result"
+            label={REQUEST_RESULT_LABEL}
             value={outcome}
             onChange={(choice) => setOutcome(choice as ActivityResult | '')}
             options={[

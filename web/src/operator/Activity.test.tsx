@@ -57,8 +57,12 @@ describe('Activity summary pages', () => {
     expect(screen.getByRole('columnheader', { name: 'Request result' })).toBeVisible();
     expect(screen.getByRole('columnheader', { name: 'Entry channel' })).toBeVisible();
     expect(screen.getByText(/target may belong to a different owner/)).toBeVisible();
-    await chooseOptionValue(user, screen.getByLabelText('Activity channel'), 'api');
-    await chooseOptionValue(user, screen.getByLabelText('Activity result'), 'succeeded');
+    await chooseOptionValue(user, screen.getByRole('button', { name: 'Entry channel' }), 'api');
+    await chooseOptionValue(
+      user,
+      screen.getByRole('button', { name: 'Request result' }),
+      'succeeded',
+    );
     fireEvent.change(screen.getByLabelText('Recorded from (SGT)'), {
       target: { value: '2026-11-28T16:00' },
     });
