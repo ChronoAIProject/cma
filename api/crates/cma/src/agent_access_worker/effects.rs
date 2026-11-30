@@ -77,6 +77,14 @@ impl AgentAccessWorker {
             .or(record.progress.pause_operation_id.as_ref())
             .ok_or(AgentAccessError::Invalid)?;
         require_latest_operation(sandbox, expected)?;
+        if !matches_approved_scope(sandbox, record.approved_services()?) {
+            tracing::info!(
+                sandbox_id = %sandbox.id,
+                access_request_id = %record.id,
+                "Sandbox service scope differs from owner approval"
+            );
+            return Err(AgentAccessError::Invalid);
+        }
         if !self.connections_ready(record).await? {
             return Ok(());
         }
@@ -119,13 +127,7 @@ impl AgentAccessWorker {
         let Some(runtime) = &sandbox.runtime else {
             return Ok(());
         };
-        if !sandbox.credential.delivered
-            || current.generation <= floor
-            || !record
-                .approved_services()?
-                .iter()
-                .all(|service| sandbox.credential.effective_reaches().contains(service))
-        {
+        if !sandbox.credential.delivered || current.generation <= floor {
             return Ok(());
         }
         let mut progress = record.progress.clone();
@@ -141,6 +143,10 @@ impl AgentAccessWorker {
             .await?;
         Ok(())
     }
+}
+
+fn matches_approved_scope(sandbox: &Sandbox, approved: &[layer2_core::ServiceId]) -> bool {
+    sandbox.credential.effective_reaches() == approved
 }
 
 fn require_latest_operation(sandbox: &Sandbox, expected: &str) -> Result<(), AgentAccessError> {
@@ -169,6 +175,22 @@ pub(super) fn settled(sandbox: &Sandbox) -> bool {
 mod tests {
     use super::*;
     use crate::store::agent_access_fixtures;
+
+    #[test]
+    fn consented_revival_requires_exact_approved_scope() {
+        use layer2_core::ServiceId;
+        let mut sandbox = agent_access_fixtures::sandbox("scope");
+        let approved = [ServiceId::new("approved-service")];
+        sandbox.credential.reaches.clear();
+        assert!(!matches_approved_scope(&sandbox, &approved));
+        sandbox.credential.reaches = approved.to_vec();
+        assert!(matches_approved_scope(&sandbox, &approved));
+        sandbox
+            .credential
+            .reaches
+            .push(ServiceId::new("extra-service"));
+        assert!(!matches_approved_scope(&sandbox, &approved));
+    }
 
     #[test]
     fn a_newer_completed_lifecycle_cannot_leave_old_access_work_applying() {

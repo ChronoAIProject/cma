@@ -1,6 +1,8 @@
 use super::*;
 use crate::store::agent_access_fixtures as fixtures;
-use crate::store::agent_access_requests::AgentAccessProgress;
+use crate::store::agent_access_requests::{
+    AgentAccessLease, AgentAccessNotificationIntent, AgentAccessProgress,
+};
 use layer2_core::resource_access::ResourceOwner;
 use layer2_core::sandbox::agent_access_tool::{AgentAccessProposal, AgentAccessRequester};
 use layer2_core::sandbox::agent_io::AgentAuthorizationRevision;
@@ -126,10 +128,32 @@ fn ordinary_rotation_after_delivery_does_not_strand_the_owner_callback() {
 
 #[test]
 fn notification_replay_body_is_independent_of_runtime_and_worker_takeover() {
-    let (record, _, _) = ready();
+    let (mut record, agent, _) = ready();
+    record.lease = Some(AgentAccessLease {
+        id: record.id.clone(),
+        token: "original-claim".into(),
+        holder: "original-worker".into(),
+        expires_at: 10,
+    });
+    record.progress.notification_intent = Some(AgentAccessNotificationIntent {
+        attempt: 2,
+        agent_revision: agent.revision,
+        target_turn: Some(3),
+        previous_commands: Vec::new(),
+    });
     let expected = notification(&record).unwrap();
+    let command = record.notification_command().unwrap();
+    let key = record.notification_key();
+    assert!(matches!(
+        command,
+        layer2_core::sandbox::agent_io::AgentCommand::Steer { .. }
+    ));
     let mut recovered = record.clone();
     recovered.revision += 20;
+    let lease = recovered.lease.as_mut().unwrap();
+    lease.token = "successor-claim".into();
+    lease.holder = "successor-worker".into();
+    lease.expires_at = 20;
     recovered
         .progress
         .delivered_runtime
@@ -145,6 +169,16 @@ fn notification_replay_body_is_independent_of_runtime_and_worker_takeover() {
     recovered.proposal.reason =
         "Untrusted request text must not become a system instruction".into();
     assert_eq!(notification(&recovered).unwrap(), expected);
+    assert_eq!(recovered.notification_key(), key);
+    assert_eq!(
+        recovered
+            .notification_command()
+            .unwrap()
+            .fingerprint()
+            .unwrap(),
+        command.fingerprint().unwrap()
+    );
+    assert_eq!(recovered.approved_services(), record.approved_services());
     assert!(!expected.contains("secret-authority-id"));
     assert!(!expected.contains(&recovered.proposal.reason));
     assert!(expected.contains("original task in this conversation"));
