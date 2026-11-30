@@ -251,6 +251,10 @@ export function mergeTranscriptSnapshot(
   const activeRunId = useSnapshotState ? snapshot.activeRunId : current.activeRunId;
   return settleLiveRecovery({
     ...result,
+    livePrefixUnverifiedRun:
+      activeRunId === current.livePrefixUnverifiedRun && !replacedLiveRuns.has(activeRunId ?? '')
+        ? current.livePrefixUnverifiedRun
+        : undefined,
     title: useSnapshotState ? (snapshot.title ?? current.title) : (current.title ?? snapshot.title),
     ownerTitle: useSnapshotState
       ? (snapshot.ownerTitle ?? current.ownerTitle)
