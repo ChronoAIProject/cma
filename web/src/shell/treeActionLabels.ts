@@ -113,6 +113,23 @@ export function duplicateActionTargetLabels(
   return labels;
 }
 
+/**
+ * Extracts the disambiguation suffix (parent context and/or short ID) from a
+ * target label produced by `duplicateActionTargetLabels`.
+ */
+export function actionTargetContext(
+  label: string,
+  actionTargetLabel: string | undefined,
+): string | undefined {
+  if (actionTargetLabel === undefined) return undefined;
+  const prefix = `${label}, `;
+  return actionTargetLabel.startsWith(prefix)
+    ? actionTargetLabel.slice(prefix.length)
+    : actionTargetLabel !== label
+      ? actionTargetLabel
+      : undefined;
+}
+
 export function sandboxTreeActionLabels(
   groups: readonly { readonly items: readonly TreeProps['items'][number][] }[],
   route: TreeProps['route'],

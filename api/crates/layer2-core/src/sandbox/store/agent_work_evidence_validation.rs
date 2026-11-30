@@ -325,6 +325,11 @@ pub(super) fn validate_evidence(
             mutation.agent_logs.as_slice(),
             [AgentLogKind::Stopped { reason }]
                 | [AgentLogKind::TurnInterrupted { .. }, AgentLogKind::Stopped { reason }]
+                | [
+                    AgentLogKind::TurnInterrupted { .. },
+                    AgentLogKind::FirstMessageChanged { state: crate::sandbox::FirstMessageDelivery::Failed, .. },
+                    AgentLogKind::Stopped { reason },
+                ]
                 if next.stop_reason.as_ref().is_some_and(|stop| stop.as_str() == reason)
         ),
         PublicationKind::Delete => {

@@ -45,6 +45,7 @@ pub(super) struct NativeBackend {
     pub recovery_code: Arc<Mutex<Option<&'static str>>>,
     pub recovery_response: Arc<Mutex<Option<Vec<u8>>>>,
     pub replace_after_history: Arc<AtomicBool>,
+    pub fail_close_transiently: Arc<AtomicBool>,
     pub status_override: Arc<Mutex<Option<layer3_adapter::RuntimeStatus>>>,
     pub close_transport:
         Arc<Mutex<Option<Arc<layer3_adapter::hosted::ProviderHostedControlTransport>>>>,
@@ -359,6 +360,13 @@ impl HostedBackend for NativeBackend {
         if let Some((transport, target)) = self.retirement_exchange(handle, &request) {
             use layer3_adapter::hosted::HostedControlTransport;
             return transport.exchange(&target, request).await;
+        }
+        if matches!(request, RequestFrame::CloseAgent(_))
+            && self.fail_close_transiently.load(Ordering::SeqCst)
+        {
+            return Err(layer3_adapter::AdapterError::Unavailable(
+                "fixture close was interrupted".into(),
+            ));
         }
         if matches!(request, RequestFrame::PrepareWorkspace(_))
             && self.interrupted_workspace.load(Ordering::SeqCst)

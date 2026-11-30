@@ -4,19 +4,20 @@ use std::time::{Duration, SystemTime};
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{
     AgentReopenGuard, SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope,
-    SandboxMutationGuard, SandboxStoreError, WorktreeStore,
+    SandboxMutationGuard, SandboxStoreError,
 };
 use layer2_core::sandbox::{
-    Agent, AgentLogKind, AgentStatus, AgentWorkReceipt, AgentWorkStep, FirstMessageDelivery,
-    Sandbox, SandboxEventKind, SandboxWorkStep, Worktree, WorktreeStatus,
+    AgentLogKind, AgentStatus, AgentWorkReceipt, AgentWorkStep, FirstMessageDelivery, Sandbox,
+    SandboxEventKind, SandboxWorkStep,
 };
-use layer3_adapter::{reopen_diagnostics::Trace, AgentOpenRequest};
+use layer3_adapter::AgentOpenRequest;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use super::super::support::{runtime, WorkerFailure};
 use super::super::SandboxWorker;
 use super::checkpoint::pinned_checkpoint;
+use super::reopen_publisher::{measure, relay_trace};
 use super::reopen_refusal::within_deadline;
 use super::support::{lifecycle_lease, model_error};
 use crate::sandbox::live_agents::{LiveAgentAttachment, LiveAgentRegistryError};
@@ -41,7 +42,12 @@ impl SandboxWorker {
         if let Some(failure) = self.staging_runtime_update_refusal(&sandbox) {
             return self.handle_lifecycle_failure(sandbox, failure, now).await;
         }
-        if let Err(failure) = self.reconcile_retired_runtime_paths(&sandbox, now).await {
+        if let Err(failure) = measure(
+            "retired_path_cleanup",
+            self.reconcile_retired_runtime_paths(&sandbox, now),
+        )
+        .await
+        {
             return self.handle_lifecycle_failure(sandbox, failure, now).await;
         }
         let Some(runtime) = runtime(&sandbox) else {
@@ -59,12 +65,16 @@ impl SandboxWorker {
             Ok(_) => unreachable!("archive recovery was matched"),
             Err(failure) => return self.handle_lifecycle_failure(sandbox, failure, now).await,
         };
-        let agents = self.lifecycle_agents(&sandbox).await?;
-        let live = match validate_reopen_set(&sandbox, &agents, checkpoint) {
+        let agents = measure("participant_agents", self.lifecycle_agents(&sandbox)).await?;
+        let live = match measure("participant_validation", async {
+            validate_reopen_set(&sandbox, &agents, checkpoint)
+        })
+        .await
+        {
             Ok(live) => live,
             Err(failure) => return self.handle_lifecycle_failure(sandbox, failure, now).await,
         };
-        let worktrees = self.lifecycle_worktrees(&live).await?;
+        let worktrees = measure("participant_worktrees", self.lifecycle_worktrees(&live)).await?;
         let generation = match sandbox
             .runtime
             .as_ref()
@@ -92,20 +102,25 @@ impl SandboxWorker {
         let deadline = if live.is_empty() {
             Instant::now()
         } else {
-            self.conversation_reopen_deadline(&sandbox).await?
+            measure(
+                "reopen_deadline",
+                self.conversation_reopen_deadline(&sandbox),
+            )
+            .await?
         };
         for agent in &live {
-            let refusal = match self.reopen_refusal_fence(&sandbox, agent).await {
-                Ok(refusal) => refusal,
-                Err(error) => {
-                    rollback_attachments(self, &attachments);
-                    return Err(error);
-                }
-            };
+            let refusal =
+                match measure("reopen_refusal", self.reopen_refusal_fence(&sandbox, agent)).await {
+                    Ok(refusal) => refusal,
+                    Err(error) => {
+                        rollback_attachments(self, &attachments);
+                        return Err(error);
+                    }
+                };
             let prove_refusal = refusal.is_some();
             if let Some(relay) = self.reopen_relay.get() {
                 let relay = relay.upgrade().ok_or(SandboxStoreError::Conflict)?;
-                let trace = Trace::new(uuid::Uuid::new_v4(), "publisher");
+                let trace = relay_trace(agent);
                 match within_deadline(
                     deadline,
                     trace
@@ -398,28 +413,6 @@ impl SandboxWorker {
                 .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
         }
         Ok(())
-    }
-
-    async fn lifecycle_worktrees(
-        &self,
-        agents: &[&Agent],
-    ) -> Result<BTreeMap<layer2_core::AgentId, Worktree>, SandboxStoreError> {
-        let mut worktrees = BTreeMap::new();
-        for agent in agents {
-            let worktree =
-                WorktreeStore::get_worktree(self.dependencies.store.as_ref(), &agent.worktree_id)
-                    .await?
-                    .ok_or(SandboxStoreError::NotFound)?;
-            if worktree.status != WorktreeStatus::Ready
-                || agent.validate_prerequisites(&worktree).is_err()
-            {
-                return Err(SandboxStoreError::Corrupt(
-                    "restored agent worktree lineage is invalid".into(),
-                ));
-            }
-            worktrees.insert(agent.id.clone(), worktree);
-        }
-        Ok(worktrees)
     }
 
     async fn conversation_reopen_deadline(
