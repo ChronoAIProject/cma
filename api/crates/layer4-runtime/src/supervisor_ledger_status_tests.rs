@@ -132,10 +132,11 @@ async fn observation_is_negotiated_read_only_and_does_not_wait_for_the_effect_ga
         .build()
         .unwrap();
     let mut baseline = None;
+    let not_accepted = format!("{RUNTIME_LEDGER_STATUS_MEDIA_TYPE};q=0");
     for accept in [
         "application/json",
         RUNTIME_LEDGER_STATUS_MEDIA_TYPE,
-        "application/vnd.cma.runtime-ledger-status.v1+json;q=0",
+        not_accepted.as_str(),
         "application/json",
     ] {
         let response = client
@@ -155,19 +156,56 @@ async fn observation_is_negotiated_read_only_and_does_not_wait_for_the_effect_ga
             }
         );
         let bytes = response.bytes().await.unwrap();
-        if let Some(observation) =
-            RuntimeLedgerObservation::decode(&bytes, &fixture.request()).unwrap()
-        {
-            assert!(supported);
+        if supported {
+            let observation = RuntimeLedgerObservation::decode(&bytes, &fixture.request())
+                .expect("expected a contract-4 ledger observation");
             let RuntimeLedgerStatus::Indexed { counters } = observation.ledger else {
                 panic!("expected indexed counters")
             };
             assert_eq!(counters.operations, 0);
             assert_eq!(counters.maximum_bytes, 1024 * 1024 * 1024);
-            assert_eq!(counters.emergency_remaining_bytes, 16 * 1024 * 1024);
-            assert_eq!(counters.normal_outstanding_limit, 1024);
+            assert!(counters.allocated_bytes > 0);
+            assert_eq!(counters.receipt_scopes, 0);
+            assert_eq!(counters.terminal, 0);
+            assert_eq!(counters.max_terminal_per_scope, 0);
+            assert_eq!(counters.admitted, 0);
+            assert_eq!(counters.started, 0);
+            assert_eq!(counters.indeterminate, 0);
+            assert_eq!(
+                layer3_adapter::RuntimeLedgerCounters::TERMINAL_RETENTION_PER_SCOPE,
+                256
+            );
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(value["runtime_contract"], "4");
+            let fields = value["ledger"]["counters"].as_object().unwrap();
+            assert_eq!(
+                fields
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<std::collections::BTreeSet<_>>(),
+                std::collections::BTreeSet::from([
+                    "admitted",
+                    "allocated_bytes",
+                    "authority",
+                    "indeterminate",
+                    "logical_processes",
+                    "max_terminal_per_scope",
+                    "maximum_bytes",
+                    "operations",
+                    "receipt_scopes",
+                    "revision",
+                    "started",
+                    "store_id",
+                    "terminal",
+                ])
+            );
         } else {
-            assert!(!supported);
+            assert!(RuntimeLedgerObservation::decode(&bytes, &fixture.request()).is_err());
+            let ResponseFrame::RuntimeStatus(status) = serde_json::from_slice(&bytes).unwrap()
+            else {
+                panic!("expected ordinary runtime status");
+            };
+            status.validate_for(&fixture.request()).unwrap();
             if let Some(original) = &baseline {
                 assert_eq!(original, &bytes);
             } else {
