@@ -36,6 +36,7 @@ export default defineConfig({
     'agent-v2-queued.check.ts',
     'agent-v2-queued-edit.check.ts',
     'agent-v2-composer.check.ts',
+    'agent-concrete-models.check.ts',
     'agent-v2-attachment-copy.check.ts',
     'agent-v2-attachment-names.check.ts',
     'agent-deferred-send.check.ts',
