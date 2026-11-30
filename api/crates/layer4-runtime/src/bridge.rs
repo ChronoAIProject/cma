@@ -8,8 +8,7 @@ use layer3_adapter::agent_capacity_recovery::{
     CapacityRecoveryConfirmation, CapacityRecoveryError, CapacityRecoveryNativeProof,
     CapacityRecoveryRequest,
 };
-use layer3_adapter::AgentLaunch;
-use tokio::io::{AsyncReadExt as _, BufReader};
+use layer3_adapter::{AgentLaunch, ConversationId};
 use tokio::sync::{mpsc, Mutex};
 
 #[path = "bridge_observation.rs"]
@@ -43,6 +42,11 @@ const OUTPUT_ACKNOWLEDGED: u8 = 2;
 pub(crate) enum Outbound {
     Frame(Vec<u8>),
     Gap { frames: usize },
+}
+
+pub(crate) enum StartupConversation<'a> {
+    New,
+    Load(&'a ConversationId),
 }
 
 #[derive(Default)]
@@ -100,6 +104,7 @@ pub(crate) struct Bridge {
     ended: tokio::sync::watch::Sender<bool>,
     writer_session_root: Option<i32>,
     observation: Option<Arc<Mutex<observation::NativeObservation>>>,
+    startup: Arc<observation::Startup>,
     capacity_recovery: Mutex<recovery::LeaseState>,
     stale_turn: Option<Arc<Mutex<Option<stale_turn::Stop>>>>,
 }
@@ -160,15 +165,19 @@ impl Bridge {
             .then(|| Arc::new(Mutex::new(None)));
         let observation = (recovery_enabled || stale_turn.is_some())
             .then(|| Arc::new(Mutex::new(observation::NativeObservation::default())));
+        let startup = Arc::new(observation::Startup::default());
         input::spawn_writer_with_diagnostics(stdin, input_rx, Some(open_diagnostics.clone()));
-        let reader = spawn_reader(
+        let reader = observation::spawn_reader(
             stdout,
             output.clone(),
             Arc::clone(&pending),
             Arc::clone(&retained_output),
-            observation.clone(),
-            stale_turn.clone(),
-            open_diagnostics.clone(),
+            observation::OutputObserver {
+                native: observation.clone(),
+                stale_turn: stale_turn.clone(),
+                diagnostics: open_diagnostics.clone(),
+                startup: startup.clone(),
+            },
         );
         observation::spawn_diagnostics(stderr, open_diagnostics);
         observation::spawn_reaper(child, managed, ended.clone());
@@ -183,6 +192,7 @@ impl Bridge {
             ended,
             writer_session_root,
             observation,
+            startup,
             capacity_recovery: Mutex::new(recovery::LeaseState::default()),
             stale_turn,
         })
@@ -297,113 +307,6 @@ impl Drop for Bridge {
         // process exit. Once the supervisor and every attachment release it,
         // a full journal has no possible consumer and its waiter must end.
         self.reader.abort();
-    }
-}
-
-fn spawn_reader(
-    stdout: tokio::process::ChildStdout,
-    output: tokio::sync::broadcast::Sender<Outbound>,
-    pending: Arc<Mutex<Pending>>,
-    retained_output: Arc<OutputRetention>,
-    observation: Option<Arc<Mutex<observation::NativeObservation>>>,
-    stale_turn: Option<Arc<Mutex<Option<stale_turn::Stop>>>>,
-    open_diagnostics: Arc<OpenDiagnostics>,
-) -> tokio::task::AbortHandle {
-    let reader = tokio::spawn(async move {
-        let mut stdout = BufReader::new(stdout);
-        let mut chunk = [0_u8; 8 * 1024];
-        let mut frame = Vec::new();
-        let mut discarding = false;
-        loop {
-            let read = match stdout.read(&mut chunk).await {
-                Ok(0) => break,
-                Ok(read) => read,
-                Err(error) => {
-                    tracing::warn!(%error, "agent bridge output failed");
-                    retained_output.gap().await;
-                    break;
-                }
-            };
-            for byte in &chunk[..read] {
-                if *byte == b'\n' {
-                    if discarding {
-                        retained_output.gap().await;
-                        pending.lock().await.gap();
-                    } else {
-                        open_diagnostics.output(&frame);
-                        publish(
-                            std::mem::take(&mut frame),
-                            &output,
-                            &pending,
-                            &retained_output,
-                            &observation,
-                            stale_turn.as_deref(),
-                        )
-                        .await;
-                    }
-                    frame.clear();
-                    discarding = false;
-                } else if !discarding {
-                    if frame.len() == MAX_FRAME_BYTES {
-                        frame.clear();
-                        discarding = true;
-                    } else {
-                        frame.push(*byte);
-                    }
-                }
-            }
-        }
-        if discarding {
-            retained_output.gap().await;
-            pending.lock().await.gap();
-        } else if !frame.is_empty() {
-            if stale_turn.is_some() {
-                // A partially delivered fence cannot establish the end of output.
-                retained_output.gap().await;
-            } else {
-                open_diagnostics.output(&frame);
-                publish(
-                    frame,
-                    &output,
-                    &pending,
-                    &retained_output,
-                    &observation,
-                    None,
-                )
-                .await;
-            }
-        }
-        retained_output.finish().await;
-    });
-    reader.abort_handle()
-}
-
-async fn publish(
-    frame: Vec<u8>,
-    output: &tokio::sync::broadcast::Sender<Outbound>,
-    pending: &Arc<Mutex<Pending>>,
-    retained_output: &OutputRetention,
-    observation: &Option<Arc<Mutex<observation::NativeObservation>>>,
-    stale_turn: Option<&Mutex<Option<stale_turn::Stop>>>,
-) {
-    if let (Some(stale_turn), Some(observation)) = (stale_turn, observation) {
-        if stale_turn::observe_fence(stale_turn, retained_output, observation, &frame).await {
-            return;
-        }
-    }
-    if let Some(observation) = observation {
-        // A full output window can await an ACK. Mark the in-flight boundary
-        // instead of holding a state lock across backpressure.
-        observation.lock().await.pending_output = true;
-        retained_output.retain(&frame).await;
-        let mut observed = observation.lock().await;
-        observed.output(&frame);
-        observed.pending_output = false;
-    } else {
-        retained_output.retain(&frame).await;
-    }
-    if output.send(Outbound::Frame(frame.clone())).is_err() {
-        pending.lock().await.push(frame);
     }
 }
 
