@@ -98,6 +98,7 @@ async fn reachable_receiver_advances_persisted_close_without_releasing_quota() {
             step: AgentWorkStep::CloseProcess
         }
     ));
+    assert!(rfc3339_at(SystemTime::now()) < before.work.ready_at);
     assert!(closed
         .work
         .receipts
