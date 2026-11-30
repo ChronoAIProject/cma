@@ -118,8 +118,6 @@ impl Fixture {
 
     async fn fail_command(&self, commands: &[&str], count: i32, mut action: Document) {
         self.inserts.lock().unwrap().clear();
-        self.fence_trace.lock().unwrap().commands.clear();
-        self.fence_trace.lock().unwrap().requests.clear();
         action.insert("appName", &self.app);
         action.insert("failCommands", commands.to_vec());
         self.admin
@@ -178,7 +176,10 @@ impl Fixture {
         crate::store::work_publication::scope(
             store,
             authority.run(
-                async { Ok(self.writer.reserve(allocation).await) },
+                async {
+                    *self.fence_trace.lock().unwrap() = FenceTrace::default();
+                    Ok(self.writer.reserve(allocation).await)
+                },
                 || async {
                     store
                         .renew_sandbox_authority(
