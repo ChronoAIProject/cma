@@ -135,3 +135,168 @@ async fn clone_depth_limits_the_actual_git_history() {
     }
     std::fs::remove_dir_all(home).unwrap();
 }
+
+fn stage_request() -> layer3_adapter::wire::v4::InitializeWorkspacePayload {
+    use layer3_adapter::wire::v4::{CommandPlan, InitializeWorkspacePayload, WorkspacePlan};
+    InitializeWorkspacePayload {
+        rt_op_id: "a".repeat(64),
+        workspace: WorkspacePlan {
+            workspace_id: "workspace-original".into(),
+            name: "notes".into(),
+            source: WorkspaceSource::Init,
+            clone_depth: 1,
+            repository_connection_id: None,
+        },
+        setup: CommandPlan {
+            commands: vec!["printf 'setup\\n' >> setup.log".into()],
+            timeout_seconds: 5,
+            total_timeout_seconds: 10,
+            output_limit_bytes: 1024,
+        },
+    }
+}
+
+#[tokio::test]
+async fn v4_workspace_clone_checkpoint_skips_second_clone() {
+    let home = root("v4-clone-replay");
+    let source = fixture(&home);
+    let config = crate::config::RuntimeConfig::for_test(home.clone());
+    let mut request = stage_request();
+    request.workspace.source = WorkspaceSource::Clone {
+        url: source.to_string_lossy().into_owned(),
+        reference: Some("trunk".into()),
+    };
+    let prepared = staging::prepare_checkpoint(&config, &request)
+        .await
+        .unwrap();
+    let checkout = home
+        .join(".cma/staging")
+        .join(&request.rt_op_id)
+        .join("checkout")
+        .join("notes");
+    let original = resolve_commit(&checkout, &GitRunner::new(true), "HEAD")
+        .await
+        .unwrap();
+    assert!(!checkout.join("setup.log").exists());
+    drop(prepared);
+    std::fs::remove_dir_all(source).unwrap();
+    let receipt = staging::prepare(&config, &request)
+        .await
+        .unwrap()
+        .publish()
+        .unwrap();
+    assert_eq!(receipt.rt_op_id, request.rt_op_id);
+    assert_eq!(receipt.workspace.resolved_commit, original);
+    assert_eq!(
+        std::fs::read(home.join("notes/setup.log")).unwrap(),
+        b"setup\n"
+    );
+    assert_eq!(
+        std::fs::read(home.join("notes/README.md")).unwrap(),
+        b"fixture\n"
+    );
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[tokio::test]
+async fn v4_workspace_setup_reply_loss_never_reruns_script() {
+    let home = root("v4-replay");
+    let config = crate::config::RuntimeConfig::for_test(home.clone());
+    let request = stage_request();
+    let initial = staging::prepare(&config, &request).await.unwrap();
+    assert!(!home.join("notes").exists());
+    // Reopen the persisted SetupDone state without executing setup again.
+    drop(initial);
+    let stage = staging::prepare(&config, &request).await.unwrap();
+    let receipt = stage.publish().unwrap();
+    let replay = staging::prepare(&config, &request)
+        .await
+        .unwrap()
+        .publish()
+        .unwrap();
+    assert_eq!(receipt, replay);
+    assert_eq!(receipt.rt_op_id, request.rt_op_id);
+    assert_eq!(
+        std::fs::read(home.join("notes/setup.log")).unwrap(),
+        b"setup\n"
+    );
+    assert!(!home.join("notes/stage.json").exists());
+    let mut changed = request;
+    changed.setup.commands.push("false".into());
+    assert!(staging::prepare(&config, &changed).await.is_err());
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[tokio::test]
+async fn v4_workspace_publish_crash_recovers_exact_receipt() {
+    let home = root("v4-publish");
+    let config = crate::config::RuntimeConfig::for_test(home.clone());
+    let request = stage_request();
+    let prepared = staging::prepare(&config, &request).await.unwrap();
+    let checkout = home
+        .join(".cma/staging")
+        .join(&request.rt_op_id)
+        .join("checkout")
+        .join("notes");
+    let commit = resolve_commit(&checkout, &GitRunner::new(true), "HEAD")
+        .await
+        .unwrap();
+    // Fault boundary after durable rename and before recording Published.
+    crate::fs_durability::rename_noreplace(&checkout, &home.join("notes")).unwrap();
+    drop(prepared);
+    let receipt = staging::prepare(&config, &request)
+        .await
+        .unwrap()
+        .publish()
+        .unwrap();
+    assert_eq!(receipt.workspace.resolved_commit, commit);
+    assert_eq!(
+        receipt.workspace.workspace_id,
+        request.workspace.workspace_id
+    );
+    assert_eq!(receipt.setup_commands.len(), 1);
+    assert_eq!(
+        std::fs::read(home.join("notes/setup.log")).unwrap(),
+        b"setup\n"
+    );
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[tokio::test]
+async fn v4_workspace_setup_failure_leaves_no_final_path() {
+    let home = root("v4-setup-failure");
+    let config = crate::config::RuntimeConfig::for_test(home.clone());
+    let mut request = stage_request();
+    request.setup.commands = vec!["printf partial > partial.log; exit 7".into()];
+    assert_eq!(
+        staging::prepare(&config, &request)
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "command_failed"
+    );
+    assert!(!home.join("notes").exists());
+    assert_eq!(
+        staging::prepare(&config, &request)
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "workspace_setup_indeterminate"
+    );
+    // The fixture has no surviving command process. Production passes this
+    // boundary only after the owning supervisor joins its writers.
+    staging::discard(&config, &request).unwrap();
+    assert_eq!(trash::sweep_once(home.clone(), 1).await.unwrap(), 1);
+    assert!(!home.join("notes").exists());
+    assert_eq!(
+        staging::prepare(&config, &request)
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "workspace_setup_indeterminate"
+    );
+    std::fs::remove_dir_all(home).unwrap();
+}

@@ -10,6 +10,15 @@ use crate::failure::{Result, RuntimeError};
 use crate::git::GitRunner;
 use crate::paths::{path_is_directory, safe_component, validate_selector};
 
+// The contract-4 dispatcher adopts these shared primitives as part of the
+// coordinated runtime cutover.
+#[path = "workspace_staging.rs"]
+#[allow(dead_code)]
+pub(crate) mod staging;
+#[path = "workspace_trash.rs"]
+#[allow(dead_code)]
+pub(crate) mod trash;
+
 pub(crate) fn validate_clone_depth(depth: u32) -> Result<()> {
     if !(1..=1_000).contains(&depth) {
         return Err(RuntimeError::rejected(
