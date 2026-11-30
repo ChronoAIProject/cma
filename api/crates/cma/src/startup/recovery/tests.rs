@@ -310,8 +310,15 @@ pub(super) mod mongo {
         let mut authenticated = url::Url::parse(uri).unwrap();
         authenticated.set_username(user).unwrap();
         authenticated.set_password(Some(&password)).unwrap();
+        let connection_options: Vec<_> = authenticated
+            .query_pairs()
+            .filter(|(key, _)| !key.eq_ignore_ascii_case("authSource"))
+            .map(|(key, value)| (key.into_owned(), value.into_owned()))
+            .collect();
         authenticated
             .query_pairs_mut()
+            .clear()
+            .extend_pairs(connection_options)
             .append_pair("authSource", db.name());
         authenticated
     }
@@ -328,7 +335,7 @@ pub(super) mod mongo {
             let uri =
                 std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB required");
             let options = ClientOptions::parse(&uri).await.unwrap();
-            assert!(options.credential.is_none() && options.repl_set_name.is_some());
+            assert!(options.repl_set_name.is_some());
             assert!(options.hosts.iter().all(|host| matches!(host,
                 mongodb::options::ServerAddress::Tcp {host, ..}
                     if matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1")
