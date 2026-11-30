@@ -47,7 +47,7 @@ fn digest(rows: &[SourceRow]) -> Vec<u8> {
 #[tokio::test]
 async fn retirement_source_comparison_preserves_all_five_tables_and_exact_bytes() {
     let fixture = Fixture::new();
-    let ledger = fixture.open(true).await;
+    let ledger = fixture.open_historical(true).await;
     live(&ledger, &fixture).await;
     ledger.storage.call(|db| {
         db.execute("UPDATE operations SET identity=CAST(CAST(identity AS TEXT)||' ' AS BLOB),record=CAST(CAST(record AS TEXT)||' ' AS BLOB)", []).unwrap();
@@ -86,7 +86,7 @@ async fn retirement_source_comparison_refuses_raw_column_drift_without_revision_
         "UPDATE logical_processes SET cwd=cwd||'x'",
     ] {
         let fixture = Fixture::new();
-        let ledger = fixture.open(true).await;
+        let ledger = fixture.open_historical(true).await;
         live(&ledger, &fixture).await;
         let (context, rows) = capture(&ledger).await;
         let config = fixture.config.clone();
@@ -129,7 +129,7 @@ async fn retirement_source_comparison_refuses_missing_rows_and_changed_context()
         "UPDATE metadata SET store_id=randomblob(16)",
     ] {
         let fixture = Fixture::new();
-        let ledger = fixture.open(true).await;
+        let ledger = fixture.open_historical(true).await;
         live(&ledger, &fixture).await;
         let (context, rows) = capture(&ledger).await;
         ledger
@@ -154,7 +154,7 @@ async fn retirement_source_comparison_refuses_missing_rows_and_changed_context()
 #[tokio::test]
 async fn retirement_source_comparison_refuses_empty_duplicate_unordered_and_oversized_pages() {
     let fixture = Fixture::new();
-    let ledger = fixture.open(true).await;
+    let ledger = fixture.open_historical(true).await;
     live(&ledger, &fixture).await;
     let (context, rows) = capture(&ledger).await;
     let mut reversed = rows.clone();
@@ -191,7 +191,7 @@ async fn retirement_source_comparison_refuses_empty_duplicate_unordered_and_over
 #[tokio::test]
 async fn retirement_source_comparison_rechecks_after_an_unrelated_admitted_effect() {
     let fixture = Fixture::new();
-    let ledger = fixture.open(true).await;
+    let ledger = fixture.open_historical(true).await;
     live(&ledger, &fixture).await;
     let (context, rows) = capture(&ledger).await;
     ledger
@@ -216,7 +216,7 @@ async fn retirement_source_comparison_rechecks_after_an_unrelated_admitted_effec
 async fn retirement_source_query_failure_preserves_database_and_emergency_reserve() {
     for table in ["metadata", "operations"] {
         let fixture = Fixture::new();
-        let ledger = fixture.open(true).await;
+        let ledger = fixture.open_historical(true).await;
         live(&ledger, &fixture).await;
         let (context, rows) = capture(&ledger).await;
         ledger
@@ -261,6 +261,6 @@ async fn retirement_source_query_failure_preserves_database_and_emergency_reserv
             .await
             .unwrap();
         ledger.close().await.unwrap();
-        fixture.open(false).await.close().await.unwrap();
+        fixture.open_historical(false).await.close().await.unwrap();
     }
 }

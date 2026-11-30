@@ -1,4 +1,5 @@
 use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
 
 use super::{budget, invalid, processes, storage_error};
 use crate::config::RuntimeConfig;
@@ -161,6 +162,46 @@ pub(super) fn finish(db: &Connection, config: &RuntimeConfig, record: &Record) -
     .map_err(|_| storage_error())?;
     processes::update(db, config, record)?;
     budget::finish(db, &scope, stored.normal)
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum MutationOutcome {
+    Completed { receipt: serde_json::Value },
+    Failed { code: String, detail: String },
+    Indeterminate { code: String, detail: String },
+}
+
+impl MutationOutcome {
+    pub(super) fn state(&self) -> i64 {
+        match self {
+            Self::Completed { .. } => 2,
+            Self::Failed { .. } => 3,
+            Self::Indeterminate { .. } => 4,
+        }
+    }
+
+    pub(super) fn encode(&self) -> Result<Vec<u8>> {
+        match self {
+            Self::Completed { receipt } if !receipt.is_object() => return Err(invalid()),
+            Self::Failed { code, detail } | Self::Indeterminate { code, detail }
+                if code.is_empty()
+                    || code.len() > 128
+                    || detail.chars().count() > 1_024
+                    || !code
+                        .bytes()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_') =>
+            {
+                return Err(invalid());
+            }
+            _ => {}
+        }
+        let bytes = serde_json::to_vec(self).map_err(|_| invalid())?;
+        if bytes.len() > 1024 * 1024 {
+            return Err(invalid());
+        }
+        Ok(bytes)
+    }
 }
 
 fn status_number(status: Status) -> i64 {

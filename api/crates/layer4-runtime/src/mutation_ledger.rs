@@ -21,6 +21,15 @@ pub(crate) mod retirement_inventory;
 pub(crate) use queries::ProcessFilter;
 #[cfg(test)]
 mod processes_tests;
+// The fenced runtime dispatcher consumes this interface at the Pod A cutover.
+mod ring;
+#[cfg(test)]
+mod ring_tests;
+pub(crate) use fence::MutationScope;
+pub(crate) use journal::MutationOutcome;
+pub(crate) use ring::{
+    Descendants, Fenced, Mutation, MutationEntry, MutationLifetime, MutationPermit,
+};
 mod schema;
 #[cfg(test)]
 mod scope_budget_tests;
@@ -49,6 +58,21 @@ impl Ledger {
         store: &str,
     ) -> Result<()> {
         schema::verify_fresh(db, config, store)
+    }
+
+    /// The format publisher owns source validation, stage isolation and durable rename.
+    #[allow(dead_code)]
+    pub(crate) async fn upgrade_staged_indexed_copy(
+        stage: PathBuf,
+        config: RuntimeConfig,
+        pages: u32,
+        source_store: String,
+    ) -> Result<()> {
+        let storage = Storage::open(stage, false, pages)
+            .await?
+            .validate(move |db| schema::upgrade_staged(db, &config, &source_store))
+            .await?;
+        storage.close().await
     }
 
     pub(crate) async fn open(
@@ -135,7 +159,6 @@ impl Ledger {
                 }
                 if new_normal {
                     crate::ledger_storage::reserve::require(&directory)?;
-                    budget::check(&transaction, config.generation)?;
                 }
                 budget::revision(&transaction)?;
                 transaction.commit().map_err(|_| storage_error())

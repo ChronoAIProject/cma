@@ -11,7 +11,7 @@ use crate::mutation_authority::ResourceKey;
 use crate::mutation_journal::{Operation, Record, Status};
 
 #[path = "retirement_accounting.rs"]
-mod accounting;
+pub(super) mod accounting;
 #[path = "retirement_auxiliary.rs"]
 mod auxiliary;
 #[path = "retirement_binary.rs"]

@@ -268,3 +268,82 @@ async fn failed_extra_barrier_then_namespace_loss_recovers_started_without_repea
     );
     ledger.close().await.unwrap();
 }
+
+#[tokio::test]
+async fn v4_terminal_write_fault_rolls_back_rank_and_eviction() {
+    let fixture = Fixture::new();
+    let vfs = Vfs::new();
+    let ledger = open(&fixture, &vfs, true).await;
+    let scope = MutationScope::Sandbox;
+    let outcome = || MutationOutcome::Completed {
+        receipt: serde_json::json!({"verified":true}),
+    };
+    let request = |n| super::ring_tests::mutation(scope.clone(), n, "publish");
+    for n in 1..=256 {
+        let permit = ledger.admit_mutation(n, request(n)).await.unwrap().unwrap();
+        ledger.begin_mutation(&permit).await.unwrap().unwrap();
+        ledger
+            .finish_mutation(&permit, outcome())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    let last = ledger
+        .admit_mutation(257, request(257))
+        .await
+        .unwrap()
+        .unwrap();
+    ledger.begin_mutation(&last).await.unwrap().unwrap();
+    vfs.state.arm(Event::JournalWrite);
+    assert_eq!(
+        ledger
+            .finish_mutation(&last, outcome())
+            .await
+            .unwrap_err()
+            .code,
+        "mutation_ledger_storage_hold"
+    );
+    assert!(vfs.state.events().contains(&Event::JournalWrite));
+    ledger.close().await.unwrap();
+
+    let ledger = open(&fixture, &vfs, false).await;
+    let first = ledger
+        .admit_mutation(257, request(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        ledger.begin_mutation(&first).await.unwrap().unwrap(),
+        MutationEntry::Settled(_)
+    ));
+    let last = ledger
+        .admit_mutation(257, request(257))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        ledger.begin_mutation(&last).await.unwrap().unwrap(),
+        MutationEntry::Started
+    ));
+    ledger
+        .finish_mutation(&last, outcome())
+        .await
+        .unwrap()
+        .unwrap();
+    ledger
+        .storage
+        .call(|db| {
+            let evidence: (i64, i64, i64) = db
+                .query_row(
+                    "SELECT count(*),min(terminal_rank),max(terminal_rank) FROM mutation_receipts",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .unwrap();
+            assert_eq!(evidence, (256, 2, 257));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    ledger.close().await.unwrap();
+}

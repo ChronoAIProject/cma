@@ -12,3 +12,67 @@ pub(super) fn decode(value: &[u8]) -> Result<u64> {
     }
     Ok(fence)
 }
+
+use rusqlite::{Connection, OptionalExtension};
+use serde::Serialize;
+
+use super::{invalid, storage_error};
+use crate::failure::RuntimeError;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum MutationScope {
+    Sandbox,
+    Workspace { workspace: String },
+    AgentSlot { workspace: String, slot: String },
+}
+
+impl MutationScope {
+    pub(super) fn key(&self) -> Result<String> {
+        let valid =
+            |id: &str| !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control);
+        match self {
+            Self::Workspace { workspace } if !valid(workspace) => return Err(invalid()),
+            Self::AgentSlot { workspace, slot } if !valid(workspace) || !valid(slot) => {
+                return Err(invalid());
+            }
+            _ => {}
+        }
+        serde_json::to_string(self).map_err(|_| invalid())
+    }
+
+    pub(super) fn parent_barriers(&self, db: &Connection) -> Result<[i64; 2]> {
+        let barrier = |parent: Self| -> Result<i64> {
+            let state: Option<(i64, bool)> = db
+                .query_row(
+                    "SELECT barrier,blocked FROM mutation_scopes WHERE scope=?",
+                    [parent.key()?],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .map_err(|_| storage_error())?;
+            match state {
+                Some((_, true)) => Err(parent_superseded()),
+                Some((barrier, false)) => Ok(barrier),
+                None => Ok(0),
+            }
+        };
+        match self {
+            Self::Sandbox => Ok([0, 0]),
+            Self::Workspace { .. } => Ok([barrier(Self::Sandbox)?, 0]),
+            Self::AgentSlot { workspace, .. } => Ok([
+                barrier(Self::Sandbox)?,
+                barrier(Self::Workspace {
+                    workspace: workspace.clone(),
+                })?,
+            ]),
+        }
+    }
+}
+
+pub(super) fn parent_superseded() -> RuntimeError {
+    RuntimeError::rejected(
+        "runtime_mutation_parent_superseded",
+        "the parent resource no longer authorizes this mutation",
+    )
+}
