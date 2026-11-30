@@ -87,6 +87,7 @@ export function App() {
       <LegalConsentDialog
         key={`${identity.user.id}:${legalTerms.version}`}
         terms={legalTerms}
+        owner={identity.user.id}
         client={client.legalConsent}
         onSignOut={() => void signOut()}
       >
