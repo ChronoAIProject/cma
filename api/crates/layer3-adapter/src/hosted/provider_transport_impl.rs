@@ -154,7 +154,7 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
             opened.relay.abort();
             return Err(crate::agent_capacity_recovery::CapacityRecoveryError::IdentityConflict);
         }
-        self.register_link(key, epochs, opened, ownership)
+        self.register_link_with_fence(key, epochs, opened, ownership, Some(request.writer_fence))
             .await
             .map_err(|_| crate::agent_capacity_recovery::CapacityRecoveryError::Unavailable)
             .map(|channel| (channel, proof.confirmation))
@@ -365,7 +365,8 @@ impl super::super::HostedControlTransport for super::ProviderHostedControlTransp
                 "runtime attached another conversation".into(),
             ));
         }
-        self.register_link(key, epochs, opened, ownership).await
+        self.register_link_with_fence(key, epochs, opened, ownership, Some(authority_fence))
+            .await
     }
 
     async fn retire(&self, handle: &RuntimeHandle) -> crate::Result<()> {

@@ -87,6 +87,7 @@ struct BoundRuntime {
 #[derive(Clone)]
 struct ActiveLink {
     id: u64,
+    authority_fence: Option<u64>,
     bridge: Arc<Bridge>,
     reader: tokio::task::AbortHandle,
     relay: tokio::task::AbortHandle,
@@ -184,12 +185,25 @@ impl ProviderHostedControlTransport {
         )
     }
 
+    #[cfg(test)]
     async fn register_link(
         &self,
         key: (RuntimeHandle, AgentSlot),
         epochs: (u64, u64),
         opened: OpenedBridge,
         ownership: Option<ownership::ReceiverLease>,
+    ) -> crate::Result<ConversationChannel> {
+        self.register_link_with_fence(key, epochs, opened, ownership, None)
+            .await
+    }
+
+    async fn register_link_with_fence(
+        &self,
+        key: (RuntimeHandle, AgentSlot),
+        epochs: (u64, u64),
+        opened: OpenedBridge,
+        ownership: Option<ownership::ReceiverLease>,
+        authority_fence: Option<u64>,
     ) -> crate::Result<ConversationChannel> {
         let OpenedBridge {
             channel,
@@ -220,6 +234,7 @@ impl ProviderHostedControlTransport {
                 key.clone(),
                 ActiveLink {
                     id,
+                    authority_fence,
                     bridge: Arc::clone(&bridge),
                     reader: reader_abort,
                     relay: relay_abort,
@@ -246,8 +261,16 @@ impl ProviderHostedControlTransport {
         Ok(channel)
     }
 
-    async fn link_stamp(&self, key: &(RuntimeHandle, AgentSlot)) -> LinkStamp {
-        self.state.lock().await.link_stamp(key)
+    async fn mutation_close_stamp(
+        &self,
+        key: &(RuntimeHandle, AgentSlot),
+        originating_fence: u64,
+    ) -> Option<LinkStamp> {
+        let state = self.state.lock().await;
+        let fence = state.links.get(key)?.authority_fence?;
+        // Only a strictly older link is a proven target. A receipt replay
+        // carries renewed authority and cannot identify a same-fence link.
+        (fence < originating_fence).then(|| state.link_stamp(key))
     }
 
     async fn close_link_at(&self, key: (RuntimeHandle, AgentSlot), stamp: LinkStamp) {
@@ -274,7 +297,7 @@ impl ProviderHostedControlTransport {
     #[cfg(test)]
     async fn close_link(&self, handle: &RuntimeHandle, agent_id: &AgentSlot) {
         let key = (handle.clone(), agent_id.clone());
-        let stamp = self.link_stamp(&key).await;
+        let stamp = self.state.lock().await.link_stamp(&key);
         self.close_link_at(key, stamp).await;
     }
 

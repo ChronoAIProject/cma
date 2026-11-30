@@ -38,6 +38,21 @@ pub enum HostedMutationReceipt {
 }
 
 impl HostedMutation {
+    pub(super) fn control_request(&self) -> Option<v4::ControlRequest> {
+        Some(match self {
+            Self::PrepareResources(request) => {
+                v4::ControlRequest::PrepareAgentResources(Box::new(request.clone()))
+            }
+            Self::Restart(request) => v4::ControlRequest::RestartAgent(request.clone()),
+            Self::Stop(request) => v4::ControlRequest::StopAgent(request.clone()),
+            Self::InstallSkill(request) => v4::ControlRequest::InstallSkill(request.clone()),
+            Self::RotateCredential(request) => {
+                v4::ControlRequest::RotateCredential(request.clone())
+            }
+            _ => return None,
+        })
+    }
+
     pub(super) fn encode(&self) -> crate::Result<Vec<u8>> {
         #[derive(serde::Serialize)]
         struct ControlBody<T> {
@@ -106,6 +121,18 @@ impl HostedMutation {
             Self::Stop(request) => Some(&request.request.slot),
             Self::InstallSkill(request) => Some(&request.request.install.agent_id),
             _ => None,
+        }
+    }
+}
+
+impl From<v4::ControlResponse> for HostedMutationReceipt {
+    fn from(response: v4::ControlResponse) -> Self {
+        match response {
+            v4::ControlResponse::PrepareAgentResources(receipt) => Self::PrepareResources(receipt),
+            v4::ControlResponse::RestartAgent(receipt) => Self::Restart(receipt),
+            v4::ControlResponse::StopAgent(receipt) => Self::Stop(receipt),
+            v4::ControlResponse::InstallSkill(receipt) => Self::InstallSkill(receipt),
+            v4::ControlResponse::RotateCredential(receipt) => Self::RotateCredential(receipt),
         }
     }
 }

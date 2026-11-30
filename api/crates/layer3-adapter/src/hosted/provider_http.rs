@@ -60,21 +60,47 @@ pub(super) fn decode_control_bytes(
         .map_err(|_| AdapterError::Rejected("runtime control response is malformed".into()))
 }
 
-pub(super) fn mutation_identity_conflict(bytes: &[u8]) -> Option<AdapterError> {
+pub(super) fn decode_mutation_failure(
+    status: http::StatusCode,
+    bytes: &[u8],
+    install_skill: bool,
+) -> Option<AdapterError> {
     #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
     struct Failure<'a> {
         t: &'a str,
         code: &'a str,
+        detail: &'a str,
         retryable: bool,
     }
+    if !matches!(
+        status,
+        http::StatusCode::BAD_REQUEST | http::StatusCode::SERVICE_UNAVAILABLE
+    ) {
+        return None;
+    }
     let failure: Failure<'_> = serde_json::from_slice(bytes).ok()?;
-    (failure.t == "failure"
-        && !failure.retryable
+    if failure.t != "failure"
+        || failure.retryable != (status == http::StatusCode::SERVICE_UNAVAILABLE)
+    {
+        return None;
+    }
+    if !failure.retryable
         && matches!(
             failure.code,
             "runtime_mutation_replay_mismatch" | "mutation_authority_conflict"
-        ))
-    .then(|| AdapterError::OperationIdentityConflict(failure.code.to_owned()))
+        )
+    {
+        return Some(AdapterError::OperationIdentityConflict(
+            failure.code.to_owned(),
+        ));
+    }
+    Some(super::reply::classify_failure(
+        failure.code,
+        failure.detail,
+        failure.retryable,
+        install_skill,
+    ))
 }
 
 pub(super) fn runtime_failure(failure: WireFailure) -> AdapterError {
@@ -86,7 +112,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_exact_nonretryable_identity_codes_enable_reconnect_compatibility() {
+    fn only_exact_nonretryable_identity_codes_report_an_identity_conflict() {
         for (code, retryable, conflict) in [
             ("mutation_authority_conflict", false, true),
             ("runtime_mutation_replay_mismatch", false, true),
@@ -103,7 +129,12 @@ mod tests {
                 "retryable": retryable,
             }))
             .unwrap();
-            let error = mutation_identity_conflict(&bytes);
+            let status = if retryable {
+                http::StatusCode::SERVICE_UNAVAILABLE
+            } else {
+                http::StatusCode::BAD_REQUEST
+            };
+            let error = decode_mutation_failure(status, &bytes, false);
             assert_eq!(
                 matches!(error, Some(AdapterError::OperationIdentityConflict(_))),
                 conflict

@@ -26,17 +26,41 @@ impl ProviderHostedControlTransport {
         let close_target = match mutation {
             HostedMutation::Stop(_) | HostedMutation::PurgeSlot(_) => {
                 let key = (handle.clone(), slot.expect("slot-scoped mutation").clone());
-                let stamp = self.link_stamp(&key).await;
-                Some((key, stamp))
+                self.mutation_close_stamp(&key, provenance.originating_fence)
+                    .await
+                    .map(|stamp| (key, stamp))
             }
             _ => None,
         };
+        let receipt = self.mutation_receipt(handle, mutation, provenance).await?;
+        if let Some((key, stamp)) = close_target {
+            self.close_link_at(key, stamp).await;
+        }
+        Ok(receipt)
+    }
+
+    async fn mutation_receipt(
+        &self,
+        handle: &RuntimeHandle,
+        mutation: &HostedMutation,
+        provenance: &crate::wire::v4::MutationProvenance,
+    ) -> crate::Result<HostedMutationReceipt> {
+        if let Some(router) = &self.owner_router {
+            if let Some(request) = mutation.control_request() {
+                if let Some(response) = router.route_v4(handle, &request).await {
+                    let receipt = HostedMutationReceipt::from(response?);
+                    control_correlation::validate_mutation(mutation, &receipt)?;
+                    return Ok(receipt);
+                }
+            }
+        }
         let endpoint = self.endpoint(handle).await?;
         if self.binding(handle).await?.sandbox_id != provenance.runtime.sandbox_id {
             return Err(AdapterError::Rejected(
                 "runtime mutation target differs from the bound sandbox".into(),
             ));
         }
+        let slot = mutation.slot();
         let authority = crate::owner_protocol::current_authority();
         let receiver = match (slot, authority.as_ref()) {
             (Some(slot), Some(authority)) if authority.owner().agent_id == slot.as_str() => {
@@ -55,11 +79,7 @@ impl ProviderHostedControlTransport {
                 || self.mutation_http(&endpoint, url, body, mutation),
             )
             .await?;
-        let receipt = decode_mutation(&endpoint, mutation, status, &bytes)?;
-        if let Some((key, stamp)) = close_target {
-            self.close_link_at(key, stamp).await;
-        }
-        Ok(receipt)
+        decode_mutation(&endpoint, mutation, status, &bytes)
     }
 
     async fn mutation_http(
@@ -180,14 +200,16 @@ fn decode_mutation(
     status: http::StatusCode,
     bytes: &[u8],
 ) -> crate::Result<HostedMutationReceipt> {
-    use super::super::provider_http::mutation_identity_conflict;
+    use super::super::provider_http::decode_mutation_failure;
     use super::control::guarded_close_telemetry::decode_guarded_mutation;
     use crate::wire::v4::{ControlResponse, MutationRefusal};
     let (fence, operation_id, _) = request.authority();
-    if status.is_client_error() {
-        if let Some(conflict) = mutation_identity_conflict(bytes) {
-            return Err(conflict);
-        }
+    if let Some(failure) = decode_mutation_failure(
+        status,
+        bytes,
+        matches!(request, HostedMutation::InstallSkill(_)),
+    ) {
+        return Err(failure);
     }
 
     // Tagged companion replies contain the same fenced receipt in their data
@@ -389,10 +411,10 @@ pub(super) fn attachment_settings() -> HostedAgentOpenSettings {
 
 #[cfg(test)]
 pub(super) async fn serve_retained_open(
-    listener: tokio::net::TcpListener,
+    listener: &tokio::net::TcpListener,
     token: &str,
     receipt: &crate::wire::v4::OpenAgentCompleteReceipt,
-) {
+) -> tokio_tungstenite::WebSocketStream<tokio::net::TcpStream> {
     use futures_util::{SinkExt as _, StreamExt as _};
     use serde_json::json;
     use tokio_tungstenite::tungstenite::{
@@ -474,4 +496,5 @@ pub(super) async fn serve_retained_open(
         assert_eq!(&ack[1..17], stream_id.as_bytes());
         assert_eq!(&ack[17..], &cursor.to_be_bytes());
     }
+    socket
 }
