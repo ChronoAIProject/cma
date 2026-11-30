@@ -1,7 +1,7 @@
 use super::{commit_transaction, unavailable, CommitOutcome, Intent, MongoError};
 use super::{MongoNativePoolAdmission, RegisterError};
 use crate::store::sandbox_mongo::{
-    abort_with_acknowledgment, is_confirmed_body_retry, transient_retry_delay,
+    confirm_precommit_abort, is_transaction_write_conflict, transient_retry_delay, WorkFenceAbort,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::store::WorkAuthority;
@@ -10,8 +10,6 @@ use mongodb::error::{ErrorKind, WriteFailure};
 use mongodb::ClientSession;
 
 const MAX_ATTEMPTS: usize = 3;
-const WRITE_CONFLICT: i32 = 112;
-const NO_SUCH_TRANSACTION: i32 = 251;
 
 struct AttemptFailure {
     error: AdapterError,
@@ -64,14 +62,18 @@ impl MongoNativePoolAdmission {
             retryable: false,
         })?;
         let mut session = self
-            .open_session()
+            .open_session(WorkFenceAbort::ConfirmWriteConflict)
             .await
             .map_err(|failure| AttemptFailure {
                 error: unavailable(),
                 phase: failure.phase,
-                outcome: "unavailable",
+                outcome: if failure.confirmed_fence_abort {
+                    "aborted"
+                } else {
+                    "unavailable"
+                },
                 code: failure.code,
-                retryable: false,
+                retryable: failure.confirmed_fence_abort,
             })?;
         if let Err(error) = self.register(intent, permit, &mut session).await {
             return Err(settle_body_failure(&mut session, error).await);
@@ -79,7 +81,7 @@ impl MongoNativePoolAdmission {
         let (driver, outcome, retryable) = match commit_transaction(&mut session).await {
             CommitOutcome::Committed => return Ok(()),
             CommitOutcome::Retry(error) => {
-                let conflict = write_conflict(&error);
+                let conflict = is_transaction_write_conflict(&error);
                 (error, "aborted", conflict)
             }
             CommitOutcome::Unknown(error) => (error, "unknown", false),
@@ -101,19 +103,12 @@ async fn settle_body_failure(session: &mut ClientSession, error: RegisterError) 
         RegisterError::Permit(driver) => ("permit", driver),
     };
     let code = driver_code(driver);
-    let conflict = write_conflict(driver);
+    let conflict = is_transaction_write_conflict(driver);
     let (outcome, abort_ok) = if conflict {
-        // MongoDB can discard the transaction on the failing body command.
-        // NoSuchTransaction from its explicit abort confirms nothing can commit.
-        match abort_with_acknowledgment(session).await {
-            Ok(()) => ("aborted", true),
-            Err(error)
-                if matches!(error.kind.as_ref(), ErrorKind::Command(command)
-                if command.code == NO_SUCH_TRANSACTION) =>
-            {
-                ("aborted", true)
-            }
-            Err(_) => ("abort_unknown", false),
+        if confirm_precommit_abort(session).await {
+            ("aborted", true)
+        } else {
+            ("abort_unknown", false)
         }
     } else {
         ("failed", session.abort_guarded().await.is_ok())
@@ -129,10 +124,6 @@ async fn settle_body_failure(session: &mut ClientSession, error: RegisterError) 
         code,
         retryable: conflict && abort_ok,
     }
-}
-
-fn write_conflict(error: &MongoError) -> bool {
-    driver_code(error) == Some(WRITE_CONFLICT) && is_confirmed_body_retry(error)
 }
 
 fn driver_code(error: &MongoError) -> Option<i32> {
