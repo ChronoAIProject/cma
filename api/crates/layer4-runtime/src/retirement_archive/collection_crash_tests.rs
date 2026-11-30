@@ -43,13 +43,46 @@ async fn collection_process_exit_before_and_after_ack_reopens_for_exact_completi
             String::from_utf8_lossy(&output.stderr)
         );
         let archive = fixture.collection(false).await;
-        assert_eq!(archive.require_ready().await.is_err(), stop == "source");
+        let awaiting_ack = stop == "source";
+        assert_eq!(archive.require_ready().await.is_err(), awaiting_ack);
+        assert_eq!(
+            archive
+                .pending_collection(intent.binding.clone())
+                .await
+                .unwrap(),
+            awaiting_ack.then(|| reference.clone())
+        );
+        assert_eq!(
+            archive
+                .read_collection(intent.binding.clone(), reference.clone())
+                .await
+                .unwrap()
+                .originals(),
+            intent.bytes.each_ref().map(Vec::as_slice)
+        );
+        let indexed = archive.verify_indexed(intent.proof.clone()).await.unwrap();
+        assert_eq!(indexed.records, u64::from(intent.proof.records));
+        assert_eq!(indexed.complete, !awaiting_ack);
+        let durable_receipt = archive
+            .collection_completion(intent.binding.clone(), reference.clone())
+            .await
+            .unwrap();
+        assert_eq!(durable_receipt.is_none(), awaiting_ack);
         archive.close().await.unwrap();
         let source = fixture.source(false).await;
         let before = source.snapshot().await.unwrap();
         assert_eq!((before.operations, before.authority), (0, 0));
         source.close().await.unwrap();
         let first = fixture.finish(&intent, reference.clone()).await;
+        assert_eq!(first.source_sha256, intent.proof.source_sha256);
+        assert_eq!(first.before_revision, intent.context.revision().unwrap());
+        assert_eq!(
+            first.after_revision,
+            u64::try_from(before.revision).unwrap()
+        );
+        if let Some(durable_receipt) = durable_receipt {
+            assert_eq!(durable_receipt, first);
+        }
         assert_eq!(fixture.finish(&intent, reference).await, first);
         let source = fixture.source(false).await;
         assert_eq!(source.snapshot().await.unwrap(), before);

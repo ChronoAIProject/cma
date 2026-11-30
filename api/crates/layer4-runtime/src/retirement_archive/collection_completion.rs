@@ -2,10 +2,12 @@
 //! of its one pending slot. A source commit is never inferred from absent rows.
 use layer3_adapter::runtime_ledger_maintenance::LedgerBindingV1;
 use rusqlite::{params, Connection, OptionalExtension};
+use sha2::{Digest, Sha256};
 
 use super::collection_receipt::CollectionCompletion;
 use super::{collection, invalid, storage_error, Archive, CollectionReference, GroupProof};
-use crate::mutation_ledger::retirement_inventory::DeactivationReceipt;
+use crate::config::RuntimeConfig;
+use crate::mutation_ledger::retirement_inventory::{Context, DeactivationReceipt};
 use crate::{failure::Result, ledger_reclamation::CollectionEvidence};
 
 impl Archive {
@@ -51,7 +53,8 @@ impl Archive {
                 collection::require_slot(&tx, &reference.operation_id)?;
                 let receipt = super::existing(&tx, &proof)?.ok_or_else(invalid)?;
                 if receipt.complete { return Err(invalid()); }
-                super::indexed::verification::group(&tx, &config, &proof, &receipt, None)?;
+                let context = super::indexed::verification::group(&tx, &config, &proof, &receipt, None)?;
+                verify_source(&config, &evidence, &proof, &context, &expected)?;
                 super::require_reserve(&directory, anchor.as_deref())?;
                 let bytes = serde_json::to_vec(&expected).map_err(|_| invalid())?;
                 tx.execute("INSERT INTO collection_acknowledgements VALUES (?,?,?)",
@@ -81,7 +84,7 @@ impl Archive {
 
 pub(super) fn read(
     db: &Connection,
-    config: &crate::config::RuntimeConfig,
+    config: &RuntimeConfig,
     accepted: &LedgerBindingV1,
     reference: &CollectionReference,
 ) -> Result<Option<CollectionCompletion>> {
@@ -129,8 +132,9 @@ pub(super) fn read(
         return Err(invalid());
     }
     let receipt = super::existing(db, &proof)?.ok_or_else(invalid)?;
-    super::indexed::verification::group(db, config, &proof, &receipt, None)
+    let context = super::indexed::verification::group(db, config, &proof, &receipt, None)
         .map_err(|_| invalid())?;
+    verify_source(config, &evidence, &proof, &context, &completion)?;
     let still_pending: bool = db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM collection_pending WHERE operation_id=?)",
@@ -142,4 +146,23 @@ pub(super) fn read(
         return Err(invalid());
     }
     Ok(Some(completion))
+}
+
+fn verify_source(
+    config: &RuntimeConfig,
+    evidence: &CollectionEvidence,
+    proof: &GroupProof,
+    context: &Context,
+    completion: &CollectionCompletion,
+) -> Result<()> {
+    // An acknowledged source can predate the current runtime generation. Its
+    // archived context still has to match the binding and receipt exactly.
+    let scoped = context.scoped_config(config)?;
+    evidence.validate_source(&scoped, proof, context.revision()?)?;
+    let mut digest = Sha256::new();
+    context.hash_into(&mut digest);
+    if completion.before_sha256 != format!("{:x}", digest.finalize()) {
+        return Err(invalid());
+    }
+    Ok(())
 }
