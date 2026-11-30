@@ -400,96 +400,61 @@ pub(in crate::store) async fn verify(db: &Database) {
     assert_eq!(store.pending().await.unwrap().len(), DISCOVERY_BATCH);
 }
 
-pub(in crate::store) enum ReplayCase {
-    Storm,
-    Mismatch,
-    Terminal,
-}
-
-pub(in crate::store) async fn replay_case(
+pub(in crate::store) async fn assert_lost_commit_ack(
+    backend: &super::super::creation_outcomes::CreationOutcomes,
     db: &Database,
-    operations: &MongoAgentLifecycleStore,
-    facades: [axum::Router; 3],
-    covered_key: &str,
+    replay: axum::Router,
+    key: &str,
     body: &str,
-    case: ReplayCase,
 ) {
-    use crate::store::creation_outcomes::test_post as post;
+    use crate::agent_lifecycle::test_post;
+    use crate::store::creation_outcomes::routes_with_db;
     use axum::http::StatusCode;
-    use serde_json::Value;
 
-    let rows = db.collection::<Document>(COLLECTION);
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set");
+    let mut options = mongodb::options::ClientOptions::parse(uri).await.unwrap();
+    let app_name = format!("c1-commit-ack-{}", uuid::Uuid::new_v4().simple());
+    options.app_name = Some(app_name.clone());
+    let client = mongodb::Client::with_options(options).unwrap();
+    let scoped = client.database(db.name());
+    let (app, operations, _slots) = routes_with_db(backend, &scoped).await;
+
+    let admin = db.client().database("admin");
+    let armed = admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand",
+            "mode": "alwaysOn",
+            "data": {
+                "appName": app_name,
+                "failCommands": ["commitTransaction"],
+                "writeConcernError": { "code": 64, "errmsg": "fixture commit acknowledgment lost" },
+                "errorLabels": ["UnknownTransactionCommitResult"],
+            },
+        })
+        .await
+        .unwrap();
+    let response = test_post(app, key, body).await;
+    let released = admin
+        .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
+        .await
+        .unwrap();
+    assert!(released.get_i64("count").unwrap() > armed.get_i64("count").unwrap());
+    assert_eq!(response.0, StatusCode::ACCEPTED, "{:?}", response.1);
+    assert_eq!(test_post(replay, key, body).await, response);
+
+    let id = serde_json::from_slice::<serde_json::Value>(&response.1).unwrap();
+    let id = id["id"].as_str().unwrap();
     let owner = SubjectId::new("owner");
-    match case {
-        ReplayCase::Storm => {
-            let responses = futures_util::future::join_all(
-                (0..20).map(|n| post(facades[n % 3].clone(), "replay-storm", body)),
-            )
-            .await;
-            let (_, first) = &responses[0];
-            let original: Value = serde_json::from_slice(first).unwrap();
-            let id = original["id"].as_str().unwrap();
-            for (status, bytes) in responses {
-                assert_eq!(status, StatusCode::ACCEPTED);
-                assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap()["id"], id);
-            }
-            assert_eq!(rows.count_documents(doc! {}).await.unwrap(), 1);
-            assert!(operations.claim(id).await.unwrap().is_some());
-            assert!(operations.claim(id).await.unwrap().is_none());
-        }
-        ReplayCase::Mismatch => {
-            for key in ["replay-mismatch", covered_key] {
-                assert_eq!(
-                    post(facades[0].clone(), key, body).await.0,
-                    StatusCode::ACCEPTED
-                );
-                let filter = doc! { "owner": owner.as_str(), "key": key };
-                let before = rows.find_one(filter.clone()).await.unwrap().unwrap();
-                let changed = r#"{"name":"Changed input"}"#;
-                assert_eq!(
-                    post(facades[1].clone(), key, changed).await.0,
-                    StatusCode::UNPROCESSABLE_ENTITY
-                );
-                assert_eq!(rows.find_one(filter).await.unwrap(), Some(before));
-            }
-            assert_eq!(rows.count_documents(doc! {}).await.unwrap(), 2);
-        }
-        ReplayCase::Terminal => {
-            for (key, success) in [("replay-terminal", true), (covered_key, false)] {
-                let (status, bytes) = post(facades[0].clone(), key, body).await;
-                assert_eq!(status, StatusCode::ACCEPTED);
-                let created: Value = serde_json::from_slice(&bytes).unwrap();
-                let id = created["id"].as_str().unwrap();
-                let claimed = operations.claim(id).await.unwrap().unwrap();
-                let lease = claimed.lease().unwrap();
-                if success {
-                    operations.succeed(&lease, "fixture-agent").await.unwrap();
-                } else {
-                    use layer1_public::rest::creation_outcomes::RefusalCode;
-                    let fence = claimed.creation_fence.as_ref().unwrap();
-                    assert!(operations
-                        .fail_fenced_creation(
-                            &owner,
-                            &lease,
-                            fence,
-                            "fixture failure",
-                            None,
-                            RefusalCode::CreationFailed,
-                        )
-                        .await
-                        .unwrap());
-                }
-                let record = operations
-                    .read_for_owner(&owner, id)
-                    .await
-                    .unwrap()
-                    .unwrap();
-                let (status, bytes) = record.terminal_receipt().unwrap().unwrap();
-                let expected = (StatusCode::from_u16(status).unwrap(), bytes);
-                assert_eq!(post(facades[1].clone(), key, body).await, expected);
-                assert_eq!(post(facades[2].clone(), key, body).await, expected);
-                assert!(operations.claim(id).await.unwrap().is_none());
-            }
-        }
-    }
+    assert_eq!(
+        db.collection::<Document>(COLLECTION)
+            .count_documents(doc! { "owner": owner.as_str(), "key": key })
+            .await
+            .unwrap(),
+        1,
+    );
+    assert!(operations
+        .read_for_owner(&owner, id)
+        .await
+        .unwrap()
+        .is_some());
 }

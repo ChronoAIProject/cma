@@ -7,6 +7,8 @@
 #[path = "agent_lifecycle_submission.rs"]
 mod submission;
 pub(crate) use submission::payload_digest;
+#[cfg(test)]
+pub(crate) use submission::{replay_case, test_post, ReplayCase};
 
 use async_trait::async_trait;
 use layer1_public::rest::{

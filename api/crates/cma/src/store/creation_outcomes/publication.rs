@@ -478,21 +478,22 @@ async fn settle_lifecycle(
 }
 
 #[cfg(test)]
-pub(in crate::store) async fn routes(
-    store: &CreationOutcomes,
-) -> (
-    axum::Router,
-    std::sync::Arc<super::super::MongoAgentLifecycleStore>,
-    tokio::sync::OwnedSemaphorePermit,
-) {
-    let mut operations = super::super::MongoAgentLifecycleStore::open(&store.database)
-        .await
+pub(super) async fn routes(store: &CreationOutcomes) -> super::TestRoutes {
+    super::routes_with_db(store, &store.database).await
+}
+
+#[cfg(test)]
+pub(in crate::store) async fn read_operation(app: &axum::Router, id: &str) -> serde_json::Value {
+    use axum::{
+        body::{to_bytes, Body},
+        http::Request,
+    };
+    use tower::ServiceExt;
+    let request = Request::get(format!("/api/v1/agent-lifecycle/{id}"))
+        .body(Body::empty())
         .unwrap();
-    operations.creation_writer_epoch = Some(store.config.epoch.clone());
-    operations.creation_terminal_settlement_enabled = store.config.terminal_settlement;
-    let operations = std::sync::Arc::new(operations);
-    let (routes, slots) =
-        crate::agent_lifecycle::creation_test_router(&store.database, operations.clone()).await;
-    let backend: std::sync::Arc<dyn Backend> = std::sync::Arc::new(store.clone());
-    (routes.layer(axum::Extension(backend)), operations, slots)
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), 65_536).await.unwrap();
+    serde_json::from_slice(&bytes).unwrap()
 }

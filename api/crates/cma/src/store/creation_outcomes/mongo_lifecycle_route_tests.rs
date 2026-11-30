@@ -1,5 +1,7 @@
+use super::super::publication::read_operation;
 use super::*;
-use crate::store::isolation::agent_lifecycle_contract::{replay_case, ReplayCase};
+use crate::agent_lifecycle::{replay_case, ReplayCase};
+use crate::store::isolation::agent_lifecycle_contract::assert_lost_commit_ack;
 use axum::{
     body::{to_bytes, Body},
     http::Request,
@@ -15,9 +17,7 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 const BODY: &str = r#"{"name":"Fixture lifecycle"}"#;
-
-pub(super) use super::super::publication::routes;
-
+pub(super) use super::super::routes;
 pub(super) fn lifecycle_query(
     store: &CreationOutcomes,
     owner: &SubjectId,
@@ -58,17 +58,6 @@ pub(super) async fn submit(app: &Router, request: &LookupRequest) -> Value {
             .body(Body::from(BODY))
             .unwrap(),
         StatusCode::ACCEPTED,
-    )
-    .await
-}
-
-async fn read_operation(app: &Router, id: &str) -> Value {
-    call(
-        app,
-        Request::get(format!("/api/v1/agent-lifecycle/{id}"))
-            .body(Body::empty())
-            .unwrap(),
-        StatusCode::OK,
     )
     .await
 }
@@ -469,15 +458,19 @@ async fn check_replays(case: ReplayCase) {
     let (b, _, _b_slots) = routes(&second).await;
     let (c, _, _c_slots) = routes(&store).await;
     let covered = lifecycle_query(&store, &SubjectId::new("owner"), today, &"d".repeat(32));
+    let storm = matches!(case, ReplayCase::Storm);
     replay_case(
         &store.database,
         &operations,
-        [a, b, c],
+        [a.clone(), b, c],
         &covered.idempotency_key,
         BODY,
         case,
     )
     .await;
+    if storm {
+        assert_lost_commit_ack(&store, &store.database, a, &covered.idempotency_key, BODY).await;
+    }
     store.database.drop().await.unwrap();
 }
 
