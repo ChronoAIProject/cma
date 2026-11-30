@@ -49,6 +49,7 @@ export default defineConfig({
     'agent-short-viewport.check.ts',
     'agent-recovery-consistency.check.ts',
     'file-preview.check.ts',
+    'file-rename.check.ts',
     'file-upload-recovery.check.ts',
   ],
   workers: 1,

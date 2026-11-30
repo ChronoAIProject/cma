@@ -56,7 +56,7 @@ pub use routing::{
     ReplyLabel, RoutingPolicy, RoutingRule, RuleMatch, MAX_ADDITIONAL_CONSUMERS, MAX_MATCH_ENTRIES,
     MAX_MATCH_ENTRY_BYTES, MAX_RULES, MAX_TARGETS, ROUTING_POLICY_VERSION,
 };
-pub use secrets::{ChannelSecrets, Secret};
+pub use secrets::{ChannelSecrets, ChannelUpdateReceipt, Secret};
 pub use source_id::{SourceId, AGENT_SOURCE_ID};
 pub use whatsapp::WhatsappCredentials;
 mod sources;
