@@ -481,7 +481,7 @@ pub(super) async fn exercise_revive_release() {
 }
 
 #[cfg(test)]
-fn fixture_sandbox_fields(sandbox: &layer2_core::sandbox::Sandbox) -> Document {
+fn fixture_sandbox_fields(sandbox: &layer2_core::sandbox::Sandbox) -> mongodb::bson::Document {
     sandbox.validate().unwrap();
     let mut fields = crate::store::sandboxes::sandbox_document(sandbox, 1).unwrap();
     fields.remove("_id");
