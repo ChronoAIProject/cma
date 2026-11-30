@@ -114,9 +114,12 @@ pub(in crate::store) fn failure_update(
     id: &str,
     error: &str,
     failure: Option<AgentLifecycleFailure>,
+    code: RefusalCode,
 ) -> Result<Document, StoreError> {
-    let receipt =
-        TerminalReceipt::from_outcome(id, None, Some(error), failure.as_ref())?.into_bson()?;
+    let status =
+        (code == RefusalCode::SandboxLimitReached).then_some(StatusCode::TOO_MANY_REQUESTS);
+    let receipt = TerminalReceipt::from_outcome(id, None, Some(error), failure.as_ref(), status)?
+        .into_bson()?;
     let mut fields = doc! { "status": "failed", "phase": "failed", "error": error,
     "lease_token": Bson::Null, "lease_expires_at": Bson::Null, "updated_at": DateTime::now(),
     "terminal_receipt": receipt };
@@ -478,22 +481,13 @@ async fn settle_lifecycle(
 }
 
 #[cfg(test)]
-pub(super) async fn routes(store: &CreationOutcomes) -> super::TestRoutes {
+pub(in crate::store) async fn routes(store: &CreationOutcomes) -> TestRoutes {
     super::routes_with_db(store, &store.database).await
 }
 
 #[cfg(test)]
-pub(in crate::store) async fn read_operation(app: &axum::Router, id: &str) -> serde_json::Value {
-    use axum::{
-        body::{to_bytes, Body},
-        http::Request,
-    };
-    use tower::ServiceExt;
-    let request = Request::get(format!("/api/v1/agent-lifecycle/{id}"))
-        .body(Body::empty())
-        .unwrap();
-    let response = app.clone().oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let bytes = to_bytes(response.into_body(), 65_536).await.unwrap();
-    serde_json::from_slice(&bytes).unwrap()
-}
+pub(in crate::store) type TestRoutes = (
+    axum::Router,
+    std::sync::Arc<super::super::MongoAgentLifecycleStore>,
+    tokio::sync::OwnedSemaphorePermit,
+);

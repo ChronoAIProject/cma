@@ -458,3 +458,15 @@ pub(in crate::store) async fn assert_lost_commit_ack(
         .unwrap()
         .is_some());
 }
+
+impl MongoAgentLifecycleStore {
+    pub(crate) async fn fail(&self, lease: &LifecycleLease, error: &str) -> Result<(), StoreError> {
+        self.fail_with_metadata(
+            lease,
+            error,
+            None,
+            layer1_public::rest::creation_outcomes::RefusalCode::CreationFailed,
+        )
+        .await
+    }
+}

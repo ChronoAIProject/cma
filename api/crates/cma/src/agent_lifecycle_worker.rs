@@ -40,7 +40,7 @@ impl InlineAgentLifecycle {
         // A created association is already authoritative. A failure after
         // allocation must update the operation without rewriting that proof.
         self.operations
-            .fail_with_metadata(lease, message, failure)
+            .fail_with_metadata(lease, message, failure, code)
             .await
     }
 

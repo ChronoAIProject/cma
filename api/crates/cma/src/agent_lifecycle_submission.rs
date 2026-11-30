@@ -417,3 +417,19 @@ pub(crate) async fn replay_case(
         }
     }
 }
+
+#[cfg(test)]
+pub(crate) async fn read_operation(app: &axum::Router, id: &str) -> serde_json::Value {
+    use axum::{
+        body::{to_bytes, Body},
+        http::Request,
+    };
+    use tower::ServiceExt;
+    let request = Request::get(format!("/api/v1/agent-lifecycle/{id}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), 65_536).await.unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}

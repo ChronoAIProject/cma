@@ -397,6 +397,7 @@ impl MongoAgentLifecycleStore {
             Some(agent_id),
             None,
             None,
+            None,
         )?
         .into_bson()?;
         self.finish_claim(
@@ -480,18 +481,15 @@ impl MongoAgentLifecycleStore {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) async fn fail(&self, lease: &LifecycleLease, error: &str) -> Result<(), StoreError> {
-        self.fail_with_metadata(lease, error, None).await
-    }
-
     pub(crate) async fn fail_with_metadata(
         &self,
         lease: &LifecycleLease,
         error: &str,
         failure: Option<layer1_public::rest::AgentLifecycleFailure>,
+        code: layer1_public::rest::creation_outcomes::RefusalCode,
     ) -> Result<(), StoreError> {
-        let update = super::super::creation_outcomes::failure_update(&lease.id, error, failure)?;
+        let update =
+            super::super::creation_outcomes::failure_update(&lease.id, error, failure, code)?;
         self.finish_claim(lease, update).await
     }
 }

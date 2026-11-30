@@ -103,6 +103,7 @@ impl LifecycleRecord {
                     self.agent_id.as_deref(),
                     self.error.as_deref(),
                     self.failure.as_ref(),
+                    None,
                 )?,
             },
             _ => return Ok(None),
@@ -419,7 +420,7 @@ impl MongoAgentLifecycleStore {
             fence,
             &lease.id,
             &lease.token,
-            super::super::creation_outcomes::failure_update(&lease.id, message, failure)?,
+            super::super::creation_outcomes::failure_update(&lease.id, message, failure, code)?,
             code,
         )
         .await
@@ -447,6 +448,7 @@ impl MongoAgentLifecycleStore {
             &record.id,
             "Creation cancelled before Sandbox allocation",
             None,
+            layer1_public::rest::creation_outcomes::RefusalCode::CreationCancelled,
         )?;
         failure
             .get_document_mut("$set")

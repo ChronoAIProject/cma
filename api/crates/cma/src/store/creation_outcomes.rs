@@ -42,6 +42,7 @@ impl TerminalReceipt {
         agent_id: Option<&str>,
         error: Option<&str>,
         failure: Option<&AgentLifecycleFailure>,
+        status_override: Option<StatusCode>,
     ) -> Result<Self, StoreError> {
         #[derive(Serialize)]
         struct Body<'a> {
@@ -75,7 +76,7 @@ impl TerminalReceipt {
         })
         .map_err(|error| StoreError::Malformed(error.to_string()))?;
         Ok(Self {
-            status: i32::from(status.as_u16()),
+            status: i32::from(status_override.unwrap_or(status).as_u16()),
             body: Binary {
                 subtype: BinarySubtype::Generic,
                 bytes,
@@ -472,17 +473,13 @@ fn admission(
 }
 
 #[cfg(test)]
-type TestRoutes = (
-    axum::Router,
-    std::sync::Arc<super::MongoAgentLifecycleStore>,
-    tokio::sync::OwnedSemaphorePermit,
-);
-
-#[cfg(test)]
 pub(super) use publication::routes;
 
 #[cfg(test)]
-pub(super) async fn routes_with_db(store: &CreationOutcomes, database: &Database) -> TestRoutes {
+pub(super) async fn routes_with_db(
+    store: &CreationOutcomes,
+    database: &Database,
+) -> publication::TestRoutes {
     let mut operations = super::MongoAgentLifecycleStore::open(database)
         .await
         .unwrap();

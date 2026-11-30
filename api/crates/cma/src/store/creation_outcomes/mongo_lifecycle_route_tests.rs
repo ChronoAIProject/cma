@@ -1,6 +1,5 @@
-use super::super::publication::read_operation;
 use super::*;
-use crate::agent_lifecycle::{replay_case, ReplayCase};
+use crate::agent_lifecycle::{read_operation, replay_case, ReplayCase};
 use crate::store::isolation::agent_lifecycle_contract::assert_lost_commit_ack;
 use axum::{
     body::{to_bytes, Body},

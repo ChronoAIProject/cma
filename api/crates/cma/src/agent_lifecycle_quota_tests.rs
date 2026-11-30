@@ -214,6 +214,8 @@ async fn worker_quota_failure_metadata_is_gated_and_survives_restart() {
             },
         );
         assert_eq!(record.failure, expected);
+        let terminal = record.terminal_receipt().unwrap().unwrap();
+        assert_eq!(terminal.0, 429);
         let raw = db
             .collection::<Document>("agent_lifecycle_operations")
             .find_one(doc! {"_id":&receipt.id})
@@ -235,6 +237,7 @@ async fn worker_quota_failure_metadata_is_gated_and_survives_restart() {
         assert_eq!(replay.view().failure, expected);
         assert_eq!(replay.id, receipt.id);
         assert_eq!(replay.status, "failed");
+        assert_eq!(replay.terminal_receipt().unwrap().unwrap(), terminal);
         db.drop().await.unwrap();
     }
 }
