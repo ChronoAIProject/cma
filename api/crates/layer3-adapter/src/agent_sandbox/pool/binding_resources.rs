@@ -77,10 +77,10 @@ impl AgentSandboxPools {
         );
         let template = template.map_err(api_error)?;
         if let Some(template) = &template {
-            model::verify_identity(template, &desired)?;
             if template.uid().as_deref() != Some(&binding.template_uid) {
-                return Err(rejected("native pool template UID changed"));
+                return Err(crate::AdapterError::NativePoolBindingUidMismatch);
             }
+            model::verify_identity(template, &desired)?;
         }
         let pool = pool.map_err(api_error)?;
         // The persisted template UID is sufficient to reconstruct the expected
@@ -91,10 +91,10 @@ impl AgentSandboxPools {
         let desired_pool = if let Some(pool) = &pool {
             let desired_pool =
                 model::pool(&config, &binding.spec, &expected_template, target(pool)?)?;
-            model::verify_identity(pool, &desired_pool)?;
             if pool.uid().as_deref() != Some(&binding.uid) {
-                return Err(rejected("native pool UID changed"));
+                return Err(crate::AdapterError::NativePoolBindingUidMismatch);
             }
+            model::verify_identity(pool, &desired_pool)?;
             authority(pool)?;
             if template.is_none() {
                 retirement::admitting(pool)?;

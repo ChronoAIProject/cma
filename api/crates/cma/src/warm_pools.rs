@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 mod apply;
+pub(crate) use apply::OperatorResize;
 use apply::{reconcile_claimed, PoolApply};
 mod candidate;
 mod cold_retirement;
@@ -63,6 +64,8 @@ pub(crate) struct PoolTarget {
     pub binding: Option<NativePoolBinding>,
     pub target_replicas: u32,
     pub applied_revision: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator_resize: Option<OperatorResize>,
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reconciliation_failure: Option<WarmPoolFailure>,
@@ -382,6 +385,7 @@ impl WarmPoolAdministration for NativeWarmPools {
             plan,
             binding: None,
             applied_revision: 0,
+            operator_resize: None,
             error: None,
             reconciliation_failure: None,
             lease: None,
@@ -449,6 +453,7 @@ fn default_target(plan: NativePoolConfiguration, requested: ConfigureWarmPoolBod
         plan,
         binding: None,
         applied_revision: 0,
+        operator_resize: None,
         error: None,
         reconciliation_failure: None,
         lease: None,

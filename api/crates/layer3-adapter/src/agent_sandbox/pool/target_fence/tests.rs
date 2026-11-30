@@ -207,3 +207,76 @@ async fn invalid_target_is_rejected_before_provider_io() {
     }
     assert_eq!(fixture.state.lock().unwrap().calls.len(), before);
 }
+
+#[tokio::test]
+async fn operator_repairs_drift_only_for_a_newer_matching_or_zero_target() {
+    let fixture = Fixture::new().await;
+    let binding = fixture.client.configure(&spec(), 0).await.unwrap().binding;
+    fixture
+        .client
+        .resize_fenced(&binding, &target(1, 1))
+        .await
+        .unwrap();
+    fixture.edit("sandboxwarmpools", &binding.name, |row| {
+        row["spec"]["replicas"] = json!(3)
+    });
+    assert_eq!(
+        fixture
+            .client
+            .resize_fenced(&binding, &target(2, 3))
+            .await
+            .unwrap_err(),
+        AdapterError::NativePoolTargetWatermarkDrift,
+    );
+    assert_eq!(
+        fixture
+            .client
+            .resize_operator_fenced(&binding, &target(2, 4))
+            .await
+            .unwrap_err(),
+        AdapterError::NativePoolTargetWatermarkDrift,
+    );
+    fixture.lost("PATCH", "sandboxwarmpools");
+    fixture
+        .client
+        .resize_operator_fenced(&binding, &target(2, 3))
+        .await
+        .unwrap();
+    assert_eq!(retained_target(&fixture, &binding), target(2, 3));
+    fixture.edit("sandboxwarmpools", &binding.name, |row| {
+        row["spec"]["replicas"] = json!(2)
+    });
+    assert_eq!(
+        fixture
+            .client
+            .resize_operator_fenced(&binding, &target(2, 3))
+            .await
+            .unwrap_err(),
+        AdapterError::NativePoolTargetWatermarkDrift,
+    );
+    fixture
+        .client
+        .resize_operator_fenced(&binding, &target(3, 0))
+        .await
+        .unwrap();
+    assert_eq!(retained_target(&fixture, &binding), target(3, 0));
+    assert_eq!(
+        fixture
+            .client
+            .resize_operator_fenced(&binding, &target(2, 0))
+            .await
+            .unwrap_err(),
+        AdapterError::NativePoolTargetSuperseded,
+    );
+    fixture.edit("sandboxtemplates", &binding.template_name, |row| {
+        row["metadata"]["uid"] = json!("replacement-template")
+    });
+    assert_eq!(
+        fixture
+            .client
+            .resize_operator_fenced(&binding, &target(4, 0))
+            .await
+            .unwrap_err(),
+        AdapterError::NativePoolBindingUidMismatch,
+    );
+}

@@ -351,14 +351,14 @@ async fn pool_drift_observation_preserves_uid_retirement_and_healthy_plan_author
     });
     assert!(matches!(
         fixture.client.resize_fenced(&first, &resize).await,
-        Err(crate::AdapterError::Rejected(_))
+        Err(crate::AdapterError::NativePoolTargetSuperseded)
     ));
     assert!(matches!(
         fixture
             .client
             .observe_admitting_pool(&first, &resize, true)
             .await,
-        Err(crate::AdapterError::Rejected(_))
+        Err(crate::AdapterError::NativePoolTargetSuperseded)
     ));
     assert!(matches!(
         fixture
@@ -484,7 +484,7 @@ async fn recorded_pool_definition_absence_checks_surviving_identity() {
         };
         assert!(matches!(
             fixture.client.bound_resources(&binding).await,
-            Err(crate::AdapterError::Rejected(_))
+            Err(crate::AdapterError::NativePoolBindingUidMismatch)
         ));
         {
             let mut state = fixture.state.lock().unwrap();

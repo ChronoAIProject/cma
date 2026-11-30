@@ -41,7 +41,7 @@ impl MongoNativeWarmPools {
             fields.insert("applied_revision", target.revision);
             update.insert(
                 "$unset",
-                doc! {"preparation.pending_revision": "", "preparation.effect_until": ""},
+                doc! {"preparation.pending_revision": "", "preparation.effect_until": "", "operator_resize": ""},
             );
         }
         update.insert("$set", fields);

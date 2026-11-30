@@ -10,6 +10,8 @@ use crate::HomeVolumeAttachment;
 pub struct NativePoolDrain {
     pub homes: Vec<HomeVolumeAttachment>,
     pub claims: Vec<NativePoolClaim>,
+    /// Assigned Claims whose terminal Sandbox can no longer need the absent pair.
+    pub terminal_claim_uids: std::collections::BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,6 +224,14 @@ pub trait NativePoolControl: Send + Sync {
             "native pool target fencing is unavailable".into(),
         ))
     }
+    /// Apply a revision authorized by an explicit operator resize.
+    async fn resize_operator_fenced(
+        &self,
+        binding: &NativePoolBinding,
+        target: &super::NativePoolTarget,
+    ) -> Result<NativePoolStatus> {
+        self.resize_fenced(binding, target).await
+    }
     async fn claim(&self, request: &NativePoolClaimRequest) -> Result<NativePoolClaim>;
     async fn observe_claim(&self, original: &NativePoolClaim) -> Result<NativePoolClaim>;
     async fn adopt_home(&self, original: &NativePoolClaim) -> Result<HomeVolumeAttachment>;
@@ -282,8 +292,13 @@ impl NativePoolControl for AgentSandboxPools {
         binding: &NativePoolBinding,
         evidence: &NativePoolDrain,
     ) -> Result<NativePoolDrainStatus> {
-        self.request_spare_drain(binding, &evidence.homes, &evidence.claims)
-            .await
+        self.request_spare_drain_with_evidence(
+            binding,
+            &evidence.homes,
+            &evidence.claims,
+            &evidence.terminal_claim_uids,
+        )
+        .await
     }
     async fn retire_pool(
         &self,
@@ -358,6 +373,14 @@ impl NativePoolControl for AgentSandboxPools {
     ) -> Result<NativePoolStatus> {
         self.resize_fenced(binding, target).await
     }
+    async fn resize_operator_fenced(
+        &self,
+        binding: &NativePoolBinding,
+        target: &super::NativePoolTarget,
+    ) -> Result<NativePoolStatus> {
+        self.resize_operator_fenced(binding, target).await
+    }
+
     async fn claim(&self, request: &NativePoolClaimRequest) -> Result<NativePoolClaim> {
         self.claim(request).await
     }

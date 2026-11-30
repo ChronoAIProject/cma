@@ -11,6 +11,9 @@ mod control;
 mod discovery;
 mod dispatch_audit;
 mod drain;
+mod drain_observation;
+#[cfg(test)]
+mod drain_observation_tests;
 mod home;
 mod home_origin;
 mod metric_controller;

@@ -53,11 +53,23 @@ impl AgentSandboxPools {
     /// `SandboxWarmPool` with UID+resourceVersion preconditions, confirm it is
     /// absent, then foreground-delete each proven unclaimed spare `Sandbox`
     /// individually with UID+resourceVersion preconditions.
+    #[cfg(test)]
     pub(super) async fn request_spare_drain(
         &self,
         binding: &NativePoolBinding,
         homes: &[HomeVolumeAttachment],
+        claims: &[NativePoolClaim],
+    ) -> Result<NativePoolDrainStatus> {
+        self.request_spare_drain_with_evidence(binding, homes, claims, &BTreeSet::new())
+            .await
+    }
+
+    pub(super) async fn request_spare_drain_with_evidence(
+        &self,
+        binding: &NativePoolBinding,
+        homes: &[HomeVolumeAttachment],
         adopted_claims: &[NativePoolClaim],
+        terminal_claim_uids: &BTreeSet<String>,
     ) -> Result<NativePoolDrainStatus> {
         let (_, pool) = self.retirement_definitions(binding).await?;
         let mut deleted_pool = false;
@@ -66,6 +78,20 @@ impl AgentSandboxPools {
             verify_spare_drain_annotation(&pool, binding)?;
             if pool.metadata.deletion_timestamp.is_some() {
                 return Ok(NativePoolDrainStatus::Pending);
+            }
+            if management::target(&pool)? == 0 {
+                if let Some(status) = self
+                    .observe_zero_spare_drain(
+                        binding,
+                        &pool,
+                        homes,
+                        adopted_claims,
+                        terminal_claim_uids,
+                    )
+                    .await?
+                {
+                    return Ok(status);
+                }
             }
             let inventory = self.drain_inventory(binding, homes, adopted_claims).await?;
             let (_, current) = self.retirement_definitions(binding).await?;
@@ -375,7 +401,10 @@ fn fenced_pool_delete_error(error: kube::Error) -> crate::AdapterError {
     }
 }
 
-fn verify_spare_drain_annotation(pool: &DynamicObject, binding: &NativePoolBinding) -> Result<()> {
+pub(super) fn verify_spare_drain_annotation(
+    pool: &DynamicObject,
+    binding: &NativePoolBinding,
+) -> Result<()> {
     if let Some(request) = pool.annotations().get(SPARE_DRAIN) {
         if request != &binding.uid {
             return Err(rejected("native spare drain request has another pool UID"));
@@ -384,7 +413,7 @@ fn verify_spare_drain_annotation(pool: &DynamicObject, binding: &NativePoolBindi
     Ok(())
 }
 
-fn retirement_marker(pool: &DynamicObject) -> Result<()> {
+pub(super) fn retirement_marker(pool: &DynamicObject) -> Result<()> {
     if pool.annotations().get(RETIRING).map(String::as_str) != Some("true") {
         return Err(rejected(
             "native drain requires its original live retirement marker",
@@ -403,7 +432,11 @@ fn marked(pool: &DynamicObject) -> Result<()> {
     Ok(())
 }
 
-fn original<'a, K: Resource>(resources: &'a [K], name: &str, uid: &str) -> Result<Option<&'a K>> {
+pub(super) fn original<'a, K: Resource>(
+    resources: &'a [K],
+    name: &str,
+    uid: &str,
+) -> Result<Option<&'a K>> {
     let mut found = None;
     for resource in resources {
         if resource.name_any() == name || resource.uid().as_deref() == Some(uid) {
@@ -419,7 +452,7 @@ fn original<'a, K: Resource>(resources: &'a [K], name: &str, uid: &str) -> Resul
     Ok(found)
 }
 
-fn depends_on<K: Resource>(resource: &K, name: &str, uid: &str) -> bool {
+pub(super) fn depends_on<K: Resource>(resource: &K, name: &str, uid: &str) -> bool {
     resource
         .meta()
         .owner_references

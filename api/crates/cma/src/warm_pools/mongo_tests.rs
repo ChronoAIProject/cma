@@ -455,7 +455,7 @@ async fn quarantine_defers_startup_retirement_without_masking_unresolved_effects
                 uid,
                 NativePoolDrain {
                     homes: vec![home],
-                    claims: vec![]
+                    ..Default::default()
                 }
             ),
         ]

@@ -229,7 +229,7 @@ fn dependent_spare<K: Resource>(
     Ok(false)
 }
 
-fn assignment_names(claim: &DynamicObject) -> impl Iterator<Item = &str> {
+pub(super) fn assignment_names(claim: &DynamicObject) -> impl Iterator<Item = &str> {
     [
         claim
             .data
