@@ -315,16 +315,13 @@ async fn admission_case(order: Order) {
             | Order::ProofUnavailable
             | Order::ProofCorrupt
     ) {
-        match order {
-            Order::UnknownAbort | Order::ProofUnavailable => {
-                assert_eq!(first.status(), StatusCode::SERVICE_UNAVAILABLE)
-            }
-            Order::ProofCorrupt => assert_eq!(first.status(), StatusCode::INTERNAL_SERVER_ERROR),
-            Order::SecondAbort => assert_eq!(first.status(), StatusCode::CONFLICT),
-            _ => assert!(!first.status().is_success(), "{order:?}"),
-        }
+        let status = first.status();
+        let problem: serde_json::Value =
+            serde_json::from_slice(&to_bytes(first.into_body(), 4096).await.unwrap()).unwrap();
+        let reserve_count = race.reserves.load(Ordering::SeqCst);
+        eprintln!("{order:?}: {status}, problem={}, reserves={reserve_count}", problem["error"]["code"]);
         assert_eq!(
-            race.reserves.load(Ordering::SeqCst),
+            reserve_count,
             if order == Order::SecondAbort { 2 } else { 1 }
         );
         assert_eq!(
@@ -343,6 +340,17 @@ async fn admission_case(order: Order) {
                 .unwrap(),
             0
         );
+        match order {
+            Order::UnknownAbort | Order::ProofUnavailable => {
+                assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            }
+            Order::ProofCorrupt => assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR),
+            Order::SecondAbort => {
+                assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+                assert_eq!(problem["error"]["code"], "agent_command_admission_aborted");
+            }
+            _ => assert!(!status.is_success(), "{order:?}"),
+        }
         f.close().await;
         return;
     }
