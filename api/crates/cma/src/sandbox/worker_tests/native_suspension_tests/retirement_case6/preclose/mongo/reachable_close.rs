@@ -66,6 +66,14 @@ async fn reachable_receiver_advances_persisted_close_without_releasing_quota() {
     assert_charged().await;
 
     let challenges_before = receiver.calls.load(Ordering::SeqCst);
+    // The retiring parent gives the ordinary close three opportunities before probing.
+    for attempts in 2..=3 {
+        composed::run_due(&parent, &sandbox.id).await;
+        let pending = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+        assert_eq!(pending.work.attempts, attempts);
+        assert_eq!(read_agent().await, before);
+        assert_eq!(receiver.calls.load(Ordering::SeqCst), challenges_before);
+    }
     composed::run_due(&parent, &sandbox.id).await;
     assert_eq!(receiver.calls.load(Ordering::SeqCst), challenges_before + 1);
     let after = read_agent().await;
