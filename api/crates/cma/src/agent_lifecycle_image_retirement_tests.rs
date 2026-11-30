@@ -234,7 +234,7 @@ pub(super) async fn retained_public_pin_requires_current_allocation_policy() {
 pub(super) async fn public_repository_lost_before_allocation_preserves_pin_and_waits() {
     use super::repository_preflight::{managed::PublicProbe, read_operation_when, Connections};
     use mongodb::bson::{doc, Document};
-    use std::sync::atomic::{AtomicBool, AtomicUsize};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
     let client = mongodb::Client::with_uri_str(uri).await.unwrap();
