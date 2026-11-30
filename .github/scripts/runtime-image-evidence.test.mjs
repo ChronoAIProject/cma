@@ -445,7 +445,10 @@ test('Omarchy profile uses the same native producer and its distinct image probe
       if (args[0] === 'volume' && args[1] === 'create') { name = args.at(-1); return name; }
       if (args[0] === 'create') {
         created = args;
-        assert.ok(args.some(value => value.endsWith('target=/opt/runtime-image-probe.mjs,readonly')));
+        assert.ok(args.includes('--read-only'));
+        assert.ok(args.some(value => value.endsWith('/.github/scripts/runtime-image-probe.mjs,target=/opt/runtime-image-probe.mjs,readonly')));
+        assert.ok(args.some(value => /^CHRONO_RUNTIME_CONTROL_TOKEN=[a-f0-9]{64}$/.test(value)));
+        assert.ok(args.some(value => /^CHRONO_RUNTIME_HOME_IDENTITY=[A-Za-z0-9_-]{43}$/.test(value)));
         return 'a'.repeat(64);
       }
       if (args[0] === 'start') return name;

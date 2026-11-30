@@ -3,7 +3,8 @@ import test from 'node:test';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { assertPublicHomeSeed, qualifySlotControls, sha256, waitForWriterProgress } from './runtime-image-probe.mjs';
 import { assertInstallReceipt, assertInstallReplay, bootstrapPayloadSha256, bootstrapRequest, responseJson } from './runtime-bootstrap-probe.mjs';
 import { pins, validateEvidence, validateHistoricalEvidence } from './runtime-image-evidence.mjs';
@@ -175,7 +176,7 @@ test('verify CLI dispatches historical v1 and v2 and refuses incomplete or unkno
     mkdirSync(join(directory, 'api/crates/layer4-runtime'), { recursive: true });
     copyFileSync(originalPins, join(directory, 'api/crates/layer4-runtime/Dockerfile'));
     for (const name of ['runtime-image-evidence.mjs', 'runtime-image-probe.mjs',
-      'runtime-bootstrap-probe.mjs', 'runtime-github-probe.mjs', 'omarchy-contract-source.mjs']) {
+      'runtime-bootstrap-probe.mjs', 'runtime-github-probe.mjs']) {
       copyFileSync(new URL(name, import.meta.url), join(scripts, name));
     }
     const script = join(scripts, 'runtime-image-evidence.mjs');
@@ -200,6 +201,44 @@ test('verify CLI dispatches historical v1 and v2 and refuses incomplete or unkno
       if (status === 0) assert.match(result.stdout, /contract and exact cleanup passed/);
       else assert.equal(result.stderr, 'Runtime image evidence is not passing; raw diagnostics withheld\n');
     }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('Omarchy workflow entry point reaches image admission and refuses the retired contract', () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'cma-omarchy-contract-test-')));
+  try {
+    const image = JSON.stringify([historical.image]);
+    const inspected = join(directory, 'inspected');
+    writeFileSync(join(directory, 'docker'), [
+      '#!' + process.execPath,
+      "const assert = require('node:assert/strict');",
+      "const { writeFileSync } = require('node:fs');",
+      'const args = process.argv.slice(2);',
+      "if (args[0] === 'image') {",
+      "  assert.deepEqual(args, ['image', 'inspect', 'cma-runtime-omarchy:ci']);",
+      '  writeFileSync(' + JSON.stringify(inspected) + ', args.at(-1));',
+      '  process.stdout.write(' + JSON.stringify(image) + ');',
+      '} else {',
+      "  assert.ok(args[0] === 'ps' || (args[0] === 'volume' && args[1] === 'ls'));",
+      '}',
+    ].join('\n'), { mode: 0o700 });
+    const output = join(directory, 'evidence', 'runtime-contract.json');
+    const script = fileURLToPath(new URL('./omarchy-contract.mjs', import.meta.url));
+    const result = spawnSync(process.execPath, [script, historical.commit, output], {
+      env: { ...process.env, PATH: directory + delimiter + process.env.PATH },
+      encoding: 'utf8', timeout: 10000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /^Runtime image campaign failed at image-admission; raw diagnostics withheld/m);
+    assert.equal(readFileSync(inspected, 'utf8'), 'cma-runtime-omarchy:ci');
+    const evidence = JSON.parse(readFileSync(output, 'utf8'));
+    assert.equal(evidence.schema, 'cma-runtime-image-v4');
+    assert.equal(evidence.result, 'fail');
+    assert.equal(evidence.commit, historical.commit);
+    assert.equal(evidence.image, null);
+    assert.deepEqual(evidence.cleanup, { containers: 0, volumes: 0 });
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
 
