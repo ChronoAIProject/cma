@@ -1,5 +1,6 @@
 //! Full event context travels atomically with a turn and is read from its provider.
 use super::{context_retry, ContextFailure, ProviderClient, ProviderError};
+use cma_runtime_policy::RuntimeSwitchKey::{GatewayContextDiagnostics, GatewayContextRetry};
 use cmaeg_core::{
     activity::Activity,
     channel::Secret,
@@ -8,7 +9,7 @@ use cmaeg_core::{
 };
 use context_retry::diagnostics::{self, Attempt};
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -67,21 +68,89 @@ impl ProviderClient {
         event: &EventId,
         agent_key: &Secret,
     ) -> Result<Option<EventContextSnapshot>, ProviderError> {
+        let (diagnostics, _) = self.context_policy(false);
+        self.find_event_context_with_policy(
+            provider,
+            binding,
+            conversation,
+            event,
+            agent_key,
+            (diagnostics, false),
+        )
+        .await
+        .map_err(|failure| failure.error)
+    }
+
+    pub(crate) async fn find_event_context_for_replay(
+        &self,
+        provider: &ProviderSlug,
+        binding: &BindingId,
+        conversation: &ConversationId,
+        event: &EventId,
+        agent_key: &Secret,
+        static_retry: bool,
+    ) -> Result<Option<EventContextSnapshot>, ContextFailure> {
+        let policy = self.context_policy(static_retry);
+        self.find_event_context_with_policy(
+            provider,
+            binding,
+            conversation,
+            event,
+            agent_key,
+            policy,
+        )
+        .await
+    }
+
+    fn context_policy(&self, static_retry: bool) -> (bool, bool) {
+        let Some(reader) = &self.runtime_policy else {
+            return (self.context_diagnostics_enabled, static_retry);
+        };
+        let policy = reader.for_operation(Instant::now());
+        (
+            policy.enabled(GatewayContextDiagnostics) == Some(true),
+            policy.enabled(GatewayContextRetry) == Some(true),
+        )
+    }
+
+    async fn find_event_context_with_policy(
+        &self,
+        provider: &ProviderSlug,
+        binding: &BindingId,
+        conversation: &ConversationId,
+        event: &EventId,
+        agent_key: &Secret,
+        (diagnostics, retry): (bool, bool),
+    ) -> Result<Option<EventContextSnapshot>, ContextFailure> {
+        if retry {
+            return context_retry::retry(diagnostics, |attempt| {
+                self.find_event_context_once(
+                    provider,
+                    binding,
+                    conversation,
+                    event,
+                    agent_key,
+                    attempt,
+                )
+            })
+            .await;
+        }
         self.find_event_context_once(
             provider,
             binding,
             conversation,
             event,
             agent_key,
-            Attempt::new(
-                diagnostics::lookup(self.context_diagnostics_enabled).as_deref(),
-                1,
-            ),
+            Attempt::new(diagnostics::lookup(diagnostics).as_deref(), 1),
         )
         .await
-        .map_err(|failure| failure.error)
+        .map_err(|mut failure| {
+            failure.retry_after = None;
+            failure
+        })
     }
 
+    #[cfg(test)]
     pub(crate) async fn find_event_context_with_retry(
         &self,
         provider: &ProviderSlug,
@@ -90,10 +159,8 @@ impl ProviderClient {
         event: &EventId,
         agent_key: &Secret,
     ) -> Result<Option<EventContextSnapshot>, ContextFailure> {
-        context_retry::retry(self.context_diagnostics_enabled, |attempt| {
-            self.find_event_context_once(provider, binding, conversation, event, agent_key, attempt)
-        })
-        .await
+        self.find_event_context_for_replay(provider, binding, conversation, event, agent_key, true)
+            .await
     }
 
     async fn find_event_context_once(
