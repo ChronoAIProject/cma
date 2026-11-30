@@ -166,14 +166,6 @@ impl Fixture {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_provider_relay_requires_confirmed_native_publication_and_fresh_custody() {
     let f = Fixture::new().await;
-    f.store
-        .sandboxes
-        .update_one(
-            doc! {"_id": f.binding.sandbox_id.as_str()},
-            doc! {"$set": {"record.runtime.boot_id": "b".repeat(32)}},
-        )
-        .await
-        .unwrap();
     let attachment = f.open(&f.source).await;
     assert_eq!(attachment.transport_origin(), Some(ORIGIN));
     let bearer = f.capability(&attachment);
@@ -203,30 +195,6 @@ async fn mongo_provider_relay_requires_confirmed_native_publication_and_fresh_cu
     assert_eq!(evidence.scope.agent_id, f.conversation.agent_id);
     assert_eq!(evidence.conversation.as_deref(), Some(NATIVE));
     assert!(evidence.confirmed);
-    let mut session = f.client.start_session().await.unwrap();
-    for (operation, native, expected) in [
-        (f.request.operation_id.as_str(), NATIVE, true),
-        ("different-open-operation", NATIVE, false),
-        (f.request.operation_id.as_str(), "foreign-native", false),
-    ] {
-        assert_eq!(
-            f.source
-                .confirmed_relay_predecessor(
-                    &evidence.scope,
-                    operation,
-                    &f.request.request_sha256,
-                    Some(native),
-                    &mut session,
-                )
-                .await
-                .map_err(|error| match error {
-                    transaction::Error::Domain(error) => error,
-                    transaction::Error::Driver(error) => unavailable(error),
-                })
-                .unwrap(),
-            expected
-        );
-    }
     let reopened = f.open(&f.source).await;
     assert_eq!(reopened.scope(), attachment.scope());
     assert_eq!(f.capability(&reopened), bearer);

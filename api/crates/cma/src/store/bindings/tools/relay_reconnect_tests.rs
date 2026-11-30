@@ -61,6 +61,18 @@ async fn mongo_provider_relay_predecessor_matches_opaque_open_identity() {
             .await,
         Ok(false)
     ));
+    assert!(matches!(
+        f.source
+            .confirmed_relay_predecessor(
+                &record.scope,
+                "unrelated-open-operation",
+                &record.request.request_sha256,
+                Some(NATIVE),
+                &mut session,
+            )
+            .await,
+        Ok(false)
+    ));
     f.client.database(&f.database).drop().await.unwrap();
 }
 
