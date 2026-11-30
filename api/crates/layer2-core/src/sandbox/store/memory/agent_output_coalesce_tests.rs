@@ -332,6 +332,7 @@ async fn uncertain_flush_keeps_identity_and_blocks_another_input_until_reconcile
     let flaky = Arc::new(LostCommitReply {
         store: store.clone(),
         fail_next: AtomicBool::new(true),
+        publication_error: Default::default(),
         advance_on_read: AtomicBool::new(false),
         publish_on_commit: AtomicBool::new(false),
     });
@@ -392,6 +393,7 @@ async fn conflict_retries_preserve_batch_and_identity_terminal_flushes() {
     let flaky = Arc::new(LostCommitReply {
         store: store.clone(),
         fail_next: AtomicBool::new(false),
+        publication_error: Default::default(),
         advance_on_read: AtomicBool::new(false),
         publish_on_commit: AtomicBool::new(true),
     });
@@ -433,6 +435,7 @@ async fn cancelled_threshold_commit_keeps_quiet_batch_for_exact_retry() {
         Arc::new(LostCommitReply {
             store: store.clone(),
             fail_next: AtomicBool::new(false),
+            publication_error: Default::default(),
             advance_on_read: AtomicBool::new(false),
             publish_on_commit: AtomicBool::new(false),
         }),

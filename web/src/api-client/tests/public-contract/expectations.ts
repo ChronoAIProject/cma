@@ -73,6 +73,8 @@ export const localCodes = new Map([
   ['agent-events-v2-events-invalid', 'invalid_agent_cursor'],
   ['response-controls-v2-unknown-body', 'invalid_control_request'],
   ['response-controls-v2-invalid-observation', 'invalid_control_observation'],
+  ['stop-receipt-v2-missing-key', 'invalid_idempotency_key'],
+  ['stop-receipt-v2-unknown-body', 'invalid_control_request'],
   ['channel-inventory-invalid-active', 'invalid_instance_query'],
   ['channel-inventory-invalid-history', 'invalid_instance_query'],
   ['provider-associations-zero-limit', 'invalid_query'],

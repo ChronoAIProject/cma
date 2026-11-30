@@ -43,6 +43,7 @@ impl LifecycleRecord {
             input,
             released_lane: None,
             canary_admission: None,
+            fresh_machine_origin: None,
             canary_manifest_digest: None,
             canary_redemption_key: None,
             status: "queued".into(),
@@ -233,6 +234,10 @@ impl MongoAgentLifecycleStore {
             record.released_lane = Some(lane);
         }
 
+        if self.fresh_machine_image_origin_enabled && record.admitted_machine_image().is_some() {
+            record.fresh_machine_origin =
+                Some(crate::store::fresh_machine_origin::Admission::Admitted);
+        }
         let inserted = if release.is_some() || record.creation_fence.is_some() {
             use crate::store::sandbox_mongo as transaction;
 

@@ -137,6 +137,8 @@ export function runtimeUpdate(value: Wire.SandboxRuntimeUpdate): SandboxRuntimeU
     updateAvailable: value.update_available,
     state: value.state,
     canUpdate: value.can_update,
+    automaticUpdateEligible: value.automatic_update_eligible,
+    automaticUpdateBlockedReason: value.automatic_update_blocked_reason,
     blockedReason: value.blocked_reason,
     targetVersion: value.target_version,
     requestedAt: value.requested_at,

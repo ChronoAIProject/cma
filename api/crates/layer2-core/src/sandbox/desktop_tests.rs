@@ -172,3 +172,6 @@ async fn desktop_startup_requires_an_active_owned_machine_and_refuses_terminal_a
 
 #[path = "desktop/admission_tests.rs"]
 mod admission;
+
+#[path = "desktop/open_fencing_tests.rs"]
+mod open_fencing;

@@ -6,6 +6,54 @@ import { createRestWebClient } from '../api/rest';
 import { restTransport, WIRE_WORKSPACE, WIRE_WORKSPACE_DETAIL } from '../test/rest';
 import { InlineWorkspaceCard } from './InlineWorkspaceCard';
 
+it('keeps invalid Workspace names editable and sends only the corrected name', async () => {
+  const user = userEvent.setup();
+  const transport = restTransport();
+  const onCreated = vi.fn();
+  render(
+    <InlineWorkspaceCard
+      client={createRestWebClient(transport.sdk)}
+      sandboxId="sandbox-1"
+      onCreated={onCreated}
+      onClose={vi.fn()}
+    />,
+  );
+  const name = screen.getByLabelText('Workspace name');
+  const create = screen.getByRole('button', { name: 'Create workspace' });
+  for (const invalid of [
+    '示例 space & #',
+    'a'.repeat(101),
+    'a'.repeat(65),
+    '.hidden',
+    '-name',
+    '_name',
+    '  ',
+  ]) {
+    fireEvent.change(name, { target: { value: invalid } });
+    fireEvent.blur(name);
+    await user.click(create);
+    expect(name).toHaveValue(invalid);
+    expect(name).toBeEnabled();
+    expect(name).toHaveAttribute('aria-invalid', 'true');
+    expect(name).toHaveAccessibleDescription(/64 characters/);
+    expect(create).toBeDisabled();
+  }
+  expect(transport.fetch).not.toHaveBeenCalled();
+  transport.reply(WIRE_WORKSPACE, 201);
+  transport.reply(WIRE_WORKSPACE_DETAIL);
+  const valid = `A._-${'b'.repeat(60)}`;
+  fireEvent.change(name, { target: { value: `  ${valid}  ` } });
+  expect(name).not.toHaveAttribute('aria-invalid');
+  await user.click(create);
+  await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+  const writes = transport.fetch.mock.calls.filter(([, init]) => init?.method === 'POST');
+  expect(writes).toHaveLength(1);
+  expect(JSON.parse(String(writes[0]![1]?.body))).toEqual({
+    source: { type: 'empty' },
+    name: valid,
+  });
+});
+
 it.each(['lost response', 'created but detail read failed'])(
   'keeps Workspace inputs and request identity locked after %s and a later refusal',
   async (scenario) => {
@@ -28,7 +76,7 @@ it.each(['lost response', 'created but detail read failed'])(
       />,
     );
     const name = () => screen.getByLabelText('Workspace name');
-    fireEvent.change(name(), { target: { value: 'original workspace' } });
+    fireEvent.change(name(), { target: { value: 'original-workspace' } });
     await user.click(screen.getByRole('button', { name: 'Create workspace' }));
     await screen.findByRole('button', { name: 'Retry creation' });
     expect(name()).toBeDisabled();
@@ -58,7 +106,7 @@ it.each(['lost response', 'created but detail read failed'])(
     expect(new Set(writes.map(([, init]) => init?.body)).size).toBe(1);
     expect(JSON.parse(String(writes[0]![1]?.body))).toEqual({
       source: { type: 'empty' },
-      name: 'original workspace',
+      name: 'original-workspace',
     });
     const keys = writes.map(([, init]) => new Headers(init?.headers).get('idempotency-key'));
     expect(keys[0]).toEqual(expect.any(String));
@@ -97,7 +145,7 @@ it.each([
     expect(screen.getByLabelText('Workspace name')).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
     fireEvent.change(screen.getByLabelText('Workspace name'), {
-      target: { value: 'corrected workspace' },
+      target: { value: 'corrected-workspace' },
     });
     transport.reply(WIRE_WORKSPACE, 201);
     transport.reply(WIRE_WORKSPACE_DETAIL);
@@ -107,7 +155,7 @@ it.each([
     expect(writes).toHaveLength(2);
     expect(writes.map(([, init]) => JSON.parse(String(init?.body)) as unknown)).toEqual([
       { source: { type: 'empty' }, name: 'workspace' },
-      { source: { type: 'empty' }, name: 'corrected workspace' },
+      { source: { type: 'empty' }, name: 'corrected-workspace' },
     ]);
     const keys = writes.map(([, init]) => new Headers(init?.headers).get('idempotency-key'));
     expect(keys[0]).toEqual(expect.any(String));
@@ -167,5 +215,43 @@ it('blocks an invalid Workspace repository and submits the corrected URL with it
   expect(JSON.parse(String(writes[0]![1]?.body))).toEqual({
     source: { type: 'git_repository', url: validUrl, reference: 'feature/workspace' },
     name: 'workspace',
+  });
+});
+
+it('validates the repository basename when Workspace name is blank', async () => {
+  const user = userEvent.setup();
+  const transport = restTransport();
+  const onCreated = vi.fn();
+  render(
+    <InlineWorkspaceCard
+      client={createRestWebClient(transport.sdk)}
+      sandboxId="sandbox-1"
+      onCreated={onCreated}
+      onClose={vi.fn()}
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Workspace source' }));
+  await user.click(screen.getByText('Clone a GitHub repository'));
+  const name = screen.getByLabelText('Workspace name');
+  const repository = screen.getByLabelText('GitHub repository URL');
+  const create = screen.getByRole('button', { name: 'Create workspace' });
+  await user.clear(name);
+  fireEvent.change(repository, { target: { value: 'https://github.com/example/.hidden.git' } });
+  expect(name).toHaveAccessibleDescription(/Enter a Workspace name for this repository/);
+  expect(name).toHaveAttribute('aria-invalid', 'true');
+  expect(create).toBeDisabled();
+
+  const url = `https://github.com/example/${'a'.repeat(64)}.git`;
+  fireEvent.change(repository, { target: { value: url } });
+  expect(name).not.toHaveAttribute('aria-invalid');
+  expect(create).toBeEnabled();
+  transport.reply(WIRE_WORKSPACE, 201);
+  transport.reply(WIRE_WORKSPACE_DETAIL);
+  await user.click(create);
+  await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+  const writes = transport.fetch.mock.calls.filter(([, init]) => init?.method === 'POST');
+  expect(writes).toHaveLength(1);
+  expect(JSON.parse(String(writes[0]![1]?.body))).toEqual({
+    source: { type: 'git_repository', url },
   });
 });

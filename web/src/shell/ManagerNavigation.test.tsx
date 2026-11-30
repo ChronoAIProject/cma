@@ -325,7 +325,10 @@ it('uses one accessible view control and closes task filters on entry to Environ
   await user.click(screen.getByRole('button', { name: 'Clear filters' }));
   expect(panel).toBeVisible();
   expect(picker).toHaveTextContent('All statuses');
-  filter.focus();
+  expect(document.activeElement).not.toBe(document.body);
+  expect(picker).toHaveFocus();
+  await user.tab({ shift: true });
+  expect(filter).toHaveFocus();
   await user.tab({ shift: true });
   const environments = screen.getByRole('button', { name: 'Environments', pressed: false });
   const tasks = screen.getByRole('button', { name: 'Tasks', pressed: true });

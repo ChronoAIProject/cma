@@ -1,5 +1,7 @@
 import type { ResponseControlAvailability } from './controlReadiness';
 import type { StopRequestState } from './transport/controlStatus';
+import type { StopPresentation } from './transport/stopPresentation';
+import type { StopRetryPhase } from './transport/stopRetryObservation';
 import type { AgentSummary } from '../api/types';
 import type { AnswerContext } from '@cma/client';
 import type { LegacySuggestionRecord } from './transport/legacySuggestionJournal';
@@ -49,12 +51,18 @@ export interface AgentController {
   readonly controlsUnavailable?: boolean;
   readonly responseControls?: ResponseControlAvailability;
   readonly stopRequest?: StopRequestState;
+  readonly stopPresentation?: StopPresentation;
+  readonly stopRetry?: StopRetryPhase;
+  readonly stopRetryElsewhere?: boolean;
   readonly controlBaselineReady?: boolean;
   readonly recoverPending?: () => Promise<void>;
   readonly state: AgentResourceState;
   readonly inputAvailability: SandboxInputAvailability;
   readonly resourceAvailability: SandboxResourceAvailability;
   readonly progressObservation?: ReturnType<typeof useSandboxInput>['progressObservation'];
+  readonly setupAuthority?: ReturnType<
+    typeof import('./preparationProgress').usePreparationProgress
+  >;
   readonly pending?: AgentCommand;
   readonly initialSendPending?: boolean;
   readonly actionError?: string;

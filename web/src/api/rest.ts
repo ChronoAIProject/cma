@@ -302,6 +302,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
         signal: options?.signal,
         ...(options?.cache === undefined ? {} : { cache: options.cache }),
         toolOutput: true,
+        toolExitCodes: true,
       });
       return {
         items: page.items.map((event) => ({
@@ -329,6 +330,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
           agentMessages: turn.agent_messages,
           messages: turn.messages.map((message) => ({
             sequence: message.sequence,
+            ...(message.command_id === undefined ? {} : { commandId: message.command_id }),
             role: message.role,
             content: message.content,
             appendedAt: message.appended_at,

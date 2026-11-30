@@ -26,6 +26,8 @@ mod ownership;
 
 #[path = "admission_model_credit.rs"]
 mod model_credit;
+#[path = "admission_recovery.rs"]
+mod recovery;
 #[path = "admission_refresh.rs"]
 mod refresh;
 
@@ -65,7 +67,7 @@ pub enum CommandAdmissionError {
 pub struct AgentCommandService {
     pub(super) store: Arc<dyn AgentCommandStore>,
     pub(super) access: Arc<ResourceAccessService>,
-    authority: Arc<dyn AgentCommandAdmissionAuthority>,
+    pub(super) authority: Arc<dyn AgentCommandAdmissionAuthority>,
     task_experience: Arc<crate::sandbox::task_experience::TaskExperiencePolicy>,
     ownership: Option<Arc<crate::agent_ownership::OwnershipCoordinator>>,
     cancel_wake: Option<Arc<tokio::sync::Notify>>,
@@ -225,7 +227,7 @@ impl AgentCommandService {
         let result = async {
             for attempt in 0..ADMISSION_ATTEMPTS {
                 let may_refresh = refresh.enabled() && attempt + 1 < ADMISSION_ATTEMPTS;
-                let result = self
+                let mut result = self
                     .reserve_with_model_credit(
                         &authorized,
                         &target,
@@ -241,35 +243,46 @@ impl AgentCommandService {
                     expected.require_current_authority()?;
                     let (fresh_authorized, mut fresh) = tokio::time::timeout_at(
                         retry_deadline,
-                        self.prepare(context, credential, source, submission.clone()),
+                        Box::pin(self.prepare(context, credential, source, submission.clone())),
                     )
                     .await
                     .map_err(|_| CommandLedgerError::Unavailable)??;
-                    if fresh.scope() != expected.scope()
-                        || fresh.envelope.authorization != expected.envelope.authorization
-                        || fresh.policy != expected.policy
-                        || !refresh.matches(&authorized, &fresh_authorized, &fresh)
-                    {
-                        return Err(CommandLedgerError::Conflict.into());
+                    match Self::prepare_refresh(
+                        &expected,
+                        refresh,
+                        &authorized,
+                        &fresh_authorized,
+                        &mut fresh,
+                        retry_deadline,
+                    )? {
+                        recovery::RefreshDecision::Retry => {
+                            tracing::info!(agent_id = %submission.agent_id, attempt = attempt + 2,
+                                reason = refresh.code(), "Refreshing uncommitted command admission");
+                            authorized = fresh_authorized;
+                            request = fresh;
+                            continue;
+                        }
+                        recovery::RefreshDecision::RecoverTerminal => {
+                            authorized = fresh_authorized;
+                            result = Err(CommandLedgerError::Conflict);
+                        }
+                        recovery::RefreshDecision::Conflict => {
+                            return Err(CommandLedgerError::Conflict.into());
+                        }
                     }
-                    fresh.envelope.clone_from(&expected.envelope);
-                    fresh.key_sha256.clone_from(&expected.key_sha256);
-                    fresh.response_id = expected.response_id.clone();
-                    fresh.admitted_at = expected.admitted_at.clone();
-                    fresh.queue_deadline = expected.queue_deadline.clone();
-                    // Fresh evidence cannot extend the original authority or IO budget.
-                    fresh.authority_deadline = Some(
-                        fresh
-                            .authority_deadline
-                            .map_or(retry_deadline, |deadline| deadline.min(retry_deadline)),
-                    );
-                    fresh.validate()?;
-                    tracing::info!(agent_id = %submission.agent_id, attempt = attempt + 2,
-                        reason = refresh.code(), "Refreshing uncommitted command admission");
-                    authorized = fresh_authorized;
-                    request = fresh;
-                    continue;
                 }
+                let result = if recovery::can_recover_terminal(source, binding_policy, &expected) {
+                    Box::pin(self.recover_terminal_on_conflict(
+                        &authorized,
+                        &target,
+                        &expected,
+                        retry_deadline,
+                        result,
+                    ))
+                    .await?
+                } else {
+                    result
+                };
                 let record = match result? {
                     CommandReservationResult::Created(record)
                     | CommandReservationResult::Existing(record) => *record,
@@ -304,21 +317,12 @@ impl AgentCommandService {
             agent_id: request.envelope.agent_id.clone(),
         };
         let capability = command_capability(&request.envelope.command);
-        let result = self
-            .with_authority_bound(
-                &authorized,
-                capability,
-                self.store
-                    .get_admitted_command(&request.scope(), &request.key_sha256),
-            )
-            .await;
-        self.fence(&authorized, &target, capability).await?;
-        let Some(record) = result?? else {
+        let Some(record) = self
+            .read_admitted(&authorized, &target, capability, &request)
+            .await?
+        else {
             return Ok(None);
         };
-        if record.receipt.envelope.source.kind != request.envelope.source.kind {
-            return Ok(None);
-        }
         let CommandReservationResult::Existing(record) = request.replay(record)? else {
             return Err(CommandLedgerError::Corrupt.into());
         };

@@ -9,6 +9,7 @@ use layer3_adapter::{
 
 mod completion;
 mod hierarchy;
+mod ready;
 mod refill;
 mod worker;
 use crate::store::native_prepared::NativePreparedWorkspaceProof;
@@ -140,14 +141,16 @@ async fn prepare_step_inner(
         return Ok(next);
     }
 
+    if record.state == WarmSandboxState::Ready {
+        if !ready::verify(adapter, record, &spec).await? {
+            next.state = WarmSandboxState::Retiring;
+        }
+        return Ok(next);
+    }
     let Some(handle) = verify_runtime(adapter, record, &spec).await? else {
         next.state = WarmSandboxState::Retiring;
         return Ok(next);
     };
-    if record.state == WarmSandboxState::Ready {
-        hierarchy::verify_session(adapter, record, &handle).await?;
-        return Ok(next);
-    }
     if record.installed_request_sha256.is_none() {
         let execution = record.plan.execution;
         let request = InstallRequest::with_timeouts(

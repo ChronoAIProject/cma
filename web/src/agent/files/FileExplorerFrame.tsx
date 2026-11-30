@@ -4,6 +4,7 @@ import { Button } from '../../ui/Button';
 import { IconCloseOutline16 } from '../../ui/icons';
 import { Modal } from '../../ui/Modal';
 import { FilePath } from './FilePaths';
+import { absoluteFilePath } from './filePath';
 
 export function FileExplorerFrame({
   panel,
@@ -150,6 +151,36 @@ export function FileExplorerAlerts({
         </Alert>
       ) : null}
     </>
+  );
+}
+
+export function UploadRecoveryAlert({
+  directory,
+  onCheck,
+  onDismiss,
+}: {
+  readonly directory: string;
+  readonly onCheck: () => void;
+  readonly onDismiss: () => void;
+}) {
+  return (
+    <Alert
+      tone="warning"
+      title="Upload could not be confirmed"
+      actions={
+        <>
+          <Button size="sm" onClick={onCheck}>
+            Check destination
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onDismiss}>
+            Dismiss
+          </Button>
+        </>
+      }
+    >
+      Check <code>{absoluteFilePath(directory)}</code> before retrying. Select the local files again
+      to upload any missing files.
+    </Alert>
   );
 }
 

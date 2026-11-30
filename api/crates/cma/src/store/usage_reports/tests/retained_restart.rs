@@ -134,7 +134,7 @@ async fn retained_pointer_restarts_preserve_pending_ready_and_running_replacemen
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn retained_pointer_restart_still_refuses_missing_or_unknown_schema() {
+async fn reopened_store_refuses_missing_or_unknown_pointer_schema_on_read() {
     let store = enabled().await;
     let principal = scope("operator", true);
     let selection = ViewInput::default().validate(now()).unwrap();
@@ -155,19 +155,17 @@ async fn retained_pointer_restart_still_refuses_missing_or_unknown_schema() {
             .find_one(filter.clone())
             .await
             .unwrap();
-        let result = ReportingStore::connect(
-            &std::env::var("CHRONO_TEST_MONGODB_URI").unwrap(),
-            store.db.name(),
-            &[19; 32],
-        )
-        .await;
+        let reopened = reopen(&store)
+            .await
+            .with_view_policy((*store.view_policy).clone());
+        let result = reopened.latest(&principal, &selection, now()).await;
         assert!(matches!(result, Err(MetricsError::Unavailable)));
         let after = store
             .collection(CONTROL)
             .find_one(filter.clone())
             .await
             .unwrap();
-        assert_eq!(before, after, "startup must not rewrite invalid pointers");
+        assert_eq!(before, after, "reads must not rewrite invalid pointers");
     }
     store.db.drop().await.unwrap();
 }

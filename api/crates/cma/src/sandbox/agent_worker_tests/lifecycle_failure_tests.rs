@@ -10,6 +10,8 @@ use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
 mod acquisition_backoff;
 #[path = "lifecycle_failure_store.rs"]
 pub(super) mod fixture;
+#[path = "scheduled_timing_tests.rs"]
+mod scheduled_timing_tests;
 
 fn runner(
     h: &Harness,
