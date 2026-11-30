@@ -1,6 +1,7 @@
 //! Target insertion and lease acquisition.
 
 use futures_util::TryStreamExt;
+use layer1_public::rest::admin::warm_pools::ResizeWarmPoolBody;
 use layer3_adapter::agent_sandbox::{NativePoolBinding, NativePoolConfiguration};
 use mongodb::{
     bson::{doc, DateTime, Document},
@@ -276,5 +277,106 @@ impl MongoNativeWarmPools {
                 .await,
         )
         .await
+    }
+
+    pub(super) async fn resize_target(
+        &self,
+        id: &str,
+        body: &ResizeWarmPoolBody,
+        operator_choice: bool,
+    ) -> Result<PoolTarget, WarmPoolError> {
+        let mut filter = self.scope();
+        filter.extend(doc! {
+            "_id": id,
+            "revision": body.expected_revision as i64,
+            "retiring": {"$ne": true},
+            "retired": {"$ne": true},
+            "lease_until": {"$lte": DateTime::now()},
+        });
+        let mut fields = doc! {
+            "target_replicas": i64::from(body.target_replicas),
+            "error": mongodb::bson::Bson::Null,
+            "reconciliation_failure": mongodb::bson::Bson::Null,
+            "reconcile_after": DateTime::from_millis(0),
+        };
+        if operator_choice {
+            // Same fenced write as the count, so the decision is never ahead of it.
+            filter.insert("machine", true);
+            fields.insert(
+                "operator_replicas",
+                doc! {"replicas": i64::from(body.target_replicas), "at": DateTime::now()},
+            );
+        }
+        let revision = body.expected_revision as i64 + 1;
+        fields.insert("revision", revision);
+        fields.insert(
+            "operator_resize",
+            doc! {"$cond": [
+                {"$eq": [{"$type": "$binding"}, "object"]},
+                {"revision": revision, "pool_uid": "$binding.uid", "template_uid": "$binding.template_uid"},
+                mongodb::bson::Bson::Null,
+            ]},
+        );
+        let update = vec![doc! {"$set": fields}];
+        let updated = self
+            .targets
+            .find_one_and_update(filter, update)
+            .return_document(ReturnDocument::After)
+            .await
+            .map_err(|_| WarmPoolError::Unavailable)?;
+        match updated {
+            Some(target) => validate(target),
+            None => {
+                if self.find(id).await?.is_none() {
+                    Err(WarmPoolError::NotFound)
+                } else {
+                    Err(WarmPoolError::Conflict)
+                }
+            }
+        }
+    }
+
+    pub(super) async fn request_reconcile_target(
+        &self,
+        id: &str,
+        expected_revision: u64,
+    ) -> Result<PoolTarget, WarmPoolError> {
+        let now = DateTime::now();
+        let now_ms = now.timestamp_millis();
+        let mut filter = self.scope();
+        filter.extend(doc! {
+            "_id": id,
+            "revision": expected_revision as i64,
+            "retired": {"$ne": true},
+            "lease_until": {"$lte": now},
+        });
+        let update = vec![doc! {
+            "$set": {
+                "reconcile_after": DateTime::from_millis(0),
+                "reconciliation_failure": {
+                    "$cond": [
+                        {"$eq": [{"$type": "$reconciliation_failure"}, "object"]},
+                        {"$mergeObjects": ["$reconciliation_failure", {"retry_after_ms": now_ms}]},
+                        "$reconciliation_failure",
+                    ]
+                },
+            }
+        }];
+        let updated = self
+            .targets
+            .find_one_and_update(filter, update)
+            .return_document(ReturnDocument::After)
+            .await
+            .map_err(|_| WarmPoolError::Unavailable)?;
+        match updated {
+            Some(target) => validate(target),
+            None => {
+                if self.find(id).await?.is_none() {
+                    Err(WarmPoolError::NotFound)
+                } else {
+                    Err(WarmPoolError::Conflict)
+                }
+            }
+        }
     }
 }
