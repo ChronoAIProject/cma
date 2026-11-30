@@ -168,19 +168,14 @@ async fn creation_refresh_never_retries_ambiguous_commit_or_other_refusals() {
                 Arc::new(ResourceAccessService::new(store.clone(), authority.clone())),
                 authority.clone(),
             );
-            let error = service
+            let admission = service
                 .admit(
                     &context("owner"),
                     "selected-credential",
                     CommandSubmissionSource::Api,
                     submission("uncertain"),
                 )
-                .await
-                .unwrap_err();
-            let CommandAdmissionError::Ledger(error) = error else {
-                panic!("expected ledger refusal");
-            };
-            assert_eq!(error, refusal.unwrap_or(CommandLedgerError::Unavailable));
+                .await;
             assert_eq!(recorded.requests.lock().unwrap().len(), 1);
             assert_eq!(authority.calls.load(Ordering::SeqCst), 1);
             let recovered = service
@@ -198,7 +193,14 @@ async fn creation_refresh_never_retries_ambiguous_commit_or_other_refusals() {
                 .unwrap()
                 .items;
             assert_eq!(commands.len(), usize::from(lost_reply));
-            if lost_reply {
+            if let Some(refusal) = refusal {
+                let CommandAdmissionError::Ledger(error) = admission.unwrap_err() else {
+                    panic!("expected ledger refusal");
+                };
+                assert_eq!(error, refusal);
+                assert_eq!(recovered, None);
+            } else {
+                let admitted = admission.expect("the committed receipt is available to admission");
                 let original = recorded.requests.lock().unwrap()[0].clone();
                 assert_eq!(
                     commands[0].receipt.envelope.command_id,
@@ -209,8 +211,7 @@ async fn creation_refresh_never_retries_ambiguous_commit_or_other_refusals() {
                 let recovered = recovered.expect("same key must recover the committed receipt");
                 assert_eq!(recovered.receipt.command_id, original.envelope.command_id);
                 assert_eq!(recovered.receipt.response_id, original.response_id);
-            } else {
-                assert_eq!(recovered, None);
+                assert_eq!(admitted, recovered);
             }
             assert_eq!(recorded.requests.lock().unwrap().len(), 1);
         }
