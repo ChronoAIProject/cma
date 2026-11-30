@@ -127,6 +127,10 @@ impl Supervisor {
 }
 
 impl Supervisor {
+    pub(crate) fn boot_id(&self) -> &str {
+        &self.boot_id
+    }
+
     pub(crate) fn desktop_state(&self) -> Option<crate::desktop_process::DesktopState> {
         self.desktop_process
             .as_ref()
