@@ -6,6 +6,7 @@ use tokio::{
     time::{self, Instant, MissedTickBehavior},
 };
 
+const AGENTS: &str = "/api/v1/agents";
 const PROVENANCE: &str = "/api/v1/agents/provenance";
 const SANDBOXES: &str = "/api/v1/sandboxes";
 pub(super) const REQUEST_LIMIT: usize = 16;
@@ -18,6 +19,7 @@ pub(super) fn route(request: &Request) -> Option<&'static str> {
         return None;
     }
     match request.uri().path() {
+        AGENTS => Some(AGENTS),
         PROVENANCE => Some(PROVENANCE),
         SANDBOXES => Some(SANDBOXES),
         _ => None,
