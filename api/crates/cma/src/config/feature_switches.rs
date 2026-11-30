@@ -110,6 +110,7 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_V2_UI_TRANSPORT_ENABLED",
     "CHRONO_VISITOR_TWO_SANDBOX_DEFAULTS_ENABLED",
     "CHRONO_WORKSPACE_AUTHORITY_RETRY_ENABLED",
+    "CHRONO_WORKSPACE_RENEWAL_FENCE_REUSE_ENABLED",
 ];
 
 /// Read comma-separated key=value entries once. String settings use JSON string
