@@ -191,18 +191,34 @@ pub(super) fn historical(
             });
         }
     };
+    let worktree = mutation.historical_worktree.as_deref();
+    if let Some(name) = worktree {
+        if slot.is_none() || workspace.is_none() {
+            return Err(invalid());
+        }
+        crate::paths::safe_component(name, "historical worktree")?;
+    }
     let (high, held): (Option<Vec<u8>>, bool) = db
         .query_row(
-            "SELECT max(CASE WHEN json_extract(resource,'$.agent_id')=?1 THEN high_water END),
-                coalesce(max(
-                    (json_extract(resource,'$.kind')='agent_home' AND last_absent IS NOT NULL)
-                    OR (json_extract(resource,'$.kind')='worktree' AND ?2 IS NULL)
-                ),0)
-         FROM authority
-         WHERE json_extract(resource,'$.agent_id')=?1
-            OR (json_extract(resource,'$.kind')='worktree'
-                AND (?2 IS NULL OR json_extract(resource,'$.workspace')=?2))",
-            params![slot, workspace],
+            "WITH candidates AS (
+                 SELECT high_water,last_absent,
+                        json_extract(resource,'$.kind') AS kind,
+                        json_extract(resource,'$.agent_id')=?1 AS is_slot,
+                        json_extract(resource,'$.workspace')=?2
+                            AND json_extract(resource,'$.name')=?3 AS exact_worktree
+                 FROM authority
+                 WHERE json_extract(resource,'$.agent_id')=?1
+                    OR (json_extract(resource,'$.kind')='worktree'
+                        AND (?2 IS NULL OR json_extract(resource,'$.workspace')=?2)
+                        AND (?3 IS NULL OR json_extract(resource,'$.name')=?3))
+             )
+             SELECT max(CASE WHEN is_slot OR (kind='worktree' AND exact_worktree) THEN high_water END),
+                 coalesce(max(CASE WHEN kind='agent_home' AND last_absent IS NOT NULL THEN 1
+                    WHEN kind='worktree' AND (?2 IS NULL OR
+                        (?1 IS NOT NULL AND (?3 IS NULL OR last_absent IS NOT NULL))) THEN 1
+                    ELSE 0 END),0)
+             FROM candidates",
+            params![slot, workspace, worktree],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(|_| storage_error())?;
@@ -214,10 +230,11 @@ pub(super) fn historical(
                  coalesce(json_extract(CAST(identity AS TEXT),'$.subject.agent_id'),
                           json_extract(CAST(identity AS TEXT),'$.subject.request.agent_id'))=?1
                  OR (json_extract(CAST(identity AS TEXT),'$.subject.workspace') IS NOT NULL
-                     AND (?2 IS NULL OR json_extract(CAST(identity AS TEXT),'$.subject.workspace')=?2))
+                     AND (?2 IS NULL OR json_extract(CAST(identity AS TEXT),'$.subject.workspace')=?2)
+                     AND (?3 IS NULL OR json_extract(CAST(identity AS TEXT),'$.subject.name')=?3))
              )
          )",
-            params![slot, workspace],
+            params![slot, workspace, worktree],
             |row| row.get(0),
         )
         .map_err(|_| storage_error())?;

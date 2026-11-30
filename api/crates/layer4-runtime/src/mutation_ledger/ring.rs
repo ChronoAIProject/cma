@@ -28,6 +28,7 @@ pub(crate) struct Mutation {
     pub(crate) lifetime: MutationLifetime,
     /// Physical workspace name from the verified route or local slot binding.
     pub(crate) historical_workspace: Option<String>,
+    pub(crate) historical_worktree: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

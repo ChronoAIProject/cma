@@ -313,3 +313,92 @@ async fn v4_converted_workspace_removal_holds_unresolved_legacy_children() {
         .unwrap();
     ledger.close().await.unwrap();
 }
+
+#[tokio::test]
+async fn v4_converted_worktree_binds_fence_and_tombstone_without_agent_home() {
+    let source = Fixture::new();
+    let ledger = source.open_historical(true).await;
+    let store = ledger.store_id().await.unwrap();
+    for (name, index, fence) in [("live", 0, 12), ("removed", 0, 17), ("removed", 5, 21)] {
+        let (operation, receipt) = lifecycle(&source.config, name).swap_remove(index);
+        ledger.admit(fence, vec![operation.clone()]).await.unwrap();
+        let started = ledger.begin(operation).await.unwrap().record;
+        ledger
+            .finish(started.completed(&receipt).unwrap())
+            .await
+            .unwrap();
+    }
+    ledger.close().await.unwrap();
+    let stage = source.copy_closed_database();
+    let config = source.config.clone();
+    Ledger::upgrade_staged_indexed_copy(stage.database(), config.clone(), 32_768, store)
+        .await
+        .unwrap();
+    let ledger = Ledger::open(stage.database(), config, false, 32_768)
+        .await
+        .unwrap();
+
+    let request = |slot: &str, tree: Option<&str>| Mutation {
+        historical_workspace: Some("workspace".into()),
+        historical_worktree: tree.map(str::to_owned),
+        ..ring_tests::mutation(
+            MutationScope::AgentSlot {
+                workspace: "workspace-id".into(),
+                slot: slot.into(),
+            },
+            1,
+            "prepare_agent_resources",
+        )
+    };
+    for (name, offered, current) in [("live", 11, 12), ("removed", 20, 21)] {
+        assert_eq!(
+            ledger
+                .admit_mutation(offered, request(name, Some(name)))
+                .await
+                .unwrap()
+                .unwrap_err(),
+            layer3_adapter::wire::v4::MutationRefusal::StaleFence {
+                current_fence: current
+            }
+        );
+    }
+    assert_eq!(
+        ledger
+            .admit_mutation(22, request("removed", Some("removed")))
+            .await
+            .unwrap_err()
+            .code,
+        "runtime_mutation_historical_hold"
+    );
+    assert_eq!(
+        ledger
+            .admit_mutation(22, request("unknown", None))
+            .await
+            .unwrap_err()
+            .code,
+        "runtime_mutation_historical_hold"
+    );
+    ledger
+        .storage
+        .call(|db| {
+            let count: i64 = db
+                .query_row("SELECT count(*) FROM mutation_receipts", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(count, 0);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let live = ledger
+        .admit_mutation(12, request("live", Some("live")))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        ledger.begin_mutation(&live).await.unwrap().unwrap(),
+        MutationEntry::New
+    ));
+    ledger.close().await.unwrap();
+}
