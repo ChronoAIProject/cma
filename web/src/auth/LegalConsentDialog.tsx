@@ -48,12 +48,14 @@ export function LegalConsentDialog({
   terms: initialTerms,
   owner,
   client,
+  onTermsResolved,
   onSignOut,
   children,
 }: {
   readonly terms: LegalTerms;
   readonly owner?: string;
   readonly client: LegalConsentClient;
+  readonly onTermsResolved?: (terms: LegalTerms | undefined) => void;
   readonly onSignOut: () => void;
   readonly children?: ReactNode;
 }) {
@@ -82,6 +84,7 @@ export function LegalConsentDialog({
             return;
           }
           setTerms(current);
+          onTermsResolved?.(current);
           setPhase({ kind: 'required', accepting: false, refreshed: true });
           return;
         }
@@ -90,23 +93,27 @@ export function LegalConsentDialog({
           !sameVersion &&
           current !== undefined &&
           matchesRecoveredConsent(owner, initialTerms.version, current.version);
-        if (recovered) setTerms(current);
+        const resolved = sameVersion || recovered ? current : undefined;
+        if (resolved !== undefined) setTerms(resolved);
+        onTermsResolved?.(resolved);
         const accepted = status.accepted_at !== null && (sameVersion || recovered);
         setPhase(accepted ? { kind: 'done' } : { kind: 'required', accepting: false });
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
+        const exempt = check.rejectedVersion === undefined && notRequired(error);
+        if (exempt) onTermsResolved?.(undefined);
         setPhase(
           check.rejectedVersion !== undefined
             ? { kind: 'outdated', stage: 'failed' }
-            : notRequired(error)
+            : exempt
               ? { kind: 'done' }
               : { kind: 'unavailable' },
         );
       },
     );
     return () => controller.abort();
-  }, [client, initialTerms.version, owner, check]);
+  }, [client, initialTerms.version, owner, check, onTermsResolved]);
 
   if (phase.kind === 'checking') return null;
   if (phase.kind === 'done') return children ?? null;

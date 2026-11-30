@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import type { LegalConsent, TriggerPreview } from '@cma/client';
 import { LocalStartup, recorded } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
@@ -24,15 +24,21 @@ async function readDocument(page: Page, control: Locator, url: string, title: st
   await document.close();
 }
 
-test('LOCAL terms across home, registration and account survive a version conflict and reload', async ({
-  page,
-  baseURL,
-  context,
-}) => {
-  await page.setViewportSize({ width: 1600, height: 900 });
-  await page.emulateMedia({ reducedMotion: 'reduce' });
+async function verifyConsentEntries(
+  page: Page,
+  context: BrowserContext,
+  baseURL: string,
+  width: number,
+  theme: 'light' | 'dark',
+) {
+  await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+  await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+  await page.addInitScript(
+    (appearance) => localStorage.setItem('cma:appearance', appearance),
+    theme,
+  );
   const boundary = new LocalStartup();
-  await boundary.route(page, baseURL!);
+  await boundary.route(page, baseURL);
   await new LocalUsageMetrics().route(page);
   for (const terms of [previous, current]) {
     for (const [url, title] of [
@@ -48,7 +54,6 @@ test('LOCAL terms across home, registration and account survive a version confli
     }
   }
   let authenticated = false;
-  let sessionTerms = previous;
   await page.route('**/auth/session', (route) =>
     route.fulfill({
       status: authenticated ? 200 : 401,
@@ -58,9 +63,9 @@ test('LOCAL terms across home, registration and account survive a version confli
             subject: 'local-owner',
             display_name: 'Local owner',
             capabilities: ['use_own_sandboxes'],
-            legal_terms: sessionTerms,
+            legal_terms: previous,
           }
-        : { authenticated: false, legal_terms: sessionTerms },
+        : { authenticated: false, legal_terms: previous },
     }),
   );
   await page.route('**/auth/signup-options', (route) =>
@@ -143,6 +148,7 @@ test('LOCAL terms across home, registration and account survive a version confli
   await test.step('Recover a failed acceptance and explicitly confirm the current version', async () => {
     authenticated = true;
     await page.goto('/usage');
+    await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
     await expect(terms).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(privacy).toBeFocused();
@@ -199,8 +205,11 @@ test('LOCAL terms across home, registration and account survive a version confli
   });
 
   await test.step('Read the current documents from the account menu with the keyboard', async () => {
-    sessionTerms = current;
-    await page.goto('/agent-manager');
+    await page.reload();
+    await expect(usage).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(usage).toHaveCount(0);
+    if (width === 390) await page.getByRole('button', { name: 'Show navigation' }).press('Enter');
     const account = page.getByRole('button', { name: 'Account menu for Local owner' });
     const menu = page.getByRole('menu', { name: 'Account' });
     await account.press('Enter');
@@ -230,4 +239,16 @@ test('LOCAL terms across home, registration and account survive a version confli
   expect(boundary.writes).toEqual([]);
   expect(boundary.unexpected).toEqual([]);
   expect(boundary.errors).toEqual([]);
-});
+}
+
+for (const width of [390, 1600]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL terms across home, registration and account survive a version conflict and reload at ${width}px in ${theme}`, async ({
+      page,
+      context,
+      baseURL,
+    }) => {
+      await verifyConsentEntries(page, context, baseURL!, width, theme);
+    });
+  }
+}
