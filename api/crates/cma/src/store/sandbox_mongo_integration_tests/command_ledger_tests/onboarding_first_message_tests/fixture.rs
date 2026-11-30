@@ -33,10 +33,27 @@ impl Fixture {
         lose_ack: bool,
         preparation_age: Duration,
     ) -> Self {
+        Self::with_runtime(purpose, desktop, lose_ack, preparation_age, false).await
+    }
+
+    pub(super) async fn for_setup_race(purpose: FirstMessagePurpose) -> Self {
+        Self::with_runtime(purpose, false, false, Duration::ZERO, true).await
+    }
+
+    async fn with_runtime(
+        purpose: FirstMessagePurpose,
+        desktop: bool,
+        lose_ack: bool,
+        preparation_age: Duration,
+        boot_identity: bool,
+    ) -> Self {
         let (client, database) = database("onboarding_first_message").await;
         crate::store::migrations::prepare_bindings_for_test(&client.database(&database)).await;
         let store = MongoSandboxStore::open(&client, &database).await.unwrap();
-        let sandbox = active_sandbox("sbx_onboarding");
+        let mut sandbox = active_sandbox("sbx_onboarding");
+        if boot_identity {
+            sandbox.runtime.as_mut().unwrap().boot_id = Some("f".repeat(32));
+        }
         let workspace = ready_workspace(&sandbox, "ws_onboarding", "project");
         store.create_sandbox(sandbox).await.unwrap();
         store.create_workspace(workspace.clone()).await.unwrap();

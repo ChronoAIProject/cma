@@ -229,17 +229,7 @@ async fn admission_case(order: Order) {
     } else {
         FirstMessagePurpose::Setup
     };
-    let f = Fixture::new(purpose, false, false).await;
-    let mut parent = f
-        .store
-        .get_sandbox(&f.agent.sandbox_id)
-        .await
-        .unwrap()
-        .unwrap();
-    parent.runtime.as_mut().unwrap().boot_id = Some("f".repeat(32));
-    let parent_revision = parent.revision;
-    parent.revision += 1;
-    f.store.save_sandbox(parent_revision, parent).await.unwrap();
+    let f = Fixture::for_setup_race(purpose).await;
     let policy = super::super::super::budget_tests::configure(&f.store, &f.agent.owner).await;
     super::super::super::budget_tests::raise_owner_limit(&f.store, 3).await;
     let race = Arc::new(RaceStore {
