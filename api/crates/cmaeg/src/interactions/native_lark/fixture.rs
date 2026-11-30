@@ -36,6 +36,7 @@ pub(crate) struct Fixture {
     pub channel: Arc<ResolvedChannel>,
     pub event: EventRefPayload,
     pub context: EventContextSnapshot,
+    confirmed_at: i64,
 }
 pub(crate) fn now() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
@@ -136,6 +137,8 @@ impl Fixture {
             channel,
             event,
             context,
+            // Replays of the same simulated provider message share one receipt.
+            confirmed_at: now(),
         };
         f.save_channel();
         // Exercise the production restore path, including the exact default and
@@ -172,7 +175,6 @@ impl Fixture {
         };
         reply.message_id = "om_confirmed".into();
         let consumer = self.channel.consumer(self.event.consumer.as_ref()).unwrap();
-        let confirmed_at = now();
         Receipt {
             kind: "native_lark_receipt_v1".into(),
             original: EventIdentity {
@@ -189,8 +191,8 @@ impl Fixture {
             provider: consumer.provider.clone(),
             partition_key: self.event.partition_key.clone(),
             conversation_id: self.event.conversation_id.clone(),
-            confirmed_at,
-            retained_until: confirmed_at + RETENTION,
+            confirmed_at: self.confirmed_at,
+            retained_until: self.confirmed_at + RETENTION,
         }
     }
     pub async fn card(&self, form: bool, bound: bool) -> PreparedCard {
