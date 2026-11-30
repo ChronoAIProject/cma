@@ -303,6 +303,40 @@ pub(super) async fn block(
     Ok(block)
 }
 
+#[cfg(test)]
+pub(in crate::store) async fn publish_fixture_review_park(
+    store: &MongoSandboxStore,
+    id: &layer2_core::ids::AgentCommandId,
+) {
+    use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+
+    let mut session = store.client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let row = store
+        .agent_commands
+        .find_one(doc! {"_id": id.as_str(), "status": "in_progress"})
+        .session(&mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!requires_review(&row));
+    // Commit the real marker while the fixture keeps its source log readable.
+    block(
+        store,
+        &row,
+        Reason::InvalidEvidence,
+        None,
+        None,
+        &mut session,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        commit_transaction(&mut session).await,
+        CommitOutcome::Committed
+    ));
+}
+
 pub(super) async fn malformed(
     store: &MongoSandboxStore,
     row: &Document,

@@ -23,6 +23,8 @@ mod failures;
 
 #[path = "personal_inventory/provenance.rs"]
 mod provenance;
+#[path = "personal_inventory/provenance_omissions.rs"]
+mod provenance_omissions;
 
 #[path = "personal_inventory/concurrency.rs"]
 mod concurrency;

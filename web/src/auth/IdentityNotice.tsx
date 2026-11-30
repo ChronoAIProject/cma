@@ -29,8 +29,8 @@ export function IdentityError({
       <main className="app-error" role="alert">
         <h1 className="app-error__title">Sign-out did not complete</h1>
         <p className="app-error__next">{state.message}</p>
-        <Button variant="primary" onClick={() => void signOut()}>
-          Retry sign-out
+        <Button variant="primary" onClick={() => void signOut(state.canContinueSignOut)}>
+          {state.canContinueSignOut ? 'Continue sign-out' : 'Retry sign-out'}
         </Button>
       </main>
     );

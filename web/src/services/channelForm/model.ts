@@ -37,10 +37,12 @@ function channelProfile(owner: string): Fields {
     context: { skills: [], system_prompt: '', mcp_servers: [] },
   };
 }
+const surroundingWhitespace = /^\p{White_Space}|\p{White_Space}$/u;
 export function validChannelModel(value: unknown): value is string {
   return (
     typeof value === 'string' &&
-    value.trim().length > 0 &&
+    value.length > 0 &&
+    !surroundingWhitespace.test(value) &&
     new TextEncoder().encode(value).length <= 512
   );
 }
