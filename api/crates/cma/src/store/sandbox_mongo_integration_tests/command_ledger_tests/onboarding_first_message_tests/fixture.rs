@@ -52,7 +52,30 @@ impl Fixture {
         let store = MongoSandboxStore::open(&client, &database).await.unwrap();
         let mut sandbox = active_sandbox("sbx_onboarding");
         if boot_identity {
+            use layer2_core::sandbox::SandboxHome;
+            use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
+            let mut home = SandboxHome::reserve(
+                &sandbox.id,
+                HomeVolumePolicy {
+                    mode: Default::default(),
+                    storage_class: "fixture-storage".into(),
+                    capacity_gib: 8,
+                    template_name: "fixture-home".into(),
+                    template_generation: "fixture-generation".into(),
+                },
+            )
+            .unwrap();
+            home.bind(HomeVolumeReceipt {
+                native_authority: None,
+                volume_id: home.request.volume_id.clone(),
+                request_sha256: home.request.computed_sha256(),
+                storage_reference: "fixture-volume".into(),
+                storage_generation: "fixture-volume-generation".into(),
+            })
+            .unwrap();
+            sandbox.lifecycle.home = Some(Box::new(home));
             sandbox.runtime.as_mut().unwrap().boot_id = Some("f".repeat(32));
+            sandbox.validate().unwrap();
         }
         let workspace = ready_workspace(&sandbox, "ws_onboarding", "project");
         store.create_sandbox(sandbox).await.unwrap();
