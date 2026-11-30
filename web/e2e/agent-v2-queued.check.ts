@@ -3,6 +3,7 @@ import { LocalAgentV2 } from './agent-v2.fixture';
 import { commandStatus } from './agent-v2-command.fixture';
 
 import './agent-v2-queued-ack.cases';
+import './agent-v2-command-review.cases';
 
 test('LOCAL: a parked message still needs review after reload without replay or resubmission', async ({
   page,
