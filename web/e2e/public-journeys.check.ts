@@ -109,6 +109,190 @@ test('LOCAL Trigger title error is exposed as an alert and clears after correcti
   expect(boundary.errors).toEqual([]);
 });
 
+test('LOCAL ordinary user on /triggers/manage sees Publishing unavailable without Tasks selected', async ({
+  page,
+  baseURL,
+  browserName,
+}) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/triggers/manage');
+
+  const nav = page.getByRole('complementary', { name: 'Application navigation' });
+  const mode = nav.getByRole('group', { name: 'Navigation view' });
+  const tasks = mode.getByRole('button', { name: 'Tasks', exact: true });
+  const environments = mode.getByRole('button', { name: 'Environments', exact: true });
+  const expectUnavailableState = async () => {
+    await expect(page).toHaveURL(`${baseURL}/triggers/manage`);
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Publishing unavailable', exact: true }),
+    ).toBeVisible();
+    await expect(tasks).toHaveAttribute('aria-pressed', 'false');
+    await expect(environments).toHaveAttribute('aria-pressed', 'false');
+    await expect(nav.getByRole('link', { name: 'Triggers', exact: true })).toHaveCount(0);
+    await expect(nav.getByRole('button', { name: 'New agent', exact: true })).not.toHaveAttribute(
+      'aria-current',
+      /.+/,
+    );
+    if (browserName === 'chromium') {
+      const cdp = await page.context().newCDPSession(page);
+      try {
+        const { nodes } = (await cdp.send('Accessibility.getFullAXTree')) as {
+          nodes: {
+            role?: { value?: string };
+            name?: { value?: string };
+            properties?: { name: string; value?: { value?: unknown } }[];
+          }[];
+        };
+        const tasksNode = nodes.find(
+          (node) => node.role?.value === 'button' && node.name?.value === 'Tasks',
+        );
+        const environmentsNode = nodes.find(
+          (node) => node.role?.value === 'button' && node.name?.value === 'Environments',
+        );
+        expect(tasksNode?.properties?.find((prop) => prop.name === 'pressed')?.value?.value).toBe(
+          'false',
+        );
+        expect(
+          environmentsNode?.properties?.find((prop) => prop.name === 'pressed')?.value?.value,
+        ).toBe('false');
+      } finally {
+        await cdp.detach();
+      }
+    }
+  };
+
+  await expectUnavailableState();
+  await page.reload();
+  await expectUnavailableState();
+
+  await tasks.click();
+  await expect(page).toHaveURL(`${baseURL}/agent-manager`);
+  await expect(tasks).toHaveAttribute('aria-pressed', 'true');
+  expect(boundary.writes).toEqual([]);
+  expect(boundary.unexpected).toEqual([]);
+  expect(boundary.errors).toEqual([]);
+});
+
+test('LOCAL Trigger publishing wizard exposes the current step in DOM and accessibility tree', async ({
+  page,
+  baseURL,
+  browserName,
+}) => {
+  const { harness, boundary } = await publisherFixture(page, baseURL!, 'owner');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/triggers/manage');
+
+  const nav = page.getByRole('complementary', { name: 'Application navigation' });
+  const mode = nav.getByRole('group', { name: 'Navigation view' });
+  const tasks = mode.getByRole('button', { name: 'Tasks', exact: true });
+  const environments = mode.getByRole('button', { name: 'Environments', exact: true });
+  const steps = page.getByRole('list', { name: 'Publishing steps', exact: true });
+  const items = steps.getByRole('listitem');
+  const next = page.getByRole('button', { name: 'Next', exact: true });
+  const back = page.getByRole('button', { name: 'Back', exact: true });
+  const stepNames = [
+    'What it opens',
+    'When someone clicks again',
+    'What it says',
+    'Where it lives',
+    'Publish',
+  ] as const;
+
+  const expectWizardStep = async (activeIndex: number) => {
+    await expect(nav.getByRole('link', { name: 'Triggers', exact: true })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    await expect(tasks).toHaveAttribute('aria-pressed', 'false');
+    await expect(environments).toHaveAttribute('aria-pressed', 'false');
+    await expect(
+      page.getByRole('heading', { level: 2, name: stepNames[activeIndex], exact: true }),
+    ).toBeVisible();
+    await expect(items).toHaveCount(stepNames.length);
+    await expect(steps.locator('li[aria-current="step"]')).toHaveCount(1);
+    for (let index = 0; index < stepNames.length; index += 1) {
+      const item = items.nth(index);
+      if (index === activeIndex) {
+        await expect(item).toHaveAttribute('aria-current', 'step');
+      } else {
+        await expect(item).not.toHaveAttribute('aria-current', /.+/);
+      }
+    }
+    const activeBorder = await items
+      .nth(activeIndex)
+      .locator('.trigger-steps__number')
+      .evaluate((node) => getComputedStyle(node).borderBottomColor);
+    const inactiveBorder = await items
+      .nth(activeIndex === 0 ? 1 : 0)
+      .locator('.trigger-steps__number')
+      .evaluate((node) => getComputedStyle(node).borderBottomColor);
+    expect(activeBorder).not.toBe(inactiveBorder);
+    const expectedSnapshot = stepNames
+      .map(
+        (name, index) =>
+          `  - listitem: ${String(index + 1)} ${name}${index === activeIndex ? ' (current step)' : ''}`,
+      )
+      .join('\n');
+    await expect(steps).toMatchAriaSnapshot(`- list "Publishing steps":\n${expectedSnapshot}`);
+    if (browserName === 'chromium') {
+      const cdp = await page.context().newCDPSession(page);
+      try {
+        const { nodes } = (await cdp.send('Accessibility.getFullAXTree')) as {
+          nodes: {
+            nodeId: string;
+            role?: { value?: string };
+            name?: { value?: string };
+            childIds?: string[];
+          }[];
+        };
+        const byId = new Map(nodes.map((node) => [node.nodeId, node]));
+        const listNode = nodes.find(
+          (node) => node.role?.value === 'list' && node.name?.value === 'Publishing steps',
+        );
+        expect(listNode).toBeDefined();
+        const collectText = (nodeId: string): string[] => {
+          const node = byId.get(nodeId);
+          if (!node) return [];
+          if (node.role?.value === 'StaticText') return node.name?.value ? [node.name.value] : [];
+          return (node.childIds ?? []).flatMap(collectText);
+        };
+        const listItems = (listNode?.childIds ?? [])
+          .map((id) => byId.get(id))
+          .filter((node) => node?.role?.value === 'listitem');
+        expect(listItems).toHaveLength(stepNames.length);
+        listItems.forEach((node, index) => {
+          const text = collectText(node!.nodeId).join(' ');
+          if (index === activeIndex) {
+            expect(text).toBe(`${String(index + 1)} ${stepNames[index]} (current step)`);
+          } else {
+            expect(text).toBe(`${String(index + 1)} ${stepNames[index]}`);
+          }
+        });
+      } finally {
+        await cdp.detach();
+      }
+    }
+  };
+
+  await expectWizardStep(0);
+  await page.reload();
+  await expectWizardStep(0);
+
+  await page.getByLabel('Model', { exact: true }).fill('fixture-model');
+  await expect(next).toBeEnabled();
+  await next.click();
+  await expectWizardStep(1);
+
+  await back.click();
+  await expectWizardStep(0);
+
+  expect(harness.commands).toEqual([]);
+  expect(boundary.unexpected).toEqual([]);
+  expect(boundary.errors).toEqual([]);
+});
+
 for (const role of ['owner', 'secondOwner'] as const) {
   test(`LOCAL current publisher driver publishes pinned inline configuration for ${role}`, async ({
     page,
