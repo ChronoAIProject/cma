@@ -111,7 +111,24 @@ pub(super) async fn reserve_command(
             return Err(error);
         }
         match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => return Ok(result),
+            CommitOutcome::Committed => {
+                let (command, disposition) = match &result {
+                    CommandReservationResult::Created(command) => (command, "admitted"),
+                    CommandReservationResult::Existing(command) => (command, "replay"),
+                };
+                tracing::debug!(
+                    agent_hash = %request.admission_agent_hash(),
+                    command_id = %command.receipt.envelope.command_id,
+                    response_id = ?command.receipt.response_id,
+                    fingerprint = %command.receipt.envelope.request_fingerprint,
+                    admitted_at = %command.receipt.admitted_at,
+                    command_order = command.receipt.agent_order,
+                    disposition,
+                    status = ?command.status,
+                    "Confirmed command receipt"
+                );
+                return Ok(result);
+            }
             CommitOutcome::Retry(error) => {
                 transient_abort = true;
                 tracing::info!(agent_hash = %request.admission_agent_hash(),
