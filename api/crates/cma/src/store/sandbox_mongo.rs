@@ -100,6 +100,7 @@ pub struct MongoSandboxStore {
         Option<std::sync::Arc<dyn layer2_core::sandbox::RuntimeMigrationAuthority>>,
     pub(super) renewable_work: bool,
     pub(super) workspace_authority_retry: bool,
+    pub(super) workspace_renewal_fence_reuse: bool,
     pub(super) segment_adoption_enabled: bool,
     pub(super) bounded_approval_reads: bool,
     pub(super) runtime_loss_bounded_proof_enabled: bool,

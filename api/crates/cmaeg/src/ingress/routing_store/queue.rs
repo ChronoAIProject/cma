@@ -20,6 +20,9 @@ pub trait AdmissionQueue: Send + Sync {
         None
     }
 
+    /// Wake local interrupted-admission repair when root-to-queue custody fails.
+    fn notify_repair(&self) {}
+
     fn enqueue<'a>(&'a self, plan: &'a AdmittedPlan) -> BoxFuture<'a, Result<(), AdmissionError>>;
 }
 
@@ -71,6 +74,7 @@ impl PlanStore {
             if let Err(error) = result {
                 // The root remains durable. A caller retries its original event;
                 // recovery scanning also repairs the root-to-queue crash window.
+                queue.notify_repair();
                 tracing::warn!(
                     admission_sha256 = super::codec::hash(plan.admission_id.as_bytes()),
                     ?error,

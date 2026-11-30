@@ -95,6 +95,10 @@ impl FeatureFlags {
             retirement_reauthorization: flag(lookup, gates::RETIREMENT_REAUTHORIZATION)?,
             workspace_prepare_observations: flag(lookup, gates::WORKSPACE_PREPARE_OBSERVATIONS)?,
             workspace_authority_retry: flag(lookup, "CHRONO_WORKSPACE_AUTHORITY_RETRY_ENABLED")?,
+            workspace_renewal_fence_reuse: flag(
+                lookup,
+                "CHRONO_WORKSPACE_RENEWAL_FENCE_REUSE_ENABLED",
+            )?,
             reviewed_sandbox_retirement_enabled: flag(
                 lookup,
                 "CHRONO_REVIEWED_SANDBOX_RETIREMENT_ENABLED",
