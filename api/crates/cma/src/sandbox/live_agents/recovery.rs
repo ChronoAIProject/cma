@@ -2,6 +2,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use crate::sandbox::agent_worker::{CapacityRecoveryReconnect, ReconnectAction};
+use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use layer2_core::sandbox::store::{
     AgentConnectionRecoveryCause, AgentConnectionRecoveryOutcome, AgentConnectionRecoveryRequest,
     AgentLifecycleStore, SandboxStoreError,
@@ -114,10 +115,37 @@ impl DurableAgentConnectionLossHandler {
             }
             if let Some(recovery) = self.capacity_restart.get() {
                 match recovery.route(&attachment.agent_id).await {
-                    Ok(ReconnectAction::Ordinary) => {}
+                    Ok(ReconnectAction::Ordinary { expected_revision })
+                        if expected_revision == current.revision => {}
+                    Ok(ReconnectAction::Ordinary { .. }) => {
+                        tokio::task::yield_now().await;
+                        continue;
+                    }
                     // Failed/unknown attachment outcomes remain durable and
                     // are retried by the restart sweep. Never reopen or replay.
-                    Ok(ReconnectAction::Recovered | ReconnectAction::Deferred) | Err(_) => return,
+                    Ok(ReconnectAction::Recovered | ReconnectAction::Deferred) => return,
+                    Err(RecoveryError::InvalidEvidence) => {
+                        tracing::error!(
+                            agent_id = %attachment.agent_id,
+                            "agent connection recovery refused invalid capacity recovery evidence"
+                        );
+                        return;
+                    }
+                    Err(RecoveryError::Unavailable) => {
+                        tracing::warn!(
+                            agent_id = %attachment.agent_id,
+                            "agent connection recovery capacity check unavailable"
+                        );
+                        return;
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            agent_id = %attachment.agent_id,
+                            %error,
+                            "agent connection recovery deferred by capacity recovery"
+                        );
+                        return;
+                    }
                 }
             }
             let request = AgentConnectionRecoveryRequest {

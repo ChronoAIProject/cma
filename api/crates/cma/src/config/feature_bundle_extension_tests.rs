@@ -548,3 +548,26 @@ fn extension_keeps_bundle_validation_and_empty_defaults() {
         format!("{BUNDLE} exceeds 16384 bytes")
     );
 }
+
+#[test]
+fn two_numbered_parts_preserve_all_57_effective_values_above_one_part_limit() {
+    let settings = all_switches("true");
+    let (first, second) = settings.split_at(settings.len() / 2);
+    // Exercise a 6 KiB payload using the original 57 switches and allowed whitespace.
+    let first = format!("{:<3072}", bundle(first));
+    let second = format!("{:<3072}", bundle(second));
+    assert_eq!(first.len(), 3072);
+    assert_eq!(second.len(), 3072);
+
+    let standalone = native(&settings).unwrap();
+    let split = native(&[
+        ("CHRONO_FEATURE_SWITCHES_2", &second),
+        ("CHRONO_FEATURE_SWITCHES_1", &first),
+    ])
+    .unwrap();
+    assert_eq!(split.features, standalone.features);
+    for (key, effective) in SWITCHES {
+        assert!(effective(&standalone), "standalone {key}");
+        assert_eq!(effective(&split), effective(&standalone), "numbered {key}");
+    }
+}

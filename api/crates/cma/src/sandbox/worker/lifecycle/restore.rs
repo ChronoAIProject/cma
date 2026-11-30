@@ -2,7 +2,9 @@ use std::time::SystemTime;
 
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Agent, RuntimeBinding, Sandbox};
+use layer2_core::sandbox::{
+    Agent, RuntimeBinding, Sandbox, SandboxLifecycleOperation, SandboxReviveCause,
+};
 use layer3_adapter::{RestoreBootstrapRequest, RuntimeProvisionRequest};
 
 use super::super::support::{
@@ -14,11 +16,54 @@ use super::support::{lifecycle_lease, model_error, operation_id, replacement_run
 use crate::sandbox::runtime_mapping::sandbox_spec;
 
 impl SandboxWorker {
+    /// The original pool and profile can name an image from before a managed update.
+    async fn runtime_loss_image(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Result<Option<String>, WorkerFailure>, SandboxStoreError> {
+        if !matches!(
+            sandbox.lifecycle.operation,
+            Some(SandboxLifecycleOperation::Revive {
+                cause: SandboxReviveCause::RuntimeLost,
+                ..
+            })
+        ) {
+            return Ok(Ok(None));
+        }
+        let retained = sandbox.admitted_runtime_update_target().or_else(|| {
+            sandbox
+                .lifecycle
+                .suspended_runtime
+                .as_ref()
+                .map(|binding| binding.runtime_version.as_str())
+        });
+        let image = match retained {
+            Some(image) => Some(image.to_owned()),
+            None => self
+                .dependencies
+                .store
+                .runtime_loss_image(sandbox)
+                .await?
+                .or_else(|| sandbox.effective_custom_runtime_image().map(str::to_owned)),
+        };
+        Ok(image
+            .filter(|image| crate::agent_lifecycle::valid_immutable_image(image))
+            .map(Some)
+            .ok_or_else(|| {
+                WorkerFailure::terminal_validation(
+                    "the original runtime image could not be verified. Saved data was retained.",
+                )
+            }))
+    }
+
     pub(super) async fn verify_lifecycle_checkpoint(
         &self,
         sandbox: Sandbox,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
+        if let Err(failure) = self.runtime_loss_image(&sandbox).await? {
+            return self.handle_lifecycle_failure(sandbox, failure, now).await;
+        }
         if sandbox.retained_home_recovery().is_some() {
             return self.verify_lifecycle_home(sandbox, now).await;
         }
@@ -44,6 +89,10 @@ impl SandboxWorker {
         mut sandbox: Sandbox,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
+        let recovery_image = match self.runtime_loss_image(&sandbox).await? {
+            Ok(image) => image,
+            Err(failure) => return self.handle_lifecycle_failure(sandbox, failure, now).await,
+        };
         let checkpoint = match pinned_checkpoint(&sandbox) {
             Ok(checkpoint) if sandbox.retained_home_recovery().is_none() => {
                 Some(checkpoint.clone())
@@ -75,7 +124,10 @@ impl SandboxWorker {
                 return self.complete_sandbox_only_phase(sandbox, next, stamp).await;
             }
         };
-        if let Some(failure) = self.prepare_sandbox_home(&mut sandbox, now).await? {
+        if let Some(failure) = self
+            .prepare_sandbox_home(&mut sandbox, now, recovery_image.as_deref())
+            .await?
+        {
             return self.handle_lifecycle_failure(sandbox, failure, now).await;
         }
         if sandbox.retained_home_recovery().is_some() {
@@ -85,7 +137,15 @@ impl SandboxWorker {
         }
         let mut spec = sandbox_spec(&sandbox, &self.config.deployment_id)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        if let Some(target) = sandbox.admitted_runtime_update_target() {
+        // A retained resume renders the original image from its adoption
+        // request and requires the original specification to match exactly.
+        let replacement_image = recovery_image
+            .as_deref()
+            .filter(|_| sandbox.lifecycle.suspended_runtime.is_none());
+        if let Some(target) = sandbox
+            .admitted_runtime_update_target()
+            .or(replacement_image)
+        {
             spec.runtime_image = Some(target.into());
         }
         let funded_until = match self
@@ -261,10 +321,12 @@ impl SandboxWorker {
             boot_id,
             provision_generation: Some(generation),
             runtime_id: handle.0,
-            runtime_version: replacement_runtime_version(
-                &sandbox,
-                &self.config.default_version(self.config.release().as_ref()),
-            ),
+            runtime_version: recovery_image.unwrap_or_else(|| {
+                replacement_runtime_version(
+                    &sandbox,
+                    &self.config.default_version(self.config.release().as_ref()),
+                )
+            }),
             bound_at: stamp.clone(),
         };
         if let Some(observation) = policy {

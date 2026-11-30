@@ -1,4 +1,5 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { operationsAccessibilityTest as test } from './operations-a11y-matrix';
+import { expect, type Locator, type Page } from '@playwright/test';
 import type { PlatformSettings, StoredPlatformSettings } from '@cma/client';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
@@ -56,8 +57,6 @@ test('LOCAL #4950 Collection editors recover from empty and last-row removal sta
   await metrics.session(page, ADMIN_CAPABILITIES);
   const { writes } = await routeSettings(page, initialStoredSettings());
 
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/operations?tab=settings');
   await expect(page.getByRole('navigation', { name: 'Settings overview' })).toBeVisible();
 
@@ -75,7 +74,7 @@ test('LOCAL #4950 Collection editors recover from empty and last-row removal sta
   const cancelOwners = ownersCard.getByRole('button', { name: 'Cancel Owner overrides' });
   await expect(cancelOwners).toBeVisible();
   await expect(cancelOwners).toHaveText('Cancel');
-  if (info.project.name === 'chromium') {
+  if (info.project.use.browserName === 'chromium') {
     const axButtons = await buttonNamesInAXTree(page);
     expect(axButtons).toContain('Cancel Owner overrides');
     expect(axButtons).not.toContain('Cancel');
@@ -111,7 +110,7 @@ test('LOCAL #4950 Collection editors recover from empty and last-row removal sta
   const cancelModels = modelsCard.getByRole('button', { name: 'Cancel Request models' });
   await expect(cancelModels).toBeVisible();
   await expect(cancelModels).toHaveText('Cancel');
-  if (info.project.name === 'chromium') {
+  if (info.project.use.browserName === 'chromium') {
     const axButtons = await buttonNamesInAXTree(page);
     expect(axButtons).toContain('Cancel Request models');
     expect(axButtons).not.toContain('Cancel');
@@ -166,8 +165,6 @@ test('LOCAL #4953 Scalar editors expose unique Cancel buttons in DOM and AXTree 
   };
   const { writes } = await routeSettings(page, initial);
 
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/operations?tab=settings');
   await expect(page.getByRole('navigation', { name: 'Settings overview' })).toBeVisible();
 
@@ -194,13 +191,16 @@ test('LOCAL #4953 Scalar editors expose unique Cancel buttons in DOM and AXTree 
     await expect(button).toHaveText('Cancel');
   }
 
-  if (info.project.name === 'chromium') {
+  if (info.project.use.browserName === 'chromium') {
     const axButtons = await buttonNamesInAXTree(page);
     expect(axButtons).toContain('Cancel Automatic pause');
     expect(axButtons).toContain('Cancel Idle threshold');
     expect(axButtons).toContain('Cancel Measured usage');
     expect(axButtons).not.toContain('Cancel');
   }
+
+  await cancelIdle.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('scalar-editors.png') });
 
   // Edit drafts in all three cards simultaneously.
   const minutesInput = idleCard.getByLabel('Pause after minutes');
@@ -243,6 +243,15 @@ test('LOCAL #4953 Scalar editors expose unique Cancel buttons in DOM and AXTree 
   await expect(autoPauseCard.getByRole('checkbox', { name: 'Enable auto pause' })).toHaveCount(0);
   await expect(retentionInput).toHaveValue('42');
 
+  await editAutoPause.press('Enter');
+  await autoPauseCard.getByRole('button', { name: 'Cancel Automatic pause' }).click();
+  await expectFocusedControl(editAutoPause);
+  await editMeasured.press('Enter');
+  await expect(measuredCheckbox).not.toBeChecked();
+  await measuredCheckbox.press('Escape');
+  await expectFocusedControl(editMeasured);
+  await expect(retentionInput).toHaveValue('42');
+
   // Zero writes happened during cancellations; saving commits ONLY the unrelated retention draft.
   expect(writes).toHaveLength(0);
   await page.getByRole('button', { name: 'Save settings' }).click();
@@ -257,4 +266,60 @@ test('LOCAL #4953 Scalar editors expose unique Cancel buttons in DOM and AXTree 
   expect(boundary.errors).toEqual([]);
   expect(boundary.unexpected).toEqual([]);
   expect(boundary.writes).toEqual([]);
+});
+
+test('LOCAL #3408 Numeric settings expose validity, a live description and keyboard recovery', async ({
+  page,
+  baseURL,
+}, info) => {
+  const boundary = new LocalStartup();
+  const metrics = new LocalUsageMetrics();
+  await boundary.route(page, baseURL!);
+  await metrics.route(page);
+  await metrics.session(page, ADMIN_CAPABILITIES);
+  const { writes } = await routeSettings(page, initialStoredSettings());
+  await page.goto('/operations?tab=settings');
+
+  const save = page.getByRole('button', { name: 'Save settings' });
+  for (const [title, label, max] of [
+    ['Agent log retention', 'Agent log retention (days)', 4294967295],
+    ['Sandboxes per user', 'Sandboxes per user', 65535],
+    ['Visitor Sandboxes', 'Visitor Sandboxes', 65535],
+    ['Visitor launches per day', 'Visitor launches per day', 4294967295],
+  ] as const) {
+    const card = page.getByRole('region', { name: title, exact: true });
+    const edit = card.getByRole('button', { name: `Edit ${title}` });
+    await edit.press('Enter');
+    const input = card.getByRole('spinbutton', { name: label, exact: true });
+    const original = await input.inputValue();
+    const status = card.getByRole('status');
+    await expect(status).toBeEmpty();
+    await expect(status).toHaveAttribute('aria-live', 'polite');
+    await input.fill('-1');
+    expect(
+      await input.evaluate((element: HTMLInputElement) => element.validity.rangeUnderflow),
+    ).toBe(true);
+    await expect(input).toHaveAttribute('aria-invalid', 'true');
+    const error = `Enter a whole number from 0 to ${max}.`;
+    await expect(input).toHaveAccessibleDescription(error);
+    await expect(status).toMatchAriaSnapshot(`- status: ${error}`);
+    await expect(input).toBeFocused();
+    await expect(save).toBeDisabled();
+    if (title === 'Agent log retention') {
+      await status.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath('numeric-validation.png') });
+    }
+
+    await input.fill(original);
+    expect(await input.evaluate((element: HTMLInputElement) => element.validity.valid)).toBe(true);
+    await expect(input).toHaveAttribute('aria-invalid', 'false');
+    await expect(input).not.toHaveAttribute('aria-describedby');
+    await expect(status).toBeEmpty();
+    await expect(save).toBeEnabled();
+    await input.press('Escape');
+    await expectFocusedControl(edit);
+  }
+  expect(writes).toEqual([]);
+  expect(boundary.errors).toEqual([]);
+  expect(boundary.unexpected).toEqual([]);
 });

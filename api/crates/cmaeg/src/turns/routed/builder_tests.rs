@@ -32,6 +32,39 @@ fn input(body: &FrozenTurn) -> &str {
 }
 
 #[tokio::test]
+async fn custom_preparation_preserves_the_exact_binding_readiness_refusal() {
+    let setup = Setup::with_request(
+        supported(),
+        fixture::request(fixture::targets, fixture::custom(None)),
+    )
+    .await;
+    let http = HttpServer::start().await;
+    let builder = builder(&http);
+    for (status, code, expected) in [
+        (409, "binding_not_ready", ExecutionError::Busy),
+        (409, "different_conflict", ExecutionError::Unavailable),
+        (401, "binding_not_ready", ExecutionError::AuthorityChanged),
+    ] {
+        {
+            let mut memory = http.memory.lock().unwrap();
+            memory.config.conversation_status = status;
+            memory.config.conversation_problem = Some(serde_json::json!({"code":code}).to_string());
+        }
+        assert!(
+            matches!(
+                prepare(&setup, &builder, setup.target()).await,
+                Err(actual) if std::mem::discriminant(&actual) == std::mem::discriminant(&expected)
+            ),
+            "{status} {code}"
+        );
+    }
+    http.memory.lock().unwrap().config.conversation_status = 201;
+    assert!(prepare(&setup, &builder, setup.target()).await.is_ok());
+    assert_eq!(http.seen().len(), 4);
+    assert!(http.seen().iter().all(|request| request.method == "PUT"));
+}
+
+#[tokio::test]
 async fn default_and_named_targets_use_exact_admitted_conversation_binding_and_credential() {
     let setup = Setup::new(supported()).await;
     let http = HttpServer::start().await;

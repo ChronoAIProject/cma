@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { operationsAccessibilityTest as test } from './operations-a11y-matrix';
+import { expect, type Page } from '@playwright/test';
 import type { PlatformSettings } from '@cma/client';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageFilterOptions } from './usage-filter-options.fixture';
@@ -41,8 +42,6 @@ test('LOCAL #4905 Warm pools exposes unique accessible names for every row and h
   await metrics.route(page);
   await metrics.session(page, ADMIN_CAPABILITIES);
   await page.route('**/api/v1/admin/warm-pools', (route) => route.fulfill({ json: warmPoolList }));
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
 
   const verifyWarmPoolsDisclosures = async () => {
     await expect(page.getByRole('table', { name: 'Current runtime pools' })).toBeVisible();
@@ -74,7 +73,7 @@ test('LOCAL #4905 Warm pools exposes unique accessible names for every row and h
       expect(item.ariaLabel!.startsWith(item.visible)).toBe(true);
     }
 
-    if (info.project.name === 'chromium') {
+    if (info.project.use.browserName === 'chromium') {
       const disclosureNames = await disclosureNamesInAXTree(page);
       expect(new Set(disclosureNames).size).toBe(disclosureNames.length);
 
@@ -195,9 +194,6 @@ test('LOCAL #4906 Usage report renders administrator-facing coverage notices wit
     await route.fulfill({ json: settled });
   });
 
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-
   const expectedNotices = [
     'Measurement coverage is incomplete.',
     'Allocation history is incomplete.',
@@ -221,7 +217,7 @@ test('LOCAL #4906 Usage report renders administrator-facing coverage notices wit
     const visibleText = await page.locator('main').innerText();
     for (const token of rawTokens) expect(visibleText).not.toContain(token);
 
-    if (info.project.name === 'chromium') {
+    if (info.project.use.browserName === 'chromium') {
       const nodes = await chromiumAXTree(page);
       const axNames = nodes.map((node) => String(node.name?.value ?? '')).filter(Boolean);
       const combinedAX = axNames.join('\n');
@@ -233,6 +229,8 @@ test('LOCAL #4906 Usage report renders administrator-facing coverage notices wit
 
   await page.goto('/operations?tab=sandboxes');
   await verifyUsageNotices();
+  await page.getByRole('list', { name: 'Usage report coverage notices' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('usage-coverage.png') });
   await page.reload();
   await verifyUsageNotices();
 
@@ -274,9 +272,6 @@ test('LOCAL #4908 Platform settings exposes unique section-scoped Details and Co
     }),
   );
 
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-
   const expectedDetails = [
     'Spend controls details',
     'Cloud metering details',
@@ -304,7 +299,7 @@ test('LOCAL #4908 Platform settings exposes unique section-scoped Details and Co
         : [],
     );
 
-    if (info.project.name === 'chromium') {
+    if (info.project.use.browserName === 'chromium') {
       const disclosureNames = await disclosureNamesInAXTree(page);
       expect(new Set(disclosureNames).size).toBe(disclosureNames.length);
       expect(disclosureNames).not.toContain('Details');
@@ -344,7 +339,8 @@ test('LOCAL #4908 Platform settings exposes unique section-scoped Details and Co
   const spendDetails = page
     .getByRole('region', { name: 'Spend controls', exact: true })
     .locator('summary', { hasText: /^Details$/ });
-  await spendDetails.click();
+  await spendDetails.press('Enter');
+  await expect(spendDetails).toBeFocused();
   await expect(spendDetails.locator('..')).toHaveAttribute('open', '');
   await expect(
     page

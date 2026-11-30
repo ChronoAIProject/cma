@@ -39,7 +39,7 @@ pub use client_types::{
     TurnEvents, TurnRequest, TurnStream,
 };
 pub use context::EventContextSnapshot;
-pub(crate) use frozen::FrozenSubmission;
+pub(crate) use frozen::{FrozenSubmission, FrozenSubmissionTelemetry};
 pub use probe::AgentCardProbe;
 pub(crate) use profile_transfer::ProfileTransferRequest;
 pub use recovery::{RecoveryEvent, RecoveryIdentity, RecoverySnapshot, RecoveryStream};

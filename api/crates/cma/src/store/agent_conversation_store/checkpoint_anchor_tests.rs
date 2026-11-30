@@ -116,7 +116,7 @@ async fn replacement_mongo_recorder_preserves_v1_prefix_across_connection_public
                 &current.id,
                 1,
                 &mut AgentMessageAssembly::default(),
-                chunk("prefix "),
+                &chunk("prefix "),
                 NOW.into(),
             )
             .await
@@ -142,7 +142,7 @@ async fn replacement_mongo_recorder_preserves_v1_prefix_across_connection_public
                     &current.id,
                     1,
                     &mut AgentMessageAssembly::default(),
-                    chunk(suffix),
+                    &chunk(suffix),
                     NOW.into(),
                 )
                 .await
@@ -154,7 +154,7 @@ async fn replacement_mongo_recorder_preserves_v1_prefix_across_connection_public
                 &current.id,
                 1,
                 &mut AgentMessageAssembly::default(),
-                ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+                &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
                 NOW.into(),
             )
             .await

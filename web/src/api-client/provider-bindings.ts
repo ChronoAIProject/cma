@@ -1,3 +1,4 @@
+import { ResetAdviceSchema } from './cmaeg/types/channel-results.js';
 import type { ResolvedConfig } from './config.js';
 import { BindingEventMedia } from './provider-binding-media.js';
 export * from './provider-binding-media.js';
@@ -83,6 +84,11 @@ export const BindingConversationInspectionSchema = object({
   agent_id: text,
   state: text,
   agent_status: nullable(text),
+  // Older servers omit advice. Keep inspection available and require explicit eligibility.
+  reset_advice: (value) =>
+    value === undefined
+      ? { eligible: false, reason: 'partition_reset_eligibility_unknown' }
+      : ResetAdviceSchema(value),
   profile_drift: optional(
     object({ assigned_profile_digest: text, prompt: boolean, skills: boolean, model: boolean }),
   ),

@@ -8,24 +8,10 @@ pub(crate) const CMAEG_NYXID_COMMONMARK_LARK_FEISHU_DISCORD_ENABLED: &str =
 pub const CMAEG_NYXID_COMPLETE_REPLIES: &str = "CMAEG_NYXID_COMPLETE_REPLIES";
 pub const CMAEG_NYXID_NATIVE_MEDIA_ENABLED: &str = "CMAEG_NYXID_NATIVE_MEDIA_ENABLED";
 pub const CMAEG_RELAY_TEXT_EDITS_ENABLED: &str = "CMAEG_RELAY_TEXT_EDITS_ENABLED";
-pub const CMAEG_NATIVE_DISCORD_EDITS_ENABLED: &str = "CMAEG_NATIVE_DISCORD_EDITS_ENABLED";
-pub const CMAEG_NATIVE_DISCORD_MESSAGE_EFFECTS_ENABLED: &str =
-    "CMAEG_NATIVE_DISCORD_MESSAGE_EFFECTS_ENABLED";
-pub const CMAEG_NATIVE_DISCORD_MEDIA_EFFECTS_ENABLED: &str =
-    "CMAEG_NATIVE_DISCORD_MEDIA_EFFECTS_ENABLED";
-pub const CMAEG_NATIVE_DISCORD_THREAD_METADATA_ENABLED: &str =
-    "CMAEG_NATIVE_DISCORD_THREAD_METADATA_ENABLED";
 pub const CMAEG_CONSUMER_INTERACTIONS_ENABLED: &str = "CMAEG_CONSUMER_INTERACTIONS_ENABLED";
 pub const CMAEG_WHATSAPP_INTERACTIONS_ENABLED: &str = "CMAEG_WHATSAPP_INTERACTIONS_ENABLED";
-pub const CMAEG_DISCORD_INTERACTIONS_ENABLED: &str = "CMAEG_DISCORD_INTERACTIONS_ENABLED";
-pub const CMAEG_DISCORD_CARD_EFFECTS_ENABLED: &str = "CMAEG_DISCORD_CARD_EFFECTS_ENABLED";
-pub const CMAEG_DISCORD_CARD_EDITS_ENABLED: &str = "CMAEG_DISCORD_CARD_EDITS_ENABLED";
-pub const CMAEG_DISCORD_MULTISELECT_ENABLED: &str = "CMAEG_DISCORD_MULTISELECT_ENABLED";
 pub const CMAEG_WHATSAPP_TEMPLATES_ENABLED: &str = "CMAEG_WHATSAPP_TEMPLATES_ENABLED";
 pub const CMAEG_LARK_CARDS_ENABLED: &str = "CMAEG_LARK_CARDS_ENABLED";
-pub const CMAEG_DISCORD_MESSAGE_EVENTS_ENABLED: &str = "CMAEG_DISCORD_MESSAGE_EVENTS_ENABLED";
-pub const CMAEG_DISCORD_FORMS_ENABLED: &str = "CMAEG_DISCORD_FORMS_ENABLED";
-pub const CMAEG_LARK_FORMS_ENABLED: &str = "CMAEG_LARK_FORMS_ENABLED";
 pub const CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED: &str = "CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED";
 pub const CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED: &str = "CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED";
 pub const CMAEG_ACK_TEXT: &str = "CMAEG_ACK_TEXT";
@@ -96,19 +82,6 @@ pub(crate) fn relay_text_edits_from_env() -> Result<bool, ConfigError> {
     relay_text_edits(env::var(CMAEG_RELAY_TEXT_EDITS_ENABLED))
 }
 
-pub(crate) fn native_discord_edits_from_env() -> Result<bool, ConfigError> {
-    super::routing::write_flag(CMAEG_NATIVE_DISCORD_EDITS_ENABLED)
-}
-pub(crate) fn native_discord_effects_from_env() -> Result<bool, ConfigError> {
-    super::routing::write_flag(CMAEG_NATIVE_DISCORD_MESSAGE_EFFECTS_ENABLED)
-}
-pub(crate) fn native_discord_media_effects_from_env() -> Result<bool, ConfigError> {
-    super::routing::write_flag(CMAEG_NATIVE_DISCORD_MEDIA_EFFECTS_ENABLED)
-}
-pub(crate) fn native_discord_thread_metadata_from_env() -> Result<bool, ConfigError> {
-    super::routing::write_flag(CMAEG_NATIVE_DISCORD_THREAD_METADATA_ENABLED)
-}
-
 pub(crate) fn consumer_interactions_from_env() -> Result<bool, ConfigError> {
     consumer_interactions(env::var(CMAEG_CONSUMER_INTERACTIONS_ENABLED))
 }
@@ -124,12 +97,6 @@ fn consumer_interactions(value: Result<String, env::VarError>) -> Result<bool, C
 
 pub(crate) fn whatsapp_interactions_from_env() -> Result<bool, ConfigError> {
     whatsapp_interactions(env::var(CMAEG_WHATSAPP_INTERACTIONS_ENABLED))
-}
-pub(crate) fn discord_interactions_from_env() -> Result<bool, ConfigError> {
-    super::routing::write_flag(CMAEG_DISCORD_INTERACTIONS_ENABLED)
-}
-pub(crate) fn discord_multiselect_from_env() -> Result<bool, ConfigError> {
-    super::routing::write_flag(CMAEG_DISCORD_MULTISELECT_ENABLED)
 }
 fn whatsapp_interactions(value: Result<String, env::VarError>) -> Result<bool, ConfigError> {
     match value.as_deref() {
@@ -156,24 +123,6 @@ fn whatsapp_templates(value: Result<String, env::VarError>) -> Result<bool, Conf
 
 pub(crate) fn lark_cards_from_env() -> Result<bool, ConfigError> {
     lark_cards(env::var(CMAEG_LARK_CARDS_ENABLED))
-}
-pub(crate) fn discord_card_effects_from_env() -> Result<bool, ConfigError> {
-    super::routing::write_flag(CMAEG_DISCORD_CARD_EFFECTS_ENABLED)
-}
-pub(crate) fn discord_card_edits_from_env() -> Result<bool, ConfigError> {
-    super::routing::write_flag(CMAEG_DISCORD_CARD_EDITS_ENABLED)
-}
-pub(crate) fn discord_reactions_from_env() -> Result<bool, ConfigError> {
-    super::routing::write_flag("CMAEG_DISCORD_REACTIONS_ENABLED")
-}
-pub(crate) fn discord_message_events_from_env() -> Result<bool, ConfigError> {
-    super::routing::write_flag(CMAEG_DISCORD_MESSAGE_EVENTS_ENABLED)
-}
-pub(crate) fn discord_forms_from_env() -> Result<bool, ConfigError> {
-    super::routing::write_flag(CMAEG_DISCORD_FORMS_ENABLED)
-}
-pub(crate) fn lark_forms_from_env() -> Result<bool, ConfigError> {
-    super::routing::write_flag(CMAEG_LARK_FORMS_ENABLED)
 }
 pub(crate) fn telegram_message_effects_from_env() -> Result<bool, ConfigError> {
     telegram_effects(env::var(CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED))

@@ -42,7 +42,7 @@ async fn capacity_refused_usage_settles_budget_and_public_response_exactly_once(
             &agent.id,
             1,
             &mut AgentMessageAssembly::default(),
-            update.clone(),
+            &update,
             layer2_core::now_rfc3339(),
         )
         .await
@@ -83,7 +83,7 @@ async fn capacity_refused_usage_settles_budget_and_public_response_exactly_once(
             &agent.id,
             1,
             &mut AgentMessageAssembly::default(),
-            update,
+            &update,
             layer2_core::now_rfc3339()
         )
         .await
