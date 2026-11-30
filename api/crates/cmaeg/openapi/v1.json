@@ -11100,7 +11100,8 @@
   "info": {
     "description": "",
     "license": {
-      "name": ""
+      "identifier": "Apache-2.0",
+      "name": "Apache-2.0"
     },
     "title": "CMA Event Gateway",
     "version": "1.0"

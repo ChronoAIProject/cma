@@ -1,6 +1,7 @@
 use super::*;
 mod canary_and_candidate_tests;
 mod machine;
+mod standard_size;
 use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
 
 impl MongoNativeWarmPools {
@@ -19,7 +20,7 @@ impl MongoNativeWarmPools {
 fn drain_homes_only(homes: Vec<HomeVolumeAttachment>) -> Option<NativePoolDrain> {
     Some(NativePoolDrain {
         homes,
-        claims: vec![],
+        ..Default::default()
     })
 }
 
@@ -220,6 +221,45 @@ async fn fresh_scan_blocks_old_runtime_and_late_allocations_and_corrupt_authorit
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn absent_pool_requires_applied_drain_revision_from_store() {
+    let mut old = crate::warm_pools::tests::target();
+    old.applied_revision = old.revision;
+    old.binding = Some(NativePoolBinding {
+        spec: old.plan.spec.clone(),
+        pod_policy: old.plan.pod_policy.clone(),
+        name: "pool".into(),
+        uid: "original-pool-uid".into(),
+        template_name: "template".into(),
+        template_uid: "original-template-uid".into(),
+        config_sha256: old.plan.config_sha256.clone(),
+    });
+    let (db, store, old, _) = fixture_with_old(old).await;
+    let retiring = store.begin_retirement(&old).await.unwrap();
+    let previous_apply = store.find(&old.id).await.unwrap().unwrap();
+    assert_eq!(previous_apply.applied_revision, old.revision);
+    assert_eq!(
+        previous_apply
+            .view_with_retirement_absence(None, true, true)
+            .status,
+        "pending"
+    );
+
+    store.finish(&retiring, true).await.unwrap();
+    let applied = store.find(&old.id).await.unwrap().unwrap();
+    assert_eq!(applied.binding, old.binding);
+    assert_eq!(applied.applied_revision, retiring.revision);
+    assert_eq!(applied.view(None, true).status, "pending");
+    let absent = applied.view_with_retirement_absence(None, true, true);
+    assert_eq!(absent.status, "disabled");
+    assert_eq!(absent.retirement_status.as_deref(), Some("drained"));
+    assert_eq!(absent.provider_target_replicas, Some(0));
+    assert_eq!(absent.ready_replicas, Some(0));
+    assert!(absent.observed);
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retirement_retains_original_authority_and_requires_current_lease_to_delete() {
     let (db, store, old, image) = fixture().await;
     let retired = store.begin_retirement(&old).await.unwrap();
@@ -379,7 +419,8 @@ async fn drain_preserves_failed_history_and_rechecks_late_allocations_and_corrup
         drain,
         NativePoolDrain {
             homes: vec![],
-            claims: vec![claim]
+            claims: vec![claim],
+            ..Default::default()
         }
     );
     for collection in ["native_prepared_sandboxes", "warm_sandboxes"] {

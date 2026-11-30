@@ -106,7 +106,10 @@ function requireOriginalTarget(
 }
 export async function readCommand(config: ResolvedConfig, id: string, options: OperationOptions) {
   input(controlIdentifier, id);
-  const result = await read(config, `/api/v2/commands/${segment(id)}`, v2CommandStatus, options);
+  const result = await read(config, `/api/v2/commands/${segment(id)}`, v2CommandStatus, {
+    ...options,
+    cache: 'no-store',
+  });
   if (result.receipt.command_id !== id)
     throw new ProtocolError('command receipt identity did not match the request');
   return result;

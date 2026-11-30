@@ -79,6 +79,12 @@ pub(super) fn record_blocked_for_drain(
         };
         return Ok(Some(classify(sandbox, target, Some(native), subreason)));
     };
+    if matches!(
+        sandbox.status,
+        SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired
+    ) {
+        evidence.terminal_claim_uids.insert(claim.uid.clone());
+    }
     evidence.claims.push(claim.clone());
     Ok(None)
 }

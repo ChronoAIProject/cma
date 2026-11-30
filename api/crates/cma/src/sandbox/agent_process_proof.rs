@@ -7,11 +7,13 @@ use layer2_core::seconds_from_rfc3339;
 use layer3_adapter::wire::AgentProcessCloseProof;
 use layer3_adapter::{AdapterError, RuntimeHandle, SandboxAdapter};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CloseProofPurpose {
     SettleStop,
     AdmitRestart,
 }
 
+#[derive(Debug)]
 pub(super) enum CloseProofError {
     Unproved,
     Adapter(AdapterError),
@@ -23,6 +25,32 @@ impl From<AdapterError> for CloseProofError {
     }
 }
 
+pub(super) fn parents_permit_close_proof(
+    agent: &Agent,
+    sandbox: &Sandbox,
+    workspace: &Workspace,
+    worktree: &Worktree,
+    purpose: CloseProofPurpose,
+) -> bool {
+    let workspace_allowed = match purpose {
+        CloseProofPurpose::SettleStop => matches!(
+            workspace.status,
+            WorkspaceStatus::Ready | WorkspaceStatus::Removing
+        ),
+        CloseProofPurpose::AdmitRestart => workspace.status == WorkspaceStatus::Ready,
+    };
+    sandbox.id == agent.sandbox_id
+        && sandbox.owner == agent.owner
+        && sandbox.status == SandboxStatus::Active
+        && sandbox.lifecycle.operation.is_none()
+        && sandbox.runtime.is_some()
+        && workspace_allowed
+        && workspace.id == agent.workspace_id
+        && workspace.sandbox_id == sandbox.id
+        && workspace.owner == agent.owner
+        && agent.validate_prerequisites(worktree).is_ok()
+}
+
 pub(super) async fn prove_closed(
     adapter: &dyn SandboxAdapter,
     agent: &Agent,
@@ -32,15 +60,7 @@ pub(super) async fn prove_closed(
     runtime: &RuntimeHandle,
     purpose: CloseProofPurpose,
 ) -> Result<AgentRestartSource, CloseProofError> {
-    if sandbox.id != agent.sandbox_id
-        || sandbox.owner != agent.owner
-        || sandbox.status != SandboxStatus::Active
-        || sandbox.lifecycle.operation.is_some()
-        || workspace.status != WorkspaceStatus::Ready
-        || workspace.id != agent.workspace_id
-        || workspace.sandbox_id != sandbox.id
-        || workspace.owner != agent.owner
-        || agent.validate_prerequisites(worktree).is_err()
+    if !parents_permit_close_proof(agent, sandbox, workspace, worktree, purpose)
         || sandbox
             .runtime
             .as_ref()

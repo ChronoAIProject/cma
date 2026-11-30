@@ -357,3 +357,142 @@ async fn cold_retirement_protects_ordinary_and_frozen_canary_admissions() {
     assert!(!protects_canary_pool(&db, &spec).await.unwrap());
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn standard_same_image_protects_pool_matches_old_and_legacy_without_blocking_new_size() {
+    use super::super::MongoAgentLifecycleStore;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set required");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let db = client.database(&format!(
+        "cma_std_protects_pool_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let store = MongoAgentLifecycleStore::open(&db).await.unwrap();
+    let image = digest_image("agent", 'a');
+    let other_image = digest_image("agent", 'b');
+    let old_cap = layer3_adapter::SandboxCapacity {
+        cpu_millis: 2_000,
+        memory_mib: 4_096,
+    };
+    let new_cap = layer3_adapter::SandboxCapacity {
+        cpu_millis: 4_000,
+        memory_mib: 8_192,
+    };
+    let insert_row = async |id: &str,
+                            behavior: LifecycleBehavior,
+                            request: serde_json::Value,
+                            resolved_image: Option<String>,
+                            capacity: Option<layer3_adapter::SandboxCapacity>,
+                            pin_image: Option<&str>| {
+        let mut row = operation("owner", id, behavior, request, resolved_image, None);
+        row.id = id.into();
+        row.input.capacity = capacity;
+        row.repository_access_pin =
+            pin_image.map(|uri| access_pin("owner", "https://github.com/example/private", uri));
+        store.operations.insert_one(&row).await.unwrap();
+    };
+
+    // New-size Standard admissions (plain, desktop, repo), different-image, and Machine admissions do not block.
+    insert_row(
+        "new-plain",
+        LifecycleBehavior::PromptRepository,
+        json!({"name": "New plain"}),
+        None,
+        Some(new_cap),
+        None,
+    )
+    .await;
+    insert_row(
+        "new-desktop",
+        LifecycleBehavior::PromptRepository,
+        json!({"name": "New desktop", "desktop": true}),
+        Some(image.clone()),
+        Some(new_cap),
+        None,
+    )
+    .await;
+    insert_row(
+        "other-image-old-cap",
+        LifecycleBehavior::RepositoryChoice,
+        json!({"name": "Other image", "repository": {"url": "https://github.com/example/private"}}),
+        Some(other_image.clone()),
+        Some(old_cap),
+        Some(&other_image),
+    )
+    .await;
+    insert_row(
+        "machine-old-cap",
+        LifecycleBehavior::PromptRepository,
+        json!({"name": "Machine", "machine_included": true}),
+        Some(image.clone()),
+        Some(old_cap),
+        None,
+    )
+    .await;
+    assert!(!protects_pool(&db, false, &image, Some(old_cap))
+        .await
+        .unwrap());
+
+    // Each matching-size or unpinned legacy Standard admission protects the old-size pool.
+    for (id, behavior, request, resolved, capacity, pin) in [
+        (
+            "old-plain",
+            LifecycleBehavior::PromptRepository,
+            json!({"name": "Old plain"}),
+            None,
+            Some(old_cap),
+            None,
+        ),
+        (
+            "old-desktop",
+            LifecycleBehavior::PromptRepository,
+            json!({"name": "Old desktop", "desktop": true}),
+            Some(image.clone()),
+            Some(old_cap),
+            None,
+        ),
+        (
+            "old-repo-pin",
+            LifecycleBehavior::ManagedRepository,
+            json!({"name": "Old repo", "repository": {"url": "https://github.com/example/private"}}),
+            None,
+            Some(old_cap),
+            Some(image.as_str()),
+        ),
+        (
+            "legacy-none-cap",
+            LifecycleBehavior::Legacy,
+            json!({"name": "Legacy unpinned"}),
+            None,
+            None,
+            None,
+        ),
+        (
+            "legacy-zero-cap",
+            LifecycleBehavior::PromptRepository,
+            json!({"name": "Zero cap", "desktop": true}),
+            Some(image.clone()),
+            Some(layer3_adapter::SandboxCapacity {
+                cpu_millis: 0,
+                memory_mib: 4_096,
+            }),
+            None,
+        ),
+    ] {
+        insert_row(id, behavior, request, resolved, capacity, pin).await;
+        assert!(
+            protects_pool(&db, false, &image, Some(old_cap))
+                .await
+                .unwrap(),
+            "{id} must protect same-image old-size Standard pool"
+        );
+        store.operations.delete_one(doc! {"_id": id}).await.unwrap();
+    }
+
+    assert!(!protects_pool(&db, false, &image, Some(old_cap))
+        .await
+        .unwrap());
+    db.drop().await.unwrap();
+}

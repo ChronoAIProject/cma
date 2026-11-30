@@ -1,7 +1,7 @@
 //! Read-only captured source. Unsupported contexts refuse before any write.
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::{
-    store::SandboxStoreError, Agent, AgentLogEntry, AgentLogProjectionState,
+    store::SandboxStoreError, Agent, AgentLogEntry, AgentLogProjectionState, AgentReplyPreview,
 };
 use mongodb::{
     bson::{doc, Binary, Document, Timestamp},
@@ -346,18 +346,25 @@ impl CapturedLog {
     }
 }
 
+pub(in crate::store) enum PreviewSource {
+    Legacy(AgentReplyPreview),
+    Segmented(Box<CapturedLog>),
+}
+
 pub(in crate::store) async fn preview(
     store: &MongoSandboxStore,
     current: &Agent,
     session: &mut ClientSession,
     budget: &mut preview_budget::PreviewBudget,
-) -> Result<Option<CapturedLog>, TransactionLogError> {
+) -> Result<PreviewSource, TransactionLogError> {
     let (row, at) = snapshot::agent_budgeted(store, current, session, Some(budget)).await?;
     if crate::store::agents::read_agent(&row)? != *current {
         return Err(SandboxStoreError::SequenceConflict.into());
     }
     if super::read_format(&row)?.is_none() {
-        return Ok(None);
+        return legacy::preview(store, current, &row, session, budget)
+            .await
+            .map(PreviewSource::Legacy);
     }
     let context = SourceContext::Snapshot {
         session_id: session.id().clone(),
@@ -374,7 +381,7 @@ pub(in crate::store) async fn preview(
         segmented::ReadBudget::Preview(budget),
     )
     .await
-    .map(Some)
+    .map(|log| PreviewSource::Segmented(Box::new(log)))
 }
 
 pub(in crate::store) async fn preview_points(

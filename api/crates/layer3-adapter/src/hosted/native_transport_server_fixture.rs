@@ -126,6 +126,13 @@ pub(super) async fn serve_runtime(
                     .await;
                 return;
             }
+            12 => {
+                assert!(request.starts_with("POST /runtime/desktop/ownership/challenge "));
+                let _ = stream
+                    .write_all(b"HTTP/1.1 503 Service Unavailable\r\nx-cma-desktop-state: starting\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n")
+                    .await;
+                return;
+            }
             fault
                 if fault >= 1000
                     && ownership_failures::respond(&mut stream, &request, &state, fault).await =>
@@ -133,6 +140,17 @@ pub(super) async fn serve_runtime(
                 return;
             }
             _ => {}
+        }
+        if request.starts_with("GET /readyz ") {
+            let body = *state.desktop_readiness.lock().unwrap();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            if stream.write_all(response.as_bytes()).await.is_err() {
+                return;
+            }
+            continue;
         }
         match mode {
             Mode::LostResponse => return,

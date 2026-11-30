@@ -16,9 +16,6 @@ on:
       publication_matrix:
         required: true
         type: string
-      infra_ref:
-        required: true
-        type: string
       file_limit:
         required: true
         type: number
@@ -39,8 +36,15 @@ permissions:
   contents: read
 
 jobs:
+  verify_controller:
+    uses: ./.github/workflows/staging-web-retry-controller.yml
+    permissions:
+      contents: read
+    secrets:
+      CMA_INFRA_APP_PRIVATE_KEY: ${{ secrets.CMA_INFRA_APP_PRIVATE_KEY }}
   raw:
     name: Prepare raw Web archive
+    needs: verify_controller
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.repository == 'ChronoAIProject/cma'
     concurrency:
       group: cma-staging-web-release
@@ -86,7 +90,7 @@ jobs:
           compression-level: 0
   protected:
     name: Protect Web rollout
-    needs: raw
+    needs: [raw, verify_controller]
     concurrency:
       group: cma-staging-deploy-set
       queue: max
@@ -106,7 +110,7 @@ jobs:
     with:
       tasks: ${{ inputs.tasks }}
       publication_matrix: ${{ inputs.publication_matrix }}
-      infra_ref: ${{ inputs.infra_ref }}
+      infra_ref: ${{ needs.verify_controller.outputs.revision }}
       file_limit: ${{ inputs.file_limit }}
       byte_limit: ${{ inputs.byte_limit }}
       archive: ${{ needs.raw.outputs.artifact }}

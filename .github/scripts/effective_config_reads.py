@@ -13,13 +13,21 @@ from pathlib import Path
 import re
 
 from ci_tracks.syntax import RUST, descendants, parse
+from effective_config_scope import attributes, test_files, test_only
 
 BASELINE = Path(".github/scripts/effective-config-read-inventory")
 ADAPTER = "api/crates/cma-effective-config/src/lookup.rs"
 ENV_READS = frozenset({"var", "var_os", "vars", "vars_os"})
+CONFIG_LOADERS = frozenset({"Config", "ConfigBuilder", "Environment", "File", "Source", "*"})
 BUILD_MACROS = frozenset({"env", "option_env"})
 LOADERS = frozenset({"dotenv", "dotenvy", "envy", "getenv", "secure_getenv", "std_env"})
 SCOPED = re.compile(r"(?<![\w])(?:std::)?env::(?:var|var_os|vars|vars_os)(?![\w])")
+MACRO_IMPORT = re.compile(r"\b(?:use|extern\s+crate)\s+[^;]+;")
+MACRO_PATH = re.compile(r"(?<![\w:$])(?:::)?(?:[A-Za-z_]\w*::)+[A-Za-z_]\w*")
+MACRO_CALL = re.compile(r"(?<![\w$])([A-Za-z_]\w*)\s*([!(])")
+MACRO_IMPORT_NAMES = re.compile(r"\b(?:" + "|".join(sorted(LOADERS | {
+    "std", "env", "config",
+})) + r")\b")
 
 
 def compact(node):
@@ -30,41 +38,150 @@ def tail(node):
     return compact(node).rsplit("::", 1)[-1]
 
 
-def loader_name(name):
-    return name.split("::", 1)[0] in LOADERS or name.startswith("config::Config::builder")
+def import_paths(node, prefix=()):
+    if node.type == "scoped_use_list":
+        path = node.child_by_field_name("path")
+        use_list = node.child_by_field_name("list")
+        nested = (*prefix, *compact(path).split("::")) if path else prefix
+        yield from import_paths(use_list, nested)
+    elif node.type == "use_list":
+        for child in node.named_children:
+            yield from import_paths(child, prefix)
+    elif node.type == "use_as_clause":
+        yield from import_paths(node.child_by_field_name("path"), prefix)
+    elif node.type == "self":
+        yield prefix
+    else:
+        yield (*prefix, *compact(node).split("::"))
 
 
-def import_kind(node):
-    text = compact(node)
-    if re.search(r"\b(?:std::)?env(?:::|as|[,};])", text):
-        words = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", node.text.decode()))
-        # Treat the module or function import as the read boundary even when
-        # an alias escapes this file and is called from a different module.
-        stem = text.split("env", 1)[1]
-        if words & ENV_READS or "self" in words or stem.startswith(("as", ",", "}", "::*", ";")):
+def declares_local_config(node):
+    parent = node.parent
+    while parent is not None:
+        if parent.type in {"source_file", "declaration_list", "block"}:
+            for sibling in parent.named_children:
+                if (sibling.type == "mod_item"
+                        and compact(sibling.child_by_field_name("name")) == "config"
+                        and not any(re.match(r"#\[cfg(?:_attr)?\s*\(", attr)
+                                    for attr in attributes(sibling))):
+                    return True
+        if parent.type == "declaration_list" and parent.parent.type == "mod_item":
+            break
+        parent = parent.parent
+    return False
+
+
+def config_loader(parts):
+    return bool(parts) and parts[0] == "config" and (
+        len(parts) == 1 or parts[1] in CONFIG_LOADERS
+    )
+
+
+def import_kind(node, scope=None):
+    argument = node.child_by_field_name("argument")
+    if argument is None:
+        return None
+    for parts in import_paths(argument):
+        absolute = parts[:1] == ("",)
+        if absolute:
+            parts = parts[1:]
+        # An imported function or module can be called through an alias later.
+        # A crate-root binding can carry env through further aliases or
+        # re-exports. Record that boundary before a caller can obscure it.
+        if parts in {("std",), ("std", "env"), ("env",)}:
             return "env_import"
-    if re.search(r"\b(?:dotenvy?|envy|std_env|getenv|secure_getenv|config::Config)\b", node.text.decode()):
+        if parts[:2] == ("std", "env") or parts[:1] == ("env",):
+            if parts[-1] in ENV_READS | {"*"}:
+                return "env_import"
+        if parts and (parts[0] in LOADERS or parts[-1] in {"getenv", "secure_getenv"}):
+            return "loader_import"
+        if config_loader(parts) and (absolute or not declares_local_config(scope if scope is not None else node)):
+            return "loader_import"
+    return None
+
+
+def extern_crate_kind(node):
+    name = compact(node.child_by_field_name("name"))
+    if name == "std" and node.child_by_field_name("alias"):
+        return "env_import"
+    if name in LOADERS | {"config"}:
         return "loader_import"
     return None
+
+
+def scoped_read(path, scope):
+    if SCOPED.search(path):
+        return "env_read"
+    parts = path.removeprefix("::").split("::")
+    if parts[0] in LOADERS or parts[-1] in {"getenv", "secure_getenv"}:
+        return "loader_read"
+    if config_loader(parts) and (path.startswith("::") or not declares_local_config(scope)):
+        if not in_import(scope):
+            return "loader_read"
+    return None
+
+
+def macro_tokens(node):
+    if node.type.endswith("_comment"):
+        return
+    if node.type.endswith("_literal"):
+        yield "_literal"
+    elif node.child_count:
+        for child in node.children:
+            yield from macro_tokens(child)
+    else:
+        yield node.text.decode().removeprefix("r#")
+
+
+def macro_kind(node):
+    # The grammar keeps macro bodies as tokens. Parse only complete import
+    # fragments and reject unresolved imports that name configuration inputs.
+    source = re.sub(r"\s*::\s*", "::", " ".join(macro_tokens(node)))
+    for match in MACRO_IMPORT.finditer(source):
+        declaration = match.group()
+        if not MACRO_IMPORT_NAMES.search(declaration):
+            continue
+        try:
+            item, = parse(declaration, RUST).named_children
+        except ValueError:
+            return "macro_read"
+        kind = import_kind(item, node) if item.type == "use_declaration" else extern_crate_kind(item)
+        if kind:
+            return "macro_read"
+    if any(scoped_read(match.group(), node) for match in MACRO_PATH.finditer(source)):
+        return "macro_read"
+    calls = MACRO_CALL.findall(source)
+    if any(name in LOADERS for name, _ in calls):
+        return "macro_read"
+    if any(name in BUILD_MACROS and delimiter == "!" for name, delimiter in calls):
+        return "build_env"
+    return None
+
+
+def in_import(node):
+    while node.parent is not None:
+        node = node.parent
+        if node.type == "use_declaration":
+            return True
+        if node.type in {"source_file", "declaration_list", "block"}:
+            break
+    return False
 
 
 def classify(node):
     if node.type == "use_declaration":
         return import_kind(node)
+    if node.type == "extern_crate_declaration":
+        return extern_crate_kind(node)
     if node.type == "macro_invocation":
         name = node.child_by_field_name("macro")
         if name and tail(name) in BUILD_MACROS:
             return "build_env"
     if node.type in {"token_tree", "token_tree_pattern"}:
-        text = compact(node)
-        if SCOPED.search(text) or re.search(r"(?:env|option_env|dotenv)!|(?:getenv|secure_getenv)\(", text):
-            return "macro_read"
+        if node.parent is None or node.parent.type != node.type:
+            return macro_kind(node)
     if node.type == "scoped_identifier":
-        text = compact(node)
-        if SCOPED.search(text):
-            return "env_read"
-        if loader_name(text.removeprefix("::")) or tail(node) in {"getenv", "secure_getenv"}:
-            return "loader_read"
+        return scoped_read(compact(node), node)
     if node.type == "call_expression":
         function = node.child_by_field_name("function")
         if function and function.type == "identifier" and compact(function) in LOADERS:
@@ -77,10 +194,12 @@ def phase(node, kind, path):
         return "build"
     parent = node
     while parent is not None:
-        if parent.type in {"function_item", "mod_item"}:
+        if test_only(parent):
+            return "test"
+        if parent.type == "function_item":
             attribute = parent.prev_named_sibling
             while attribute is not None and attribute.type == "attribute_item":
-                if compact(attribute) in {"#[test]", "#[tokio::test]", "#[cfg(test)]"} or compact(attribute).startswith("#[tokio::test("):
+                if compact(attribute) in {"#[test]", "#[tokio::test]"} or compact(attribute).startswith("#[tokio::test("):
                     return "test"
                 attribute = attribute.prev_named_sibling
         parent = parent.parent
@@ -96,8 +215,8 @@ def signature(node):
     return hashlib.sha256(compact(node).encode()).hexdigest()
 
 
-def read_sites(path, source):
-    tree = parse(source, RUST)
+def read_sites(path, source, *, tree=None, external_test=False):
+    tree = tree if tree is not None else parse(source, RUST)
     entries = Counter()
     for node in descendants(tree):
         kind = classify(node)
@@ -110,20 +229,27 @@ def read_sites(path, source):
                 continue
         if node.parent and node.parent.type in {"scoped_identifier", "scoped_use_list"}:
             continue
-        if node.type in {"token_tree", "token_tree_pattern"} and node.parent and node.parent.type == node.type:
-            continue
-        entries[(phase(node, kind, path), kind, signature(node))] += 1
+        context = phase(node, kind, path)
+        if external_test and context == "runtime":
+            context = "test"
+        entries[(context, kind, signature(node))] += 1
     return entries
 
 
 def inventory(root):
     result = {}
-    for file in sorted((root / "api" / "crates").rglob("*.rs")):
-        path = file.relative_to(root).as_posix()
+    crates = root / "api" / "crates"
+    trees = {}
+    for file in sorted(crates.rglob("*.rs")):
         try:
-            sites = read_sites(path, file.read_bytes())
+            trees[file.resolve()] = parse(file.read_bytes(), RUST)
         except (ValueError, UnicodeError, RecursionError) as error:
-            raise ValueError(f"{path}: unable to classify Rust reads") from error
+            raise ValueError(f"{file}: unable to classify Rust reads") from error
+    externally_test_only = test_files(trees, crates)
+    root = root.resolve()
+    for file, tree in trees.items():
+        path = file.relative_to(root).as_posix()
+        sites = read_sites(path, None, tree=tree, external_test=file in externally_test_only)
         if sites:
             result[path] = [[*signature, count] for signature, count in sorted(sites.items())]
     return result
@@ -176,7 +302,20 @@ def changes(previous, current, *, include_obsolete=False):
     for path in sorted(previous.keys() | current.keys()):
         old = Counter({tuple(row[:3]): row[3] for row in previous.get(path, ())})
         new = Counter({tuple(row[:3]): row[3] for row in current.get(path, ())})
-        deltas = [(new - old, "unclassified")]
+        # Existing reads may move into a test scope or be recognized as build
+        # macros. The reverse direction still requires a new inventory entry.
+        unseen = new - old
+        for (phase, kind, digest), count in list(unseen.items()):
+            if phase == "test":
+                old_runtime = old[("runtime", kind, digest)] - new[("runtime", kind, digest)]
+                unseen[(phase, kind, digest)] -= min(count, max(old_runtime, 0))
+            if phase == "build" and kind == "build_env":
+                old_macros = sum(
+                    max(0, old[(context, "macro_read", digest)] - new[(context, "macro_read", digest)])
+                    for context in ("runtime", "test", "build")
+                )
+                unseen[(phase, kind, digest)] -= min(count, old_macros)
+        deltas = [(+unseen, "unclassified")]
         if include_obsolete:
             deltas.append((old - new, "obsolete"))
         for delta, verb in deltas:

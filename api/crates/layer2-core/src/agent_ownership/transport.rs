@@ -1,8 +1,8 @@
 use super::{bounded, Authority, OwnershipError};
 use layer3_adapter::owner_protocol::{
     OwnershipFailure, OwnershipFailureReason, OwnershipPhase, ReceiverCleanup,
-    ReceiverConfirmationCustody, ReceiverRevocation, ReceiverSettlementFailure, TransportAuthority,
-    TransportOwner,
+    ReceiverConfirmationCustody, ReceiverRevocation, ReceiverSettlementFailure,
+    ReceiverSettlementWatch, TransportAuthority, TransportOwner,
 };
 use layer3_adapter::AdapterError;
 use std::{sync::Arc, time::Duration};
@@ -13,6 +13,7 @@ use super::receiver_diagnostics::{emit, Event};
 pub(super) struct RegisteredReceiver {
     revocation: Arc<dyn ReceiverRevocation>,
     confirmation: ReceiverConfirmationCustody,
+    settlement_watch: ReceiverSettlementWatch,
 }
 
 #[async_trait::async_trait]
@@ -46,6 +47,7 @@ impl TransportAuthority for Authority {
                 RegisteredReceiver {
                     revocation: receiver,
                     confirmation: ReceiverConfirmationCustody::NeverSent,
+                    settlement_watch: Default::default(),
                 },
             );
         }
@@ -223,8 +225,34 @@ impl TransportAuthority for Authority {
 }
 
 impl Authority {
+    pub(super) fn receiver_settlement_failure(
+        &self,
+    ) -> Option<(String, ReceiverSettlementFailure)> {
+        self.receivers
+            .lock()
+            .unwrap()
+            .iter()
+            .find_map(|(identity, receiver)| {
+                receiver
+                    .settlement_watch
+                    .terminal()
+                    .map(|failure| (identity.clone(), failure))
+            })
+    }
+
     pub(super) fn settlement_error(&self) -> Option<OwnershipError> {
-        self.settlement_watch.terminal().map(settlement_error)
+        self.receiver_settlement_failure()
+            .map(|(_, failure)| settlement_error(failure))
+    }
+
+    pub(super) fn retain_settlement_error(&self, error: OwnershipError) -> OwnershipError {
+        // An interrupted diagnostic await may mask a terminal result. Preserve
+        // distinct validation errors from an independent ownership observation.
+        if matches!(error, OwnershipError::Unavailable(_)) {
+            self.settlement_error().unwrap_or(error)
+        } else {
+            error
+        }
     }
 
     fn receiver_error(&self, stage: &'static str, error: &OwnershipError) {
@@ -277,10 +305,10 @@ impl Authority {
                 };
                 receiver
                     .revocation
-                    .settle_typed(custody, &self.settlement_watch)
+                    .settle_typed(custody, &receiver.settlement_watch)
                     .await
                     .map_err(|failure| {
-                        self.settlement_watch.record(failure);
+                        receiver.settlement_watch.record(failure);
                         settlement_error(failure)
                     })
             } else if after_local_drain {
@@ -313,6 +341,9 @@ impl Authority {
                 {
                     // Keep only negative evidence in the retry set. Its
                     // incumbent runtime must still be proven on the next attempt.
+                    if let Some(registered) = self.receivers.lock().unwrap().get_mut(&identity) {
+                        registered.settlement_watch = Default::default();
+                    }
                 }
                 Err(error) => {
                     self.log_receiver_cleanup_failure(&identity, after_local_drain, &error);
@@ -320,7 +351,8 @@ impl Authority {
                 }
                 Ok(ReceiverCleanup::NoReceiver) => {
                     let error = if self.policy == super::MaintenancePolicy::ContainFailures {
-                        self.settlement_watch
+                        receiver
+                            .settlement_watch
                             .record(ReceiverSettlementFailure::Invalid);
                         settlement_error(ReceiverSettlementFailure::Invalid)
                     } else {

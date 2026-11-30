@@ -259,6 +259,27 @@ async fn exercise_cancellation(segmented: bool, delete: bool) {
 }
 
 pub(super) async fn adopt(client: &Client, name: &str, store: &MongoSandboxStore, agent: &Agent) {
+    adopt_with_entry(
+        client,
+        name,
+        store,
+        agent,
+        AgentLogKind::WorkStepCompleted {
+            step: AgentWorkStep::None,
+        },
+        layer2_core::now_rfc3339(),
+    )
+    .await;
+}
+
+pub(super) async fn adopt_with_entry(
+    client: &Client,
+    name: &str,
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    kind: AgentLogKind,
+    appended_at: String,
+) {
     use crate::store::agent_log::log_document;
     for (seq, kind) in [
         (
@@ -323,15 +344,12 @@ pub(super) async fn adopt(client: &Client, name: &str, store: &MongoSandboxStore
         commit_transaction(&mut session).await,
         CommitOutcome::Committed
     ));
-    let kind = AgentLogKind::WorkStepCompleted {
-        step: AgentWorkStep::None,
-    };
     store
         .append_agent_log_keyed(
             &agent.id,
             &AgentLogPublicationIdentity {
                 key: "restart-cancellation-adoption".into(),
-                appended_at: layer2_core::now_rfc3339(),
+                appended_at,
                 fingerprint: publication::request_digest(&kind)
                     .unwrap()
                     .bytes

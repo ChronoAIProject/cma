@@ -195,6 +195,15 @@ impl WorkspaceWorker {
     }
 
     async fn remove(&self, workspace: Workspace, now: SystemTime) -> Result<(), SandboxStoreError> {
+        let parent = self
+            .dependencies
+            .store
+            .get_sandbox(&workspace.sandbox_id)
+            .await?
+            .ok_or(SandboxStoreError::NotFound)?;
+        if let Some(failure) = removal::removal_parent_blocker(&parent, &workspace) {
+            return self.handle_failure(workspace, failure, now).await;
+        }
         match self.remove_child_agents(&workspace, now).await {
             Ok(true) => {}
             Ok(false) => {
@@ -214,6 +223,9 @@ impl WorkspaceWorker {
             .get_sandbox(&workspace.sandbox_id)
             .await?
             .ok_or(SandboxStoreError::NotFound)?;
+        if let Some(failure) = removal::removal_parent_blocker(&parent, &workspace) {
+            return self.handle_failure(workspace, failure, now).await;
+        }
         // Retirement already removed the entire home. Never revive it merely to delete a directory.
         if parent.owner == workspace.owner
             && parent.status == SandboxStatus::Retired
@@ -308,6 +320,17 @@ impl WorkspaceWorker {
             return Err(WorkerFailure::terminal(
                 "workspace_parent_retired",
                 "parent sandbox is retiring or retired",
+            ));
+        }
+        if sandbox.owner == workspace.owner
+            && workspace.status == WorkspaceStatus::Removing
+            && sandbox.lifecycle.checkpoint_capture.is_none()
+            && !sandbox.retirement_archive_pending()
+            && sandbox.status == SandboxStatus::Paused
+        {
+            return Err(WorkerFailure::terminal(
+                Workspace::REMOVAL_SANDBOX_PAUSED_CLASS,
+                Workspace::PAUSED_REMOVAL_RECOVERY,
             ));
         }
         if sandbox.owner != workspace.owner

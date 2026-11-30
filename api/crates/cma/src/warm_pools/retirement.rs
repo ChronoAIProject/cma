@@ -105,8 +105,8 @@ pub(super) async fn retire_claimed(
             PreBarrier::Ready => (),
             PreBarrier::QuarantineDeferred => return Ok(RetirementOutcome::QuarantineDeferred),
         }
-        target = store.begin_retirement(&target).await.map_err(|_| {
-            PoolFailure::retirement("retirement_barrier", "The durable retirement marker could not be written. Check the pool record and database availability.")
+        target = store.begin_retirement(&target).await.map_err(|error| {
+            failure::store_error(&target, "save_retirement_barrier", error, PoolFailure::retirement("retirement_barrier", "The durable retirement marker could not be written. Check the pool record and database availability."))
         })?;
         if target.binding.is_none() {
             if let Some(outcome) = resolve_unbound_retiring(
@@ -122,15 +122,15 @@ pub(super) async fn retire_claimed(
             }
         }
         let binding = target.binding.as_ref().ok_or(PoolFailure::retirement("missing_binding", "The pool binding is missing. Check the recorded target and its pool definitions."))?;
-        provider.begin_retirement(binding).await.map_err(|_| {
-            PoolFailure::retirement("provider_barrier", "The provider did not confirm the retirement barrier. Check the original pool and template identities and controller health.")
+        provider.begin_retirement(binding).await.map_err(|error| {
+            failure::provider_error(&target, "provider_barrier", &error, PoolFailure::retirement("provider_barrier", "The provider did not confirm the retirement barrier. Check the original pool and template identities and controller health."))
         })?;
         // Single post-barrier scan computes both definition-removal eligibility
         // and spare-drain evidence in one pass over `sandboxes`.
         let (drain, definitions_removable) = match store
             .scan_retirement_drain(&target, image)
             .await
-            .map_err(|_| RETIREMENT_SCAN_FAILED)?
+            .map_err(|error| failure::store_error(&target, "scan_retirement", error, RETIREMENT_SCAN_FAILED))?
         {
             RetirementScan::Ready {
                 drain,
@@ -148,7 +148,7 @@ pub(super) async fn retire_claimed(
             match provider
                 .retire_pool_outcome(binding, &drain.homes)
                 .await
-                .map_err(|_| PoolFailure::retirement("definition_removal", "The provider could not verify or remove the retired definitions. Check the original pool, template, and retained Claims."))?
+                .map_err(|error| failure::provider_error(&target, "definition_removal", &error, PoolFailure::retirement("definition_removal", "The provider could not verify or remove the retired definitions. Check the original pool, template, and retained Claims.")))?
             {
                 NativePoolRetirement::Removed => {
                     return confirm_retirement(store, &target, store.remove_retired(&target).await)
@@ -184,7 +184,7 @@ pub(super) async fn retire_claimed(
         match provider
             .request_spare_drain(binding, &drain)
             .await
-            .map_err(|_| PoolFailure::retirement("spare_drain", "The provider could not drain the spare members. Check the controller and the original member and Claim identities."))?
+            .map_err(|error| failure::provider_error(&target, "spare_drain", &error, PoolFailure::retirement("spare_drain", "The provider could not drain the spare members. Check the controller and the original member and Claim identities.")))?
         {
             NativePoolDrainStatus::Confirmed => Ok(RetirementOutcome::Drained),
             NativePoolDrainStatus::Pending => {
@@ -204,12 +204,13 @@ pub(super) async fn retire_claimed(
             });
         }
         Ok(Err(message)) => store.finish_with_failure(&target, message).await?,
-        Err(_) => store
-            .finish_with_failure(
+        Err(_) => {
+            failure::report(&target, "retirement", "timeout", "timeout");
+            store.finish_with_failure(
                 &target,
                 PoolFailure::retirement("timeout", "Native pool retirement timed out. Check database and controller latency while reconciliation retries."),
-            )
-            .await?,
+            ).await?;
+        }
     }
     Ok(RetirementAttempt::Finished)
 }
@@ -231,22 +232,26 @@ async fn pre_barrier_scan(
             _ => false,
         };
     let scan = if should_recover_binding {
-        if let Ok(Some(binding)) = provider.recover_retirement_binding(&target.plan).await {
-            store.bind(target, &binding).await.map_err(|_| {
-                PoolFailure::retirement(
-                    "binding_write",
-                    "The pool binding could not be saved. Check the pool record and database availability.",
-                )
-            })?;
-            target.binding = Some(binding);
-            store.scan_retirement_drain(target, image).await
-        } else {
-            first
+        match provider.recover_retirement_binding(&target.plan).await {
+            Ok(Some(binding)) => {
+                save_recovered_binding(store, target, binding).await?;
+                store.scan_retirement_drain(target, image).await
+            }
+            Ok(None) => first,
+            Err(error) => {
+                let failure = binding_recovery_failure(target, &error);
+                if failure.reason != "unverified_binding" {
+                    return Err(failure);
+                }
+                first
+            }
         }
     } else {
         first
     };
-    match scan.map_err(|_| RETIREMENT_SCAN_FAILED)? {
+    match scan.map_err(|error| {
+        failure::store_error(target, "scan_retirement", error, RETIREMENT_SCAN_FAILED)
+    })? {
         RetirementScan::Ready { .. } => Ok(PreBarrier::Ready),
         RetirementScan::Blocked(message) => Err(message),
         RetirementScan::QuarantinedSandbox => Ok(PreBarrier::QuarantineDeferred),
@@ -264,23 +269,16 @@ async fn resolve_unbound_retiring(
     // exact definitions and graph after fencing new durable admissions.
     let mut fenced_epoch = None;
     if let Some(epoch) = create_cutover_epoch {
-        if store
-            .pool_creates_fenced(epoch)
-            .await
-            .map_err(|_| RETIREMENT_SCAN_FAILED)?
-        {
+        if store.pool_creates_fenced(epoch).await.map_err(|error| {
+            failure::store_error(target, "scan_retirement", error, RETIREMENT_SCAN_FAILED)
+        })? {
             fenced_epoch = Some(epoch);
         }
     }
     let binding = provider
         .recover_retirement_binding(&target.plan)
         .await
-        .map_err(|_| {
-            PoolFailure::retirement(
-                "unverified_binding",
-                "The exact pool binding or its absence could not be verified. Check the original definitions and controller inventory.",
-            )
-        })?;
+        .map_err(|error| binding_recovery_failure(target, &error))?;
     let Some(binding) = binding else {
         let Some(epoch) = fenced_epoch else {
             return Err(PoolFailure::retirement(
@@ -291,7 +289,7 @@ async fn resolve_unbound_retiring(
         match store
             .scan_retirement_drain(target, image)
             .await
-            .map_err(|_| RETIREMENT_SCAN_FAILED)?
+            .map_err(|error| failure::store_error(target, "scan_retirement", error, RETIREMENT_SCAN_FAILED))?
         {
             RetirementScan::Ready { drain, .. }
                 if drain.homes.is_empty() && drain.claims.is_empty() => {}
@@ -310,14 +308,40 @@ async fn resolve_unbound_retiring(
         .await
         .map(Some);
     };
-    store.bind(target, &binding).await.map_err(|_| {
+    save_recovered_binding(store, target, binding).await?;
+    Ok(None)
+}
+
+fn binding_recovery_failure(
+    target: &PoolTarget,
+    error: &layer3_adapter::AdapterError,
+) -> PoolFailure {
+    failure::provider_error(
+        target,
+        "recover_binding",
+        error,
         PoolFailure::retirement(
-            "binding_write",
-            "The pool binding could not be saved. Check the pool record and database availability.",
+            "unverified_binding",
+            "The exact pool binding or its absence could not be verified. Check the original definitions and controller inventory.",
+        ),
+    )
+}
+
+async fn save_recovered_binding(
+    store: &dyn PoolTargetStore,
+    target: &mut PoolTarget,
+    binding: NativePoolBinding,
+) -> Result<(), PoolFailure> {
+    store.bind(target, &binding).await.map_err(|error| {
+        failure::store_error(
+            target,
+            "save_binding",
+            error,
+            PoolFailure::retirement("binding_write", "The pool binding could not be saved. Check the pool record and database availability."),
         )
     })?;
     target.binding = Some(binding);
-    Ok(None)
+    Ok(())
 }
 
 async fn confirm_retirement(
@@ -325,7 +349,9 @@ async fn confirm_retirement(
     target: &PoolTarget,
     result: Result<(), WarmPoolError>,
 ) -> Result<RetirementOutcome, PoolFailure> {
-    if result.is_err() {
+    if let Err(error) = result {
+        let message = PoolFailure::retirement("tombstone_write", "The durable retirement result could not be recorded. Check database availability and the pool record.");
+        failure::store_error(target, "save_tombstone", error, message);
         let confirmed = store
             .find(&target.id)
             .await
@@ -338,7 +364,7 @@ async fn confirm_retirement(
                     && row.plan == target.plan
             });
         if !confirmed {
-            return Err(PoolFailure::retirement("tombstone_write", "The durable retirement result could not be recorded. Check database availability and the pool record."));
+            return Err(message);
         }
     }
     Ok(RetirementOutcome::Removed)

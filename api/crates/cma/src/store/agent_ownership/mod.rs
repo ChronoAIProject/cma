@@ -210,7 +210,29 @@ impl OwnershipStore for MongoAgentOwnership {
         instance_id: &str,
         draining: bool,
     ) -> Result<Membership, OwnershipError> {
+        if !draining && self.uses_member_admission(instance_id) {
+            return self
+                .heartbeat_until(
+                    instance_id,
+                    tokio::time::Instant::now()
+                        + std::time::Duration::from_millis(
+                            layer2_core::agent_ownership::STORE_DEADLINE_MS,
+                        ),
+                )
+                .await;
+        }
         self.heartbeat_member(instance_id, draining).await
+    }
+
+    async fn heartbeat_until(
+        &self,
+        instance_id: &str,
+        until: tokio::time::Instant,
+    ) -> Result<Membership, OwnershipError> {
+        if self.uses_member_admission(instance_id) {
+            return self.admitted_heartbeat(instance_id, until).await;
+        }
+        self.heartbeat_member(instance_id, false).await
     }
 
     async fn membership(&self) -> Result<Membership, OwnershipError> {
