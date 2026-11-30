@@ -81,11 +81,22 @@ pub(super) fn schemas() -> Value {
         "total_allocated_capacity":reference("UsageMetricCapacity"),"covered_allocated_capacity":reference("UsageMetricCapacity"),
         "measured":nullable(reference("UsageMetricMeasured")),"excluded_count":integer,"infrastructure":nullable(reference("UsageMetricInfrastructure"))}),
     );
-    let row = object(
-        json!({"sandbox_id":text,"name":text,"owner":owner,"status":status,"runtime_version":nullable(text.clone()),
+    let mut lifecycle = object(json!({
+        "availability":{"type":"string","enum":["authoritative","unavailable"]},
+        "status":status.clone(),
+        "operation_purpose":{"type":"string","enum":["pause","revive","image_rotation"]},
+        "parked_runtime_update":boolean
+    }));
+    lifecycle["required"] = json!(["availability"]);
+    let mut row = object(
+        json!({"sandbox_id":text,"name":text,"owner":owner,"status":status,"lifecycle":reference("UsageMetricLifecycle"),"runtime_version":nullable(text.clone()),
         "agent_count":integer,"last_activity_at":nullable(integer.clone()),"allocation":reference("UsageMetricCapacity"),
         "allocated_period":reference("UsageMetricAllocatedPeriod"),"measured":reference("UsageMetricMeasured"),"billing":billing,"shared_sandbox_usage":boolean}),
     );
+    row["required"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|field| field != "lifecycle");
     let point = object(
         json!({"from":integer,"to":integer,"mean":nullable(quantity.clone()),"min":nullable(quantity.clone()),"max":nullable(quantity.clone()),
         "covered_seconds":quantity,"expected_seconds":quantity,"unknown_mapping_seconds":quantity,"numerator":nullable(quantity.clone()),
@@ -110,7 +121,7 @@ pub(super) fn schemas() -> Value {
             {"type":"string","pattern":"^[1-9][0-9]{15,19}$"}],"description":"Unsigned 64-bit integer; values above JavaScript safe precision use decimal strings."},
         "UsageMetricQuery":input,"UsageMetricCanonicalQuery":canonical,"UsageMetricRange":range,
         "UsageMetricCapacity":capacity,"UsageMetricAllocatedPeriod":allocated,"UsageMetricCpu":object(cpu),"UsageMetricGauge":object(gauge),
-        "UsageMetricMeasured":measured,"UsageMetricInfrastructure":infrastructure,"UsageMetricSummary":summary,"UsageMetricRow":row,
+        "UsageMetricMeasured":measured,"UsageMetricInfrastructure":infrastructure,"UsageMetricSummary":summary,"UsageMetricLifecycle":lifecycle,"UsageMetricRow":row,
         "UsageMetricPoint":point,"UsageMetricSeries":series,"UsageMetricReport":report,
         "UsageFilterOptionsQuery":{"type":"object","additionalProperties":false,"required":["kind"],"properties":{
             "kind":{"type":"string","enum":["owner","sandbox","runtime"]},"search":{"type":"string","maxLength":128},

@@ -271,6 +271,7 @@ fn fixture_row(state: &SandboxUsage) -> Row {
             display_name: None,
         },
         status: state.status.clone(),
+        lifecycle: None,
         runtime_version: None,
         agent_count: 1,
         last_activity_at: Some(state.created_at),
@@ -440,3 +441,4 @@ mod on_demand_views;
 mod hotfix_cpu;
 
 mod allocation_write_order;
+mod lifecycle;

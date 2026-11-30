@@ -125,12 +125,15 @@ impl MetricsStore for ReportingStore {
         .await?;
         self.hydrate_owner_names(page.items.iter_mut().map(|row| &mut row.owner).collect())
             .await?;
+        self.hydrate_lifecycles(&mut page.items).await;
         Ok(page)
     }
     async fn detail(&self, report: &Report, id: &str) -> Result<Row> {
         let mut row =
             cma_am_reporting::read_row(self.collection(ROWS), report, id, DB_DEADLINE).await?;
         self.hydrate_owner_names(vec![&mut row.owner]).await?;
+        self.hydrate_lifecycles(std::slice::from_mut(&mut row))
+            .await;
         Ok(row)
     }
     async fn owners(
