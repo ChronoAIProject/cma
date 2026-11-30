@@ -1,6 +1,53 @@
 use super::*;
 use report::Entry;
 
+#[tokio::test(start_paused = true)]
+async fn timeout_logs_completed_and_active_phase_timings() {
+    use std::sync::{Arc, Mutex};
+    use tracing::instrument::WithSubscriber as _;
+
+    #[derive(Clone, Default)]
+    struct Output(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Output {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let output = Output::default();
+    let writer = output.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .without_time()
+        .with_writer(move || writer.clone())
+        .finish();
+
+    let result = timing::sample(async |timing| {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        timing.enter(Phase::TerminalEvidence);
+        std::future::pending::<Result<()>>().await
+    })
+    .with_subscriber(subscriber)
+    .await;
+
+    assert_eq!(result, Err("timeout"));
+    let log: serde_json::Value = serde_json::from_slice(&output.0.lock().unwrap()).unwrap();
+    let fields = &log["fields"];
+    assert_eq!(fields["event"], "task_audit_sample_timing");
+    assert_eq!(fields["outcome"], "timeout");
+    assert_eq!(fields["last_phase"], "TerminalEvidence");
+    assert_eq!(fields["elapsed_ms"], 10_000);
+    assert_eq!(fields["index_check_ms"], 20);
+    assert_eq!(fields["terminal_evidence_ms"], 9_980);
+    assert!(fields["transaction_abort_ms"].is_null());
+}
+
 #[test]
 fn incomplete_evidence_is_partitioned_and_private_ids_never_enter_metrics() {
     let selection = Selection {
@@ -150,10 +197,10 @@ async fn message_selection_is_snapshot_consistent_bounded_and_keeps_bad_rows() {
     let raced = read(
         &store,
         &selection,
-        from,
-        from + 86400,
+        (from, from + 86400),
         from + 100000,
         &mut session,
+        &mut SampleTiming::new(),
     )
     .await
     .unwrap();
@@ -222,7 +269,15 @@ async fn dropping_a_qualified_collection_fails_sampling_and_retains_last_good() 
         .unwrap()
         .as_secs();
     commands.drop().await.unwrap();
-    let result = observe_snapshot(&store, &selection, observed, &db, &identity).await;
+    let result = observe_snapshot(
+        &store,
+        &selection,
+        observed,
+        &db,
+        &identity,
+        &mut SampleTiming::new(),
+    )
+    .await;
     assert!(matches!(result, Err("database")));
     cache.update(result.map(|report| report.metrics()));
     let failed = cache.render();
@@ -231,7 +286,15 @@ async fn dropping_a_qualified_collection_fails_sampling_and_retains_last_good() 
 
     commands.create_index(index).await.unwrap();
     assert!(matches!(
-        observe_snapshot(&store, &selection, observed, &db, &identity).await,
+        observe_snapshot(
+            &store,
+            &selection,
+            observed,
+            &db,
+            &identity,
+            &mut SampleTiming::new(),
+        )
+        .await,
         Err("invalid_snapshot")
     ));
     assert_eq!(observe(&store, &selection).await.unwrap().accepted, 0);

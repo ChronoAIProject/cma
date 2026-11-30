@@ -297,12 +297,10 @@ pub(super) async fn scan_with_backfill_limit(
             &store.database,
             target.machine,
             &target.plan.spec.image.uri,
-            (target.machine && target.plan.spec.image.uri == image).then_some(
-                layer3_adapter::SandboxCapacity {
-                    cpu_millis: target.plan.spec.cpu_millis,
-                    memory_mib: target.plan.spec.memory_mib,
-                },
-            ),
+            (target.plan.spec.image.uri == image).then_some(layer3_adapter::SandboxCapacity {
+                cpu_millis: target.plan.spec.cpu_millis,
+                memory_mib: target.plan.spec.memory_mib,
+            }),
         )
         .await
         .map_err(|_| WarmPoolError::Unavailable)?

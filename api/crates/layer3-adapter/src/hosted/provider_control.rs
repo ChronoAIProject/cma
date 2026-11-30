@@ -1,16 +1,17 @@
 use super::*;
+use crate::{RetirementPod, RetirementReceiverProbe};
 
 impl ProviderHostedControlTransport {
-    pub(super) async fn probe_retirement_receiver(
+    pub(super) async fn probe_owned_retirement_receiver(
         &self,
         handle: &RuntimeHandle,
         request: &crate::provider::ProviderSandboxRequest,
         home: &crate::HomeVolumeAttachment,
         owner: &crate::owner_protocol::TransportOwner,
         expected_uid: Option<&str>,
-    ) -> crate::Result<Option<crate::RetirementPod>> {
+    ) -> crate::Result<RetirementReceiverProbe> {
         let RuntimeDiscovery::AgentSandbox(client) = &self.client else {
-            return Ok(None);
+            return Ok(RetirementReceiverProbe::Inconclusive);
         };
         owner.validate()?;
         let first = client.retirement_probe_pod(handle, request, home).await?;
@@ -54,10 +55,14 @@ impl ProviderHostedControlTransport {
                 ));
             }
             if !unreachable {
-                return Ok(None);
+                return Ok(RetirementReceiverProbe::Reachable(RetirementPod::by_uid(
+                    current.0,
+                )));
             }
         }
-        Ok(Some(crate::RetirementPod::by_uid(first.0)))
+        Ok(RetirementReceiverProbe::Unreachable(RetirementPod::by_uid(
+            first.0,
+        )))
     }
 
     /// Read the negotiated policy on the same native Pod and boot that supplied
@@ -453,6 +458,7 @@ fn request_capacity_class(request: &RequestFrame) -> RuntimeWorkloadClass {
         | RequestFrame::RemoveAgentHome(_)
         | RequestFrame::CloseAgent(_)
         | RequestFrame::FenceAgentRestart(_)
+        | RequestFrame::CloseConfirmedAgentOpen(_)
         | RequestFrame::Checkpoint(_)
         | RequestFrame::CheckpointForTeardown(_)
         | RequestFrame::ResumeCheckpointWriters(_)

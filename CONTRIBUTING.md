@@ -56,7 +56,8 @@ record the upstream revision, the files you copied, and any changes you made.
 Update the vendor catalog and keep the applicable upstream copyright, license,
 and NOTICE text. Run the source license inventory and include any missing terms
 or collection errors in your PR. Keep generated drafts in private storage.
-[Source license inventory](.github/scripts/license-inventory/README.md)
+[Source license inventory](.github/scripts/license-inventory/README.md) ·
+[Third-party notices](.github/THIRD_PARTY_NOTICES.md)
 
 Open your PR against `develop`. Request a review from a maintainer other than
 the author. For changes to CI or security-sensitive code, request review from

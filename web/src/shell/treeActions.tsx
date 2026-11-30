@@ -191,29 +191,39 @@ export function agentActions(
             : undefined),
     });
   if (permissions.deleteAgent) {
+    const guidanceEnabled = import.meta.env.VITE_PAUSED_AGENT_DELETE_GUIDANCE_ENABLED === 'true';
     const terminal = status === 'stopped' || status === 'failed';
-    const paused = terminal && sandbox?.status === 'paused' && !sandbox.lifecycle?.operation;
+    const paused = sandbox?.status === 'paused' && !sandbox.lifecycle?.operation;
+    const canOpenSandbox =
+      paused &&
+      sandbox.lifecycle !== undefined &&
+      !stale &&
+      !busy &&
+      viewerId !== undefined &&
+      sandbox.owner === viewerId &&
+      (!guidanceEnabled || !canReviewUpdate);
+    const needsResume =
+      paused && (terminal || (guidanceEnabled && status === 'paused' && canOpenSandbox));
     const reason =
       agentDeletionBlock(context) ??
       recoveryReason ??
-      (paused
+      (needsResume
         ? 'Resume the Sandbox before deleting this Agent and its Worktree.'
         : !runtimeAvailable
           ? REQUIRES_ACTIVE_SANDBOX
           : agentDeletionReason(status, permissions, sandbox!, viewerId));
-    if (
-      paused &&
-      sandbox.lifecycle &&
-      !stale &&
-      !busy &&
-      viewerId !== undefined &&
-      sandbox.owner === viewerId
-    )
+    if (needsResume && canOpenSandbox)
       actions.push({
         id: OPEN_SANDBOX_TO_RESUME,
         label: 'Open Sandbox to resume',
         icon: <IconDataOutline16 />,
         route: { kind: 'sandbox', sandboxId: sandbox.id },
+        reason:
+          guidanceEnabled &&
+          permissions.deleteSandbox &&
+          sandboxDeletionReason(sandbox) === undefined
+            ? 'To delete the Sandbox and all its Workspaces and Agents, open its page and choose Delete Sandbox.'
+            : undefined,
       });
     actions.push({
       id: 'delete_agent',

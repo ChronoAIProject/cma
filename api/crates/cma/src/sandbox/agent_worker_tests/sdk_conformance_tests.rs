@@ -30,6 +30,7 @@ mod cross_interface_tests;
 mod mongo_tests;
 mod receiver_handoff_tests;
 mod runtime_tests;
+mod setup_output_recovery_tests;
 mod task_home_tests;
 mod terminal_failure_tests;
 mod v2_tests;

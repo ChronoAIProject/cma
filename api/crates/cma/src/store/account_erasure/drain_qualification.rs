@@ -16,6 +16,7 @@ pub(crate) struct TransactionDrainQualification {
     maximum_lifetime_seconds: u64,
     finality_bound_seconds: u64,
     execution_erasure_evidence: Option<[u8; 32]>,
+    sandbox_claim_evidence: Option<[u8; 32]>,
 }
 
 impl TransactionDrainQualification {
@@ -45,6 +46,7 @@ impl TransactionDrainQualification {
             maximum_lifetime_seconds,
             finality_bound_seconds,
             execution_erasure_evidence: None,
+            sandbox_claim_evidence: None,
         })
     }
 
@@ -62,6 +64,24 @@ impl TransactionDrainQualification {
 
     pub(super) fn allows_execution_erasure(self) -> bool {
         self.execution_erasure_evidence.is_some()
+    }
+
+    /// Qualify the actual erasure writers, including rollback consumers, for
+    /// this database. Older workers must be fenced or stopped and all of their
+    /// admitted pages settled. Reconcile previously erased hierarchies before
+    /// admitting late holds that assert intact custody.
+    pub fn with_sandbox_claims(mut self, evidence_digest: [u8; 32]) -> Result<Self, Error> {
+        if evidence_digest == [0; 32] {
+            return Err(Error::cohort(
+                CohortBlock::SandboxClaimQualificationRequired,
+            ));
+        }
+        self.sandbox_claim_evidence = Some(evidence_digest);
+        Ok(self)
+    }
+
+    pub(super) fn allows_sandbox_claims(self) -> bool {
+        self.sandbox_claim_evidence.is_some()
     }
 
     pub(super) fn seconds(

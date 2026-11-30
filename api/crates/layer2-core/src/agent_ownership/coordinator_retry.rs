@@ -62,7 +62,7 @@ impl OwnershipCoordinator {
         let result = tokio::select! {
             biased;
             _ = lifecycle.wait_for(|state| *state != super::Lifecycle::Serving) => return self.stopped_step(),
-            result = tokio::time::timeout_at(call_until, self.store.heartbeat(&self.instance_id, false)) => result,
+            result = tokio::time::timeout_at(call_until, self.store.heartbeat_until(&self.instance_id, call_until)) => result,
         };
         let membership = match result {
             Ok(Ok(membership)) => membership,

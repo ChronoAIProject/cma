@@ -1,5 +1,9 @@
 import type { ActivityConsumer, ActivityDelivery } from './useChannelActivity';
-import { activityStateLabels, ActivityTimestamp } from './ChannelActivityStatus';
+import {
+  activityStateLabels,
+  ActivityTimestamp,
+  formatActivityTimestamp,
+} from './ChannelActivityStatus';
 import { deliveryLabel, deliveryTime } from './activityDelivery';
 import { IconCheckOutline16, IconQuestionOutline14, IconWarningOutline16 } from '../ui/icons';
 
@@ -37,13 +41,36 @@ function deliveryTone(delivery: ActivityDelivery) {
   }
 }
 
-export function ChannelReceiptFacts({ consumer }: { readonly consumer: ActivityConsumer }) {
+export function ChannelReceiptFacts({
+  consumer,
+  eventId,
+  eventTime,
+  consumerDisambiguator,
+}: {
+  readonly consumer: ActivityConsumer;
+  readonly eventId?: string;
+  readonly eventTime?: string;
+  readonly consumerDisambiguator?: string;
+}) {
   const produced =
     consumer.state === 'produced' ||
     [consumer.produced_at, consumer.produced_by].some(
       (value) => value && Number.isFinite(Date.parse(value)),
     );
-  const name = consumer.display_name ?? consumer.consumer_id;
+  const name = consumer.display_name?.trim() || consumer.consumer_id;
+  const responseTime =
+    formatActivityTimestamp(consumer.produced_at) ??
+    formatActivityTimestamp(consumer.produced_by) ??
+    formatActivityTimestamp(consumer.dispatched_at) ??
+    eventTime;
+  const consumerLabel = consumerDisambiguator ? `${name} (${consumerDisambiguator})` : name;
+  const responseDetailsLabel = [
+    `Response details for ${consumerLabel}`,
+    eventId ? `event ${eventId}` : undefined,
+    responseTime,
+  ]
+    .filter(Boolean)
+    .join(', ');
   return (
     <section
       className="channel-activity__consumer"
@@ -107,7 +134,7 @@ export function ChannelReceiptFacts({ consumer }: { readonly consumer: ActivityC
         </ul>
       )}
       <details className="channel-activity__details">
-        <summary>Response details</summary>
+        <summary aria-label={responseDetailsLabel}>Response details</summary>
         <dl>
           {consumer.refusal_code ? (
             <div>

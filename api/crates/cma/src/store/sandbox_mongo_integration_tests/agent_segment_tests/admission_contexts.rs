@@ -129,6 +129,7 @@ async fn adopted_targeted_approval_reads_indexed_request_and_replays_exact_recei
             turn_sequence: working.conversation.active_turn.unwrap(),
         },
         observed_agent_revision: adopted.revision,
+        allow_cancel_output_advance: false,
         agent_created_at: adopted.created_at.clone(),
         retry_deadline: None,
     };

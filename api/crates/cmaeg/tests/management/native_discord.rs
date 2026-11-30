@@ -42,6 +42,7 @@ fn native_state_with_slug(
         discovery_enabled: true,
         rich_content_enabled: false,
         forwards_enabled: false,
+        authority_refused_backoff_enabled: false,
         records: BTreeSet::new(),
     });
     state
@@ -219,6 +220,7 @@ async fn full_native_capacity_is_visible_in_saved_channel_and_source_check() {
         discovery_enabled: true,
         rich_content_enabled: false,
         forwards_enabled: false,
+        authority_refused_backoff_enabled: false,
         records: (0..64).map(|_| uuid::Uuid::new_v4().to_string()).collect(),
     });
     let (base, stop, task) = serve_app(state).await;

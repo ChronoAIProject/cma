@@ -32,6 +32,14 @@ function emptyState(scope: DocumentScope, normalizedQuery: string) {
   };
 }
 
+function searchStatusMessage(count: number, hasMore: boolean): string {
+  if (count === 0) return '0 documents found';
+  const noun = count === 1 ? 'document' : 'documents';
+  return hasMore
+    ? `${String(count)} ${noun} shown, more available`
+    : `${String(count)} ${noun} found`;
+}
+
 export function DocumentRegistry({
   client,
   viewer,
@@ -82,6 +90,7 @@ export function DocumentRegistry({
               );
               setNext(page.next);
               setError(undefined);
+              setLoading(false);
             },
             (cause) => {
               if (request.signal.aborted) return;
@@ -89,11 +98,9 @@ export function DocumentRegistry({
                 status: cause instanceof DocumentError ? cause.status : undefined,
               });
               setError('Couldn’t load Artifacts. Check your connection and try again.');
+              setLoading(false);
             },
-          )
-          .finally(() => {
-            if (!request.signal.aborted) setLoading(false);
-          });
+          );
       },
       normalizedQuery ? 200 : 0,
     );
@@ -169,6 +176,8 @@ export function DocumentRegistry({
     }
   };
   const empty = emptyState(scope, normalizedQuery);
+  const searchStatus =
+    normalizedQuery && !loading && !error ? searchStatusMessage(items.length, next !== null) : '';
   return (
     <section className="documents-page" aria-label="Artifacts">
       <header className="documents-page__header">
@@ -241,6 +250,9 @@ export function DocumentRegistry({
             ? 'Shared documents'
             : 'Your library'}
       </h2>
+      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {searchStatus}
+      </p>
       {error ? (
         <Alert
           tone="error"
