@@ -1,7 +1,80 @@
 //! Exercise normal worker reconnection after a definitively aborted publication.
 use super::*;
+use crate::sandbox::agent_scheduler::AgentScheduler;
 use crate::store::MongoSandboxStore;
 use mongodb::bson::doc;
+use tokio::sync::{watch, Notify};
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn idle_reconciliation_pacing_recovers_the_same_connection_with_and_without_a_wake() {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+    for (paced, wake, limit) in [(false, false, 3), (true, false, 7), (true, true, 3)] {
+        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+        let metrics = recorder.handle();
+        let _recording = metrics::set_default_local_recorder(&recorder);
+        let database = format!("cma_idle_reconcile_{}", uuid::Uuid::new_v4().simple());
+        let store = Arc::new(MongoSandboxStore::open(&client, &database).await.unwrap());
+        let harness = Harness::with_store(store, Arc::new(EmptyAgentSkillResolver), 1).await;
+        let admitted = harness.admit("connection-recovery", vec![]).await;
+        let agent = harness.drive_ready(&admitted.id).await;
+        let target = Harness::target(&agent);
+        let history = harness.store.agent_log(&agent.id, 0, 100).await.unwrap();
+        let parent_ready = Arc::new(Notify::new());
+        let (shutdown, signal) = watch::channel(false);
+        let scheduler = AgentScheduler::new(harness.worker.clone(), Arc::new(Notify::new()))
+            .with_event_driven_reconciliation(parent_ready.clone(), false)
+            .with_idle_reconciliation_pacing(paced)
+            .spawn(signal);
+        // Start immediately after the first successful sweep. A missed wake
+        // then exercises the full healthy fallback interval.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !metrics.render().lines().any(|line| {
+                line.starts_with("cma_background_attempts_total{")
+                    && line.contains("work=\"agent_reconciliation\"")
+                    && line.contains("outcome=\"complete\"")
+            }) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("initial reconciliation completed");
+        assert!(harness.registry.resolve(&target).is_some());
+        let started = tokio::time::Instant::now();
+        harness.registry.fence(
+            &agent.id,
+            agent.conversation.runtime_generation,
+            agent.work.next_fence - 1,
+        );
+        assert!(harness.registry.resolve(&target).is_none());
+        if wake {
+            parent_ready.notify_waiters();
+        }
+        tokio::time::timeout(Duration::from_secs(limit), async {
+            while harness.registry.resolve(&target).is_none() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("original conversation reattached");
+        let elapsed_ms = started.elapsed().as_millis();
+        shutdown.send(true).unwrap();
+        scheduler.await.unwrap();
+        let recovered = harness.stored(&agent.id).await;
+        assert_eq!(recovered.status, AgentStatus::Ready);
+        assert_eq!(recovered.work.step, AgentWorkStep::None);
+        assert_eq!(Harness::target(&recovered), target);
+        assert!(harness
+            .store
+            .agent_log(&agent.id, 0, 100)
+            .await
+            .unwrap()
+            .starts_with(&history));
+        println!("IDLE_RECONCILIATION paced={paced} parent_wake={wake} reconnect_ms={elapsed_ms}");
+        client.database(&database).drop().await.unwrap();
+    }
+}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at disposable replica set"]

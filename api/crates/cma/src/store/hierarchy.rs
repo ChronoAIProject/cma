@@ -4,7 +4,7 @@ use futures_util::TryStreamExt;
 use layer2_core::ids::{SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use layer2_core::sandbox::store::{Page, PageRequest, SandboxStoreError, MAX_PAGE_SIZE};
 use layer2_core::sandbox::{
-    HierarchyCounts, HierarchyReadStore, SandboxHierarchyRecord, SandboxInventoryRecord,
+    HierarchyCounts, HierarchyReadStore, Sandbox, SandboxHierarchyRecord, SandboxInventoryRecord,
     SandboxStatus, WorkspaceHierarchyRecord, Worktree,
 };
 use mongodb::bson::{doc, Document};
@@ -118,6 +118,27 @@ impl HierarchyReadStore for MongoSandboxStore {
         exclude_retired: bool,
         page: &PageRequest,
     ) -> Result<Page<SandboxInventoryRecord>, SandboxStoreError> {
+        let selected = self
+            .list_owner_sandbox_roots(owner, status, exclude_retired, page)
+            .await?;
+        let mut items = Vec::with_capacity(selected.items.len());
+        for sandbox in selected.items {
+            let counts = inventory_counts(self, &sandbox.id).await?;
+            items.push(SandboxInventoryRecord { sandbox, counts });
+        }
+        Ok(Page {
+            items,
+            next: selected.next,
+        })
+    }
+
+    async fn list_owner_sandbox_roots(
+        &self,
+        owner: &SubjectId,
+        status: Option<SandboxStatus>,
+        exclude_retired: bool,
+        page: &PageRequest,
+    ) -> Result<Page<Sandbox>, SandboxStoreError> {
         if page.limit == 0 || page.limit > MAX_PAGE_SIZE {
             return Err(SandboxStoreError::InvalidPage);
         }
@@ -160,8 +181,7 @@ impl HierarchyReadStore for MongoSandboxStore {
                     ));
                 }
             }
-            let counts = inventory_counts(self, &sandbox.id).await?;
-            items.push(SandboxInventoryRecord { sandbox, counts });
+            items.push(sandbox);
         }
         let has_more = items.len() > usize::from(page.limit);
         if has_more {
@@ -171,7 +191,6 @@ impl HierarchyReadStore for MongoSandboxStore {
             items
                 .last()
                 .expect("a bounded page has a last sandbox")
-                .sandbox
                 .id
                 .to_string()
         });
