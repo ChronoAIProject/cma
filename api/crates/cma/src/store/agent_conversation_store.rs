@@ -309,13 +309,21 @@ pub(super) fn conversation_logs(
 
 async fn replace_agent(
     store: &MongoSandboxStore,
-    current: &Agent,
+    source: (&Agent, &mongodb::bson::Document),
     mutation: &AgentConversationMutation,
     integrity: mongodb::bson::Document,
     exact_checkpoint: Option<&layer2_core::sandbox::store::AgentMessageCheckpoint>,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), ApplyError> {
+    let (current, row) = source;
     let mut fields = agent_replacement_fields(&mutation.agent).map_err(ApplyError::Domain)?;
+    super::cancel_output_revisions::record(
+        row,
+        current,
+        &mutation.agent,
+        &mutation.agent_logs,
+        &mut fields,
+    );
     if let Some(value) = exact_checkpoint {
         checkpoint::set_field(&mut fields, value).map_err(ApplyError::Domain)?;
     }
