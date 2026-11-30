@@ -98,11 +98,11 @@ describe('operator capabilities and record views', () => {
     const { rerender } = render(
       <Operations client={client} capabilities={['read_all_sandboxes', 'control_any_sandbox']} />,
     );
-    await user.click(await screen.findByRole('button', { name: 'Retire' }));
+    await user.click(await screen.findByRole('button', { name: 'Retire Research Sandbox' }));
     await user.click(screen.getByRole('checkbox'));
     rerender(<Operations client={client} capabilities={['read_all_sandboxes']} />);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Retire' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Retire Research Sandbox' })).toBeDisabled();
     expect(client.admin.retireSandbox).not.toHaveBeenCalled();
   });
   it('does not mount or fetch without an available view capability', () => {
@@ -187,7 +187,7 @@ describe('operator capabilities and record views', () => {
     render(
       <Operations client={client} capabilities={['read_all_sandboxes', 'control_any_sandbox']} />,
     );
-    await user.click(await screen.findByRole('button', { name: 'Retire' }));
+    await user.click(await screen.findByRole('button', { name: 'Retire Research Sandbox' }));
     const dialog = screen.getByRole('dialog');
     const confirm = within(dialog).getByRole('button', { name: 'Retire Sandbox' });
     expect(confirm).toBeDisabled();
@@ -211,7 +211,7 @@ describe('operator capabilities and record views', () => {
     render(
       <Operations client={client} capabilities={['read_all_sandboxes', 'control_any_sandbox']} />,
     );
-    await user.click(await screen.findByRole('button', { name: 'Retire' }));
+    await user.click(await screen.findByRole('button', { name: 'Retire Research Sandbox' }));
     await user.click(screen.getByRole('checkbox'));
     await user.click(screen.getByRole('button', { name: 'Retire Sandbox' }));
     const check = await screen.findByRole('button', { name: 'Check current state' });
@@ -271,8 +271,8 @@ describe('operator record tables', () => {
     render(<Operations client={client} capabilities={['read_all_sandboxes']} />);
     await screen.findByRole('cell', { name: /Second/ });
     expect(headers('Sandboxes and allocated usage')).toContain('CPU (core-hours)');
-    for (const button of screen.getAllByRole('button', { name: 'Retire' }))
-      expect(button).toBeDisabled();
+    for (const name of ['Retire Research Sandbox', 'Retire Second'])
+      expect(screen.getByRole('button', { name })).toBeDisabled();
     expect(client.admin.listSandboxes).not.toHaveBeenCalled();
     expect(client.usage.adminSandboxes).not.toHaveBeenCalled();
     expect(client.adminUsageMetrics.sandboxes).toHaveBeenCalledTimes(1);

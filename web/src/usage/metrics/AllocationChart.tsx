@@ -13,6 +13,7 @@ import { displayQuantity, type Metric } from './model';
 import { sandboxCount } from './sandboxCount';
 import { combineAllocationCoverage, type AllocationCoverageEvidence } from './allocationCoverage';
 import { AllocationCoverageNote, AllocationCoverageStatus } from './AllocationCoverageStatus';
+import { sandboxRowDisambiguators, sandboxRowIdentity } from './sandboxRowIdentity';
 
 const resources = {
   cpu: { label: 'CPU', unit: 'core-hours', field: 'cpu_core_hours' },
@@ -222,17 +223,32 @@ export function AllocationChart({
                   { header: 'Coverage' },
                 ]}
               >
-                {rows.map((row) => (
-                  <tr key={row.id}>
-                    <TableCell>
-                      <span title={row.id}>{row.name}</span>
-                    </TableCell>
-                    <TableCell align="end">{displayQuantity(row.value)}</TableCell>
-                    <TableCell>
-                      <AllocationCoverageStatus value={row.history} scope="sandbox" />
-                    </TableCell>
-                  </tr>
-                ))}
+                {(() => {
+                  const chartDisambiguators = sandboxRowDisambiguators(
+                    rows.map((row) => ({ sandbox_id: row.id, name: row.name })),
+                  );
+                  return rows.map((row) => {
+                    const rowIdentity = sandboxRowIdentity(
+                      { sandbox_id: row.id, name: row.name },
+                      chartDisambiguators.get(row.id),
+                    );
+                    return (
+                      <tr key={row.id}>
+                        <TableCell>
+                          <span title={row.id}>{row.name}</span>
+                        </TableCell>
+                        <TableCell align="end">{displayQuantity(row.value)}</TableCell>
+                        <TableCell>
+                          <AllocationCoverageStatus
+                            value={row.history}
+                            scope="sandbox"
+                            context={`${rowIdentity} (allocation chart)`}
+                          />
+                        </TableCell>
+                      </tr>
+                    );
+                  });
+                })()}
               </Table>
             )}
           </details>

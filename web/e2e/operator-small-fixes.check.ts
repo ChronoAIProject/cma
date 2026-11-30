@@ -115,7 +115,7 @@ for (const [theme, width] of [
     await expect(page.getByText('Target saved.', { exact: true })).toBeVisible();
     expect(writes).toEqual(['disable']);
     await page.getByRole('tab', { name: 'Sandboxes & usage' }).click();
-    await page.getByRole('button', { name: 'Retire', exact: true }).click();
+    await page.getByRole('button', { name: 'Retire Research Sandbox', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('Owner: Alex Chen');
     await page.screenshot({ path: info.outputPath('retirement-owner.png'), fullPage: true });
