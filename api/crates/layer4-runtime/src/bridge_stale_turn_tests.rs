@@ -297,16 +297,12 @@ async fn a_successor_retries_only_the_stop_discarded_by_the_writer() {
         )
         .await
         .unwrap();
-    let discarded = bridge
-        .stale_turn
-        .as_ref()
-        .unwrap()
-        .lock()
-        .await
-        .as_ref()
-        .unwrap()
-        .discarded
-        .clone();
+    let discarded = {
+        let stop = bridge.stale_turn.as_ref().unwrap().lock().await;
+        let first = stop.as_ref().unwrap();
+        assert_eq!(first.receipt, operation_id);
+        first.discarded.clone()
+    };
     target.writer_epoch += 1;
     let successor = own(&owners, target.writer_epoch).await;
     let (writer, peer) = tokio::io::duplex(4096);
