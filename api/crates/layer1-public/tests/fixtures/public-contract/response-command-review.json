@@ -11,19 +11,15 @@
         "headers": {}
       },
       "response": {
-        "status": 503,
+        "status": 200,
         "headers": {
-          "cache-control": "private, no-store",
-          "content-type": "application/json",
-          "retry-after": "1"
+          "content-type": "application/json"
         },
         "body": {
-          "error": {
-            "type": "server_error",
-            "code": "response_unavailable",
-            "message": "The response cannot be observed right now. Retry with the same idempotency key or retrieve the admitted response.",
-            "param": null
-          }
+          "agent_id": "agt_fixture",
+          "data": [],
+          "next_after": null,
+          "object": "cma.agent.command_reviews"
         },
         "bodyKind": "json"
       },

@@ -8,10 +8,8 @@
       "required_problems": [
         "authentication_required",
         "invalid_command_review_page",
-        "response_not_found",
-        "response_unavailable"
-      ],
-      "unsupported_success": "api/crates/cma/src/store/sandbox_mongo_integration_tests/command_ledger_tests/capacity_public_tests/capture_review_park.rs# The in-memory ledger does not implement command review paging. The Mongo contract exercises the successful page."
+        "response_not_found"
+      ]
     },
     "POST /auth/logout": {
       "classification": "supplemental_auth",
