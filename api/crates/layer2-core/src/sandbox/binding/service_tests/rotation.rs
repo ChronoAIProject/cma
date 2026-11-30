@@ -1,6 +1,31 @@
 use super::*;
 
 #[tokio::test]
+async fn binding_preserves_selected_model_route_when_reserving_baseline_services() {
+    let f = fixture();
+    let mut value = profile("Use selected route");
+    let routes = AgentProvider::default().connection_services();
+    value["model"]["service"] = json!(routes.legacy_managed);
+    let digest = format!("sha256:{}", content_digest(&value).unwrap());
+    let binding = f
+        .service
+        .put(&f.caller, "legacy-route", value, &digest, &f.key)
+        .await
+        .unwrap();
+    f.service.reconcile_binding(&binding).await.unwrap();
+    let sandbox = f
+        .store
+        .get_sandbox(&binding.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let services = &sandbox.credential.reaches;
+    assert!(services.contains(&ServiceId::new("baseline")));
+    assert!(services.contains(&ServiceId::new(routes.legacy_managed)));
+    assert!(!services.contains(&ServiceId::new(routes.managed)));
+}
+
+#[tokio::test]
 async fn rotation_keeps_environment_and_conversation_generation_and_supports_paused_delivery() {
     let f = fixture();
     let binding = f.ready().await;
@@ -41,6 +66,24 @@ async fn rotation_keeps_environment_and_conversation_generation_and_supports_pau
     assert_eq!(rotated.work.step, SandboxWorkStep::None);
     assert_eq!(rotated.credential.current, Some(authority.clone()));
     assert!(next.credential_delivery_complete(&rotated));
+    let mut revoking = rotated.clone();
+    revoking.credential.queue_revoke(
+        sandbox
+            .credential
+            .current
+            .as_ref()
+            .unwrap()
+            .provider_key_id
+            .clone(),
+        next.updated_at.clone(),
+    );
+    assert!(!next.credential_delivery_complete(&revoking));
+    let mut stale = rotated.clone();
+    stale.credential.key_generation += 1;
+    assert!(!next.credential_delivery_complete(&stale));
+    let mut undelivered = rotated;
+    undelivered.credential.delivered = false;
+    assert!(!next.credential_delivery_complete(&undelivered));
     for case in 0..4 {
         let mut invalid = sandbox.clone();
         match case {

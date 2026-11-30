@@ -83,8 +83,11 @@ impl ProviderBinding {
             )
             && sandbox.credential.source == self.credential_source()
             && sandbox.credential.pending.is_none()
+            && sandbox.credential.revoke_debt.is_empty()
+            && sandbox.credential.delivered
             && sandbox.credential.current.as_ref().is_some_and(|current| {
-                current.provider_key_id == format!("provided-{}", self.key_sha256)
+                current.generation == sandbox.credential.key_generation
+                    && current.provider_key_id == format!("provided-{}", self.key_sha256)
             })
     }
 }

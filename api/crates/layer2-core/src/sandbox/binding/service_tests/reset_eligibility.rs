@@ -82,6 +82,24 @@ async fn partition_reset_eligibility_distinguishes_absence_lifecycle_and_cleanup
             "partition_reset_parents_unavailable"
         ))
     ));
+    let mut rotating = sandbox;
+    let mut replacement = rotating.credential.current.clone().unwrap();
+    replacement.generation = rotating.credential.next_generation().unwrap();
+    replacement.provider_key_id = format!("provided-{}", "a".repeat(64));
+    rotating.credential.key_generation = replacement.generation;
+    rotating.credential.pending = Some(replacement);
+    assert!(matches!(
+        reset_eligibility(
+            &binding,
+            &mapping,
+            Some(&agent),
+            Some(&rotating),
+            Some(&workspace)
+        ),
+        Err(BindingError::ResetRefused(
+            "partition_reset_parents_unavailable"
+        ))
+    ));
 }
 
 #[tokio::test]
