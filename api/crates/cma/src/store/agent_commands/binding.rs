@@ -36,6 +36,26 @@ pub(super) fn startup_identity(agent: &Document) -> Result<Document, CommandLedg
     Ok(doc! {"op_id": lease.op_id, "admission_key": identity.as_str()})
 }
 
+pub(super) async fn verify_startup_replay(
+    store: &MongoSandboxStore,
+    agent_id: &AgentId,
+    command: &Document,
+    tx: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    let agent = store
+        .agents
+        .find_one(doc! {"_id": agent_id.as_str()})
+        .projection(doc! {"op_lease": 1})
+        .session(tx)
+        .await?
+        .ok_or(CommandLedgerError::StaleClaim)?;
+    let startup = startup_identity(&agent)?;
+    if command.get_document("startup_operation").ok() != Some(&startup) {
+        return Err(CommandLedgerError::StaleClaim.into());
+    }
+    Ok(())
+}
+
 pub struct CommandReviveOperation<'a> {
     pub sandbox_id: &'a SandboxId,
     pub op_id: &'a str,

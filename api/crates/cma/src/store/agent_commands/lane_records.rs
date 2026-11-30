@@ -423,6 +423,12 @@ pub(super) async fn exercise_startup_release() {
     );
     assert!(matches!(
         store
+            .reserve_startup(&mut tx, &intent, AdmissionCause::Fresh)
+            .await,
+        Err(ApplyError::Domain(CommandLedgerError::StaleClaim))
+    ));
+    assert!(matches!(
+        store
             .release_startup(&mut tx, &agent.id, command_id, second.op_fence)
             .await,
         Err(ApplyError::Domain(CommandLedgerError::StaleClaim)),

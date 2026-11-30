@@ -244,6 +244,8 @@ impl MongoSandboxStore {
         let agent = target.previous_agent;
         if layer2_core::seconds_from_rfc3339(cutoff.at).is_none()
             || cutoff.event_cursor < agent.conversation.last_seq
+            || (agent.conversation.active_turn.is_some()
+                && cutoff.event_cursor == agent.conversation.last_seq)
         {
             return Err(CommandLedgerError::Invalid.into());
         }
