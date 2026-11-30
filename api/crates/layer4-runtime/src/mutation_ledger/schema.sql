@@ -38,13 +38,6 @@ CREATE TABLE scope_budget (
     processes INTEGER NOT NULL CHECK(processes >= 0)
 ) STRICT, WITHOUT ROWID;
 
-CREATE TABLE cleanup_budget (
-    scope BLOB NOT NULL CHECK(length(scope) = 8),
-    resource TEXT NOT NULL CHECK(length(resource) BETWEEN 1 AND 65536),
-    available INTEGER NOT NULL CHECK(available IN (0,1)),
-    PRIMARY KEY(scope, resource)
-) STRICT, WITHOUT ROWID;
-
 CREATE TABLE operations (
     scope BLOB NOT NULL CHECK(length(scope) = 8),
     operation_id TEXT NOT NULL CHECK(length(operation_id) BETWEEN 1 AND 256),
@@ -78,3 +71,42 @@ CREATE TABLE logical_processes (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX process_working_path ON logical_processes(scope, cwd, agent);
+
+CREATE TABLE mutation_scopes (
+    scope TEXT PRIMARY KEY CHECK(length(scope) BETWEEN 2 AND 2048),
+    current_fence BLOB NOT NULL CHECK(length(current_fence)=8),
+    barrier INTEGER NOT NULL DEFAULT 0 CHECK(barrier>=0),
+    blocked INTEGER NOT NULL DEFAULT 0 CHECK(blocked IN (0,1)),
+    admissions INTEGER NOT NULL DEFAULT 0 CHECK(admissions>=0),
+    completions INTEGER NOT NULL DEFAULT 0 CHECK(completions>=0)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE mutation_origins (
+    scope TEXT NOT NULL REFERENCES mutation_scopes(scope),
+    action TEXT NOT NULL CHECK(length(action) BETWEEN 1 AND 64),
+    origin BLOB NOT NULL CHECK(length(origin)=8 AND origin>zeroblob(8)),
+    PRIMARY KEY(scope,action)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE mutation_receipts (
+    scope TEXT NOT NULL REFERENCES mutation_scopes(scope),
+    operation TEXT NOT NULL UNIQUE CHECK(length(operation)=64),
+    action TEXT NOT NULL CHECK(length(action) BETWEEN 1 AND 64),
+    origin BLOB NOT NULL CHECK(length(origin)=8 AND origin>zeroblob(8)),
+    fingerprint BLOB NOT NULL CHECK(length(fingerprint)=32),
+    sandbox_barrier INTEGER NOT NULL CHECK(sandbox_barrier>=0),
+    workspace_barrier INTEGER NOT NULL CHECK(workspace_barrier>=0),
+    generation BLOB NOT NULL CHECK(length(generation)=8),
+    boot_id TEXT CHECK(length(boot_id)=32),
+    admission_rank INTEGER NOT NULL CHECK(admission_rank>0),
+    descendants INTEGER NOT NULL CHECK(descendants BETWEEN 0 AND 2),
+    state INTEGER NOT NULL DEFAULT 0 CHECK(state BETWEEN 0 AND 4),
+    terminal_rank INTEGER CHECK(terminal_rank>0),
+    outcome BLOB CHECK(length(outcome) BETWEEN 1 AND 1048576),
+    PRIMARY KEY(scope,operation),
+    CHECK((generation=zeroblob(8))=(boot_id IS NULL)),
+    CHECK((state IN (2,3))=(terminal_rank IS NOT NULL)),
+    CHECK((state>=2)=(outcome IS NOT NULL))
+) STRICT, WITHOUT ROWID;
+
+CREATE UNIQUE INDEX mutation_terminal_rank ON mutation_receipts(scope,terminal_rank) WHERE terminal_rank IS NOT NULL;

@@ -92,7 +92,7 @@ async fn ten_thousand_resources_leave_only_started_work_in_bounded_indexed_recov
             snapshot.pending,
             snapshot.reserved_bytes
         ),
-        (10_003, 10_000, 3, 3 * budget::OUTCOME)
+        (10_003, 10_000, 3, 0)
     );
     let first = named("history-00000");
     ledger.admit(u64::MAX, vec![first.clone()]).await.unwrap();

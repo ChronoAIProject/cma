@@ -1,6 +1,11 @@
 //! Compare a bounded archived selection with the exact current source columns.
 //! These observations are not a complete-group proof or a mutation permit.
+use layer3_adapter::wire::v4::PurgeAgentSlotReceipt;
 use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::mutation_ledger::{fence, schema, Mutation, MutationOutcome, MutationScope};
 
 use super::{invalid, validate, Auxiliary, Context, Ledger, Result, SourceRow, BYTES, ROWS};
 
@@ -78,3 +83,143 @@ pub(super) fn matches(db: &Connection, row: &SourceRow) -> Result<bool> {
 #[cfg(test)]
 #[path = "retirement_source_tests.rs"]
 mod tests;
+
+const MAX_BOUNDED_EVIDENCE_BYTES: usize = 4096;
+
+/// A committed purge receipt and the authority observed in its SQLite snapshot.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BoundedRetirementEvidence {
+    store_id: String,
+    scope: String,
+    originating_fence: u64,
+    observed_fence: u64,
+    terminal_rank: u64,
+    fingerprint: [u8; 32],
+    generation: u64,
+    boot_id: Option<String>,
+    receipt: PurgeAgentSlotReceipt,
+}
+
+impl BoundedRetirementEvidence {
+    pub(crate) fn receipt(&self) -> &PurgeAgentSlotReceipt {
+        &self.receipt
+    }
+
+    pub(crate) fn encode(&self) -> Result<Vec<u8>> {
+        let bytes = serde_json::to_vec(self).map_err(|_| invalid())?;
+        if bytes.len() > MAX_BOUNDED_EVIDENCE_BYTES {
+            return Err(invalid());
+        }
+        Ok(bytes)
+    }
+
+    /// Recheck immutable archive bytes against the independently pinned digest
+    /// and operation binding after the source receipt has left the ring.
+    pub(crate) fn decode_verified(
+        bytes: &[u8],
+        expected_sha256: &str,
+        store_id: &str,
+        mutation: &Mutation,
+    ) -> Result<Self> {
+        if bytes.len() > MAX_BOUNDED_EVIDENCE_BYTES
+            || format!("{:x}", Sha256::digest(bytes)) != expected_sha256
+        {
+            return Err(invalid());
+        }
+        let evidence: Self = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+        evidence.validate(store_id, mutation)?;
+        Ok(evidence)
+    }
+
+    fn validate(&self, store_id: &str, mutation: &Mutation) -> Result<()> {
+        let MutationScope::AgentSlot { slot, .. } = &mutation.scope else {
+            return Err(invalid());
+        };
+        let (_, boot_id) = mutation.lifetime.binding(fence::encode(self.generation))?;
+        if mutation.action != "purge_agent_slot"
+            || self.store_id != store_id
+            || self.scope != mutation.scope.key()?
+            || self.receipt.rt_op_id != mutation.rt_op_id
+            || self.receipt.slot.as_str() != slot
+            || self.fingerprint != mutation.fingerprint
+            || self.originating_fence != mutation.originating_fence
+            || self.originating_fence == 0
+            || self.observed_fence < self.originating_fence
+            || self.generation == 0
+            || self.terminal_rank == 0
+            || self.boot_id.as_deref() != boot_id
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
+impl Ledger {
+    /// Inspect a retained terminal in one read-only transaction. The caller
+    /// pins the original source store and request. Archive the encoded result
+    /// and its digest before the operation's receipt can be evicted.
+    pub(crate) async fn read_bounded_retirement_evidence(
+        &self,
+        store_id: String,
+        mutation: Mutation,
+    ) -> Result<BoundedRetirementEvidence> {
+        self.verify()?;
+        let scope = mutation.scope.key()?;
+        let runtime_generation = self.config.generation;
+        let (generation, boot_id) = mutation
+            .lifetime
+            .binding(fence::encode(runtime_generation))?;
+        let boot_id = boot_id.map(str::to_owned);
+        self.storage
+            .call(move |db| {
+                let tx = db.transaction().map_err(|_| invalid())?;
+                schema::verify_schema(&tx).map_err(|_| invalid())?;
+                let store = uuid::Uuid::parse_str(&store_id).map_err(|_| invalid())?;
+                let (fence_bytes, rank, outcome): (Vec<u8>, i64, Vec<u8>) = tx
+                    .query_row(
+                        "SELECT s.current_fence,r.terminal_rank,r.outcome
+                     FROM mutation_receipts AS r JOIN mutation_scopes AS s USING (scope)
+                     JOIN metadata AS m ON m.singleton=1
+                     WHERE m.store_id=? AND m.generation=? AND r.scope=? AND r.operation=?
+                         AND r.origin=? AND r.action=? AND r.fingerprint=?
+                         AND r.generation=? AND r.boot_id IS ? AND r.state=2",
+                        params![
+                            store.as_bytes().as_slice(),
+                            fence::encode(runtime_generation).as_slice(),
+                            scope,
+                            mutation.rt_op_id,
+                            fence::encode(mutation.originating_fence).as_slice(),
+                            mutation.action,
+                            mutation.fingerprint.as_slice(),
+                            generation.as_slice(),
+                            boot_id,
+                        ],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .map_err(|_| invalid())?;
+                let MutationOutcome::Completed { receipt } =
+                    serde_json::from_slice(&outcome).map_err(|_| invalid())?
+                else {
+                    return Err(invalid());
+                };
+                let receipt = serde_json::from_value(receipt).map_err(|_| invalid())?;
+                let evidence = BoundedRetirementEvidence {
+                    store_id,
+                    scope,
+                    originating_fence: mutation.originating_fence,
+                    observed_fence: fence::decode(&fence_bytes)?,
+                    terminal_rank: u64::try_from(rank).map_err(|_| invalid())?,
+                    fingerprint: mutation.fingerprint,
+                    generation: runtime_generation,
+                    boot_id,
+                    receipt,
+                };
+                evidence.validate(&evidence.store_id, &mutation)?;
+                tx.commit().map_err(|_| invalid())?;
+                Ok(evidence)
+            })
+            .await
+    }
+}
