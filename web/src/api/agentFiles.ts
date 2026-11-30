@@ -28,7 +28,7 @@ export interface AgentFileMutation {
   readonly deleted?: boolean | null;
 }
 export interface AgentFilesClient {
-  environment?(agent: string, options?: ReadOptions): Promise<AgentEnvironment>;
+  environment?(agent: string, options?: ReadOptions, recovery?: boolean): Promise<AgentEnvironment>;
   list(agent: string, path: string, options?: ReadOptions): Promise<readonly AgentFileEntry[]>;
   read(agent: string, path: string, options?: ReadOptions): Promise<AgentFileContent>;
   download(agent: string, path: string, options?: ReadOptions): Promise<Blob>;

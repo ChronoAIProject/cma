@@ -73,7 +73,7 @@
     "writes": true,
     "api": [
       {
-        "method": "GET",
+        "method": "POST",
         "path": "/auth/logout",
         "openapi_path": null,
         "in_saved_openapi": false

@@ -1,0 +1,28 @@
+.agent-loading {
+  grid-row: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(100% - 48px, 720px);
+  margin: 64px auto;
+}
+
+.agent-surface--error {
+  place-items: center;
+}
+
+.agent-surface--error > div {
+  max-width: 440px;
+  padding: 24px;
+  text-align: center;
+}
+
+.agent-surface--error h1 {
+  margin: 4px 0 8px;
+  font-size: 22px;
+}
+
+.agent-surface--error h1 + p {
+  margin-bottom: 16px;
+  color: var(--dsw-alias-workspace-secondary);
+}

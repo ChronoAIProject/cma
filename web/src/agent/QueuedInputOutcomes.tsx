@@ -1,5 +1,6 @@
 import { Button } from '../ui/Button';
 import { UserMessage } from './UserMessage';
+import { presentUserMessage } from './attachments';
 import { queuedOutcomeText, type QueuedInputOutcome } from './transport/queuedCommandOutcomes';
 import './QueuedInputOutcomes.css';
 import { ExpiredMessageActions } from './ExpiredMessageActions';
@@ -66,7 +67,7 @@ function OutcomeList({
         <li key={item.commandId}>
           <article aria-label={item.input ? 'You' : 'Previously submitted message'}>
             {item.input ? (
-              <UserMessage content={item.input} />
+              <UserMessage message={presentUserMessage(item.input)} />
             ) : (
               <p>Previously submitted message</p>
             )}

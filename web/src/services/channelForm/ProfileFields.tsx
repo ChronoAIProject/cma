@@ -1,6 +1,21 @@
 import { AdvancedFields } from './AdvancedFields';
 import { Button } from '../../ui/Button';
 import { Choice, NumberField, Section, StringList, TextField } from './Fields';
+import { maxMcpServerUrlBytes, mcpServerUrlError } from './mcpServerUrl';
+import {
+  maxModelIdentifierBytes,
+  maxProfileNameBytes,
+  maxServiceScopeBytes,
+  maxSkillIdBytes,
+  maxSkillVersionBytes,
+  modelNameError,
+  modelServiceError,
+  profileNameError,
+  serviceScopeError,
+  skillIdError,
+  skillIdPattern,
+  skillVersionError,
+} from './profileIdentifiers';
 import { object, optional, records, strings, type Fields } from './model';
 import { ValueBuilder } from './ValueBuilder';
 export function ProviderFields({
@@ -95,6 +110,8 @@ export function ProfileFields({
           label="Agent configuration name"
           value={metadata.name}
           onChange={(name) => set('metadata', { ...metadata, name })}
+          maxLength={maxProfileNameBytes}
+          validationMessage={profileNameError(metadata.name)}
           required
         />
         <TextField
@@ -160,6 +177,8 @@ export function ProfileFields({
             label="Model"
             value={model.model}
             onChange={(v) => setModel('model', v)}
+            maxLength={maxModelIdentifierBytes}
+            validationMessage={modelNameError(model.model, guided)}
             required
           />
           <Choice
@@ -183,6 +202,8 @@ export function ProfileFields({
             label="Model service"
             value={model.service}
             onChange={(v) => setModel('service', v)}
+            maxLength={maxModelIdentifierBytes}
+            validationMessage={modelServiceError(model.service)}
             required
           />
           <Choice
@@ -213,6 +234,9 @@ export function ProfileFields({
           label="Service scope"
           value={strings(permission.service_scope)}
           onChange={(service_scope) => set('permission', { ...permission, service_scope })}
+          requiredItems
+          itemMaxLength={maxServiceScopeBytes}
+          itemValidationMessage={serviceScopeError}
         />
         <TextField
           path="/profile/context/system_prompt"
@@ -240,6 +264,10 @@ export function ProfileFields({
                     skills: skills.map((v, i) => (i === index ? { ...v, id } : v)),
                   })
                 }
+                minLength={1}
+                maxLength={maxSkillIdBytes}
+                pattern={skillIdPattern}
+                validationMessage={skillIdError(skill.id)}
                 required
               />
               <TextField
@@ -254,6 +282,8 @@ export function ProfileFields({
                     ),
                   })
                 }
+                maxLength={maxSkillVersionBytes}
+                validationMessage={skillVersionError(skill.version)}
               />
               <Button
                 onClick={() =>
@@ -292,6 +322,9 @@ export function ProfileFields({
                   label={`Server ${index + 1} URL`}
                   value={server.url}
                   onChange={(url) => update({ ...server, url })}
+                  type="url"
+                  maxLength={maxMcpServerUrlBytes}
+                  validationMessage={mcpServerUrlError(server.url)}
                   required
                 />
                 <Choice

@@ -10,6 +10,9 @@ mod shared_output_tests;
 #[path = "agent_output_coalesce_tests.rs"]
 mod coalesce_tests;
 
+#[path = "agent_output_publication_retry_tests.rs"]
+mod publication_retry_tests;
+
 const STREAM: &str = "d99003d1-0c3c-46cd-aa47-9bbdbed50b12";
 
 fn retained(cursor: u64, update: Option<ConversationUpdate>) -> ConversationUpdate {
@@ -281,6 +284,7 @@ async fn committed_output_survives_lost_store_reply_and_lost_ack_with_fresh_asse
     let flaky = Arc::new(LostCommitReply {
         store: store.clone(),
         fail_next: AtomicBool::new(true),
+        publication_error: Default::default(),
         advance_on_read: AtomicBool::new(false),
         publish_on_commit: AtomicBool::new(false),
     });

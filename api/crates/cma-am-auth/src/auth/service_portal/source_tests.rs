@@ -1,5 +1,15 @@
 use super::*;
 
+pub(super) fn source_check_response(platform: &str) -> Value {
+    json!({
+        "source_index": 0,
+        "platform": platform,
+        "scope": "configuration_only",
+        "external_delivery_tested": false,
+        "checks": [{"id":"credential", "label":"Credential", "status":"unavailable", "detail":"A credential is not configured."}]
+    })
+}
+
 #[tokio::test]
 async fn source_test_forwards_exact_diagnostic_post_for_discord_and_relay() {
     let f = Fixture::new().await;

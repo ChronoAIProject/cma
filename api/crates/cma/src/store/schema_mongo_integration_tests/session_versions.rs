@@ -125,7 +125,7 @@ async fn session_writer_persists_version_and_restart_succeeds() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable real MongoDB replica set"]
-async fn old_writer_reproduces_old_startup_refusal_but_known_v1_lease_reopens() {
+async fn old_writer_reproduces_old_startup_refusal_but_audit_and_reader_accept_known_v1_lease() {
     let (client, name) = database().await;
     let db = client.database(&name);
     crate::store::migrations::prepare_bindings_for_test(&db).await;
@@ -151,7 +151,7 @@ async fn old_writer_reproduces_old_startup_refusal_but_known_v1_lease_reopens() 
         .with_max_level(tracing::Level::WARN)
         .with_writer(move || writer.clone())
         .finish();
-    let store = MongoSandboxStore::open(&client, &name)
+    refuse_unknown_versions(&db, &[SANDBOX_SESSIONS])
         .with_subscriber(subscriber)
         .await
         .unwrap();
@@ -161,6 +161,7 @@ async fn old_writer_reproduces_old_startup_refusal_but_known_v1_lease_reopens() 
     for field in ["_id", "sandbox_id", "lease_expires_at"] {
         assert!(!logs.contains(legacy.get_str(field).unwrap()));
     }
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     assert!(store
         .has_open_sandbox_session(
             &SandboxId("sbx_session_version".into()),
@@ -175,7 +176,7 @@ async fn old_writer_reproduces_old_startup_refusal_but_known_v1_lease_reopens() 
         )
         .await
         .unwrap());
-    // Startup is read-only: no backfill or new reader requirements.
+    // The audit and compatibility reader leave the legacy lease bytes intact.
     assert_eq!(
         rows.find_one(doc! {"_id": "desktop-lease"}).await.unwrap(),
         Some(legacy)

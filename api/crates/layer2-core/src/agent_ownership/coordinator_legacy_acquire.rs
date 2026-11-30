@@ -8,10 +8,11 @@ impl OwnershipCoordinator {
         if !self.is_ready() {
             return Err(OwnershipError::Stale);
         }
-        // Serialize local acquisitions, including uncertain retries, without
-        // holding the owned-map lock across IO needed by renewal and drain.
-        // Only the store CAS grants authority between processes.
-        let _acquisition = self.acquisition.lock().await;
+        // Serialize local acquisitions per Agent, including uncertain retries,
+        // without holding the owned-map lock across IO or blocking unrelated
+        // Agents. Only the store CAS grants authority between processes.
+        let _acquisition = self.acquisition.read().await;
+        let _agent_lock = self.agent_acquisitions.lock(id).await;
         if !self.is_ready() {
             return Err(OwnershipError::Stale);
         }

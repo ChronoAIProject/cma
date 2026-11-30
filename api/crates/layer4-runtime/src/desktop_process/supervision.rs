@@ -238,14 +238,22 @@ impl Recovery {
         let directory = files.path.clone();
         let token_map = files.token_map.clone();
         let mut backend = None;
+        let mut readiness_stage = "rfb_listener_identity";
         let deadline = start + self.startup_limit;
         let readiness = async {
             loop {
                 if Instant::now() >= deadline {
                     return Err(End::StartupTimeout);
                 }
-                if let Ok(listener) =
-                    authenticate(&token, &directory, leader, &token_map, &mut backend).await
+                if let Ok(listener) = authenticate(
+                    &token,
+                    &directory,
+                    leader,
+                    &token_map,
+                    &mut backend,
+                    &mut readiness_stage,
+                )
+                .await
                 {
                     return if Instant::now() < deadline {
                         Ok(listener)
@@ -267,7 +275,22 @@ impl Recovery {
         child.backend = backend;
         let listener = match listener {
             Ok(listener) => listener,
-            Err(end) => return (end, None),
+            Err(end) => {
+                if matches!(end, End::Exit | End::StartupTimeout) {
+                    tracing::warn!(
+                        attempt,
+                        failure_stage = readiness_stage,
+                        failure_reason = if matches!(end, End::Exit) {
+                            "launcher_exit"
+                        } else {
+                            "deadline"
+                        },
+                        elapsed_ms = start.elapsed().as_millis(),
+                        "desktop generation startup failed"
+                    );
+                }
+                return (end, None);
+            }
         };
         if attempt == 0 {
             tracing::info!(

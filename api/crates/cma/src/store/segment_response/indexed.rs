@@ -32,7 +32,9 @@ pub(super) async fn open<'a>(
     store: &'a MongoSandboxStore,
     agent: &Agent,
     turn: Option<u64>,
-) -> Result<Option<Box<dyn AgentOutputReader + 'a>>, SandboxStoreError> {
+    allow_advance: bool,
+    binding: Option<&CommandOutputBinding>,
+) -> Result<Option<AgentResponseCapture<Box<dyn AgentOutputReader + 'a>>>, SandboxStoreError> {
     let mut session = store
         .client
         .start_session()
@@ -54,9 +56,16 @@ pub(super) async fn open<'a>(
         // format decision; indexed reads require an exact captured Agent.
         return Ok(None);
     }
-    let advanced = snapshot_agent != *agent;
+    let advanced = !advance::same_output_head(agent, &snapshot_agent);
     if advanced && !advance::may_have_advanced(agent, &snapshot_agent, turn) {
-        return Err(SandboxStoreError::SequenceConflict);
+        advance::check(
+            agent,
+            &snapshot_agent,
+            "indexed",
+            "incompatible_or_out_of_bounds",
+            false,
+            allow_advance,
+        )?;
     }
     let captured = capture::capture(
         store,
@@ -82,6 +91,14 @@ pub(super) async fn open<'a>(
             index: None,
         },
     };
+    if let Some(binding) = binding {
+        if binding.agent_id != snapshot_agent.id
+            || binding.turn_sequence > reader.captured.through()
+        {
+            return Err(SandboxStoreError::CommandOutputMismatch);
+        }
+        reader.verify_command(binding).await?;
+    }
     if let Some(turn) = turn {
         reader.load_turn(turn).await?;
     }
@@ -101,9 +118,21 @@ pub(super) async fn open<'a>(
                 return Err(corrupt());
             }
         }
-        return Err(advance::classify(agent, &snapshot_agent, turn, &rows));
+        let proven = advance::classify(agent, &snapshot_agent, turn, &rows)
+            == SandboxStoreError::CaptureAdvanced;
+        advance::check(
+            agent,
+            &snapshot_agent,
+            "indexed",
+            if proven { "proved" } else { "unproved" },
+            proven,
+            allow_advance,
+        )?;
     }
-    Ok(Some(Box::new(reader)))
+    Ok(Some(AgentResponseCapture {
+        source: Box::new(reader),
+        advanced: advanced.then_some(snapshot_agent),
+    }))
 }
 
 #[async_trait::async_trait]
