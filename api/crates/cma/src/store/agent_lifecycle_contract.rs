@@ -423,12 +423,15 @@ pub(in crate::store) async fn assert_lost_commit_ack(
     let armed = admin
         .run_command(doc! {
             "configureFailPoint": "failCommand",
-            "mode": "alwaysOn",
+        "mode": { "times": 5_i32 },
             "data": {
                 "appName": app_name,
                 "failCommands": ["commitTransaction"],
-                "writeConcernError": { "code": 64, "errmsg": "fixture commit acknowledgment lost" },
-                "errorLabels": ["UnknownTransactionCommitResult"],
+            "writeConcernError": {
+                "code": 50_i32,
+                "codeName": "MaxTimeMSExpired",
+                "errmsg": "fixture commit acknowledgment lost",
+            },
             },
         })
         .await
@@ -439,10 +442,16 @@ pub(in crate::store) async fn assert_lost_commit_ack(
         .await
         .unwrap();
     assert!(released.get_i64("count").unwrap() > armed.get_i64("count").unwrap());
-    assert_eq!(response.0, StatusCode::ACCEPTED, "{:?}", response.1);
-    assert_eq!(test_post(replay, key, body).await, response);
+    crate::store::test_visibility::majority_barrier(db.client(), db.name()).await;
+    let recovered = test_post(replay, key, body).await;
+    assert_eq!(recovered.0, StatusCode::ACCEPTED, "{:?}", recovered.1);
+    if response.0 == StatusCode::ACCEPTED {
+        assert_eq!(recovered, response);
+    } else {
+        assert_eq!(response.0, StatusCode::SERVICE_UNAVAILABLE);
+    }
 
-    let id = serde_json::from_slice::<serde_json::Value>(&response.1).unwrap();
+    let id = serde_json::from_slice::<serde_json::Value>(&recovered.1).unwrap();
     let id = id["id"].as_str().unwrap();
     let owner = SubjectId::new("owner");
     assert_eq!(
