@@ -117,10 +117,8 @@ pub(crate) async fn list(
     let eligible = matches!(
         lineage.agent.status,
         AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-    ) && matches!(
-        lineage.sandbox.status,
-        SandboxStatus::Active | SandboxStatus::CredentialRotating
-    ) && lineage.sandbox.lifecycle.checkpoint_capture.is_none();
+    ) && lineage.sandbox.status == SandboxStatus::Active
+        && lineage.sandbox.lifecycle.checkpoint_capture.is_none();
     // These independent discovery reads share the captured lineage; one need
     // not spend the other's network latency before it can start.
     let discovery = tokio::try_join!(

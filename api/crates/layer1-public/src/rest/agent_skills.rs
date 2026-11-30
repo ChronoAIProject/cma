@@ -175,11 +175,7 @@ async fn view(
     let (can_add, can_upgrade) = layer2_core::sandbox::agent_live_skills::capacity(&agent);
     let mut view = AgentSkillsView::from(agent);
     if idle
-        && matches!(
-            sandbox.status,
-            layer2_core::sandbox::SandboxStatus::Active
-                | layer2_core::sandbox::SandboxStatus::CredentialRotating
-        )
+        && sandbox.status == layer2_core::sandbox::SandboxStatus::Active
         && sandbox.lifecycle.checkpoint_capture.is_none()
     {
         view.can_install = match support {
