@@ -47,18 +47,21 @@ export function fieldError(error: string) {
   if (!match) return { message: error };
   const path = match[1]!;
   const hmac = /^\/credentials\/hmac_secrets\/(\d+)\/(key_id|secret)$/.exec(path);
+  const sinkHmac = /^\/reply\/sinks\/(\d+)\/hmac_key_id$/.exec(path);
   const mcpUrl = /^\/profile\/context\/mcp_servers\/(\d+)\/url$/.exec(path);
   const routingRule = routingRuleLabel(path);
   const label = hmac
     ? `HMAC ${Number(hmac[1]) + 1} ${hmac[2] === 'secret' ? 'secret' : 'key ID'}`
-    : mcpUrl
-      ? `Server ${Number(mcpUrl[1]) + 1} URL`
-      : routingRule
-        ? routingRule
-        : /^\/routing\/(?:default_consumer|consumers\/\d+)\/name$/.test(path)
-          ? 'Consumer name'
-          : /\/auth\/key_id$/.test(path)
-            ? 'HMAC key ID'
-            : (labels[path.split('/').at(-1)!] ?? 'Channel settings');
+    : sinkHmac
+      ? `Destination ${Number(sinkHmac[1]) + 1} HMAC key ID`
+      : mcpUrl
+        ? `Server ${Number(mcpUrl[1]) + 1} URL`
+        : routingRule
+          ? routingRule
+          : /^\/routing\/(?:default_consumer|consumers\/\d+)\/name$/.test(path)
+            ? 'Consumer name'
+            : /\/auth\/key_id$/.test(path)
+              ? 'HMAC key ID'
+              : (labels[path.split('/').at(-1)!] ?? 'Channel settings');
   return { path, message: match[2]!, label };
 }

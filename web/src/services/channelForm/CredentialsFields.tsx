@@ -52,8 +52,8 @@ export function CredentialsFields({
         <>
           {create ? (
             <p className="channel-field-hint">
-              Set the initial HMAC credentials for this channel. Each HMAC producer must use one of
-              these key IDs.
+              Set the initial HMAC credentials for this channel. Each HMAC producer and result
+              webhook destination must use one of these key IDs.
             </p>
           ) : (
             <Toggle
