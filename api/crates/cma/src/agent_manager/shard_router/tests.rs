@@ -139,16 +139,68 @@ fn heartbeat_publication_progresses_while_dispatch_checks_readiness() {
                 publisher.send_replace(next);
                 heartbeat_published.send(()).unwrap();
             });
-            let result = dispatch_generation(&subscriber, now, || {
-                dispatch_entered.send(()).unwrap();
-                dispatch_waits.recv_timeout(Duration::from_secs(2)).unwrap();
-                let _deadline = member_deadline.lock().unwrap();
-                true
-            });
-            assert_eq!(result.map(|(generation, _)| generation), expected);
+            let result = dispatch_current(
+                &subscriber,
+                now,
+                || {
+                    dispatch_entered.send(()).unwrap();
+                    dispatch_waits.recv_timeout(Duration::from_secs(2)).unwrap();
+                    let _deadline = member_deadline.lock().unwrap();
+                    true
+                },
+                |generation, _| Some(generation),
+            );
+            assert_eq!(result, expected);
             heartbeat.join().unwrap();
         });
     }
+}
+
+#[test]
+fn last_membership_read_orders_view_selection_before_replacement() {
+    use std::sync::mpsc::{sync_channel, RecvTimeoutError};
+
+    let now = Instant::now();
+    let (publisher, subscriber) = watch::channel(sample(now, 1, 1, vec![member("a")]));
+    let (selecting, wait_for_selection) = sync_channel(0);
+    let (publishing, wait_for_publication) = sync_channel(0);
+    let (published, wait_for_replacement) = sync_channel(1);
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            wait_for_selection
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap();
+            publishing.send(()).unwrap();
+            publisher.send_replace(MembershipUpdate::Unavailable {
+                sequence: 2,
+                routing_generation: 2,
+            });
+            published.send(()).unwrap();
+        });
+        let selected = dispatch_current(
+            &subscriber,
+            now,
+            || true,
+            |generation, _| {
+                selecting.send(()).unwrap();
+                wait_for_publication
+                    .recv_timeout(Duration::from_secs(2))
+                    .unwrap();
+                assert_eq!(
+                    wait_for_replacement.recv_timeout(Duration::from_millis(50)),
+                    Err(RecvTimeoutError::Timeout),
+                );
+                Some(generation)
+            },
+        );
+        assert_eq!(selected, Some(1));
+        wait_for_replacement
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        assert!(
+            dispatch_current(&subscriber, now, || true, |generation, _| Some(generation)).is_none()
+        );
+    });
 }
 
 #[test]
