@@ -29,6 +29,36 @@ async function openFixture(page: Page, fixture: LocalDocuments, baseURL: string)
   );
 }
 
+async function activatePendingExport(page: Page) {
+  let release!: () => void;
+  const pendingSource = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const sourceUrl = new RegExp(`${documentPath}/source[?]revision=2$`);
+  await page.route(
+    sourceUrl,
+    async (route) => {
+      await pendingSource;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  try {
+    const source = page.waitForRequest(sourceUrl);
+    await page.getByRole('button', { name: actionName, exact: true }).focus();
+    await page.keyboard.press('Enter');
+    await source;
+    const exporting = page.getByRole('button', { name: 'Exporting saved JSON…' });
+    await expect(exporting).toBeFocused({ timeout: 2000 });
+    await expect(exporting).toBeDisabled();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Space');
+    await expect(exporting).toBeFocused();
+  } finally {
+    release();
+  }
+}
+
 if (!enabled) {
   test('LOCAL saved document export is absent in a default build', async ({ page, baseURL }) => {
     const fixture = exportFixture();
@@ -61,10 +91,9 @@ if (!enabled) {
           .toBe(true);
         const previousReads = fixture.reads.length;
         const pending = page.waitForEvent('download');
-        await button.focus();
-        await expect(button).toBeFocused();
-        await page.keyboard.press('Enter');
+        await activatePendingExport(page);
         const download = await pending;
+        await expect(button).toBeFocused();
         expect(await download.failure()).toBeNull();
         expect(download.suggestedFilename()).toBe('document-Product-brief-r2.json');
         const saved = JSON.parse(await readFile((await download.path())!, 'utf8'));
@@ -106,9 +135,17 @@ if (!enabled) {
     expect(fixture.writes).toEqual([]);
   });
 
-  for (const cause of ['access loss', 'checksum mismatch']) {
-    test(`LOCAL saved document export denies download on ${cause}`, async ({ page, baseURL }) => {
+  for (const { cause, width } of [
+    { cause: 'access loss', width: 1600 },
+    { cause: 'checksum mismatch', width: 390 },
+    { cause: 'checksum mismatch', width: 1600 },
+  ]) {
+    test(`LOCAL saved document export denies download on ${cause} at ${width}px`, async ({
+      page,
+      baseURL,
+    }) => {
       const fixture = exportFixture();
+      await page.setViewportSize({ width, height: 1000 });
       await openFixture(page, fixture, baseURL!);
       const downloads: string[] = [];
       page.on('download', (download) => downloads.push(download.suggestedFilename()));
@@ -118,10 +155,11 @@ if (!enabled) {
         await page.route(`**${documentPath}`, (route) =>
           route.fulfill({ status: 404, json: { code: 'document_not_found' } }),
         );
+        await button.click();
       } else {
         fixture.markdown = markdown.replace('Saved', 'Other');
+        await activatePendingExport(page);
       }
-      await button.click();
       if (cause === 'access loss') {
         await expect(page.getByRole('alert')).toContainText('This document is no longer available');
         await expect(button).toHaveCount(0);
@@ -132,6 +170,11 @@ if (!enabled) {
           'The saved source failed its SHA-256 check',
         );
         await expect(button).toBeEnabled();
+        await expect(button).toBeFocused();
+        expect(fixture.reads.slice(previousReads)).toEqual([
+          { path: documentPath, query: '', token: undefined },
+          { path: `${documentPath}/source`, query: '?revision=2', token: undefined },
+        ]);
       }
       expect(downloads).toEqual([]);
       expect(fixture.writes).toEqual([]);

@@ -149,7 +149,7 @@ it('allows one export at a time and cancels an in-flight source read on unmount'
   );
   fireEvent.click(screen.getByRole('button', { name: 'Export saved document (JSON)' }));
   const button = screen.getByRole('button', { name: 'Exporting saved JSON…' });
-  expect(button).toBeDisabled();
+  expect(button).toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(button);
   await waitFor(() => expect(finish).toBeDefined());
   expect(api.read).toHaveBeenCalledTimes(2);

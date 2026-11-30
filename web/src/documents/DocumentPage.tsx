@@ -64,6 +64,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
     savedDocumentExportEnabled() &&
     loaded?.document.id === id &&
     ownsSavedDocument(loaded.document, viewer);
+  const exportBlocked = !!(exporting && !exporting.signal.aborted) || busy || intent !== undefined;
   const owner = loaded?.document.access === 'owner';
   const dirty = owner && (title !== loaded.document.title || markdown !== loaded.markdown);
   const canChange = owner && !preview && !busy && !conflict;
@@ -223,7 +224,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   const exportSaved = async () => {
-    if ((exportRequest.current && !exportRequest.current.signal.aborted) || !canExport) return;
+    if (!canExport || exportBlocked || exportRequest.current) return;
     const request = new AbortController();
     exportRequest.current = request;
     setExporting(request);
@@ -346,9 +347,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
                   size="sm"
                   aria-describedby={exportHelp}
                   icon={<IconDownloadOutline16 />}
-                  disabled={
-                    (exporting && !exporting.signal.aborted) || busy || intent !== undefined
-                  }
+                  aria-disabled={exportBlocked}
                   onClick={() => void exportSaved()}
                 >
                   {exporting && !exporting.signal.aborted
