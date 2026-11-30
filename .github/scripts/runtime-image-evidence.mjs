@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync, lstatSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checks as imageChecks, historicalChecks, diagnosticStages, toolVersionPattern } from './runtime-image-probe.mjs';
-import { bootstrapChecks, historicalBootstrapChecks, bootstrapStages, validateBootstrapProof } from './runtime-bootstrap-probe.mjs';
+import { bootstrapChecks, historicalBootstrapChecks, bootstrapStages } from './runtime-bootstrap-probe.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export const source = 'https://github.com/ChronoAIProject/cma';
@@ -120,6 +120,33 @@ function validateImageProbe(proof, expected) {
   fields(proof, ['checks', 'artifacts', 'slot']);
   validateProbeChecks({ checks: proof.checks, artifacts: proof.artifacts }, expected, imageChecks);
   validateSlotProof(proof.slot);
+}
+
+function validateBootstrapProof(proof, runtimeDigest) {
+  fields(proof, ['checks', 'runtime', 'contract']);
+  assert.deepEqual(proof.checks, bootstrapChecks);
+  assert.match(proof.runtime, /^[0-9a-f]{64}$/);
+  assert.equal(proof.runtime, runtimeDigest);
+  const contract = proof.contract;
+  fields(contract, ['negotiated', 'buildInfo', 'initialBoot', 'replayBoot', 'homeSha256',
+    'operationSha256', 'payloadSha256', 'receiptSha256', 'originatingFence', 'authorityFence',
+    'staleFence', 'terminalOutcome', 'v3Refused', 'archiveRouteAbsent']);
+  assert.equal(contract.negotiated, '4');
+  fields(contract.buildInfo, ['version', 'source_sha']);
+  assert.match(contract.buildInfo.version, /^[0-9A-Za-z.+-]{1,128}$/);
+  assert.match(contract.buildInfo.source_sha, /^[0-9a-f]{40}$/);
+  assert.match(contract.initialBoot, /^[0-9a-f]{32}$/);
+  assert.match(contract.replayBoot, /^[0-9a-f]{32}$/);
+  assert.notEqual(contract.initialBoot, contract.replayBoot);
+  for (const name of ['homeSha256', 'operationSha256', 'payloadSha256', 'receiptSha256']) {
+    assert.match(contract[name], /^[0-9a-f]{64}$/);
+  }
+  assert.equal(contract.originatingFence, 1);
+  assert.equal(contract.authorityFence, 2);
+  assert.equal(contract.staleFence, 1);
+  assert.equal(contract.terminalOutcome, 'completed');
+  assert.equal(contract.v3Refused, true);
+  assert.equal(contract.archiveRouteAbsent, true);
 }
 
 export function validateProbe(proof, expected) {

@@ -69,6 +69,8 @@ export function statusRequest(request) {
 
 export const bootstrapPath = '/runtime/bootstrap';
 export const ledgerMediaType = 'application/vnd.cma.runtime-ledger-status.v4+json';
+export const statusAccept = [ledgerMediaType, 'application/vnd.chrono.cma.agent-resources-status+json',
+  'application/vnd.chrono.cma.agent-process-restart-status.v1+json'].join(', ');
 const hex = /^[0-9a-f]{64}$/;
 const bootId = /^[0-9a-f]{32}$/;
 const counterNames = ['revision', 'receipt_scopes', 'operations', 'terminal',
@@ -90,6 +92,18 @@ export function bootstrapRequest(runtime, value, commands, fence = 1) {
         source: { type: 'init' }, clone_depth: 1 },
     },
   };
+}
+
+// This isolated fixture uses an init workspace and carries no GitHub route.
+export function bootstrapPayloadSha256({ rt_op_id, credential, install, default_workspace: workspace }) {
+  assert.equal(credential.github_route ?? null, null);
+  assert.deepEqual(workspace.source, { type: 'init' });
+  assert.equal(workspace.repository_connection_id ?? null, null);
+  const { commands, timeout_s, total_timeout_s, output_limit } = install;
+  const { workspace_id, name, clone_depth } = workspace;
+  return sha256(JSON.stringify([rt_op_id, [credential.custody_generation ?? null, null],
+    { commands, timeout_s, total_timeout_s, output_limit },
+    { workspace_id, name, source: { type: 'init' }, clone_depth }]));
 }
 
 export function assertInstallReceipt(response, envelope) {
@@ -131,6 +145,8 @@ export function validateLedgerStatus(value, runtime, previousBoot, expected = {}
   for (const field of capabilityFlags) if (Object.hasOwn(status, field)) assert.equal(typeof status[field], 'boolean');
   assert.equal(status.agent_skill_install, true);
   assert.equal(status.agent_model_catalog, true);
+  assert.equal(status.agent_resource_preparation, true);
+  assert.equal(status.agent_process_restart, true);
   assert.match(status.boot_id, bootId);
   if (runtime.boot_id !== undefined) assert.equal(status.boot_id, runtime.boot_id);
   if (previousBoot !== undefined) assert.notEqual(status.boot_id, previousBoot);
@@ -157,33 +173,6 @@ export function validateLedgerStatus(value, runtime, previousBoot, expected = {}
     && c.terminal <= c.receipt_scopes * c.max_terminal_per_scope);
   assert.ok(c.maximum_bytes > 0 && c.allocated_bytes <= c.maximum_bytes);
   return status;
-}
-
-export function validateBootstrapProof(proof, runtimeDigest) {
-  fields(proof, ['checks', 'runtime', 'contract']);
-  assert.deepEqual(proof.checks, bootstrapChecks);
-  assert.match(proof.runtime, hex);
-  assert.equal(proof.runtime, runtimeDigest);
-  const contract = proof.contract;
-  fields(contract, ['negotiated', 'buildInfo', 'initialBoot', 'replayBoot', 'homeSha256',
-    'operationSha256', 'payloadSha256', 'receiptSha256', 'originatingFence', 'authorityFence',
-    'staleFence', 'terminalOutcome', 'v3Refused', 'archiveRouteAbsent']);
-  assert.equal(contract.negotiated, '4');
-  fields(contract.buildInfo, ['version', 'source_sha']);
-  assert.match(contract.buildInfo.version, /^[0-9A-Za-z.+-]{1,128}$/);
-  assert.match(contract.buildInfo.source_sha, /^[0-9a-f]{40}$/);
-  assert.match(contract.initialBoot, bootId);
-  assert.match(contract.replayBoot, bootId);
-  assert.notEqual(contract.initialBoot, contract.replayBoot);
-  for (const name of ['homeSha256', 'operationSha256', 'payloadSha256', 'receiptSha256']) {
-    assert.match(contract[name], hex);
-  }
-  assert.equal(contract.originatingFence, 1);
-  assert.equal(contract.authorityFence, 2);
-  assert.equal(contract.staleFence, 1);
-  assert.equal(contract.terminalOutcome, 'completed');
-  assert.equal(contract.v3Refused, true);
-  assert.equal(contract.archiveRouteAbsent, true);
 }
 
 async function availablePort() {
@@ -274,7 +263,7 @@ export async function responseJson(response, sensitive = []) {
 }
 
 export async function negotiatedStatus(base, request, token, expectedBoot, previousBoot, expected) {
-  const response = await requestHttp(base + '/runtime/control', request, token, ledgerMediaType);
+  const response = await requestHttp(base + '/runtime/control', request, token, statusAccept);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('content-type'), ledgerMediaType);
   const status = validateLedgerStatus(await responseJson(response, [token]),
@@ -282,6 +271,12 @@ export async function negotiatedStatus(base, request, token, expectedBoot, previ
       boot_id: expectedBoot }, previousBoot, expected);
   return { sandbox_id: status.sandbox_id, generation: status.generation,
     home_identity: status.home_identity, boot_id: status.boot_id };
+}
+
+export function assertReadiness(readiness, phase) {
+  assert.equal(readiness.status, 'ready');
+  assert.equal(readiness.phase, phase);
+  assert.match(readiness.boot_id, bootId);
 }
 
 async function authenticatedStatus(running, base, request, expected, previousBoot, oldToken) {
@@ -293,11 +288,10 @@ async function authenticatedStatus(running, base, request, expected, previousBoo
     } catch { return false; }
   });
   const readiness = await (await requestHttp(base + '/readyz')).json();
-  assert.equal(readiness.status, 'ready');
-  assert.match(readiness.boot_id, bootId);
+  assertReadiness(readiness, expected.phase);
   const frame = statusRequest(request);
   for (const token of [undefined, 'wrong', ...(oldToken ? [oldToken] : [])]) {
-    const refused = await requestHttp(base + '/runtime/control', frame, token, ledgerMediaType);
+    const refused = await requestHttp(base + '/runtime/control', frame, token, statusAccept);
     assert.equal(refused.status, 401);
     await refused.arrayBuffer();
   }
@@ -398,7 +392,7 @@ export async function bootstrapProbe(onStage = () => {}) {
     assert.deepEqual(assignRuntime(request, firstEnvironment), assigned);
     complete('bootstrap-conflicting-config-refused');
     onStage('bootstrap-http-auth-status');
-    const firstRuntime = await authenticatedStatus(running, base, request, { installed: false, credentialed: false });
+    const firstRuntime = await authenticatedStatus(running, base, request, { phase: 'provisioned', installed: false, credentialed: false });
     complete('bootstrap-http-auth-status');
     complete('bootstrap-contract-negotiated');
     onStage('bootstrap-install-once');
@@ -416,7 +410,7 @@ export async function bootstrapProbe(onStage = () => {}) {
     assertInstallReceipt(installed, mutation);
     const marker = () => readFileSync(join(volume, 'home', 'cma', 'ci-bootstrap-install-count'), 'utf8');
     assertInstallReplay(await issue(mutation, originalToken), installed, marker());
-    assert.deepEqual(await authenticatedStatus(running, base, request, { installed: true }), firstRuntime);
+    assert.deepEqual(await authenticatedStatus(running, base, request, { phase: 'credentialed', installed: true, credentialed: true }), firstRuntime);
     complete('bootstrap-install-once');
     onStage('bootstrap-process-stop');
     await stopRuntime(running, true);
@@ -438,7 +432,7 @@ export async function bootstrapProbe(onStage = () => {}) {
     assignRuntime(resumed, secondEnvironment);
     const newToken = resumed.environment.CHRONO_RUNTIME_CONTROL_TOKEN;
     const replayRuntime = await authenticatedStatus(running, base, resumed,
-      { installed: true, credentialed: false }, firstRuntime.boot_id, originalToken);
+      { phase: 'installed', installed: true, credentialed: false }, firstRuntime.boot_id, originalToken);
     assert.equal(marker(), 'installed\n');
     complete('bootstrap-retained-installation');
     onStage('bootstrap-retained-install-replay');
@@ -464,8 +458,7 @@ export async function bootstrapProbe(onStage = () => {}) {
       negotiated: '4', buildInfo: JSON.parse(stamp.stdout), initialBoot: firstRuntime.boot_id,
       replayBoot: replayRuntime.boot_id, homeSha256: sha256(firstRuntime.home_identity),
       operationSha256: sha256(mutation.request.rt_op_id),
-      payloadSha256: sha256(JSON.stringify({ ...mutation.request,
-        credential: { custody_generation: mutation.request.credential.custody_generation } })),
+      payloadSha256: bootstrapPayloadSha256(mutation.request),
       receiptSha256: sha256(JSON.stringify(installed.receipt)), originatingFence: 1, authorityFence: 2,
       staleFence: 1, terminalOutcome: 'completed', v3Refused: true, archiveRouteAbsent: true,
     };
@@ -474,7 +467,7 @@ export async function bootstrapProbe(onStage = () => {}) {
     running = null;
     onStage('bootstrap-complete');
     const proof = { checks: completed, runtime, contract };
-    validateBootstrapProof(proof, runtime);
+    assert.deepEqual(proof.checks, bootstrapChecks);
     return proof;
   } finally {
     await stopRuntime(running);

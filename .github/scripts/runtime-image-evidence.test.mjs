@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { assertAgentShellPath, checks as imageChecks, diagnosticStages, installedCodexVersion, localToolRunner, runtimeToolVersions, sha256 } from './runtime-image-probe.mjs';
 import { campaign, checks, combineProofs, evidenceSchema, evidenceScope, runtimeVersions, pins, profilePins, safeFailureStage, source, validateEvidence, validateImage } from './runtime-image-evidence.mjs';
-import { assignmentDigest, assertAssignmentReceipt, assignRuntime, validateLedgerStatus, bootstrapChecks, bootstrapStages, statusRequest, waitingEnvironment } from './runtime-bootstrap-probe.mjs';
+import { assignmentDigest, assertAssignmentReceipt, assignRuntime, assertReadiness, validateLedgerStatus, bootstrapChecks, bootstrapStages, statusRequest, waitingEnvironment } from './runtime-bootstrap-probe.mjs';
 
 const commit = 'c'.repeat(40);
 const expected = pins(readFileSync(new URL('../../api/crates/layer4-runtime/Dockerfile', import.meta.url), 'utf8'));
@@ -232,7 +232,8 @@ test('restart status requires installed state, changed boot and exact clean runt
   const { t, ...identity } = statusRequest(request);
   assert.equal(t, 'runtime_status');
   const status = { ...identity, boot_id: '2'.repeat(32), installation_ready: true,
-    credential_ready: false, restore_pending: false, agent_processes: 0, agent_skill_install: true, agent_model_catalog: true };
+    credential_ready: false, restore_pending: false, agent_processes: 0, agent_skill_install: true, agent_model_catalog: true,
+    agent_resource_preparation: true, agent_process_restart: true };
   const ledger = { format: 'indexed', counters: { store_id: '00000000-0000-0000-0000-000000000001',
     revision: 1, receipt_scopes: 1, operations: 1, terminal: 1, max_terminal_per_scope: 1,
     admitted: 0, started: 0, indeterminate: 0, authority: 1, logical_processes: 0,
@@ -257,6 +258,14 @@ test('restart status requires installed state, changed boot and exact clean runt
   assert.throws(() => restart({ ...envelope, runtime_contract: '3' }));
   assert.throws(() => restart({ ...envelope, ledger: { ...ledger,
     counters: { ...ledger.counters, operations: 2 } } }));
+  for (const flag of ['agent_resource_preparation', 'agent_process_restart']) {
+    const changed = { ...status, [flag]: false };
+    assert.throws(() => restart({ ...envelope, runtime: changed }));
+    delete changed[flag];
+    assert.throws(() => restart({ ...envelope, runtime: changed }));
+  }
+  assertReadiness({ status: 'ready', phase: 'installed', boot_id: status.boot_id }, 'installed');
+  assert.throws(() => assertReadiness({ status: 'ready', phase: 'provisioned', boot_id: status.boot_id }, 'installed'));
 });
 
 test('combined evidence requires all bootstrap checks from the same executable', () => {

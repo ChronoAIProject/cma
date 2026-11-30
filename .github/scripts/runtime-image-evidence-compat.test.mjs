@@ -5,7 +5,7 @@ import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { assertPublicHomeSeed, sha256, waitForWriterProgress } from './runtime-image-probe.mjs';
-import { assertInstallReceipt, assertInstallReplay, bootstrapRequest, responseJson } from './runtime-bootstrap-probe.mjs';
+import { assertInstallReceipt, assertInstallReplay, bootstrapPayloadSha256, bootstrapRequest, responseJson } from './runtime-bootstrap-probe.mjs';
 import { pins, validateEvidence, validateHistoricalEvidence } from './runtime-image-evidence.mjs';
 
 // Reviewer #1742 reproduction: a complete pre-change v1 record bound to its
@@ -21,6 +21,20 @@ const current = () => {
   return value;
 };
 const read = value => validateHistoricalEvidence(value, historical.commit, historical.image.Id, expected);
+
+test('bootstrap fingerprint matches the receiver tuple and excludes transport authority and credential value', () => {
+  // SHA-256 from the receiver tuple serialized from Rust BootstrapRuntimePayload.
+  const expected = '7a4e68e99a5b6c610aeb30ec370a6f3b90530c1d1a06a72c3319d30fc7e7cf26';
+  const commands = ['printf "fixture"', 'λ'];
+  const first = bootstrapRequest({}, 'fixture', commands);
+  const retry = bootstrapRequest({ boot_id: 'b'.repeat(32) }, 'rotated-fixture', commands, 2);
+  assert.equal(bootstrapPayloadSha256(first.request), expected);
+  assert.equal(bootstrapPayloadSha256(retry.request), expected);
+  retry.request.credential.custody_generation = 2;
+  assert.notEqual(bootstrapPayloadSha256(retry.request), expected);
+  first.request.install.commands = ['printf "fixture" '];
+  assert.notEqual(bootstrapPayloadSha256(first.request), expected);
+});
 
 test('runtime response readback bounds bytes before decoding and rejects sensitive output', async () => {
   const exact = '{"ok":true}'.padEnd(32768);
