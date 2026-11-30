@@ -430,6 +430,7 @@ dependencies = [
  "cma-am-mongo-primitives",
  "cma-am-reporting",
  "cma-qualification",
+ "cma-runtime-policy",
  "cma-service-auth",
  "cmaeg",
  "cmaeg-core",
@@ -487,6 +488,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "bson",
+ "cma-runtime-policy",
  "cma-service-auth",
  "futures-util",
  "http-body",
@@ -578,6 +580,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-runtime-policy"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "cma-service-auth"
 version = "0.1.0"
 dependencies = [
@@ -620,6 +633,7 @@ dependencies = [
  "cbc",
  "cfb",
  "cma-allocator-qualification",
+ "cma-runtime-policy",
  "cma-service-auth",
  "cma-service-migrations",
  "cmaeg-core",
@@ -2274,6 +2288,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "cma-runtime-policy",
  "futures-util",
  "json-patch",
  "layer2-core",
@@ -2304,6 +2319,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "cma-runtime-policy",
  "csv",
  "futures-util",
  "jiff",
