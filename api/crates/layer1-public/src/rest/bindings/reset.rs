@@ -2,7 +2,9 @@ use super::*;
 use axum::routing::post;
 use layer2_core::{
     resource_access::ResourceOwner,
-    sandbox::binding::{ConversationResetRequest, ProfileTransferRequest},
+    sandbox::binding::{
+        ConversationResetReceipt, ConversationResetRequest, ProfileTransferRequest,
+    },
     AgentId, SubjectId,
 };
 
@@ -14,6 +16,9 @@ pub struct ResetConversationRequest {
     pub organization: bool,
     pub idempotency_binding_id: String,
     pub request_digest: String,
+    /// Read the retained receipt without running reset admission. Absence returns 204.
+    #[serde(default)]
+    pub receipt_only: bool,
 }
 #[derive(Serialize, ToSchema)]
 pub struct ConversationResetView {
@@ -51,7 +56,7 @@ pub fn binding_conversation_reset_router(service: Arc<BindingService>, enabled: 
     path = "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/resets",
     tag = "provider bindings", params(("binding_id" = String, Path), ("conversation_id" = String, Path), ("Idempotency-Key" = String, Header)),
     request_body = ResetConversationRequest,
-    responses((status = 200, body = ConversationResetView), (status = 400), (status = 401), (status = 403), (status = 404), (status = 409), (status = 503)))]
+    responses((status = 200, body = ConversationResetView), (status = 204, description = "No retained receipt for a receipt-only request"), (status = 400), (status = 401), (status = 403), (status = 404), (status = 409), (status = 503)))]
 async fn reset(
     State(state): State<BindingRouteState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -91,12 +96,28 @@ async fn reset(
         request_digest: body.request_digest,
         idempotency_binding_id: body.idempotency_binding_id,
     };
-    match state
-        .service
-        .reset_conversation(&caller, request, state.reset_enabled)
-        .await
-    {
-        Ok(receipt) => Json(ConversationResetView {
+    let result = if body.receipt_only {
+        state
+            .service
+            .conversation_reset_receipt(&caller, request)
+            .await
+    } else {
+        state
+            .service
+            .reset_conversation(&caller, request, state.reset_enabled)
+            .await
+            .map(Some)
+    };
+    match result {
+        Ok(Some(receipt)) => Json(ConversationResetView::from(receipt)).into_response(),
+        Ok(None) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => error(e),
+    }
+}
+
+impl From<ConversationResetReceipt> for ConversationResetView {
+    fn from(receipt: ConversationResetReceipt) -> Self {
+        Self {
             binding_id: receipt.request.binding_id,
             generation: receipt.previous.generation,
             conversation_id: receipt.request.conversation_id,
@@ -105,9 +126,7 @@ async fn reset(
             previous_conversation_id: receipt.previous.conversation_id,
             successor_agent_id: receipt.head.successor.agent_id.to_string(),
             state: "reserved".into(),
-        })
-        .into_response(),
-        Err(e) => error(e),
+        }
     }
 }
 
