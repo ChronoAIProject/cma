@@ -1,6 +1,7 @@
 //! Explicit Agent Manager migration commands; never composed into service startup.
 use std::time::Duration;
 
+use cma_service_migrations::{lifecycle_v2, Release};
 use mongodb::{bson::doc, options::ClientOptions, Client};
 use serde_json::{json, Value};
 
@@ -133,17 +134,25 @@ pub(crate) async fn command(arguments: &[String]) -> Result<Value> {
 }
 
 async fn execute(arguments: &[String]) -> Result<Value> {
+    if arguments.get(1).map(String::as_str) == Some(lifecycle_v2::MIGRATION_ID) {
+        use tracing::instrument::WithSubscriber;
+        let diagnostics = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_env_filter(
+                tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                    tracing_subscriber::EnvFilter::new(crate::DEFAULT_LOG_FILTER)
+                }),
+            )
+            .event_format(crate::diagnostic_format::text())
+            .with_writer(std::io::stderr)
+            .finish();
+        return execute_lifecycle(arguments)
+            .with_subscriber(diagnostics)
+            .await;
+    }
     let (step, command, proof) = invocation(arguments)?;
     let apply = proof.is_some();
-    let database = std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| "database is required")?;
-    if database.is_empty()
-        || database.len() > 63
-        || database
-            .chars()
-            .any(|c| c.is_whitespace() || "/\\.\"$\0".contains(c))
-    {
-        return Err("invalid database name");
-    }
+    let database = migration_database_name()?;
     if command == "--print-migration-role" {
         return serde_json::to_value(authority::role_for(&database, true, step))
             .map_err(|_| "role encoding");
@@ -159,17 +168,10 @@ async fn execute(arguments: &[String]) -> Result<Value> {
     } else {
         None
     };
-    let uri = std::env::var("CHRONO_MONGODB_URI").map_err(|_| "database URI is required")?;
     let mode = cma_service_auth::mongodb_authority::MongoAuthorityMode::from_env(
         "CHRONO_MONGODB_AUTHORITY_MODE",
     )?;
-    let mut options = ClientOptions::parse(uri)
-        .await
-        .map_err(|_| "database configuration")?;
-    crate::store::transaction_barrier::bind(&mut options, &database);
-    options.server_selection_timeout = Some(IO);
-    options.connect_timeout = Some(IO);
-    let client = Client::with_options(options).map_err(|_| "database configuration")?;
+    let client = migration_client(&database).await?;
     let database = client.database(&database);
     let authority = database
         .run_command(doc! {"connectionStatus":1,"showPrivileges":true})
@@ -203,6 +205,193 @@ async fn execute(arguments: &[String]) -> Result<Value> {
             "prerequisites":[],"phase":"expand","missing_indexes":indexes.len(),
             "effects":if step == Step::UsageProjections { "add a projection collection and indexes" } else { "add nonunique query indexes only" },"writes":false}))
     }
+}
+
+fn migration_database_name() -> Result<String> {
+    let name = std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| "database is required")?;
+    if name.is_empty()
+        || name.len() > 63
+        || name
+            .chars()
+            .any(|c| c.is_whitespace() || "/\\.\"$\0".contains(c))
+    {
+        return Err("invalid database name");
+    }
+    Ok(name)
+}
+
+async fn migration_client(database: &str) -> Result<Client> {
+    let uri = std::env::var("CHRONO_MONGODB_URI").map_err(|_| "database URI is required")?;
+    let mut options = ClientOptions::parse(uri)
+        .await
+        .map_err(|_| "database configuration")?;
+    crate::store::transaction_barrier::bind(&mut options, database);
+    options.server_selection_timeout = Some(IO);
+    options.connect_timeout = Some(IO);
+    Client::with_options(options).map_err(|_| "database configuration")
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum LifecycleCommand<'a> {
+    Plan,
+    Status,
+    Apply(&'a str, &'a str),
+    Activate(&'a str),
+    Reconcile(&'a str, i64, &'a str, &'a str),
+    PrintRole,
+    PrintOperatorRole,
+}
+
+impl<'a> LifecycleCommand<'a> {
+    fn parse(arguments: &'a [String]) -> Result<Self> {
+        let values = arguments.iter().map(String::as_str).collect::<Vec<_>>();
+        use lifecycle_v2::MIGRATION_ID;
+        match values.as_slice() {
+            ["--migration-plan", MIGRATION_ID] => Ok(Self::Plan),
+            ["--migration-status", MIGRATION_ID] => Ok(Self::Status),
+            ["--migration-apply", MIGRATION_ID, checksum, image] => {
+                Ok(Self::Apply(checksum, image))
+            }
+            ["--migration-activate", MIGRATION_ID, evidence] => Ok(Self::Activate(evidence)),
+            ["--migration-reconcile", MIGRATION_ID, attempt, fence, effect, evidence] => {
+                Ok(Self::Reconcile(
+                    attempt,
+                    fence.parse().map_err(|_| "invalid fence")?,
+                    effect,
+                    evidence,
+                ))
+            }
+            ["--print-migration-role", MIGRATION_ID] => Ok(Self::PrintRole),
+            ["--print-migration-role", MIGRATION_ID, "--operator"] => Ok(Self::PrintOperatorRole),
+            _ => Err("unsupported migration command or arguments"),
+        }
+    }
+}
+
+async fn execute_lifecycle(arguments: &[String]) -> Result<Value> {
+    use cma_service_auth::mongodb_authority::{verify_shared_schema, MongoAuthorityMode};
+    use LifecycleCommand::*;
+
+    let command = LifecycleCommand::parse(arguments)?;
+    let name = migration_database_name()?;
+    let operator = || cma_service_migrations::operator_role(&name, lifecycle_v2::LEDGER);
+    let writer = || lifecycle_v2::role(&name, true);
+    match command {
+        PrintRole => return serde_json::to_value(writer()).map_err(|_| "role encoding"),
+        PrintOperatorRole => return serde_json::to_value(operator()).map_err(|_| "role encoding"),
+        _ => {}
+    }
+    let mode = MongoAuthorityMode::from_env("CHRONO_MONGODB_AUTHORITY_MODE")?;
+    let database = migration_client(&name).await?.database(&name);
+    let status = database
+        .run_command(doc! {"connectionStatus":1, "showPrivileges":true})
+        .await
+        .map_err(|_| "database authority unavailable")?;
+    let permitted = if matches!(command, Activate(_) | Reconcile(..)) {
+        operator()
+    } else {
+        writer()
+    };
+    let required = match command {
+        Plan => lifecycle_v2::role(&name, false),
+        Status => doc! {"privileges": [
+            {"resource": {"db": &name, "collection": lifecycle_v2::LEDGER}, "actions": ["find"]},
+        ]},
+        _ => permitted.clone(),
+    };
+    verify_shared_schema(&status, &name, &required)
+        .map_err(|_| "migration database authority is insufficient")?;
+    if mode == MongoAuthorityMode::Isolated {
+        verify_lifecycle_role_scope(&status, &permitted)?;
+    }
+    let runner = lifecycle_v2::runner(&database).await?;
+    let manifest = runner.manifest(lifecycle_v2::MIGRATION_ID)?;
+    match command {
+        Plan => lifecycle_v2::plan(&runner).await,
+        Status => runner.status(manifest).await,
+        Apply(checksum, image) => {
+            lifecycle_v2::apply(
+                &runner,
+                checksum,
+                Release {
+                    source: option_env!("CHRONO_BUILD_SHA").unwrap_or("development"),
+                    image,
+                },
+            )
+            .await
+        }
+        Activate(evidence) => {
+            runner.activate(evidence).await?;
+            Ok(json!({"migration":manifest.id,"outcome":"activated"}))
+        }
+        Reconcile(attempt, fence, effect, evidence) => {
+            runner
+                .reconcile(manifest, attempt, fence, effect, evidence)
+                .await?;
+            Ok(json!({"migration":manifest.id,"outcome":"reconciled"}))
+        }
+        PrintRole | PrintOperatorRole => unreachable!("role commands return before connecting"),
+    }
+}
+
+fn verify_lifecycle_role_scope(
+    status: &mongodb::bson::Document,
+    permitted: &mongodb::bson::Document,
+) -> Result<()> {
+    const REFUSED: &str = "migration credential has unreviewed authority";
+    let permitted = permitted.get_array("privileges").map_err(|_| REFUSED)?;
+    let grants = status
+        .get_document("authInfo")
+        .and_then(|info| info.get_array("authenticatedUserPrivileges"))
+        .map_err(|_| REFUSED)?;
+    for grant in grants {
+        let grant = grant.as_document().ok_or(REFUSED)?;
+        let resource = grant.get_document("resource").map_err(|_| REFUSED)?;
+        let actions = grant.get_array("actions").map_err(|_| REFUSED)?;
+        let allowed = permitted
+            .iter()
+            .filter_map(|entry| entry.as_document())
+            .find(|entry| entry.get_document("resource").ok() == Some(resource))
+            .ok_or(REFUSED)?
+            .get_array("actions")
+            .map_err(|_| REFUSED)?;
+        if actions.iter().any(|action| !allowed.contains(action)) {
+            return Err(REFUSED);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn lifecycle_cli_accepts_explicit_plan_apply_and_status() {
+    use LifecycleCommand::*;
+
+    let parse = |arguments: &[&str]| {
+        let arguments = arguments
+            .iter()
+            .map(|arg| (*arg).into())
+            .collect::<Vec<_>>();
+        assert!(is_command(&arguments));
+        LifecycleCommand::parse(&arguments).map(|command| format!("{command:?}"))
+    };
+    let id = lifecycle_v2::MIGRATION_ID;
+    for (arguments, expected) in [
+        (vec!["--migration-plan", id], Plan),
+        (vec!["--migration-status", id], Status),
+        (
+            vec!["--migration-apply", id, "checksum", "image"],
+            Apply("checksum", "image"),
+        ),
+        (
+            vec!["--migration-activate", id, "drain receipt"],
+            Activate("drain receipt"),
+        ),
+    ] {
+        assert_eq!(parse(&arguments).unwrap(), format!("{expected:?}"));
+    }
+    assert!(parse(&["--migration-apply", id, "checksum"]).is_err());
+    assert!(parse(&["--migration-plan", "other"]).is_err());
 }
 
 async fn apply_indexes(

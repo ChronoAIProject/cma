@@ -431,6 +431,7 @@ dependencies = [
  "cma-am-reporting",
  "cma-qualification",
  "cma-service-auth",
+ "cma-service-migrations",
  "cmaeg",
  "cmaeg-core",
  "flate2",
