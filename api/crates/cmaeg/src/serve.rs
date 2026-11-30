@@ -16,18 +16,9 @@ pub(crate) async fn serve(
     commonmark_relay: crate::config::CommonmarkRelay,
     native_media: bool,
     relay_text_edits: bool,
-    native_discord_edits: bool,
-    native_discord_effects: bool,
-    native_discord_media_effects: bool,
-    native_discord_threads: bool,
     lark_cards: bool,
     whatsapp_templates: bool,
     whatsapp_interactions: bool,
-    discord_interactions: bool,
-    discord_forms: bool,
-    discord_multiselect: bool,
-    discord_card_edits: bool,
-    discord_card_effects: bool,
     consumer_interactions: bool,
     telegram_effects: bool,
     telegram_media_effects: bool,
@@ -35,9 +26,6 @@ pub(crate) async fn serve(
     let replicas = crate::replicas::config::Config::from_env()?;
     config.console.validate_replica_mode(replicas.enabled)?;
     let http_listener = listener::Http::prepare(&mut config).await?;
-    let discord_media_edits = config.native_discord_media_card_edits_enabled && discord_card_edits;
-    let discord_media_replacements =
-        config.native_discord_media_card_replacements_enabled && discord_media_edits;
     let service_auth = service_auth::ServiceAuth::from_config(&config)?;
     let request_audit = crate::request_audit::Writer::configured(&config, &service_auth)?;
     // Prove the renewable credential before advertising gateway readiness.
@@ -162,7 +150,7 @@ pub(crate) async fn serve(
         .with_native_split_text_refs(config.native_split_text_refs_enabled)
         .with_native_media_edits(
             config.native_telegram_media_edits_enabled,
-            config.native_discord_media_edits_enabled,
+            true,
             Arc::new(crate::native_media::store::Store::new(
                 (*state.records).clone(),
                 state.master_keys.clone(),
@@ -176,22 +164,22 @@ pub(crate) async fn serve(
         .with_commonmark_platforms(commonmark_relay)
         .with_native_media(native_media)
         .with_text_edits(relay_text_edits)
-        .with_discord_reactions(config.native_discord_reactions_enabled)
-        .with_native_discord_edits(native_discord_edits)
-        .with_native_discord_effects(native_discord_effects)
-        .with_native_discord_media_effects(native_discord_media_effects)
+        .with_discord_reactions(true)
+        .with_native_discord_edits(true)
+        .with_native_discord_effects(true)
+        .with_native_discord_media_effects(true)
         .with_lark_cards(lark_cards)
         .with_lark_forms(true)
         .with_whatsapp_templates(whatsapp_templates)
         .with_whatsapp_interactions(whatsapp_interactions)
-        .with_discord_interactions(discord_interactions)
-        .with_discord_forms(discord_forms)
-        .with_discord_multiselect(discord_multiselect)
-        .with_discord_media_controls(config.native_discord_media_controls_enabled)
-        .with_discord_media_card_edits(discord_media_edits)
-        .with_discord_media_card_replacements(discord_media_replacements)
-        .with_discord_media_card_sets(config.native_discord_media_card_sets_enabled)
-        .with_discord_card_edits(discord_card_edits)
+        .with_discord_interactions(true)
+        .with_discord_forms(true)
+        .with_discord_multiselect(true)
+        .with_discord_media_controls(true)
+        .with_discord_media_card_edits(true)
+        .with_discord_media_card_replacements(true)
+        .with_discord_media_card_sets(true)
+        .with_discord_card_edits(true)
         .with_consumer_interactions(consumer_interactions)
         .with_telegram_effects(telegram_effects)
         .with_telegram_media_effects(telegram_media_effects)
@@ -262,20 +250,16 @@ pub(crate) async fn serve(
     let tools_state = tools::ToolsState {
         native_typing,
         native_lark_conversation_history: source_settings::lark_history()?,
-        discord_conversation_history: source_settings::discord_history(
-            config.native_discord_conversation_history_enabled,
-        )?,
+        discord_conversation_history: Some(source_settings::discord_history()?),
         telegram_topics: source_settings::telegram_topics(&state, telegram.clone()),
         discord_threads: state
             .native_discord_thread_lifecycle_enabled
             .then(|| crate::discord::DiscordRest::new().map(tools::DiscordThreads::new))
             .transpose()?
             .map(Arc::new),
-        discord_thread_history: config
-            .native_discord_thread_history_enabled
-            .then(|| crate::discord::DiscordRest::new().map(tools::DiscordThreadHistory::new))
-            .transpose()?
-            .map(Arc::new),
+        discord_thread_history: Some(Arc::new(tools::DiscordThreadHistory::new(
+            crate::discord::DiscordRest::new()?,
+        ))),
         complete_replies_enabled: complete_replies,
         commonmark_relay,
         routed_replies: routed
@@ -289,7 +273,7 @@ pub(crate) async fn serve(
             telegram.clone(),
             crate::discord::DiscordRest::new()?,
             config.native_telegram_media_edits_enabled,
-            config.native_discord_media_edits_enabled,
+            true,
         ))),
         native_whatsapp_forms: Some(whatsapp_forms.clone()),
         native_lark_effects: Some(lark_effects),
@@ -304,11 +288,11 @@ pub(crate) async fn serve(
                 .with_received_reactions(config.native_telegram_received_reactions_enabled),
         )),
         whatsapp_templates_enabled: whatsapp_templates,
-        discord_interactions_enabled: discord_interactions,
-        native_discord_media_controls_enabled: config.native_discord_media_controls_enabled,
-        native_discord_media_card_edits_enabled: discord_media_edits,
-        native_discord_media_card_replacements_enabled: discord_media_replacements,
-        native_discord_media_card_sets_enabled: config.native_discord_media_card_sets_enabled,
+        discord_interactions_enabled: true,
+        native_discord_media_controls_enabled: true,
+        native_discord_media_card_edits_enabled: true,
+        native_discord_media_card_replacements_enabled: true,
+        native_discord_media_card_sets_enabled: true,
         whatsapp_interactions_enabled: whatsapp_interactions,
         native_whatsapp_interactions_enabled: config.native_whatsapp_interactions_enabled,
         native_whatsapp_media_controls_enabled: config.native_whatsapp_media_controls_enabled,
@@ -336,13 +320,12 @@ pub(crate) async fn serve(
         native_whatsapp_templates_enabled: config.native_whatsapp_templates_enabled,
         native_whatsapp_groups_enabled: config.native_whatsapp_groups_enabled,
         relay_text_edits_enabled: relay_text_edits,
-        native_discord_edits_enabled: native_discord_edits || discord_card_edits,
-        discord_effects_issuance_enabled: native_discord_effects
-            && (native_discord_edits || native_discord_media_effects),
+        native_discord_edits_enabled: true,
+        discord_effects_issuance_enabled: true,
         discord_effects: Some(Arc::new(
             tools::DiscordEffectsClient::new(crate::discord::DiscordRest::new()?)
-                .with_card_effects(discord_card_effects)
-                .with_received_reactions(config.native_discord_received_reactions_enabled),
+                .with_card_effects(true)
+                .with_received_reactions(true),
         )),
         lark_cards_enabled: lark_cards,
         resolver: state.resolver.clone(),
@@ -397,7 +380,6 @@ pub(crate) async fn serve(
     let native_discord = crate::discord::lifecycle::Worker::start(
         &config.native_discord,
         state.native_discord.clone(),
-        native_discord_threads,
         (*state.records).clone(),
         state.master_keys.clone(),
         ingress.clone(),

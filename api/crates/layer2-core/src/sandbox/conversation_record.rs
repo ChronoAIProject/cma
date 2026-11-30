@@ -38,7 +38,7 @@ impl DurableAgentUpdateRecorder {
                 "flush quiet receipts before immediate recording",
             ));
         }
-        let (source, update, shared) = input.parts();
+        let (source, update) = input.parts();
         let fingerprint = output::fingerprint(source, update);
         let update_id = if let Some(pending) = &assembly.pending_update {
             if pending.fingerprint != fingerprint
@@ -260,11 +260,7 @@ impl DurableAgentUpdateRecorder {
                     budget::terminal(
                         self.spend_source.as_deref(),
                         &current,
-                        if shared {
-                            std::borrow::Cow::Borrowed(*update)
-                        } else {
-                            std::borrow::Cow::Owned((*update).clone())
-                        },
+                        std::borrow::Cow::Borrowed(*update),
                     )
                     .await?,
                     &appended_at,

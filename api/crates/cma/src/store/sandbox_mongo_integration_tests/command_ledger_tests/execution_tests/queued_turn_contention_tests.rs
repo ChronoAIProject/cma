@@ -128,7 +128,7 @@ async fn ordinary_appends_wait_for_the_durable_turn_with_two_managers_and_five_a
                     &working.id,
                     generation,
                     &mut AgentMessageAssembly::default(),
-                    ConversationUpdate::RuntimeOutput {
+                    &ConversationUpdate::RuntimeOutput {
                         receipt: RuntimeOutputReceipt::new(source.clone(), ack),
                         update: Some(
                             Box::new(ConversationUpdate::TurnEnded(PromptResponse::new(

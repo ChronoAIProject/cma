@@ -47,7 +47,7 @@ impl AgentUpdateRecorder for RetryBarrier {
         id: &AgentId,
         generation: u64,
         assembly: &mut AgentMessageAssembly,
-        update: ConversationUpdate,
+        update: &ConversationUpdate,
         at: String,
     ) -> Result<AgentUpdateOutcome, AgentConversationError> {
         self.recorder
@@ -60,7 +60,7 @@ impl AgentUpdateRecorder for RetryBarrier {
         id: &AgentId,
         generation: u64,
         assembly: &mut AgentMessageAssembly,
-        update: ConversationUpdate,
+        update: &ConversationUpdate,
         at: String,
     ) -> Result<AgentOutputCommit, AgentConversationError> {
         let result = self
@@ -120,7 +120,7 @@ async fn adoption_preflight_retry_follows_the_original_turn() {
             &agent.id,
             1,
             &mut assembly,
-            retained(
+            &retained(
                 1,
                 ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                     ContentChunk::new(ContentBlock::from(text)).message_id(MessageId::new("reply")),
@@ -150,7 +150,7 @@ async fn adoption_preflight_retry_follows_the_original_turn() {
         .await
         .unwrap();
     let failure = recorder
-        .record_output(&agent.id, 1, &mut assembly, terminal.clone(), NOW.into())
+        .record_output(&agent.id, 1, &mut assembly, &terminal, NOW.into())
         .await;
     admin
         .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
@@ -176,7 +176,7 @@ async fn adoption_preflight_retry_follows_the_original_turn() {
     let turn = before.agent.conversation.active_turn.unwrap();
     assert_eq!(advanced.conversation.active_turn, Some(turn));
     let committed = recorder
-        .record_output(&agent.id, 1, &mut assembly, terminal.clone(), NOW.into())
+        .record_output(&agent.id, 1, &mut assembly, &terminal, NOW.into())
         .await
         .unwrap();
     assert_eq!(committed.committed.as_ref().unwrap().cursor, 2);
@@ -199,7 +199,7 @@ async fn adoption_preflight_retry_follows_the_original_turn() {
         1
     );
     let replay = recorder
-        .record_output(&agent.id, 1, &mut assembly, terminal, NOW.into())
+        .record_output(&agent.id, 1, &mut assembly, &terminal, NOW.into())
         .await
         .unwrap();
     assert_eq!(replay.committed, committed.committed);

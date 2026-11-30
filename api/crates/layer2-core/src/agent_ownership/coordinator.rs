@@ -174,6 +174,22 @@ impl OwnershipCoordinator {
         }
     }
 
+    /// Resolve local authority for an observed owner and correlate any refusal
+    /// with the request hash supplied by the caller.
+    pub async fn acquire_observed_owner(
+        &self,
+        id: &AgentId,
+        token: &OwnershipToken,
+        request_sha256: &str,
+    ) -> Result<Option<Arc<Authority>>, OwnershipError> {
+        let acquire = self.acquire(id);
+        if token.agent_id == *id && self.store.receiver_diagnostics_enabled() {
+            super::receiver_diagnostics::trace_acquisition(token, request_sha256, acquire).await
+        } else {
+            acquire.await
+        }
+    }
+
     pub async fn owned(&self) -> Vec<Arc<Authority>> {
         self.owned
             .lock()

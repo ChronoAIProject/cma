@@ -159,7 +159,7 @@ it('retires the profile-driven Sandbox creation entry from the Agent Manager hom
       'button',
       { name: 'New agent' },
     ),
-  ).toHaveAttribute('aria-current', 'page');
+  ).not.toHaveAttribute('aria-current');
   expect(screen.queryByRole('button', { name: 'New sandbox' })).not.toBeInTheDocument();
 });
 
