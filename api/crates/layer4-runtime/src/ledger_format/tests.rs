@@ -371,6 +371,7 @@ async fn live_receipts_reopen_with_exact_effect_keys_and_accepted_fences() {
         descendants: Descendants::Preserve,
         lifetime: MutationLifetime::Home,
         historical_workspace: None,
+        historical_worktree: None,
     };
     let bootstrap = mutation(MutationScope::Sandbox, "bootstrap");
     let purge = mutation(
