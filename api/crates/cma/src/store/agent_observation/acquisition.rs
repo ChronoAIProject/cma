@@ -254,13 +254,25 @@ impl MongoAgentObservation {
                 {"$eq": ["$draining", true]}, {"$lte": ["$expires_at", "$$NOW"]}
             ]}
         };
-        let written = self
+        let operation = if serving {
+            "observation_takeover_destination"
+        } else {
+            "observation_takeover_source"
+        };
+        let trace = crate::store::member_write_diagnostics::MemberWrite::start(
+            operation,
+            instance,
+            None,
+            None,
+            Some(session.id()),
+        );
+        let written = trace.observe(self
             .members
             .update_one(
                 doc! {"_id": instance, "protocol": i64::from(PROTOCOL_VERSION), "$expr": predicate},
                 doc! {"$inc": {"effect_revision": 1_i64}},
             )
-            .session(session)
+            .session(session))
             .await?;
         if written.matched_count != 1 {
             return Err(Error::MemberUnavailable);

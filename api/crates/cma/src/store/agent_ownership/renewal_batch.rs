@@ -1,4 +1,5 @@
 use super::{renewal_diagnostics::RenewalDiagnostic, *};
+use crate::store::member_write_diagnostics::MemberWrite;
 use crate::store::transaction_terminal::{
     with_member_permit, AdmittedTransaction, GuardedTerminal as _,
 };
@@ -187,11 +188,18 @@ impl MongoAgentOwnership {
         diagnostic.phase("read_member");
         self.open_with_read(chunk.instance, session).await?;
         diagnostic.phase("fence_member");
-        let member = self.members.update_one(
+        let trace = MemberWrite::start(
+            "renew_batch",
+            chunk.instance,
+            None,
+            None,
+            Some(session.id()),
+        );
+        let member = trace.observe(self.members.update_one(
             doc! {"_id": chunk.instance, "draining": false, "protocol": i64::from(PROTOCOL_VERSION),
                 "$expr": {"$gt": ["$expires_at", "$$NOW"]}},
             doc! {"$inc": {"renewal_revision": 1_i64}},
-        ).session(&mut *session).await?;
+        ).session(&mut *session)).await?;
         if member.matched_count != 1 {
             return Err(AttemptError::Domain(OwnershipError::Stale));
         }
