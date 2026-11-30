@@ -1,5 +1,6 @@
 use axum::extract::Request;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, Method, StatusCode};
+use axum::response::{IntoResponse, Response};
 use layer2_core::diagnostic_context::DiagnosticContext;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -13,11 +14,19 @@ pub(super) enum Refusal {
     OwnerLookupUnavailable,
     OwnerMissing,
     OwnerMemberUnavailable,
-    AuthorityChanged,
+    AuthorityChanged(AuthorityCheck),
     PeerSignature,
     PeerTransport,
     PeerResponse,
     HandoffRecoveryDeadline,
+    ObserverSlotsExhausted,
+    BodyBudgetExhausted,
+    BodyTooLarge,
+    InvalidAgent,
+    PeerProofMissing,
+    OwnerNotLocal,
+    ExecutionAuthorityMissing,
+    LiveUpdatesUnavailable,
 }
 
 impl Refusal {
@@ -30,11 +39,54 @@ impl Refusal {
             Self::OwnerLookupUnavailable => "owner_lookup_unavailable",
             Self::OwnerMissing => "owner_missing",
             Self::OwnerMemberUnavailable => "owner_member_unavailable",
-            Self::AuthorityChanged => "authority_changed",
+            Self::AuthorityChanged(_) => "authority_changed",
             Self::PeerSignature => "peer_signature",
             Self::PeerTransport => "peer_transport",
             Self::PeerResponse => "peer_response",
             Self::HandoffRecoveryDeadline => "handoff_recovery_deadline",
+            Self::ObserverSlotsExhausted => "observer_slots_exhausted",
+            Self::BodyBudgetExhausted => "body_budget_exhausted",
+            Self::BodyTooLarge => "body_too_large",
+            Self::InvalidAgent => "invalid_agent",
+            Self::PeerProofMissing => "peer_proof_missing",
+            Self::OwnerNotLocal => "owner_not_local",
+            Self::ExecutionAuthorityMissing => "execution_authority_missing",
+            Self::LiveUpdatesUnavailable => "live_updates_unavailable",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AuthorityCheck {
+    FilePreviewIdentity,
+    VerifiedFileOwner,
+    ControlDestination,
+    SignedReceiver,
+    LeaseDeadline,
+    LocalAcquireError,
+    LocalAuthorityUnavailable,
+    ResolvedAuthorityCurrent,
+    ResolvedOwnerToken,
+    SignedOwnerToken,
+    ExecutionGuard,
+    ExecutionAgent,
+}
+
+impl AuthorityCheck {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::FilePreviewIdentity => "file_preview_identity",
+            Self::VerifiedFileOwner => "verified_file_owner",
+            Self::ControlDestination => "control_destination",
+            Self::SignedReceiver => "signed_receiver",
+            Self::LeaseDeadline => "lease_deadline",
+            Self::LocalAcquireError => "local_acquire_error",
+            Self::LocalAuthorityUnavailable => "local_authority_unavailable",
+            Self::ResolvedAuthorityCurrent => "resolved_authority_current",
+            Self::ResolvedOwnerToken => "resolved_owner_token",
+            Self::SignedOwnerToken => "signed_owner_token",
+            Self::ExecutionGuard => "execution_guard",
+            Self::ExecutionAgent => "execution_agent",
         }
     }
 }
@@ -43,6 +95,7 @@ enum Surface {
     Environment,
     FileRead,
     FileWrite,
+    PeerLive(uuid::Uuid),
 }
 
 #[derive(Clone, Copy)]
@@ -66,6 +119,58 @@ pub(super) struct RelayDiagnostic {
     surface: Surface,
     request_hash: Arc<str>,
     hop_hash: Option<String>,
+}
+
+pub(super) fn peer_live_request_id(headers: &HeaderMap) -> Option<uuid::Uuid> {
+    layer1_public::rest::request_id_from_headers(headers)
+        .and_then(|value| uuid::Uuid::parse_str(value).ok())
+        .filter(|id| id.get_version_num() == 4)
+}
+
+pub(super) fn record_peer_live_response(
+    request_id: uuid::Uuid,
+    side: &'static str,
+    status: StatusCode,
+    reason: Refusal,
+) {
+    // Both sides can hash the same signed request UUID without recording the
+    // proof, resource identities, address, or response body.
+    let authority_check = match reason {
+        Refusal::AuthorityChanged(check) => Some(check.as_str()),
+        _ => None,
+    };
+    tracing::info!(
+        target: "cma::agent_manager::peer_live_admission",
+        parent: None,
+        request_sha256 = %format!("{:x}", Sha256::digest(request_id.to_string())),
+        side,
+        http_status = status.as_u16(),
+        reason = reason.as_str(),
+        authority_check,
+        "Agent peer live admission refused"
+    );
+}
+
+pub(super) fn peer_live_refusal(
+    diagnostic: Option<&RelayDiagnostic>,
+    reason: Refusal,
+    response: Response,
+) -> Response {
+    if let Some(RelayDiagnostic {
+        surface: Surface::PeerLive(id),
+        ..
+    }) = diagnostic
+    {
+        record_peer_live_response(*id, "owner", response.status(), reason);
+    }
+    response
+}
+
+pub(super) fn peer_live_forbidden(
+    diagnostic: Option<&RelayDiagnostic>,
+    reason: Refusal,
+) -> Response {
+    peer_live_refusal(diagnostic, reason, StatusCode::FORBIDDEN.into_response())
 }
 
 pub(super) fn peer_write_entered(request: &Request, epoch: u64) {
@@ -111,13 +216,18 @@ pub(super) fn peer_write_entered(request: &Request, epoch: u64) {
 impl RelayDiagnostic {
     pub(super) fn from_request(request: &Request) -> Option<Self> {
         let (method, path) = (request.method(), request.uri().path());
-        let (_, suffix) = path.strip_prefix("/api/v1/agents/")?.split_once('/')?;
-        let surface = match (method, suffix) {
-            (&axum::http::Method::GET, "environment") => Surface::Environment,
-            (&axum::http::Method::POST, "files") => Surface::FileWrite,
-            _ if super::file_read::eligible(path, method) => Surface::FileRead,
-            _ => return None,
-        };
+        let surface =
+            if method == Method::GET && path.starts_with("/internal/agent-manager/v1/live/") {
+                Surface::PeerLive(peer_live_request_id(request.headers())?)
+            } else {
+                let (_, suffix) = path.strip_prefix("/api/v1/agents/")?.split_once('/')?;
+                match (method, suffix) {
+                    (&Method::GET, "environment") => Surface::Environment,
+                    (&Method::POST, "files") => Surface::FileWrite,
+                    _ if super::file_read::eligible(path, method) => Surface::FileRead,
+                    _ => return None,
+                }
+            };
         Some(Self {
             surface,
             request_hash: DiagnosticContext::current().request_hash,
@@ -128,11 +238,19 @@ impl RelayDiagnostic {
     /// The per-process request hashes differ. The authenticated hop is a
     /// shared correlation input. Never record the hop proof itself.
     pub(super) fn correlate_hop(&mut self, proof: &[u8]) {
-        self.hop_hash = Some(format!("{:x}", Sha256::digest(proof)));
+        if !matches!(self.surface, Surface::PeerLive(_)) {
+            self.hop_hash = Some(format!("{:x}", Sha256::digest(proof)));
+        }
     }
 
     pub(super) fn record(&self, reason: Refusal) {
-        if matches!(self.surface, Surface::Environment) {
+        self.record_status(reason, StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    pub(super) fn record_status(&self, reason: Refusal, status: StatusCode) {
+        if let Surface::PeerLive(id) = self.surface {
+            record_peer_live_response(id, "owner", status, reason);
+        } else if matches!(self.surface, Surface::Environment) {
             tracing::info!(
                 target: "cma::agent_manager::environment_relay",
                 parent: None,

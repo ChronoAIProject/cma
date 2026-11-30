@@ -224,6 +224,17 @@ fn admission_problem(error: CommandAdmissionError) -> Response {
         CommandAdmissionError::Authority(CommandAuthorizationError::Revoked) => {
             InstanceProblem::Forbidden.into_response()
         }
+        CommandAdmissionError::Authority(CommandAuthorizationError::RenewalRequired) => {
+            super::problem_response(
+                StatusCode::UNAUTHORIZED,
+                super::problem_document(
+                    StatusCode::UNAUTHORIZED,
+                    "session_renewal_required",
+                    "Refresh your sign-in, then retry with the same idempotency key.",
+                    "session_renewal_required",
+                ),
+            )
+        }
         CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict) => {
             IdempotencyProblem::Reused.into_response()
         }

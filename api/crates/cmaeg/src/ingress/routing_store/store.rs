@@ -187,6 +187,7 @@ impl PlanStore {
             return self.queue_committed(plan).await;
         }
         for (index, chunk) in candidate.bytes.chunks(CHUNK_BYTES).enumerate() {
+            self.check_admission()?;
             candidate.live((self.clock)())?;
             let bytes = codec::chunk_bytes(&candidate.manifest, index, chunk)?;
             trace::admission(
@@ -203,6 +204,7 @@ impl PlanStore {
         let manifest = &candidate.manifest;
         let bytes = codec::encode(manifest)?;
         let commit_lower = self.start_measurement.as_ref().map(|m| m.now());
+        self.check_admission()?;
         let result = trace::record(
             Stage::RootWrite,
             self.create_root(

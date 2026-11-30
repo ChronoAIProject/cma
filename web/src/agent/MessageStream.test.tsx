@@ -64,7 +64,7 @@ it('renders messages and Agent activity in their original stream order', () => {
   render(<MessageStream conversation={conversation()} onApproval={vi.fn()} />);
   for (const toggle of screen.getAllByRole('button', { name: 'Read package Duration unavailable' }))
     fireEvent.click(toggle);
-  expect(screen.getAllByRole('button', { name: 'View activity' })).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: 'View activity' })).not.toBeInTheDocument();
   const ordered = ['Find the issue', 'Write package', 'The issue is fixed', 'Read package'].map(
     (name) =>
       name === 'Read package'

@@ -22,6 +22,8 @@ pub(in crate::store) mod queued_cancellation;
 mod queued_input;
 pub(in crate::store) mod reconcile;
 mod reconcile_heads;
+pub(super) mod reconcile_park;
+pub(in crate::store) mod reconcile_readback;
 pub(in crate::store) mod records;
 pub(in crate::store) mod reserve;
 mod retry;
@@ -177,6 +179,15 @@ impl AgentCommandStore for MongoSandboxStore {
             .transpose()
     }
 
+    async fn read_control_receipt(
+        &self,
+        scope: &str,
+        key_sha256: &str,
+    ) -> Result<Option<layer2_core::sandbox::agent_io::AdmittedTargetedControl>, CommandLedgerError>
+    {
+        targeted_control::read_receipt(self, scope, key_sha256).await
+    }
+
     async fn get_external_event_command(
         &self,
         key: &str,
@@ -328,5 +339,40 @@ impl AgentCommandStore for MongoSandboxStore {
             .as_ref()
             .map(records::read)
             .transpose()
+    }
+
+    async fn get_command_for_read(
+        &self,
+        id: &AgentCommandId,
+    ) -> Result<Option<(AdmittedAgentCommand, bool)>, CommandLedgerError> {
+        let row = self
+            .agent_commands
+            .find_one(doc! {"_id": id.as_str()})
+            .await
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        row.as_ref()
+            .map(|row| {
+                let command = records::read(row)?;
+                let needs_review = !command.status.is_terminal()
+                    && command.work.dispatch.is_some()
+                    && reconcile_park::requires_review(row);
+                Ok((command, needs_review))
+            })
+            .transpose()
+    }
+
+    async fn response_source_matches(
+        &self,
+        command: &AdmittedAgentCommand,
+    ) -> Result<bool, CommandLedgerError> {
+        let Some(binding) =
+            layer2_core::sandbox::agent_io::CommandOutputBinding::from_record(command)
+        else {
+            return Ok(true);
+        };
+        let (fence, turn) = super::agent_log_store::command_points(self, &binding)
+            .await
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        Ok(binding.verify(fence.as_ref(), turn.as_ref()).is_ok())
     }
 }

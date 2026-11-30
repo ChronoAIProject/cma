@@ -25,7 +25,7 @@ pub use records::{
 };
 
 pub use proxy_grant::ProxyGrant;
-pub use store::{AuthStore, LoginAttempt, RecoveryIntent};
+pub use store::{AuthStore, LoginAttempt, RecoveryIntent, SignInSubject};
 
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]

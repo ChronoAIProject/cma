@@ -13,7 +13,7 @@ pub(super) async fn open(
 ) -> Result<Option<Arc<CreationOutcomes>>, String> {
     match &config.creation_outcomes {
         Some(policy) => stores
-            .creation_outcomes(policy.clone())
+            .creation_outcomes(policy.clone(), config.features.startup_document_containment)
             .await
             .map(Arc::new)
             .map(Some)

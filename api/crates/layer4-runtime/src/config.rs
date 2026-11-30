@@ -99,7 +99,15 @@ impl RuntimeConfig {
             return Err("CHRONO_RUNTIME_HOME_IDENTITY must be a canonical home fingerprint".into());
         }
         let machine_included = env_flag(&process_env, "CMA_MACHINE_INCLUDED")?;
-        let extended_desktop_startup = env_flag(&process_env, DESKTOP_STARTUP_FLAG)?;
+        // The Omarchy session launcher waits up to 60s for desktop readiness;
+        // default to the 90s startup budget in the Omarchy image unless the
+        // explicit flag overrides it.
+        let extended_desktop_startup = match process_env.get(DESKTOP_STARTUP_FLAG) {
+            Some(_) => env_flag(&process_env, DESKTOP_STARTUP_FLAG)?,
+            None => process_env
+                .get("OMARCHY_PATH")
+                .is_some_and(|path| path == "/usr/share/omarchy"),
+        };
         let capacity_recovery_enabled =
             env_flag(&process_env, "CHRONO_RUNTIME_CAPACITY_RECOVERY_ENABLED")?;
         let agent_process_restart_enabled =

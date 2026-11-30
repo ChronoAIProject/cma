@@ -271,6 +271,12 @@ it.each(['temporarily_unavailable', 'forbidden'] as const)(
     const f = fixture({ state });
     render(<f.View />);
     const retry = await screen.findByRole('button', { name: 'Try again' });
+    if (state === 'temporarily_unavailable') {
+      const status = within(screen.getByRole('tabpanel')).getByRole('status');
+      expect(within(status).getByText('Live screen is temporarily unavailable.')).toBeVisible();
+      expect(status).toContainElement(retry);
+      expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+    }
     fireEvent.click(retry);
     await waitFor(() => expect(f.environment).toHaveBeenCalledTimes(2));
     expect(screen.queryByText(restriction)).toBeNull();

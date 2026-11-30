@@ -116,6 +116,16 @@ impl WorkerFailure {
             detail: bounded(&self.detail, 4 * 1024),
         }
     }
+
+    #[cfg(test)]
+    pub(in crate::sandbox::agent_worker) fn class(&self) -> &'static str {
+        self.class
+    }
+
+    #[cfg(test)]
+    pub(in crate::sandbox::agent_worker) fn is_retryable(&self) -> bool {
+        self.retryable
+    }
 }
 
 impl AgentWorker {

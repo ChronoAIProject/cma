@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within, waitFor } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { stubHorizontalStripLayout } from '../test/horizontalStrip';
 import { NodeInspector } from './NodeInspector';
 import { Section, TextField } from './channelForm/Fields';
 import type { Channel } from './ChannelEditor';
@@ -131,4 +132,116 @@ it.each([
     </NodeInspector>,
   );
   expect(screen.getByText('Group rule').nextElementSibling).toHaveTextContent(expected!);
+});
+
+it('reveals the active configuration section nav button when opening via Activity and switching sections on narrow viewports', async () => {
+  const layout = stubHorizontalStripLayout({
+    containerSelector: '.channel-config-nav',
+    left: 17,
+    clientWidth: 341,
+    paddingLeft: 8,
+    paddingRight: 8,
+    gap: 4,
+    itemWidths: {
+      Overview: 84,
+      'Channel settings': 132,
+      'Conversation grouping': 168,
+      'Routing rules': 124,
+      'Send message': 120,
+      Tests: 68,
+      Activity: 72,
+      Delete: 72,
+    },
+  });
+  const sectionScroll = vi.fn();
+  Element.prototype.scrollIntoView = sectionScroll;
+
+  function LongEditor() {
+    return (
+      <>
+        <Section title="Channel settings">
+          <p>Channel settings body</p>
+        </Section>
+        <Section title="Conversation grouping">
+          <p>Grouping body</p>
+        </Section>
+        <Section title="Routing rules">
+          <p>Routing body</p>
+        </Section>
+      </>
+    );
+  }
+
+  const tree = (open: boolean, initialSection: 'overview' | 'activity') => (
+    <NodeInspector
+      channel={channel}
+      id="mobile-activity"
+      selection={{ kind: 'channel' }}
+      open={open}
+      initialSection={initialSection}
+      send={<p>Send body</p>}
+      tests={<p>Tests body</p>}
+      activity={<p>Activity feed</p>}
+      danger={<p>Delete channel</p>}
+    >
+      <LongEditor />
+    </NodeInspector>
+  );
+
+  try {
+    // Mounted closed first (matching AddressedChannel's keepMounted modal lifecycle).
+    const { rerender } = render(tree(false, 'overview'));
+
+    // Open directly via the Activity shortcut.
+    rerender(tree(true, 'activity'));
+    const nav = screen.getByRole('navigation', { name: 'Configuration sections' });
+    const activityButton = await within(nav).findByRole('button', { name: 'Activity' });
+    await within(nav).findByRole('button', { name: 'Routing rules' });
+
+    await waitFor(() => {
+      expect(activityButton).toHaveAttribute('aria-current', 'location');
+      expect(nav.scrollLeft).toBeGreaterThan(0);
+      expect(activityButton.getBoundingClientRect().right).toBeLessThanOrEqual(
+        nav.getBoundingClientRect().right,
+      );
+      expect(activityButton.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+        nav.getBoundingClientRect().left,
+      );
+    });
+
+    // Close and re-open via Activity again (even if scrollLeft reset to 0 while closed).
+    rerender(tree(false, 'activity'));
+    nav.scrollLeft = 0;
+    rerender(tree(true, 'activity'));
+    await waitFor(() => {
+      expect(nav.scrollLeft).toBeGreaterThan(0);
+      expect(activityButton.getBoundingClientRect().right).toBeLessThanOrEqual(
+        nav.getBoundingClientRect().right,
+      );
+    });
+
+    // Navigating back to Overview reveals the left-hand nav button.
+    const overviewButton = within(nav).getByRole('button', { name: 'Overview' });
+    fireEvent.click(overviewButton);
+    expect(overviewButton).toHaveAttribute('aria-current', 'location');
+    expect(nav.scrollLeft).toBe(0);
+    expect(overviewButton.getBoundingClientRect().left).toBeGreaterThanOrEqual(
+      nav.getBoundingClientRect().left,
+    );
+
+    // Keyboard focus on a late off-screen button reveals it horizontally.
+    const deleteButton = within(nav).getByRole('button', { name: 'Delete' });
+    fireEvent.focus(deleteButton);
+    expect(nav.scrollLeft).toBeGreaterThan(0);
+    expect(deleteButton.getBoundingClientRect().right).toBeLessThanOrEqual(
+      nav.getBoundingClientRect().right,
+    );
+
+    // Horizontal reveal never calls scrollIntoView on the navigation buttons.
+    for (const target of sectionScroll.mock.instances) {
+      expect(nav.contains(target as Node)).toBe(false);
+    }
+  } finally {
+    layout.restore();
+  }
 });

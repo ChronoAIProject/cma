@@ -7,16 +7,56 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use utoipa::ToSchema;
 
-use crate::{ids::ProviderSlug, require_string, ValidationError};
+use crate::{ids::ProviderSlug, require_string, require_trimmed_string, ValidationError};
 
 pub const PROFILE_SCHEMA_VERSION: u16 = 1;
 pub const MAX_PROFILE_NAME_BYTES: usize = 80;
 pub const MAX_PROFILE_DESCRIPTION_BYTES: usize = 2_000;
+pub const MAX_OWNER_SUBJECT_BYTES: usize = 512;
+pub const MAX_MODEL_IDENTIFIER_BYTES: usize = 512;
 pub const MAX_SERVICE_SCOPE: usize = 64;
+pub const MAX_SERVICE_SCOPE_BYTES: usize = 512;
 pub const MAX_SKILLS: usize = 32;
+pub const MAX_SKILL_ID_BYTES: usize = 64;
+pub const MAX_SKILL_VERSION_BYTES: usize = 128;
 pub const MAX_SYSTEM_PROMPT_BYTES: usize = 32 * 1_024;
 pub const MAX_MCP_SERVERS: usize = 8;
 pub const MAX_ENVIRONMENT_BYTES: usize = 64 * 1_024;
+
+/// Whether `value` satisfies the runtime-safe Skill ID grammar
+/// (`^[A-Za-z0-9_-]{1,64}$`), matching the sandbox resolver's `safe_skill_id`.
+pub fn is_safe_skill_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_SKILL_ID_BYTES
+        && !value.starts_with('.')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
+
+fn require_safe_skill_id(value: &str, pointer: &str) -> Result<(), ValidationError> {
+    require_string(value, pointer, 1, MAX_SKILL_ID_BYTES)?;
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(ValidationError::new(
+            pointer,
+            "must not be empty or whitespace-only",
+        ));
+    }
+    if trimmed.len() != value.len() {
+        return Err(ValidationError::new(
+            pointer,
+            "must not have leading or trailing whitespace",
+        ));
+    }
+    if !is_safe_skill_id(value) {
+        return Err(ValidationError::new(
+            pointer,
+            "must contain 1..=64 ASCII letters, digits, '_' or '-'",
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -167,10 +207,9 @@ impl EventWorkerProfile {
                 "unsupported schema version",
             ));
         }
-        require_string(
+        require_trimmed_string(
             &self.metadata.name,
             "/metadata/name",
-            1,
             MAX_PROFILE_NAME_BYTES,
         )?;
         require_string(
@@ -179,14 +218,21 @@ impl EventWorkerProfile {
             0,
             MAX_PROFILE_DESCRIPTION_BYTES,
         )?;
-        require_string(
+        require_trimmed_string(
             &self.metadata.owner.subject,
             "/metadata/owner/subject",
-            1,
-            512,
+            MAX_OWNER_SUBJECT_BYTES,
         )?;
-        require_string(&self.model.service, "/model/service", 1, 512)?;
-        require_string(&self.model.model, "/model/model", 1, 512)?;
+        require_trimmed_string(
+            &self.model.service,
+            "/model/service",
+            MAX_MODEL_IDENTIFIER_BYTES,
+        )?;
+        require_trimmed_string(
+            &self.model.model,
+            "/model/model",
+            MAX_MODEL_IDENTIFIER_BYTES,
+        )?;
         if self.permission.service_scope.len() > MAX_SERVICE_SCOPE {
             return Err(ValidationError::new(
                 "/permission/service_scope",
@@ -194,20 +240,23 @@ impl EventWorkerProfile {
             ));
         }
         for (index, service) in self.permission.service_scope.iter().enumerate() {
-            require_string(
+            require_trimmed_string(
                 service,
                 &format!("/permission/service_scope/{index}"),
-                1,
-                512,
+                MAX_SERVICE_SCOPE_BYTES,
             )?;
         }
         if self.context.skills.len() > MAX_SKILLS {
             return Err(ValidationError::new("/context/skills", "too many skills"));
         }
         for (index, skill) in self.context.skills.iter().enumerate() {
-            require_string(&skill.id, &format!("/context/skills/{index}/id"), 1, 512)?;
+            require_safe_skill_id(&skill.id, &format!("/context/skills/{index}/id"))?;
             if let Some(version) = &skill.version {
-                require_string(version, &format!("/context/skills/{index}/version"), 1, 128)?;
+                require_trimmed_string(
+                    version,
+                    &format!("/context/skills/{index}/version"),
+                    MAX_SKILL_VERSION_BYTES,
+                )?;
             }
         }
         require_string(
