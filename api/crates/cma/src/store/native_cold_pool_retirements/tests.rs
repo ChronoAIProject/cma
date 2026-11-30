@@ -1,4 +1,4 @@
-use super::{dependencies::Hold, *};
+use super::*;
 use crate::store::released_runtimes::MongoReleasedRuntimes;
 use layer2_core::released_runtime::{ReleasedLane, ReleasedLaneRecord};
 
@@ -164,12 +164,28 @@ async fn cold_retirement_checks_both_lanes_and_observes_target_adoption() {
     let mut binding = binding();
     let old = binding.spec.image.uri.clone();
     let new = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
-    for (lane, image) in [(ReleasedLane::Agent, new), (ReleasedLane::Machine, old)] {
-        lanes
-            .bootstrap(ReleasedLaneRecord::bootstrap(lane, image, "2025-01-01T00:00:00Z").unwrap())
-            .await
-            .unwrap();
-    }
+    assert_eq!(
+        store.release_evidence_hold(&lease, &binding).await.unwrap(),
+        Some(Hold::ReleaseUnsettled)
+    );
+    lanes
+        .bootstrap(
+            ReleasedLaneRecord::bootstrap(ReleasedLane::Agent, new, "2025-01-01T00:00:00Z")
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.release_evidence_hold(&lease, &binding).await.unwrap(),
+        Some(Hold::ReleaseUnsettled)
+    );
+    lanes
+        .bootstrap(
+            ReleasedLaneRecord::bootstrap(ReleasedLane::Machine, old, &layer2_core::now_rfc3339())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     binding.spec.cpu_millis = 4000;
     assert_eq!(
         store.durable_hold(&lease, &binding).await.unwrap(),
@@ -177,6 +193,17 @@ async fn cold_retirement_checks_both_lanes_and_observes_target_adoption() {
     );
 
     binding.spec.image.uri = format!("registry.example/runtime@sha256:{}", "c".repeat(64));
+    assert_eq!(
+        store.release_evidence_hold(&lease, &binding).await.unwrap(),
+        Some(Hold::ReleaseUnsettled)
+    );
+    db.collection::<Document>(crate::store::released_runtimes::COLLECTION)
+        .update_one(
+            doc! {"record.lane":"machine"},
+            doc! {"$set":{"record.active.promoted_at":"2025-01-01T00:00:00Z"}},
+        )
+        .await
+        .unwrap();
     assert_eq!(store.durable_hold(&lease, &binding).await.unwrap(), None);
     let row = store
         .claim_retirement(&lease, &binding)

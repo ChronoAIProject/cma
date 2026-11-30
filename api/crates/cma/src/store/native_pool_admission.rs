@@ -12,16 +12,17 @@ use mongodb::{
     ClientSession, Collection, Database,
 };
 
-mod allocation_retry;
 mod dispatch_audit;
 
 use super::{
     commit_transaction, durability::majority_collection, schema::DOCUMENT_SCHEMA_VERSION,
-    settings::SETTINGS, start_transaction, transaction_terminal::GuardedTerminal as _,
-    CommitOutcome,
+    settings::SETTINGS, transaction_terminal::GuardedTerminal as _, CommitOutcome,
 };
 
 const KIND: &str = "native_pool_admission";
+mod allocation_retry;
+mod session;
+
 pub(crate) struct MongoNativePoolAdmission {
     rows: Collection<Document>,
     database: Database,
@@ -121,19 +122,6 @@ impl MongoNativePoolAdmission {
             gate,
             prefix: format!("{KIND}:dispatch:{identity}"),
         })
-    }
-
-    pub(super) async fn session(&self) -> layer3_adapter::Result<ClientSession> {
-        let mut session = self
-            .database
-            .client()
-            .start_session()
-            .await
-            .map_err(|_| unavailable())?;
-        start_transaction(&mut session)
-            .await
-            .map_err(|_| unavailable())?;
-        Ok(session)
     }
 
     /// The target row itself holds retirement once this transaction commits.
