@@ -216,7 +216,7 @@ export function ConsoleContent({
         onNavigate={onNavigate}
       />
     ) : selectedAgent !== undefined && pendingAccess ? (
-      <AgentAccessPending state={agentAccess.state} onRetry={agentAccess.reload} />
+      <AgentAccessPending access={agentAccess} onNavigate={onNavigate} />
     ) : route.kind === 'agent' ? (
       <CharacterColorContext value={located?.sandbox.color}>
         <AgentSurface
