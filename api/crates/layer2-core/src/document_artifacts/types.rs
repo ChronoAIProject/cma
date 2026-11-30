@@ -26,6 +26,8 @@ pub enum DocumentError {
     RecipientDirectoryUnavailable,
     #[error("Document request is invalid")]
     Invalid,
+    #[error("Document request is invalid")]
+    SourceTooLarge,
     #[error("Document is unavailable to this caller")]
     NotFound,
     #[error("Document revision changed")]
@@ -34,6 +36,8 @@ pub enum DocumentError {
     IdempotencyConflict,
     #[error("Document capacity reached")]
     Capacity,
+    #[error("Document capacity reached")]
+    QuotaExceeded(super::DocumentQuotaRefusal),
     #[error("Document storage is unavailable")]
     Unavailable,
     #[error("Document integrity verification failed")]
