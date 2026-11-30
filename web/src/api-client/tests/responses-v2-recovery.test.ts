@@ -507,6 +507,50 @@ describe('Responses v2 admitted stream recovery', () => {
     expect(t.onEvent.mock.calls.map(([event]) => event)).toEqual(events().slice(0, 5));
   });
 
+  it('preserves caller cancellation while reading a stalled replay body', async () => {
+    vi.useFakeTimers();
+    const t = harness();
+    const caller = new AbortController();
+    const reason = new Error('caller cancelled stalled replay');
+    const onRecovery = vi.fn();
+    const cancel = vi.fn();
+    let readStarted!: () => void;
+    const reading = new Promise<void>((resolve) => {
+      readStarted = resolve;
+    });
+    const stalledBody = new ReadableStream<Uint8Array>(
+      {
+        pull() {
+          readStarted();
+          return new Promise<void>(() => {});
+        },
+        cancel,
+      },
+      { highWaterMark: 0 },
+    );
+    t.fetch.mockResolvedValueOnce(prefix()).mockResolvedValueOnce(sse(stalledBody));
+
+    const outcome = t.client.responsesV2.create(request, {
+      signal: caller.signal,
+      onEvent: t.onEvent,
+      onRecovery,
+    });
+    const rejection = outcome.catch((error: unknown) => error);
+    await reading;
+    caller.abort(reason);
+    const [error] = await Promise.all([rejection, vi.runAllTimersAsync()]);
+
+    expect(error).toBeInstanceOf(RequestAborted);
+    expect((error as RequestAborted).cause).toBe(reason);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(methods(t.fetch)).toEqual(['POST', 'GET']);
+    expect(String(t.fetch.mock.calls[1]![0])).toBe(
+      `https://cma.example/api/v2/responses/${responseId}/events?starting_after=4`,
+    );
+    expect(onRecovery).toHaveBeenCalledTimes(1);
+    expect(t.onEvent.mock.calls.map(([event]) => event)).toEqual(events().slice(0, 5));
+  });
+
   it('bounds the recovery body by the total deadline', async () => {
     vi.useFakeTimers();
     const t = harness();
