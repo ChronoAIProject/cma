@@ -64,6 +64,18 @@ pub(crate) struct PreparedMintIdentity {
     pub request_digest: String,
 }
 
+/// Phase C supplies the reservation used by the successful issuer request
+/// after publishing Active and exact issuance custody in the caller's transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Op1SuccessAuthority {
+    pub prepared: PreparedMintIdentity,
+}
+
+/// Phase R supplies this after proving physical rollback finality and
+/// publishing Failed with the slot released and the original rollback lease.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Op1RollbackAuthority;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DispatchReservation {
     Reserved,
@@ -146,8 +158,11 @@ pub(crate) struct ExpectedDebtGroups {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RetireCredentialGroup {
+    /// Persist these exact references in the expected credential group.
+    /// A never-reserved predecessor remains a reference even when this group
+    /// also owes debt for other targets. Its retained guard resolution binds
+    /// the predecessor to this exact winning retirement operation and fence.
     pub debts: Vec<DebtRef>,
-    pub never_reserved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -222,12 +237,14 @@ pub(crate) trait DebtWriter {
         &self,
         tx: &mut ClientSession,
         guard: &GuardRef,
+        completion: &Op1SuccessAuthority,
     ) -> Result<GuardOutcome, WriterError>;
 
     async fn activate_guard(
         &self,
         tx: &mut ClientSession,
         guard: &GuardRef,
+        rollback: &Op1RollbackAuthority,
         now_ms: i64,
     ) -> Result<GuardOutcome, WriterError>;
 
