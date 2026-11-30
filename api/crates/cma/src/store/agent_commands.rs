@@ -24,7 +24,7 @@ pub(in crate::store) mod reconcile_readback;
 pub(in crate::store) mod records;
 pub(in crate::store) mod reserve;
 mod retry;
-mod targeted_control;
+pub(in crate::store) mod targeted_control;
 pub(in crate::store) mod unclaimed;
 pub(in crate::store) mod worker;
 pub(in crate::store) mod worker_apply;

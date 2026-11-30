@@ -352,7 +352,7 @@ impl MongoSandboxStore {
     }
 }
 
-async fn interrupt(
+pub(super) async fn interrupt(
     store: &MongoSandboxStore,
     command: &mut AdmittedAgentCommand,
     evidence: &Document,

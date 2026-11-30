@@ -202,6 +202,133 @@ async fn exercise_inner(
 async fn ordinary_admission_retries_leaf_abort_after_successful_root_fence() {
     exercise(Kind::Ordinary, 1, &["TransientTransactionError"], false).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable failpoint Mongo"]
+async fn targeted_interrupt_settlement_requires_the_persisted_cutoff() {
+    use crate::store::agent_commands::targeted_control::TurnInterruptPublication;
+    use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+    use cma_am_mongo_primitives::guarded::{
+        preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome,
+    };
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+
+    let f = Fixture::new().await;
+    let (agent_id, Request::Targeted(intent)) = Request::prepare(&f.store, Kind::Targeted).await
+    else {
+        unreachable!();
+    };
+    let control = f.store.reserve_targeted_control(*intent).await.unwrap();
+    let prior = f.store.get_agent(&agent_id).await.unwrap().unwrap();
+    let entry = layer2_core::sandbox::AgentLogEntry {
+        agent_id: agent_id.clone(),
+        seq: prior.conversation.last_seq + 1,
+        appended_at: layer2_core::now_rfc3339(),
+        kind: layer2_core::sandbox::AgentLogKind::TurnInterrupted {
+            turn_sequence: control.binding.turn_sequence,
+        },
+    };
+    let lease = ActiveOpLease::successor(
+        None,
+        "original-turn".into(),
+        MajorOpKind::Turn,
+        "member".into(),
+        10,
+    )
+    .unwrap();
+    let mut tx = f.store.client.start_session().await.unwrap();
+    start_transaction(&mut tx).await.unwrap();
+    assert_eq!(
+        preempt_with_fence(
+            &f.store.agents,
+            &mut tx,
+            agent_id.as_str(),
+            mongodb::bson::serialize_to_document(&lease).unwrap(),
+            doc! {},
+        )
+        .await
+        .unwrap(),
+        PreemptionOutcome::Applied {
+            fence: lease.op_fence
+        },
+    );
+    let mut next = prior.clone();
+    next.transition(
+        layer2_core::sandbox::AgentStatus::Ready,
+        entry.appended_at.clone(),
+        None,
+    )
+    .unwrap();
+    next.conversation.last_seq = entry.seq;
+    next.conversation.active_turn = None;
+    next.conversation.operation = None;
+    let document = crate::store::agents::agent_document(&next).unwrap();
+    assert_eq!(
+        transition_with_fence(
+            &f.store.agents,
+            &mut tx,
+            agent_id.as_str(),
+            lease.op_fence,
+            "working",
+            doc! {"$set": {"status": "ready", "last_seq": entry.seq as i64,
+            "revision": next.revision as i64, "record": document.get_document("record").unwrap()}},
+        )
+        .await
+        .unwrap(),
+        TransitionOutcome::Applied,
+    );
+    let publication = || TurnInterruptPublication {
+        previous_agent: &prior,
+        agent_fence: lease.op_fence,
+        control_id: &control.binding.command_id,
+        cutoff: &entry,
+    };
+    assert!(matches!(
+        f.store
+            .settle_targeted_interrupt(&mut tx, publication())
+            .await,
+        Err(crate::store::agent_commands::ApplyError::Domain(
+            CommandLedgerError::Conflict
+        )),
+    ));
+    f.store
+        .agent_log
+        .insert_one(crate::store::agent_log::log_document(&entry).unwrap())
+        .session(&mut tx)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        f.store
+            .settle_targeted_interrupt(&mut tx, publication())
+            .await
+            .unwrap();
+    }
+    assert!(matches!(
+        commit_transaction(&mut tx).await,
+        CommitOutcome::Committed
+    ));
+    let source = f
+        .store
+        .get_command(&control.binding.response_command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(source.status, AgentResponseStatus::Cancelled);
+    let control = f
+        .store
+        .get_command(&control.binding.command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(control.status, AgentResponseStatus::Completed);
+    let ready = f.store.get_agent(&agent_id).await.unwrap().unwrap();
+    assert_eq!(
+        ready.conversation.conversation_id,
+        prior.conversation.conversation_id
+    );
+    assert!(ready.conversation.active_turn.is_none());
+    f.cleanup().await;
+}
 async fn composed_pair_targeted_and_queue_admissions_retry_leaf_abort_case(kind: Kind) {
     exercise(kind, 1, &["TransientTransactionError"], false).await;
 }
