@@ -201,6 +201,12 @@ impl LaunchWorker {
                 .await?;
             return Ok(None);
         }
+        // Resolution and progress both wait for pause to settle before
+        // admitting revival. Replay of an accepted effect uses its own path.
+        if sandbox.status == SandboxStatus::Pausing {
+            self.defer(launch.clone(), now).await?;
+            return Ok(None);
+        }
         Ok(Some(sandbox))
     }
 
