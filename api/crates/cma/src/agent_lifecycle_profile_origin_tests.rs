@@ -2,8 +2,8 @@ use super::*;
 use layer2_core::profiles::{InMemoryProfileStore, SandboxProfileStore};
 use layer2_core::released_runtime::ReleasedLane;
 use layer2_core::sandbox::{
-    Sandbox, SandboxCredentialState, SandboxLimits, SandboxOrigin, SandboxSignInState,
-    SandboxStatus, SandboxWorkState, SandboxWorkStep,
+    store::InMemorySandboxStore, CreateSandbox, FixedSandboxCredentialPrerequisite, SandboxLimits,
+    SandboxOrigin, SandboxPolicy, SandboxStatus,
 };
 use layer3_adapter::SandboxCapacity;
 
@@ -16,62 +16,24 @@ fn bounds() -> ProfileCapacityBounds {
     }
 }
 
-fn sandbox_from_profile(profile: layer2_core::profiles::SandboxProfileRevision) -> Sandbox {
-    let sandbox = Sandbox {
-        id: SandboxId("sbx_repo_origin".into()),
-        owner: SubjectId("owner".into()),
-        name: "repo-origin".into(),
-        origin: SandboxOrigin::Lifecycle {
-            operation_id: "op_repo".into(),
-        },
-        profile: layer2_core::profiles::SandboxProfileSnapshot {
-            id: profile.profile_id,
-            revision: profile.revision,
-            digest: profile.digest,
-            always_on: None,
-            content: profile.content,
-        },
-        status: SandboxStatus::Provisioning,
-        failure: None,
-        runtime: None,
-        credential: SandboxCredentialState {
-            source: Default::default(),
-            service_grants: vec![],
-            service_scope: None,
-            key_generation: 0,
-            delivered: false,
-            current: None,
-            pending: None,
-            revoke_debt: vec![],
-            reaches: vec![],
-            sign_in: SandboxSignInState::NotRequired,
-        },
-        limits: SandboxLimits {
-            max_workspaces: 16,
-            max_agents_per_workspace: 16,
-        },
-        lifecycle: Default::default(),
-        work: SandboxWorkState::new(
-            SandboxWorkStep::ProvisionRuntime,
-            "2026-09-05T00:00:00Z".into(),
-        ),
-        revision: 1,
-        created_at: "2026-09-05T00:00:00Z".into(),
-        updated_at: "2026-09-05T00:00:00Z".into(),
-        last_activity_at: "2026-09-05T00:00:00Z".into(),
-        retired_at: None,
-        purge_after: None,
-    };
-    sandbox.validate().unwrap();
-    sandbox
-}
-
 #[tokio::test]
 async fn plain_repository_agent_profiles_do_not_pin_default_agent_runtime_image() {
     let store = Arc::new(InMemoryProfileStore::default());
     let profiles =
         PrivateProfileCreationService::new(store.clone(), bounds(), Arc::new([] as [String; 0]));
-    let caller = Caller::new(SubjectId::new("owner"), Authorization::new([]));
+    let sandbox_service = SandboxService::new(
+        Arc::new(InMemorySandboxStore::default()),
+        store.clone(),
+        SandboxPolicy {
+            max_sandboxes_per_owner: 4,
+            ..SandboxPolicy::default()
+        },
+        Arc::new(FixedSandboxCredentialPrerequisite::Ready),
+    );
+    let caller = Caller::new(
+        SubjectId::new("owner"),
+        Authorization::new([Capability::UseOwnSandboxes, Capability::CreateSandbox]),
+    );
     let default_agent_image = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
 
     for (key, behavior, repo) in [
@@ -135,7 +97,22 @@ async fn plain_repository_agent_profiles_do_not_pin_default_agent_runtime_image(
             revision.content.runtime_image, None,
             "plain default-Agent repository profile ({key}) must stay managed_agent"
         );
-        let sandbox = sandbox_from_profile(revision);
+        let sandbox = sandbox_service
+            .create_for_lifecycle(
+                &caller,
+                CreateSandbox {
+                    profile: sandbox_ref,
+                    name: Some(format!("Repo Agent {key}")),
+                    confirmed_digest: None,
+                    origin: SandboxOrigin::Lifecycle {
+                        operation_id: key.into(),
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(sandbox.status, SandboxStatus::Provisioning);
+        assert_eq!(sandbox.profile.digest, revision.digest);
         assert_eq!(sandbox.managed_runtime_lane(), Some(ReleasedLane::Agent));
         assert!(sandbox.has_managed_runtime_image());
         assert!(!sandbox.has_managed_desktop_image());
