@@ -24,11 +24,13 @@ import { validateRelayAuthoring } from './channelForm/relayAuthoring';
 import { validateAuthoringRules } from './channelForm/authoringRules';
 import { NodeFields, nodeCredentials } from './channelForm/NodeFields';
 import {
+  consumerNameError,
   ConsumerPolicyFields,
   initialRouting,
   RoutingFields,
   routingLimitErrors,
   routingRequest,
+  selectedConsumer,
 } from './channelForm/RoutingFields';
 import {
   channelDraft,
@@ -143,13 +145,21 @@ export function ChannelEditor({
     setCredentials(next);
     if (create && recoverDraft) writeNewChannelDraft(ownerSubject, draft, true);
   }
+  function editRouting(next: Fields | ((current: Fields) => Fields)) {
+    if (!canWrite() || pending || busy) return;
+    setError(undefined);
+    setRouting(next);
+  }
   const checkingCustomSupport = create && customExecutionWaiting(discovery, draft);
   const additional = section.kind === 'consumer' && section.id !== 'default';
+  const { consumer: activeConsumer, path: activeConsumerPath } = selectedConsumer(routing, section);
   const editingProfile = create || (section.kind === 'consumer' && section.id === 'default');
   const invalidMcpServers = editingProfile && hasInvalidMcpServerUrl(profile);
   const limitErrors = routingLimitErrors(routing);
-  const invalidRoutingLimits =
-    section.kind === 'channel' && Object.values(limitErrors).some(Boolean);
+  const invalidRouting =
+    (section.kind === 'channel' && Object.values(limitErrors).some(Boolean)) ||
+    (section.kind === 'consumer' &&
+      (!activeConsumer || Boolean(consumerNameError(activeConsumer.name))));
   async function send(request: Pending) {
     if (!canWrite() || busy) return;
     setBusy(true);
@@ -225,7 +235,7 @@ export function ChannelEditor({
       void send(pending);
       return;
     }
-    if (kind === 'routing' && invalidRoutingLimits) return;
+    if (kind === 'routing' && invalidRouting) return;
     try {
       const record = baseline?.record_id ?? crypto.randomUUID();
       let projected = baseline ? selectedDraft(channelDraft(baseline), draft, section) : draft;
@@ -313,12 +323,6 @@ export function ChannelEditor({
       setBusy(false);
     }
   }
-  const activeConsumer =
-    section.kind === 'consumer'
-      ? section.id === 'default'
-        ? object(routing.default_consumer)
-        : records(routing.consumers).find((v) => v.id === section.id)
-      : undefined;
   return (
     <div className="channel-node-editor" ref={editor}>
       {create && initialDraft?.privateFields ? (
@@ -412,46 +416,41 @@ export function ChannelEditor({
             className="channel-form-section"
             disabled={!writable || pending !== undefined || busy}
           >
-            {section.kind === 'channel' ? (
-              <RoutingFields value={routing} onChange={setRouting} limitErrors={limitErrors} />
-            ) : activeConsumer ? (
-              <>
-                {additional ? (
-                  <p className="channel-field-hint">
-                    Provider: {String(object(activeConsumer.provider).slug ?? 'unavailable')}. Agent
-                    destination and credentials remain attached to this consumer.
-                  </p>
-                ) : null}
-                <ConsumerPolicyFields
-                  value={activeConsumer}
-                  onChange={(next) =>
-                    setRouting((current) =>
-                      section.id === 'default'
-                        ? { ...current, default_consumer: next }
-                        : {
-                            ...current,
-                            consumers: records(current.consumers).map((v) =>
-                              v.id === section.id ? next : v,
-                            ),
-                          },
-                    )
-                  }
-                />
-              </>
-            ) : (
-              <p>This consumer is no longer attached. Select another node.</p>
-            )}
+            <ValidationMessageScope value={!pending && !busy ? error : undefined}>
+              {section.kind === 'channel' ? (
+                <RoutingFields value={routing} onChange={editRouting} limitErrors={limitErrors} />
+              ) : activeConsumer ? (
+                <>
+                  {additional ? (
+                    <p className="channel-field-hint">
+                      Provider: {String(object(activeConsumer.provider).slug ?? 'unavailable')}.
+                      Agent destination and credentials remain attached to this consumer.
+                    </p>
+                  ) : null}
+                  <ConsumerPolicyFields
+                    path={activeConsumerPath}
+                    value={activeConsumer}
+                    onChange={(next) =>
+                      editRouting((current) =>
+                        section.id === 'default'
+                          ? { ...current, default_consumer: next }
+                          : {
+                              ...current,
+                              consumers: records(current.consumers).map((v) =>
+                                v.id === section.id ? next : v,
+                              ),
+                            },
+                      )
+                    }
+                  />
+                </>
+              ) : (
+                <p>This consumer is no longer attached. Select another node.</p>
+              )}
+            </ValidationMessageScope>
           </fieldset>
           {!pending ? (
-            <Button
-              type="submit"
-              disabled={
-                !writable ||
-                busy ||
-                invalidRoutingLimits ||
-                (section.kind === 'consumer' && !activeConsumer)
-              }
-            >
+            <Button type="submit" disabled={!writable || busy || invalidRouting}>
               {section.kind === 'channel' ? 'Save routing' : 'Save consumer policy'}
             </Button>
           ) : null}

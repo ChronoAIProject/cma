@@ -21,8 +21,10 @@ export function fieldError(error: string) {
     ? `HMAC ${Number(hmac[1]) + 1} ${hmac[2] === 'secret' ? 'secret' : 'key ID'}`
     : mcpUrl
       ? `Server ${Number(mcpUrl[1]) + 1} URL`
-      : /\/auth\/key_id$/.test(path)
-        ? 'HMAC key ID'
-        : (labels[path.split('/').at(-1)!] ?? 'Channel settings');
+      : /^\/routing\/(?:default_consumer|consumers\/\d+)\/name$/.test(path)
+        ? 'Consumer name'
+        : /\/auth\/key_id$/.test(path)
+          ? 'HMAC key ID'
+          : (labels[path.split('/').at(-1)!] ?? 'Channel settings');
   return { path, message: match[2]!, label };
 }
