@@ -278,3 +278,177 @@ test('LOCAL Operations Usage hidden chart tooltip does not overflow after deskto
   expect(boundary.unexpected).toEqual([]);
   expect(boundary.writes).toEqual([]);
 });
+
+const visibleScrollbarsTest = test.extend({
+  launchOptions: async ({ launchOptions, browserName }, provide) => {
+    await provide(
+      browserName === 'chromium'
+        ? {
+            ...launchOptions,
+            ignoreDefaultArgs: [
+              ...(Array.isArray(launchOptions.ignoreDefaultArgs)
+                ? launchOptions.ignoreDefaultArgs
+                : []),
+              '--hide-scrollbars',
+            ],
+          }
+        : launchOptions,
+    );
+  },
+});
+
+async function measureFilterLayout(scrollContainer: Locator) {
+  return scrollContainer.evaluate((container) => {
+    const form = container.querySelector<HTMLElement>('.usage-metric-filters')!;
+    const columns = getComputedStyle(form).gridTemplateColumns.trim();
+    const columnCount = columns.split(/\s+/).filter(Boolean).length;
+    return {
+      columns,
+      columnCount,
+      formWidth: Math.round(form.getBoundingClientRect().width * 10) / 10,
+      scrollsVertically: container.scrollHeight > container.clientHeight,
+      containerOverflow: container.scrollWidth - container.clientWidth,
+      documentOverflow: Math.max(
+        0,
+        document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      ),
+    };
+  });
+}
+
+visibleScrollbarsTest(
+  'LOCAL Usage filter form does not reflow after report completion at 375px',
+  async ({ page, baseURL }) => {
+    const { boundary } = await setupUsageRedesign(page, baseURL!, {
+      theme: 'dark',
+      measured: false,
+    });
+    let releaseReport!: () => void;
+    const reportGate = new Promise<void>((resolve) => {
+      releaseReport = resolve;
+    });
+    let reportRequested = false;
+    await page.route('**/api/v1/usage/metrics/reports**', async (route) => {
+      if (route.request().method() === 'POST' && !reportRequested) {
+        reportRequested = true;
+        await reportGate;
+      }
+      await route.fallback();
+    });
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto('/usage');
+    const dialog = page.getByRole('dialog', { name: 'Your usage' });
+    const body = dialog.locator('.modal__body');
+    await expect(dialog.locator('.usage-metrics[data-usage-state="pending"]')).toBeVisible();
+    await expect(dialog.getByText('Loading usage report…')).toBeVisible();
+
+    const pending = await measureFilterLayout(body);
+    expect(pending.scrollsVertically).toBe(false);
+    expect(pending.columnCount).toBe(1);
+    expect(pending.containerOverflow).toBe(0);
+    expect(pending.documentOverflow).toBe(0);
+
+    releaseReport();
+    await expect(dialog.locator('.usage-metrics[data-usage-state="committed"]')).toBeVisible();
+    await expect(
+      dialog
+        .getByRole('region', { name: 'Allocation comparison chart' })
+        .locator('.recharts-bar-rectangle'),
+    ).toHaveCount(3);
+    await expect.poll(async () => (await measureFilterLayout(body)).scrollsVertically).toBe(true);
+
+    const completed = await measureFilterLayout(body);
+    expect(completed.columnCount).toBe(pending.columnCount);
+    expect(completed.columns).toBe(pending.columns);
+    expect(completed.formWidth).toBe(pending.formWidth);
+    expect(completed.containerOverflow).toBe(0);
+    expect(completed.documentOverflow).toBe(0);
+    await expectReportFits(dialog);
+
+    for (const [width, height, expectedColumns] of [
+      [320, 812, 1],
+      [560, 812, 2],
+      [1440, 900, 4],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await expect
+        .poll(async () => (await measureFilterLayout(body)).columnCount)
+        .toBe(expectedColumns);
+      const layout = await measureFilterLayout(body);
+      expect(layout.containerOverflow).toBe(0);
+      expect(layout.documentOverflow).toBe(0);
+      await expectReportFits(dialog);
+    }
+
+    expect(boundary.errors).toEqual([]);
+    expect(boundary.unexpected).toEqual([]);
+    expect(boundary.writes).toEqual([]);
+  },
+);
+
+visibleScrollbarsTest(
+  'LOCAL Operations Usage filter form does not reflow after report completion at 375px',
+  async ({ page, baseURL }) => {
+    const boundary = new LocalStartup();
+    const metrics = new LocalUsageMetrics();
+    await boundary.route(page, baseURL!);
+    await metrics.session(page, ['use_own_sandboxes', 'read_all_sandboxes']);
+    await metrics.route(page);
+    await new LocalUsageFilterOptions().route(page);
+
+    let releaseReport!: () => void;
+    const reportGate = new Promise<void>((resolve) => {
+      releaseReport = resolve;
+    });
+    let reportRequested = false;
+    await page.route('**/api/v1/admin/usage/metrics/reports**', async (route) => {
+      if (route.request().method() === 'POST' && !reportRequested) {
+        reportRequested = true;
+        await reportGate;
+      }
+      await route.fallback();
+    });
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto('/operations?tab=sandboxes');
+    const scroll = page.locator('.operator-scroll');
+    await expect(page.locator('.usage-metrics[data-usage-state="pending"]')).toBeVisible();
+    await expect(page.getByText('Loading usage report…')).toBeVisible();
+
+    const pending = await measureFilterLayout(scroll);
+    expect(pending.columnCount).toBe(1);
+    expect(pending.containerOverflow).toBe(0);
+    expect(pending.documentOverflow).toBe(0);
+
+    releaseReport();
+    await expect(page.locator('.usage-metrics[data-usage-state="committed"]')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Research Sandbox', exact: true })).toBeVisible();
+    await expect.poll(async () => (await measureFilterLayout(scroll)).scrollsVertically).toBe(true);
+
+    const completed = await measureFilterLayout(scroll);
+    expect(completed.columnCount).toBe(pending.columnCount);
+    expect(completed.columns).toBe(pending.columns);
+    expect(completed.formWidth).toBe(pending.formWidth);
+    expect(completed.containerOverflow).toBe(0);
+    expect(completed.documentOverflow).toBe(0);
+
+    for (const [width, height, expectedColumns] of [
+      [320, 812, 1],
+      [560, 812, 2],
+      [1440, 900, 7],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await expect
+        .poll(async () => (await measureFilterLayout(scroll)).columnCount)
+        .toBe(expectedColumns);
+      const layout = await measureFilterLayout(scroll);
+      expect(layout.containerOverflow).toBe(0);
+      expect(layout.documentOverflow).toBe(0);
+    }
+
+    expect(boundary.errors).toEqual([]);
+    expect(boundary.unexpected).toEqual([]);
+    expect(boundary.writes).toEqual([]);
+  },
+);
