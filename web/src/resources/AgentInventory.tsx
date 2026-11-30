@@ -9,6 +9,7 @@ import type {
 } from '@cma/client';
 import type { ResourceViewsClient } from './client';
 import { useAuthorizedRead } from './useAuthorizedRead';
+import { useAgentInventoryRefresh } from './AgentInventoryRefresh';
 import { creationLabels } from '../agent/provenance';
 import { statusLabel } from '../vocabulary/status';
 import { Button } from '../ui/Button';
@@ -105,6 +106,8 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
     [client, options, cursor],
   );
   const inventory = useAuthorizedRead(read);
+  const scope = scopeValue(organization, shared);
+  const refresh = useAgentInventoryRefresh(scope, inventory.reload);
   const readChoices = useMemo(
     () => async (signal: AbortSignal) => ({
       value: (await client.resourceAccess.organizations({ signal })).items,
@@ -135,7 +138,7 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
     client,
     'agent',
     page?.items.map((row) => row.agent_id) ?? [],
-    scopeValue(organization, shared),
+    scope,
   );
   return (
     <section className="agent-inventory" aria-labelledby="inventory-title">
@@ -152,12 +155,12 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
           title="Agents"
           headingId="inventory-title"
           description="Find an Agent by how it was created, what it is doing now, or whether it is linked to a chat channel."
-          actions={<Button onClick={inventory.reload}>Refresh</Button>}
+          actions={<Button onClick={refresh}>Refresh</Button>}
         />
         <div className="agent-inventory__filters">
           <Picker
             label="Resource scope"
-            value={scopeValue(organization, shared)}
+            value={scope}
             options={scopes}
             onChange={(value) => onNavigate(scopeRoute(value))}
           />
@@ -211,7 +214,7 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
         {inventory.state.status === 'error' ? (
           <div role="alert">
             <p>{inventory.state.message}</p>
-            <Button onClick={inventory.reload}>Try again</Button>
+            <Button onClick={refresh}>Try again</Button>
           </div>
         ) : null}
         {page === undefined ? null : (
