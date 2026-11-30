@@ -89,11 +89,11 @@ impl AgentSandboxPools {
         let mut expected_template = desired.clone();
         expected_template.metadata.uid = Some(binding.template_uid.clone());
         let desired_pool = if let Some(pool) = &pool {
-            let desired_pool =
-                model::pool(&config, &binding.spec, &expected_template, target(pool)?)?;
             if pool.uid().as_deref() != Some(&binding.uid) {
                 return Err(crate::AdapterError::NativePoolBindingUidMismatch);
             }
+            let desired_pool =
+                model::pool(&config, &binding.spec, &expected_template, target(pool)?)?;
             model::verify_identity(pool, &desired_pool)?;
             authority(pool)?;
             if template.is_none() {

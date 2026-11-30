@@ -71,7 +71,7 @@ impl AgentSandboxPools {
         adopted_claims: &[NativePoolClaim],
         terminal_claim_uids: &BTreeSet<String>,
     ) -> Result<NativePoolDrainStatus> {
-        let (_, pool) = self.retirement_definitions(binding).await?;
+        let pool = self.read_spare_drain_pool(binding).await?;
         let mut deleted_pool = false;
         if let Some(pool) = pool {
             retirement_marker(&pool)?;
@@ -93,6 +93,7 @@ impl AgentSandboxPools {
                     return Ok(status);
                 }
             }
+            self.retirement_definitions(binding).await?;
             let inventory = self.drain_inventory(binding, homes, adopted_claims).await?;
             let (_, current) = self.retirement_definitions(binding).await?;
             if let Some(current) = current {
@@ -140,6 +141,7 @@ impl AgentSandboxPools {
         }
         // The SandboxWarmPool is confirmed absent; re-read complete inventory so
         // every orphaned spare is deleted with its fresh UID and resourceVersion.
+        self.retirement_definitions(binding).await?;
         let inventory = self.drain_inventory(binding, homes, adopted_claims).await?;
         let (_, current) = self.retirement_definitions(binding).await?;
         if current.is_some() {

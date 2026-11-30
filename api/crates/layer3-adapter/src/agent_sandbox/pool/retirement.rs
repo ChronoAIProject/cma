@@ -230,17 +230,19 @@ impl AgentSandboxPools {
         );
         let template = template.map_err(api_error)?;
         if let Some(actual) = &template {
-            verify_definition(actual, &desired_template, &binding.template_uid)?;
+            verify_definition_uid(actual, &binding.template_uid)?;
+            verify_definition(actual, &desired_template)?;
         }
         let pool = pool.map_err(api_error)?;
         if let Some(actual) = &pool {
+            verify_definition_uid(actual, &binding.uid)?;
             let desired = model::pool(
                 &config,
                 &binding.spec,
                 &desired_template,
                 management::target(actual)?,
             )?;
-            verify_definition(actual, &desired, &binding.uid)?;
+            verify_definition(actual, &desired)?;
             if template.is_none() {
                 return Err(rejected("native pool still references a missing template"));
             }
@@ -274,10 +276,14 @@ fn retirement_target(pool: &DynamicObject) -> Result<bool> {
     Ok(management::target(pool)? == 0)
 }
 
-fn verify_definition(actual: &DynamicObject, desired: &DynamicObject, uid: &str) -> Result<()> {
+fn verify_definition_uid(actual: &DynamicObject, uid: &str) -> Result<()> {
     if actual.uid().as_deref() != Some(uid) {
         return Err(crate::AdapterError::NativePoolBindingUidMismatch);
     }
+    Ok(())
+}
+
+fn verify_definition(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
     let mut observed = actual.clone();
     observed.metadata.deletion_timestamp = None;
     model::verify(&observed, desired)

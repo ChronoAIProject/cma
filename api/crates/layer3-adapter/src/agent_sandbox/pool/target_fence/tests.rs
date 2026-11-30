@@ -280,3 +280,46 @@ async fn operator_repairs_drift_only_for_a_newer_matching_or_zero_target() {
         AdapterError::NativePoolBindingUidMismatch,
     );
 }
+
+#[tokio::test]
+async fn replaced_pool_uid_is_reported_before_its_invalid_replicas() {
+    let fixture = Fixture::new().await;
+    let binding = fixture.client.configure(&spec(), 0).await.unwrap().binding;
+    fixture.edit("sandboxwarmpools", &binding.name, |row| {
+        row["metadata"]["uid"] = json!("replacement-pool");
+        row["spec"]["replicas"] = json!(1001);
+    });
+    fixture.state.lock().unwrap().calls.clear();
+    let error = AdapterError::NativePoolBindingUidMismatch;
+    assert_eq!(
+        fixture
+            .client
+            .resize_operator_fenced(&binding, &target(2, 0))
+            .await
+            .unwrap_err(),
+        error
+    );
+    assert_eq!(
+        fixture
+            .client
+            .retire_pool_outcome(&binding, &[])
+            .await
+            .unwrap_err(),
+        error
+    );
+    assert_eq!(
+        fixture
+            .client
+            .request_spare_drain(&binding, &[], &[])
+            .await
+            .unwrap_err(),
+        error
+    );
+    assert!(fixture
+        .state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .all(|(call, _)| call.starts_with("GET ")));
+}

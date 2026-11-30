@@ -50,12 +50,31 @@ async fn zero_spares_ignores_retained_spec_drift_and_defers_exact_termination() 
             .unwrap()
             .remove("agents.x-k8s.io/claim-uid");
     }
+    // A historical definition may have drifted after the pool stopped admitting.
+    fixture.edit("sandboxtemplates", &binding.template_name, |template| {
+        template["spec"]["podTemplate"]["spec"]["containers"][0]["image"] = json!("new-image");
+    });
     let observe = || {
         fixture
             .client
             .request_spare_drain(binding, std::slice::from_ref(&home), &[])
     };
     assert_eq!(observe().await.unwrap(), NativePoolDrainStatus::Confirmed);
+    fixture.edit("sandboxclaims", &claim.name, |observed| {
+        observed["metadata"]["deletionTimestamp"] = json!("2026-01-01T00:00:00Z");
+    });
+    assert_eq!(observe().await.unwrap(), NativePoolDrainStatus::Pending);
+    fixture.edit("sandboxclaims", &claim.name, |observed| {
+        observed["metadata"]
+            .as_object_mut()
+            .unwrap()
+            .remove("deletionTimestamp");
+        observed["metadata"]["uid"] = json!("replaced-claim");
+    });
+    assert!(observe().await.is_err());
+    fixture.edit("sandboxclaims", &claim.name, |observed| {
+        observed["metadata"]["uid"] = json!(claim.uid);
+    });
     {
         let mut state = fixture.state.lock().unwrap();
         let member = state.rows.get_mut(MEMBER).unwrap();

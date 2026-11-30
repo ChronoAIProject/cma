@@ -8,7 +8,8 @@ use super::{
         assignment_names, has_spare_dependents, prove_detached_from_pool, prove_unclaimed_spare,
     },
     AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest,
-    NativePoolDrainStatus, Result, OWNER_LABEL,
+    NativePoolDrainStatus, NativePoolHomeOrigin, Result, API_VERSION, DIGEST_ANNOTATION,
+    NATIVE_HOME_ANNOTATION, OWNER_LABEL,
 };
 use crate::{AdapterError, HomeVolumeAttachment};
 use kube::{api::DynamicObject, ResourceExt};
@@ -16,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 struct Retained<'a> {
     claim: &'a NativePoolClaim,
-    home: Option<&'a super::NativePoolHomeOrigin>,
+    home: Option<&'a NativePoolHomeOrigin>,
     terminal: bool,
 }
 
@@ -35,12 +36,16 @@ impl AgentSandboxPools {
             return Err(rejected("native drain homes exceed their bound"));
         }
         let snapshot = self.retirement_inventory_snapshot().await?;
-        let retained = self.drain_retained(binding, homes, adopted_claims, terminal_claim_uids)?;
+        let Some(origins) = self.observe_home_origins(homes, &snapshot)? else {
+            return Ok(Some(NativePoolDrainStatus::Pending));
+        };
+        let retained =
+            self.drain_retained(binding, &origins, adopted_claims, terminal_claim_uids)?;
         let status = self.verify_zero_spares(binding, &retained, &snapshot)?;
         let Some(status) = status else {
             return Ok(None);
         };
-        let (_, current) = self.retirement_definitions(binding).await?;
+        let current = self.read_spare_drain_pool(binding).await?;
         let Some(current) = current else {
             return Ok(Some(NativePoolDrainStatus::Pending));
         };
@@ -62,32 +67,115 @@ impl AgentSandboxPools {
         Ok(Some(status))
     }
 
-    fn drain_retained<'a>(
+    // The marked, read-only observation uses the original pool metadata.
+    // The later mutation path still verifies the complete pool and template.
+    pub(super) async fn read_spare_drain_pool(
         &self,
         binding: &NativePoolBinding,
-        homes: &'a [HomeVolumeAttachment],
-        claims: &'a [NativePoolClaim],
-        terminal_claim_uids: &BTreeSet<String>,
-    ) -> Result<Vec<Retained<'a>>> {
-        let mut retained = Vec::new();
+    ) -> Result<Option<DynamicObject>> {
+        let digest = model::policy_digest(
+            &self.config.namespace,
+            &self.config.deployment,
+            &binding.pod_policy,
+            &binding.spec,
+        )?;
+        if binding.config_sha256 != digest
+            || binding.name != model::pool_name(&digest)
+            || binding.template_name != format!("cma-template-{}", &digest[..48])
+            || ![&binding.uid, &binding.template_uid]
+                .into_iter()
+                .all(|uid| super::super::model::dns_label(uid))
+        {
+            return Err(rejected("native retirement binding has another authority"));
+        }
+        let pool = self
+            .pools
+            .get_opt(&binding.name)
+            .await
+            .map_err(super::api_error)?;
+        if let Some(pool) = &pool {
+            if pool.uid().as_deref() != Some(binding.uid.as_str()) {
+                return Err(AdapterError::NativePoolBindingUidMismatch);
+            }
+            if pool.name_any() != binding.name
+                || pool.namespace().as_deref() != Some(self.config.namespace.as_str())
+                || pool.types.as_ref().is_none_or(|types| {
+                    types.api_version != API_VERSION || types.kind != "SandboxWarmPool"
+                })
+                || pool.labels().get(OWNER_LABEL) != Some(&self.config.deployment)
+                || pool.annotations().get(DIGEST_ANNOTATION) != Some(&binding.config_sha256)
+                || pool.resource_version().as_deref().is_none_or(str::is_empty)
+                || !super::retirement_inventory::owners(pool).is_empty()
+            {
+                return Err(rejected("native retirement pool metadata changed"));
+            }
+        }
+        Ok(pool)
+    }
+
+    fn observe_home_origins(
+        &self,
+        homes: &[HomeVolumeAttachment],
+        snapshot: &RetirementInventory,
+    ) -> Result<Option<Vec<NativePoolHomeOrigin>>> {
+        let mut origins = Vec::new();
         for home in homes {
             home.validate_for(&home.request.sandbox_id)?;
-            let origin = home
-                .receipt
-                .native_authority
-                .as_deref()
-                .ok_or_else(|| rejected("native drain home authority is absent"))?;
+            let origin = if let Some(origin) = &home.receipt.native_authority {
+                (**origin).clone()
+            } else {
+                // Legacy storage persists its lineage on the detached PVC.
+                let Some(volume) = original(
+                    &snapshot.volumes,
+                    &home.receipt.storage_reference,
+                    &home.receipt.storage_generation,
+                )?
+                else {
+                    return Ok(None);
+                };
+                let encoded = volume
+                    .annotations()
+                    .get(NATIVE_HOME_ANNOTATION)
+                    .filter(|encoded| encoded.len() <= 128 * 1024)
+                    .ok_or_else(|| rejected("native drain legacy home authority is absent"))?;
+                let origin: NativePoolHomeOrigin = serde_json::from_str(encoded)
+                    .map_err(|_| rejected("native drain legacy home authority is invalid"))?;
+                if origin.pvc_uid != home.receipt.storage_generation
+                    || origin.storage_reference()? != home.receipt.storage_reference
+                    || !super::retirement_inventory::owners(volume).is_empty()
+                {
+                    return Err(rejected("native drain legacy home authority changed"));
+                }
+                let mut observed = volume.clone();
+                observed.metadata.deletion_timestamp = None;
+                self.volume_candidate(&observed, &origin, true)?;
+                origin
+            };
             origin.validate_for(
                 &self.config.namespace,
                 &self.config.deployment,
                 &home.request,
             )?;
-            retained.push(Retained {
+            origins.push(origin);
+        }
+        Ok(Some(origins))
+    }
+
+    fn drain_retained<'a>(
+        &self,
+        binding: &NativePoolBinding,
+        origins: &'a [NativePoolHomeOrigin],
+        claims: &'a [NativePoolClaim],
+        terminal_claim_uids: &BTreeSet<String>,
+    ) -> Result<Vec<Retained<'a>>> {
+        let mut retained: Vec<_> = origins
+            .iter()
+            .map(|origin| Retained {
                 claim: &origin.claim,
                 home: Some(origin),
                 terminal: false,
-            });
-        }
+            })
+            .collect();
         retained.extend(claims.iter().map(|claim| Retained {
             claim,
             home: None,
@@ -169,7 +257,9 @@ impl AgentSandboxPools {
             };
             if let Some(claim) = claim {
                 let desired = model::claim(&self.config, &entry.claim.request)?;
-                claims::verify_claim(claim, &desired)?;
+                let mut observed = claim.clone();
+                observed.metadata.deletion_timestamp = None;
+                claims::verify_claim(&observed, &desired)?;
                 if claims::receipt(&entry.claim.request, claim)?
                     .sandbox_name
                     .as_deref()

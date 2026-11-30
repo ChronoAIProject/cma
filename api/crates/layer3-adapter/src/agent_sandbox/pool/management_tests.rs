@@ -420,7 +420,7 @@ async fn pool_drift_observation_preserves_uid_retirement_and_healthy_plan_author
             .client
             .observe_admitting_pool(&first, &target, true)
             .await,
-        Err(crate::AdapterError::Rejected(_))
+        Err(crate::AdapterError::NativePoolBindingUidMismatch)
     ));
     fixture.edit("sandboxwarmpools", &first.name, |row| {
         row["metadata"]["uid"] = json!(first.uid);
