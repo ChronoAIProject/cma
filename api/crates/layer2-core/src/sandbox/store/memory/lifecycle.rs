@@ -245,7 +245,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             || state
                 .agents
                 .values()
-                .any(|agent| &agent.sandbox_id == id && agent.conversation.turn_timeout.is_some())
+                .any(|agent| &agent.sandbox_id == id && agent.blocks_retired_sandbox_purge())
             || sandbox.revision != expected_revision
             || sandbox.status != SandboxStatus::Retired
             || !sandbox.credential.revoke_debt.is_empty()
