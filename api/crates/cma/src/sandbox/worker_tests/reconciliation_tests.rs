@@ -42,7 +42,8 @@ pub(super) async fn active_with_exact_image(harness: &Harness) -> (Sandbox, Syst
 #[tokio::test]
 async fn runtime_loss_restores_verified_image_and_holds_historical_unknowns() {
     use layer2_core::sandbox::store::{
-        SandboxReconciliationStore, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
+        SandboxEventStore, SandboxReconciliationStore, SandboxRuntimeLossOutcome,
+        SandboxRuntimeLossRequest,
     };
 
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
@@ -105,7 +106,35 @@ async fn runtime_loss_restores_verified_image_and_holds_historical_unknowns() {
 
     // Loading the same row without the loss receipt models an old writer.
     let historical = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-    historical.store.create_sandbox(recovering).await.unwrap();
+    let mut imported = recovering.clone();
+    imported.revision = 1;
+    historical
+        .store
+        .create_sandbox(imported.clone())
+        .await
+        .unwrap();
+    while imported.revision < recovering.revision {
+        let previous = imported.revision;
+        imported.revision += 1;
+        historical
+            .store
+            .save_sandbox(previous, imported.clone())
+            .await
+            .unwrap();
+    }
+    for event in harness
+        .store
+        .sandbox_events(&active.id, 0, 100)
+        .await
+        .unwrap()
+    {
+        historical
+            .store
+            .append_sandbox_event(&active.id, event.appended_at, event.kind)
+            .await
+            .unwrap();
+    }
+    assert_eq!(historical.stored(&active.id).await, recovering);
     let worker = historical.worker_with_runtime_image(
         "historical",
         fresh_adapter(&historical, Some(&newer)),

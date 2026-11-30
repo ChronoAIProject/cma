@@ -137,9 +137,14 @@ impl SandboxWorker {
         }
         let mut spec = sandbox_spec(&sandbox, &self.config.deployment_id)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        if let Some(target) = recovery_image
+        // A retained resume renders the original image from its adoption
+        // request and requires the original specification to match exactly.
+        let replacement_image = recovery_image
             .as_deref()
-            .or(sandbox.admitted_runtime_update_target())
+            .filter(|_| sandbox.lifecycle.suspended_runtime.is_none());
+        if let Some(target) = sandbox
+            .admitted_runtime_update_target()
+            .or(replacement_image)
         {
             spec.runtime_image = Some(target.into());
         }
