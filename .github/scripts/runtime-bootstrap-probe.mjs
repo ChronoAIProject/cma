@@ -326,6 +326,10 @@ export async function assertRetiredRoutes(base, token) {
     assert.equal(response.status, 404);
     await response.arrayBuffer();
   }
+  const legacyOwner = base + '/runtime/agents/ci-slot/manager-ownership/' + 'legacy';
+  const response = await requestHttp(legacyOwner, {}, token);
+  assert.equal(response.status, 404);
+  await response.arrayBuffer();
 }
 
 export async function bootstrapProbe(onStage = () => {}) {
