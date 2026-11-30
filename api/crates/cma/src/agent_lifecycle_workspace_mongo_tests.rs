@@ -100,9 +100,23 @@ async fn c1b_ordinary_create_replays_composed_failure() {
         .await
         .unwrap();
 
-    let terminal = submit().await;
-    assert!(terminal.0.is_client_error() || terminal.0.is_server_error());
-    assert_eq!(submit().await, terminal);
+    let row = database
+        .collection::<mongodb::bson::Document>("agent_lifecycle_operations")
+        .find_one(doc! { "_id": id, "owner": "owner" })
+        .await
+        .unwrap()
+        .unwrap();
+    let receipt = row.get_document("terminal_receipt").unwrap();
+    assert_eq!(
+        receipt.get_i32("status").unwrap(),
+        i32::from(StatusCode::CONFLICT.as_u16())
+    );
+    let expected = receipt.get_binary_generic("body").unwrap();
+    for _ in 0..2 {
+        let (status, body) = submit().await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body.as_ref(), expected.as_slice());
+    }
     assert!(operations.claim(id).await.unwrap().is_none());
     let stored = operations
         .read_for_owner(&SubjectId::new("owner"), id)
