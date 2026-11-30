@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime};
 
 mod cancellation;
 mod publication_tests;
+mod retiring_runtime;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
