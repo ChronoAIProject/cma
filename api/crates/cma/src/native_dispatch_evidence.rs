@@ -2,7 +2,7 @@
 
 use layer3_adapter::{
     agent_sandbox::{
-        verify_native_pool_dispatch_identity, NativePoolAuditRequest, DISPATCH_MARKER_ANNOTATION,
+        verify_native_pool_dispatch_result, NativePoolAuditRequest, DISPATCH_MARKER_ANNOTATION,
     },
     HomeVolumeScope,
 };
@@ -279,7 +279,7 @@ fn matches_request(
         identity(&event.object) == Some((uid, version))
             && (verb != "patch" || request.receiver_uid.as_deref() == Some(uid))
             && version != watch.checkpoint
-            && verify_native_pool_dispatch_identity(
+            && verify_native_pool_dispatch_result(
                 kind,
                 request,
                 &completion.request,
