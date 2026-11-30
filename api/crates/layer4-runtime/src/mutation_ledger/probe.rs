@@ -65,6 +65,7 @@ pub(crate) async fn run(directory: &Path) -> Result<()> {
 
     let child: MutationPermit = accepted(ledger.admit_mutation(1, operation_for_slot()).await)?;
     accepted(ledger.begin_mutation(&child).await)?;
+    verify_purge_evidence(&ledger).await?;
     let remove = operation_for_removal(workspace);
     let removal = accepted(ledger.admit_mutation(u64::MAX, remove).await)?;
     if ledger
@@ -143,4 +144,47 @@ fn operation_for_slot() -> Mutation {
 
 fn operation_for_removal(scope: MutationScope) -> Mutation {
     make_operation(scope, "remove", Descendants::Invalidate)
+}
+
+async fn verify_purge_evidence(ledger: &Ledger) -> Result<()> {
+    use layer3_adapter::{wire::v4::PurgeAgentSlotReceipt, AgentSlot};
+    use sha2::{Digest, Sha256};
+
+    let request = make_operation(
+        MutationScope::AgentSlot {
+            workspace: "probe-workspace".into(),
+            slot: "probe-purge".into(),
+        },
+        "purge_agent_slot",
+        Descendants::Preserve,
+    );
+    let receipt = PurgeAgentSlotReceipt {
+        rt_op_id: request.rt_op_id.clone(),
+        slot: AgentSlot::new("probe-purge"),
+    };
+    let permit = accepted(ledger.admit_mutation(1, request.clone()).await)?;
+    accepted(ledger.begin_mutation(&permit).await)?;
+    accepted(
+        ledger
+            .finish_mutation(
+                &permit,
+                MutationOutcome::Completed {
+                    receipt: serde_json::to_value(&receipt).map_err(|_| invalid())?,
+                },
+            )
+            .await,
+    )?;
+    let store = ledger.store_id().await?;
+    let evidence = ledger
+        .read_bounded_retirement_evidence(store.clone(), request.clone())
+        .await?;
+    let bytes = evidence.encode()?;
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let readback = retirement_inventory::BoundedRetirementEvidence::decode_verified(
+        &bytes, &digest, &store, &request,
+    )?;
+    if readback.receipt() != &receipt || readback.active_revision() != evidence.active_revision() {
+        return Err(invalid());
+    }
+    Ok(())
 }

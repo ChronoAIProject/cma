@@ -127,8 +127,8 @@ fn add(total: &mut i64, value: i64) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-pub(in crate::mutation_ledger) mod fixture {
+/// Reproduce the historical accounting only in explicitly created probe stores.
+pub(in crate::mutation_ledger) mod historical_sample {
     use rusqlite::{params, Connection, OptionalExtension};
 
     use super::{invalid, storage_error, Result, HISTORICAL_OUTCOME_BYTES as OUTCOME};
