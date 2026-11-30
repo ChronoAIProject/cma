@@ -244,6 +244,13 @@ async fn exercise_restart(phase: &str) {
         prompts.lock().unwrap().len(),
         usize::from(phase != "queued")
     );
+    let admitted_message = harness
+        .stored(&identity)
+        .await
+        .conversation
+        .first_message
+        .unwrap();
+    assert_eq!(admitted_message.text, original);
     harness.registry.fence(&identity, None, u64::MAX);
     drop(service);
     replace_worker(&mut harness, &client, &database, "task-after-restart").await;
@@ -266,6 +273,29 @@ async fn exercise_restart(phase: &str) {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let detail = first_message(&restarted, &identity).await;
+    let retained_message = harness
+        .stored(&identity)
+        .await
+        .conversation
+        .first_message
+        .unwrap();
+    assert_eq!(retained_message.text, original);
+    assert_eq!(retained_message.origin_key, admitted_message.origin_key);
+    assert_eq!(
+        retained_message.payload_sha256,
+        admitted_message.payload_sha256
+    );
+    if phase != "queued" {
+        assert_eq!(retained_message.attempt, admitted_message.attempt);
+        assert_eq!(
+            retained_message.dispatch_generation,
+            admitted_message.dispatch_generation
+        );
+        assert_eq!(
+            retained_message.turn_sequence,
+            admitted_message.turn_sequence
+        );
+    }
     assert_eq!(detail["first_message"]["purpose"], "task");
     assert_eq!(
         detail["first_message"]["state"],

@@ -100,6 +100,28 @@ async fn schedule_missing_binds_ordinary_revision_and_distinguishes_recovery_err
     let registry = LiveAgentRegistry::default();
     let (agent, target) = working_agent(&store).await;
 
+    let current = handler(
+        store.clone(),
+        Ok(ReconnectAction::Ordinary {
+            expected_revision: agent.revision,
+        }),
+    );
+    let mut replaced = AgentRuntimeTarget {
+        runtime_generation: target.runtime_generation + 1,
+        ..target.clone()
+    };
+    assert_eq!(
+        current.schedule_missing(&replaced, &registry).await,
+        MissingRecovery::Superseded
+    );
+    replaced.runtime_generation = target.runtime_generation;
+    replaced.conversation_id = "different-conversation".into();
+    assert_eq!(
+        current.schedule_missing(&replaced, &registry).await,
+        MissingRecovery::Superseded
+    );
+    assert_eq!(store.get_agent(&agent.id).await.unwrap().unwrap(), agent);
+
     // Stale or mismatched Ordinary revision never schedules PublishConnection.
     let stale = handler(
         store.clone(),
