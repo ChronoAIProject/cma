@@ -126,9 +126,7 @@ pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
         custom_durable_execution_enabled: Some(state.custom_durable_execution_enabled),
         response_recovery_providers: Some(state.providers.response_recovery_providers()),
         native_lark_writes_enabled: Some(
-            state.native_lark_writes_enabled
-                && state.native_lark_admission_enabled
-                && state.multi_consumer_writes_enabled,
+            state.native_lark_writes_enabled && state.native_lark_admission_enabled,
         ),
         native_lark_controls_enabled: Some(
             state.native_lark_controls_enabled
@@ -146,26 +144,22 @@ pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
         ),
         native_telegram_message_events_enabled: Some(
             state.native_telegram_message_events_writes_enabled
-                && state.native_telegram_durable_admission_enabled
-                && state.multi_consumer_writes_enabled,
+                && state.native_telegram_durable_admission_enabled,
         ),
         native_telegram_member_joins_enabled: Some(state.telegram_member_join_authoring()),
         relay_telegram_member_joins_enabled: Some(state.relay_telegram_member_join_authoring()),
         native_telegram_topic_lifecycle_enabled: Some(
             state.native_telegram_topic_lifecycle_enabled
-                && state.native_telegram_durable_admission_enabled
-                && state.multi_consumer_writes_enabled,
+                && state.native_telegram_durable_admission_enabled,
         ),
         native_telegram_topic_creation_enabled: Some(
             state.native_telegram_topic_creation_enabled
-                && state.native_telegram_durable_admission_enabled
-                && state.multi_consumer_writes_enabled,
+                && state.native_telegram_durable_admission_enabled,
         ),
         native_telegram_general_topic_lifecycle_enabled: Some(
             state.native_telegram_general_topic_lifecycle_enabled
                 && state.native_telegram_topic_lifecycle_enabled
-                && state.native_telegram_durable_admission_enabled
-                && state.multi_consumer_writes_enabled,
+                && state.native_telegram_durable_admission_enabled,
         ),
         native_discord_thread_history_enabled: Some(state.native_discord_thread_history_enabled),
         native_lark_conversation_history_enabled: Some(
@@ -198,13 +192,10 @@ pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
         native_whatsapp_groups_writes_enabled: Some(
             state.native_whatsapp_groups_writes_enabled
                 && state.native_whatsapp_writes_enabled
-                && state.native_whatsapp_admission_enabled
-                && state.multi_consumer_writes_enabled,
+                && state.native_whatsapp_admission_enabled,
         ),
-        native_whatsapp_auto_activation_enabled: Some(
-            state.native_whatsapp_admission_enabled && state.multi_consumer_writes_enabled,
-        ),
-        dynamic_sources_writes_enabled: state.dynamic_sources_writes_enabled,
+        native_whatsapp_auto_activation_enabled: Some(state.native_whatsapp_admission_enabled),
+        dynamic_sources_writes_enabled: true,
         outbound_messages_writes_enabled: Some(state.outbound_messages_writes_enabled),
         native_media_writes_enabled: Some(
             state
@@ -215,8 +206,8 @@ pub(super) fn view(state: &ManagementState) -> RelayAuthoringCapabilities {
         relay_raw_verification_writes_enabled: state.relay_raw_verification_writes_enabled,
         lark_resource_writes_enabled: Some(state.lark_resource_writes_enabled),
         lark_message_effects_writes_enabled: Some(state.lark_message_effects_writes_enabled),
-        multi_consumer_writes_enabled: state.multi_consumer_writes_enabled,
-        native_bot_mentions_writes_enabled: state.native_bot_mentions_writes_enabled,
+        multi_consumer_writes_enabled: true,
+        native_bot_mentions_writes_enabled: true,
         thread_contract_writes_enabled: state.thread_contract_writes_enabled,
         platforms,
     }

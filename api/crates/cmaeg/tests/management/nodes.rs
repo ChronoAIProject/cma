@@ -26,12 +26,11 @@ struct Nodes {
     record_id: String,
 }
 impl Nodes {
-    async fn start(writes: bool) -> Self {
+    async fn start() -> Self {
         let provider = FakeProvider::start(FakeProviderConfig::default()).await;
         let cma = FakeCma::start(false).await;
         let nyxid = FakeNyxid::start().await;
-        let mut state = management_state(&provider, &cma, &nyxid, key_ring(1));
-        state.multi_consumer_writes_enabled = writes;
+        let state = management_state(&provider, &cma, &nyxid, key_ring(1));
         let (channel_id, record_id) = seed(&cma);
         let (base, stop, task) = serve_app(state).await;
         Self {
@@ -141,7 +140,7 @@ async fn assert_status(response: reqwest::Response, status: u16) -> Value {
 
 #[tokio::test]
 async fn producer_check_is_owner_fenced_configuration_only_and_has_no_provider_side_effects() {
-    let fixture = Nodes::start(true).await;
+    let fixture = Nodes::start().await;
     let before = fixture.cma.records()[&fixture.record_id].clone();
     for (token, index, status) in [("token-bob", 0, 404), ("token-alice", 99, 404)] {
         assert_status(
@@ -195,7 +194,7 @@ async fn producer_check_is_owner_fenced_configuration_only_and_has_no_provider_s
 
 #[tokio::test]
 async fn consumer_test_uses_only_selected_binding_credential_and_isolated_conversation() {
-    let fixture = Nodes::start(true).await;
+    let fixture = Nodes::start().await;
     for (token, consumer, status) in [
         ("token-bob", REVIEWER, 404),
         ("token-alice", "csm_00000000000c", 404),
@@ -277,7 +276,7 @@ async fn consumer_test_uses_only_selected_binding_credential_and_isolated_conver
 
 #[tokio::test]
 async fn routing_edit_preserves_secrets_profiles_binding_identities_and_stale_cas() {
-    let fixture = Nodes::start(true).await;
+    let fixture = Nodes::start().await;
     let before = fixture.stored();
     let blob = fixture.cma.records()[&fixture.record_id].blob.clone();
     let mut request = fixture.routing_request(1);
@@ -330,7 +329,7 @@ async fn routing_edit_preserves_secrets_profiles_binding_identities_and_stale_ca
 
 #[tokio::test]
 async fn immediately_committed_identical_routing_replay_confirms_without_writing_again() {
-    let fixture = Nodes::start(true).await;
+    let fixture = Nodes::start().await;
     let mut request = fixture.routing_request(1);
     request["routing"]["max_targets"] = 2.into();
     assert_status(fixture.update("token-alice", &request).await, 200).await;
@@ -356,7 +355,7 @@ async fn immediately_committed_identical_routing_replay_confirms_without_writing
 
 #[tokio::test]
 async fn routing_policy_cannot_add_remove_reorder_or_replace_consumer_binding_and_credentials() {
-    let fixture = Nodes::start(true).await;
+    let fixture = Nodes::start().await;
     let original = fixture.routing_request(1);
     let before = fixture.cma.records()[&fixture.record_id].clone();
     for mutation in [
@@ -388,26 +387,6 @@ async fn routing_policy_cannot_add_remove_reorder_or_replace_consumer_binding_an
         );
         assert_eq!(fixture.cma.records()[&fixture.record_id].blob, before.blob);
     }
-    assert!(fixture.provider.requests().is_empty());
-    fixture.close().await;
-}
-
-#[tokio::test]
-async fn disabled_routing_write_gate_retains_existing_policy_without_allowing_changes() {
-    let fixture = Nodes::start(false).await;
-    let before = fixture.cma.records()[&fixture.record_id].clone();
-    let mut request = fixture.routing_request(1);
-    request["routing"]["max_targets"] = 2.into();
-    let body = assert_status(fixture.update("token-alice", &request).await, 400).await;
-    assert!(body["detail"]
-        .as_str()
-        .unwrap()
-        .contains("multi_consumer_disabled"));
-    assert_eq!(fixture.cma.records()[&fixture.record_id].blob, before.blob);
-    assert_eq!(
-        fixture.cma.records()[&fixture.record_id].version,
-        before.version
-    );
     assert!(fixture.provider.requests().is_empty());
     fixture.close().await;
 }

@@ -45,7 +45,6 @@ pub use media::{
     CMAEG_MEDIA_RATE_PER_MINUTE, CMAEG_MEDIA_RESPONSE_BYTES, CMAEG_MEDIA_TOOL_PROVIDERS,
 };
 pub use native_discord::NativeDiscordConfig;
-pub(crate) use routing::github_writes_enabled;
 pub use routing::{RoutingConfig, CMAEG_NON_HUMAN_PROVIDERS};
 pub use service_account::*;
 pub use stt::*;
@@ -165,14 +164,10 @@ pub struct Config {
     pub management: ManagementConfig,
     pub cma_service_account: Option<ServiceAccountConfig>,
     pub channel_cache: ChannelCacheConfig,
-    pub github_enabled: bool,
     pub managed_telegram_setup_enabled: bool,
-    pub native_bot_mentions_writes_enabled: bool,
     /// Allows new thread contracts only after every reader supports them.
     pub thread_contract_writes_enabled: bool,
-    pub multi_consumer_writes_enabled: bool,
     pub profile_revisions_enabled: bool,
-    pub dynamic_sources_writes_enabled: bool,
     pub relay_raw_verification_writes_enabled: bool,
     pub lark_resource_writes_enabled: bool,
     pub native_lark_writes_enabled: bool,
@@ -294,21 +289,11 @@ impl Config {
             management,
             cma_service_account: ServiceAccountConfig::from_env()?,
             channel_cache: ChannelCacheConfig::from_env()?,
-            github_enabled: github_writes_enabled()?,
-            native_bot_mentions_writes_enabled: routing::write_flag(
-                "CMAEG_NATIVE_BOT_MENTIONS_WRITES_ENABLED",
-            )?,
             thread_contract_writes_enabled: routing::write_flag(
                 "CMAEG_THREAD_CONTRACT_WRITES_ENABLED",
             )?,
             profile_revisions_enabled: routing::write_flag(
                 "CMAEG_CHANNEL_PROFILE_REVISIONS_ENABLED",
-            )?,
-            multi_consumer_writes_enabled: routing::write_flag(
-                "CMAEG_MULTI_CONSUMER_WRITES_ENABLED",
-            )?,
-            dynamic_sources_writes_enabled: routing::write_flag(
-                "CMAEG_DYNAMIC_SOURCES_WRITES_ENABLED",
             )?,
             native_discord_reactions_enabled: routing::write_flag(
                 "CMAEG_DISCORD_REACTIONS_ENABLED",

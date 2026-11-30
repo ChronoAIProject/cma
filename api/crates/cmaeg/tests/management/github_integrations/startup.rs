@@ -14,7 +14,7 @@ async fn missing_base_migration_authority_keeps_github_unavailable_but_http_heal
     for child in &mut fixture.children {
         child.kill().await.unwrap();
     }
-    let base = fixture.replica_with_flag(Some(true)).await;
+    let base = fixture.spawn_replica().await.0;
     let channels = fixture.read(&base, "/v1/channels", "token-alice").await;
     assert_eq!(channels.status(), 200);
     let capabilities = fixture
@@ -123,12 +123,8 @@ async fn blocked_github_initialization_keeps_http_available_and_recovers_without
         .session(&mut session)
         .await
         .unwrap();
-    let started = tokio::time::timeout(
-        Duration::from_secs(3),
-        fixture.replica_with_flag(Some(true)),
-    )
-    .await;
-    let observed = if let Ok(base) = &started {
+    let started = tokio::time::timeout(Duration::from_secs(3), fixture.spawn_replica()).await;
+    let observed = if let Ok((base, _)) = &started {
         let channels = fixture
             .read(base, "/v1/channels", "token-alice")
             .await
@@ -144,7 +140,7 @@ async fn blocked_github_initialization_keeps_http_available_and_recovers_without
         None
     };
     session.abort_transaction().await.unwrap();
-    let base = started.expect("optional GitHub initialization must not delay HTTP startup");
+    let (base, _) = started.expect("GitHub initialization must not delay HTTP startup");
     let (channels, capabilities) = observed.unwrap();
     assert_eq!(channels, 200);
     assert_eq!(capabilities["store_ready"], false);
@@ -179,41 +175,6 @@ async fn blocked_github_initialization_keeps_http_available_and_recovers_without
 
 #[tokio::test]
 #[ignore = "requires authenticated disposable service Mongo fixture"]
-async fn disabled_startup_does_not_prepare_storage_even_with_migration_authority() {
-    use mongodb::bson::doc;
-    let mut fixture = Fixture::new(false).await;
-    fixture.allow_startup_migration().await;
-    let disabled = fixture.replica_with_flag(Some(false)).await;
-    assert_eq!(
-        fixture
-            .read(&disabled, "/v1/channels", "token-alice")
-            .await
-            .status(),
-        200
-    );
-    let database = fixture.database.admin.database(&fixture.database.name);
-    database
-        .run_command(cmaeg::github::runtime_role(&fixture.database.name))
-        .await
-        .unwrap();
-    database.run_command(doc! {"grantRolesToUser":"runtime","roles":[{"role":"cma_eg_automation_runtime","db":&fixture.database.name}]}).await.unwrap();
-    database.run_command(doc! {"revokeRolesFromUser":"runtime","roles":[{"role":"cma_eg_automation_migrator","db":&fixture.database.name}]}).await.unwrap();
-    let enabled_without_initialization_authority = fixture.replica_with_flag(Some(true)).await;
-    let capabilities = fixture
-        .read(
-            &enabled_without_initialization_authority,
-            "/v1/github/capabilities",
-            "token-alice",
-        )
-        .await
-        .json::<serde_json::Value>()
-        .await
-        .unwrap();
-    assert_eq!(capabilities["store_ready"], false);
-}
-
-#[tokio::test]
-#[ignore = "requires authenticated disposable service Mongo fixture"]
 async fn unknown_future_schema_is_not_activated_or_downgraded_by_startup() {
     use mongodb::bson::doc;
     let mut fixture = Fixture::new(true).await;
@@ -233,7 +194,7 @@ async fn unknown_future_schema_is_not_activated_or_downgraded_by_startup() {
         .await
         .unwrap();
     for _attempt in 0..2 {
-        let incompatible = fixture.replica_with_flag(Some(true)).await;
+        let incompatible = fixture.spawn_replica().await.0;
         let capabilities = fixture
             .read(&incompatible, "/v1/github/capabilities", "token-alice")
             .await
@@ -301,7 +262,7 @@ async fn incomplete_upgrade_stays_unavailable_and_resumes_after_the_external_fau
         )
         .await
         .unwrap();
-    let interrupted = fixture.replica_with_flag(Some(true)).await;
+    let interrupted = fixture.spawn_replica().await.0;
     let capabilities = fixture
         .read(&interrupted, "/v1/github/capabilities", "token-alice")
         .await
@@ -389,7 +350,6 @@ async fn concurrent_startups_converge_on_one_usable_integration_store() {
                 .command(&address, &fixture.cma, &fixture.nyxid, &fixture.provider);
         fixture.database.configure(&mut command);
         command
-            .env("CMAEG_GITHUB_ENABLED", "true")
             .env("CMAEG_MONGODB_AUTHORITY_MODE", "shared-schema")
             .env("CMAEG_PUBLIC_API_URL", &fixture.base)
             .env("CMAEG_CMA_BASE_URL", fixture.provider.base_url());

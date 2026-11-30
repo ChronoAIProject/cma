@@ -25,7 +25,6 @@ fn state(provider: &FakeProvider, cma: &FakeCma, nyxid: &FakeNyxid) -> Managemen
         ProviderClient::new(registry, Duration::from_secs(1), Duration::from_secs(2), 8).unwrap(),
     );
     state.custom_durable_execution_enabled = true;
-    state.multi_consumer_writes_enabled = true;
     state
 }
 async fn post(base: &str, body: &Value) -> reqwest::Response {
@@ -80,7 +79,6 @@ async fn custom_create_stores_mode_and_routing_atomically_for_profile_and_existi
         // even when the new-write gate is subsequently disabled.
         let mut disabled = retained_state.clone();
         disabled.custom_durable_execution_enabled = false;
-        disabled.multi_consumer_writes_enabled = false;
         let (old_client_base, stop_old, task_old) = serve_app(disabled).await;
         let mut update = input;
         for key in ["record_id", "credentials", "durable_custom_execution"] {
@@ -171,7 +169,7 @@ async fn custom_create_stores_mode_and_routing_atomically_for_profile_and_existi
 #[tokio::test]
 async fn durable_custom_creation_refuses_disabled_gate_missing_replay_or_noncustom_before_effects()
 {
-    for case in ["writer", "routing", "provider", "source"] {
+    for case in ["writer", "provider", "source"] {
         let provider = FakeProvider::start(FakeProviderConfig::default()).await;
         let cma = FakeCma::start(false).await;
         let nyxid = FakeNyxid::start().await;
@@ -179,7 +177,6 @@ async fn durable_custom_creation_refuses_disabled_gate_missing_replay_or_noncust
         let mut input = body(true);
         match case {
             "writer" => configured.custom_durable_execution_enabled = false,
-            "routing" => configured.multi_consumer_writes_enabled = false,
             "provider" => {
                 configured.providers =
                     management_state(&provider, &cma, &nyxid, key_ring(1)).providers

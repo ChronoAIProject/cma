@@ -51,7 +51,7 @@ fn depends_on(name: &str, off: &str) -> bool {
 
 #[test]
 fn every_graduated_gate_is_on_when_unset_and_off_when_explicitly_false() {
-    assert_eq!(GRADUATED.len(), 82);
+    assert_eq!(GRADUATED.len(), 78);
     for name in names() {
         assert!(read(name, &[]).unwrap(), "{name} unset");
         assert!(read(name, &[(name, "true")]).unwrap(), "{name}=true");
@@ -544,22 +544,9 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             "CMAEG_NATIVE_DISCORD_FORWARDS_ENABLED",
             discord.forwards_enabled,
         ),
-        ("CMAEG_GITHUB_ENABLED", config.github_enabled),
-        (
-            "CMAEG_NATIVE_BOT_MENTIONS_WRITES_ENABLED",
-            config.native_bot_mentions_writes_enabled,
-        ),
         (
             "CMAEG_THREAD_CONTRACT_WRITES_ENABLED",
             config.thread_contract_writes_enabled,
-        ),
-        (
-            "CMAEG_MULTI_CONSUMER_WRITES_ENABLED",
-            config.multi_consumer_writes_enabled,
-        ),
-        (
-            "CMAEG_DYNAMIC_SOURCES_WRITES_ENABLED",
-            config.dynamic_sources_writes_enabled,
         ),
         (
             "CMAEG_DISCORD_REACTIONS_ENABLED",

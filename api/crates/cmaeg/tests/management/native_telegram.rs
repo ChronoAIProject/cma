@@ -26,7 +26,6 @@ fn state(provider: &FakeProvider, cma: &FakeCma, nyxid: &FakeNyxid) -> Managemen
     );
     state.native_telegram_message_events_writes_enabled = true;
     state.native_telegram_durable_admission_enabled = true;
-    state.multi_consumer_writes_enabled = true;
     state
 }
 async fn post(base: &str, body: &Value) -> reqwest::Response {
@@ -100,12 +99,11 @@ async fn telegram_message_events_owner_opt_in_requires_gates_and_provider_recove
     let provider = FakeProvider::start(FakeProviderConfig::default()).await;
     let cma = FakeCma::start(false).await;
     let nyxid = FakeNyxid::start().await;
-    for case in 0..4 {
+    for case in 0..3 {
         let mut state = state(&provider, &cma, &nyxid);
         match case {
             0 => state.native_telegram_message_events_writes_enabled = false,
             1 => state.native_telegram_durable_admission_enabled = false,
-            2 => state.multi_consumer_writes_enabled = false,
             _ => state.providers = management_state(&provider, &cma, &nyxid, key_ring(1)).providers,
         }
         let (base, stop, task) = serve_app(state).await;
@@ -189,7 +187,7 @@ async fn telegram_topic_owner_opt_in_requires_own_gate_and_durable_recovery() {
     let cma = FakeCma::start(false).await;
     let nyxid = FakeNyxid::start().await;
     for consent in ["topic_lifecycle", "topic_creation"] {
-        for case in 0..4 {
+        for case in 0..3 {
             let mut settings = state(&provider, &cma, &nyxid);
             settings.native_telegram_topic_lifecycle_enabled = consent == "topic_lifecycle";
             settings.native_telegram_topic_creation_enabled = consent == "topic_creation";
@@ -199,7 +197,6 @@ async fn telegram_topic_owner_opt_in_requires_own_gate_and_durable_recovery() {
                     settings.native_telegram_topic_creation_enabled = false;
                 }
                 1 => settings.native_telegram_durable_admission_enabled = false,
-                2 => settings.multi_consumer_writes_enabled = false,
                 _ => {
                     settings.providers =
                         management_state(&provider, &cma, &nyxid, key_ring(1)).providers
