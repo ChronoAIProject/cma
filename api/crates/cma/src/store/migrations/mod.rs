@@ -15,6 +15,7 @@ mod billing_authority;
 mod binding_indexes;
 mod collection_indexes;
 pub(in crate::store) mod command_cohort_index;
+mod command_review_index;
 pub(in crate::store) mod home_backup_catalog;
 pub(in crate::store) mod index_inventory;
 mod index_plan;

@@ -13,6 +13,7 @@ use super::{
 const RECEIPT: &str = "turn_policy_publication";
 pub(crate) mod discovery;
 pub(in crate::store) mod floor;
+pub(in crate::store) mod purge;
 
 pub(crate) async fn settle(
     store: &MongoSandboxStore,

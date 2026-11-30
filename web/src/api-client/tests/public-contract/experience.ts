@@ -79,6 +79,10 @@ export const experienceDispatch: Record<string, Dispatch> = {
           ([name]) => name.toLowerCase() === 'idempotency-key',
         )?.[1] ?? '',
     }),
+  'GET /api/v2/agents/{agent_id}/command-reviews': ({ client, param, query }) =>
+    client.responsesV2.listCommandReviews(param('agent_id'), {
+      after: query.get('after') ?? undefined,
+    }),
   'GET /api/v2/commands/{command_id}': ({ client, param }) =>
     client.responsesV2.readCommand(param('command_id')),
   'GET /api/v2': ({ client }) => client.responsesV2.readCapabilities(),
