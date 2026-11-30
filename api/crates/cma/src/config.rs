@@ -331,8 +331,6 @@ impl Config {
         let legal_terms = legal_terms::from_lookup(&mut lookup)?;
         let creation_outcomes = CreationOutcomesConfig::from_lookup(&mut lookup)?;
         let creation_writer_epoch = CreationOutcomesConfig::writer_epoch(&mut lookup)?;
-        let retain_legal_consents = account_deletion::retain_legal_consents(&mut lookup)?;
-        let account_erasure_sandbox_claims = account_deletion::sandbox_claims(&mut lookup)?;
         let account_erasure_transaction_drain_seconds =
             account_deletion::transaction_drain(&mut lookup)?;
         let global_sandbox_limit = global_admission::from_lookup(&mut lookup)?;
@@ -397,8 +395,8 @@ impl Config {
             legal_terms,
             creation_outcomes,
             creation_writer_epoch,
-            retain_legal_consents,
-            account_erasure_sandbox_claims,
+            retain_legal_consents: account_deletion::retain_legal_consents(&mut lookup)?,
+            account_erasure_sandbox_claims: account_deletion::sandbox_claims(&mut lookup)?,
             account_erasure_transaction_drain_seconds,
             bind,
             http_connection_max_age: http_connections::max_age(&mut lookup)?,
