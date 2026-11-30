@@ -344,10 +344,10 @@ async fn admission_case(order: Order) {
             0
         );
         match order {
-            Order::UnknownAbort | Order::ProofUnavailable => {
+            Order::UnknownAbort | Order::ProofUnavailable | Order::ProofCorrupt => {
                 assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+                assert_eq!(problem["error"]["code"], "response_unavailable");
             }
-            Order::ProofCorrupt => assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR),
             Order::SecondAbort => {
                 assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
                 assert_eq!(problem["error"]["code"], "agent_command_admission_aborted");
