@@ -1,11 +1,10 @@
 use super::*;
-use layer2_core::profiles::{SandboxProfileSnapshot, WorkspaceLocation, WorkspaceProfileSnapshot};
+use layer2_core::profiles::WorkspaceLocation;
 use layer2_core::resource_access::{CredentialContext, CredentialSource, ResourceActor};
 use layer2_core::sandbox::store::{InMemorySandboxStore, SandboxStore, WorkspaceStore};
 use layer2_core::sandbox::*;
 use layer2_core::{RuntimeCapabilities, RuntimeCapability, ServiceId};
 
-const NOW: &str = "2026-10-13T00:00:00Z";
 struct Registry;
 #[async_trait]
 impl AgentRuntimeRegistry for Registry {
@@ -169,98 +168,35 @@ pub(super) fn facade_with_resolver(
 }
 
 pub(in crate::agent_lifecycle) async fn seed(store: &InMemorySandboxStore) -> Workspace {
-    let sandbox = Sandbox {
-        id: SandboxId("sbx_existing".into()),
-        owner: SubjectId::new("owner"),
-        name: "Existing".into(),
-        origin: SandboxOrigin::Manual,
-        profile: SandboxProfileSnapshot {
-            id: SandboxProfileId("sbp_existing".into()),
-            revision: 1,
-            digest: "a".repeat(64),
-            always_on: None,
-            content: SandboxProfileContent {
-                runtime_image: None,
-                cpu_millis: 1000,
-                memory_mib: 1024,
-                nyxid_services: vec![
-                    ServiceId::new("github"),
-                    ServiceId::new("chrono-llm-public"),
-                    ServiceId::new("ornn-api"),
-                ],
-                agent_provider: AgentProvider::default(),
-                model_access: ModelAccess::ChronoaiManaged,
-                max_workspaces: 4,
-                max_agents_per_workspace: 4,
-                workspace_profiles: vec![],
-                software_install_commands: vec![],
-                environment_variables: vec![],
-            },
-        },
-        status: SandboxStatus::Active,
-        failure: None,
-        runtime: None,
-        credential: SandboxCredentialState {
-            source: Default::default(),
-            service_grants: vec![],
-            service_scope: None,
-            reaches: vec![
-                ServiceId::new("github"),
-                ServiceId::new("chrono-llm-public"),
-                ServiceId::new("ornn-api"),
-            ],
-            key_generation: 0,
-            delivered: false,
-            current: None,
-            pending: None,
-            revoke_debt: vec![],
-            sign_in: SandboxSignInState::NotRequired,
-        },
-        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
-        limits: SandboxLimits {
-            max_workspaces: 4,
-            max_agents_per_workspace: 4,
-        },
-        lifecycle: Default::default(),
-        last_activity_at: NOW.into(),
-        created_at: NOW.into(),
-        updated_at: NOW.into(),
-        retired_at: None,
-        purge_after: None,
-        revision: 1,
+    use crate::auth::test_resources;
+
+    let mut sandbox = test_resources::sandbox("sbx_existing", "owner");
+    sandbox.name = "Existing".into();
+    sandbox.profile.id = SandboxProfileId("sbp_existing".into());
+    sandbox.profile.content.memory_mib = 1_024;
+    sandbox.profile.content.nyxid_services = ["github", "chrono-llm-public", "ornn-api"]
+        .into_iter()
+        .map(ServiceId::new)
+        .collect();
+    sandbox.credential.reaches = sandbox.profile.content.nyxid_services.clone();
+    sandbox.profile.content.max_workspaces = 4;
+    sandbox.profile.content.max_agents_per_workspace = 4;
+    sandbox.limits = SandboxLimits {
+        max_workspaces: 4,
+        max_agents_per_workspace: 4,
     };
     store.create_sandbox(sandbox.clone()).await.unwrap();
-    let workspace = Workspace {
-        id: WorkspaceId("wk_existing".into()),
-        sandbox_id: sandbox.id,
-        owner: sandbox.owner,
-        origin: WorkspaceOrigin::Manual,
-        profile: WorkspaceProfileSnapshot {
-            id: WorkspaceProfileId("wkp_existing".into()),
-            revision: 1,
-            digest: "b".repeat(64),
-            content: WorkspaceProfileContent {
-                location: WorkspaceLocation::Directory {
-                    name: "project".into(),
-                },
-                name: "project".into(),
-                setup_commands: vec![],
-                agent_profiles: vec![],
-            },
-        },
-        name: "project".into(),
-        path: "/home/cma/project".into(),
-        source: WorkspaceSource::Empty,
-        resolved_commit: Some("a".repeat(40)),
-        status: WorkspaceStatus::Ready,
-        work: WorkspaceWorkState::new(WorkspaceWorkStep::None, NOW.into()),
-        next_worktree_number: 1,
-        created_at: NOW.into(),
-        ready_at: Some(NOW.into()),
-        failed: None,
-        removed_at: None,
-        revision: 1,
+
+    let mut workspace =
+        test_resources::workspace("wk_existing", sandbox.id.as_str(), sandbox.owner.as_str());
+    workspace.name = "project".into();
+    workspace.path = "/home/cma/project".into();
+    workspace.profile.id = WorkspaceProfileId("wkp_existing".into());
+    workspace.profile.content.name.clone_from(&workspace.name);
+    workspace.profile.content.location = WorkspaceLocation::Directory {
+        name: workspace.name.clone(),
     };
+    workspace.resolved_commit = Some("a".repeat(40));
     store.create_workspace(workspace.clone()).await.unwrap();
     workspace
 }
