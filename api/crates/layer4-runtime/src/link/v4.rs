@@ -1,9 +1,9 @@
 use std::{io, sync::Arc};
 
 use axum::{
-    extract::{Path, State},
+    extract::{DefaultBodyLimit, Path, State},
     http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Response},
+    response::Response,
     routing::post,
     Json, Router,
 };
@@ -13,14 +13,14 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     failure::{Result, RuntimeError},
-    mutation_ledger::{Descendants, Fenced, Mutation, MutationLifetime, MutationPermit},
-    supervisor::{MutationEffect, Supervisor},
+    mutation_ledger::{Descendants, Fenced, Mutation, MutationLifetime},
+    supervisor::{MutationExecutor, Supervisor},
 };
 
 use super::{
     conversation::ownership_header,
     ownership::{invalid_target, MutationTarget as Target},
-    runtime_failure,
+    respond, runtime_failure,
 };
 
 pub(super) fn routes(router: Router<Arc<Supervisor>>) -> Router<Arc<Supervisor>> {
@@ -28,19 +28,19 @@ pub(super) fn routes(router: Router<Arc<Supervisor>>) -> Router<Arc<Supervisor>>
         .route(BOOTSTRAP_RUNTIME_PATH, post(bootstrap))
         .route(INITIALIZE_WORKSPACE_PATH, post(initialize))
         .route(REMOVE_WORKSPACE_PATH, post(remove))
-        .route(OPEN_AGENT_COMPLETE_PATH, post(open))
+        .route(
+            OPEN_AGENT_COMPLETE_PATH,
+            post(open).layer(DefaultBodyLimit::max(super::CONTROL_BODY_BYTES)),
+        )
         .route(PURGE_AGENT_SLOT_PATH, post(purge))
         .route(RESTORE_AND_REOPEN_BATCH_PATH, post(reopen_batch))
 }
-
-type Effect<P, R> =
-    for<'a> fn(&'a Supervisor, &'a MutationPermit, bool, P) -> MutationEffect<'a, R>;
 
 struct Action<P, R> {
     name: &'static str,
     descendants: Descendants,
     home_bound: bool,
-    effect: Effect<P, R>,
+    effect: MutationExecutor<P, R>,
 }
 
 macro_rules! action {
@@ -491,14 +491,4 @@ fn fingerprint<T: Serialize>(payload: &T) -> Result<[u8; 32]> {
         )
     })?;
     Ok(digest.0.finalize().into())
-}
-
-fn respond<R: Serialize, T: Serialize>(result: Fenced<R>, wrap: impl FnOnce(R) -> T) -> Response {
-    match result {
-        Ok(Ok(receipt)) => Json(wrap(receipt)).into_response(),
-        Ok(Err(refusal @ MutationRefusal::StaleFence { .. })) => {
-            (StatusCode::CONFLICT, Json(refusal)).into_response()
-        }
-        Err(error) => runtime_failure(error),
-    }
 }
