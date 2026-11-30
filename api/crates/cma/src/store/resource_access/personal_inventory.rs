@@ -3,7 +3,7 @@ use layer2_core::resource_access::{
     PersonalAgentOrphanFence, ResourceAccessSnapshot, ResourceAccessStoreError, ResourceTarget,
     MAX_ACTIVE_RESOURCE_SHARES,
 };
-use layer2_core::sandbox::store::MAX_PAGE_SIZE;
+use layer2_core::sandbox::store::{AgentProvenanceOmission, MAX_PAGE_SIZE};
 use layer2_core::sandbox::Agent;
 use mongodb::{
     bson::{doc, Document},
@@ -19,6 +19,7 @@ use crate::store::sandbox_mongo::MongoSandboxStore;
 
 mod decode;
 pub(super) mod parents;
+pub(in crate::store) mod provenance;
 pub(in crate::store) mod query;
 
 impl MongoSandboxStore {
@@ -181,7 +182,10 @@ pub(in crate::store) async fn orphan_fence(
     )
     .await
     .map_err(error)?;
-    Ok(PersonalAgentOrphanFence { complete, orphaned })
+    Ok(PersonalAgentOrphanFence {
+        complete,
+        orphaned: orphaned.into_iter().map(|row| row.agent).collect(),
+    })
 }
 
 pub(super) async fn confirm_agent_projection_orphan(
@@ -213,7 +217,7 @@ pub(super) async fn confirm_agent_projection_orphan(
             Some(&mut orphaned),
         )
         .await?;
-        Ok(complete.is_empty() && orphaned.as_slice() == agents)
+        Ok(complete.is_empty() && orphaned.len() == 1 && orphaned[0].agent == *agent)
     }
     confirm(store, agent).await.map_err(error)
 }
@@ -260,6 +264,17 @@ pub(in crate::store) async fn read_captured_sources(
     extra: Vec<Document>,
     consume: impl FnMut(&str, Document) -> Result<(), ResourceAccessStoreError>,
 ) -> Result<Vec<ResourceAccessSnapshot>, ReadError> {
+    capture_sources(store, agents, session, extra, consume, None).await
+}
+
+async fn capture_sources(
+    store: &MongoSandboxStore,
+    agents: &[Agent],
+    session: &mut mongodb::ClientSession,
+    extra: Vec<Document>,
+    consume: impl FnMut(&str, Document) -> Result<(), ResourceAccessStoreError>,
+    omitted: Option<&mut Vec<AgentProvenanceOmission>>,
+) -> Result<Vec<ResourceAccessSnapshot>, ReadError> {
     let mut pipeline = query::plan(store, agents, true);
     pipeline.extend(extra);
     read_sources(
@@ -269,7 +284,7 @@ pub(in crate::store) async fn read_captured_sources(
         true,
         pipeline,
         consume,
-        None,
+        omitted,
     )
     .await
 }
@@ -287,7 +302,7 @@ async fn read_sources(
     captured: bool,
     pipeline: Vec<Document>,
     mut consume: impl FnMut(&str, Document) -> Result<(), ResourceAccessStoreError>,
-    orphaned: Option<&mut Vec<Agent>>,
+    orphaned: Option<&mut Vec<AgentProvenanceOmission>>,
 ) -> Result<Vec<ResourceAccessSnapshot>, ReadError> {
     let max_rows = agents.len();
     let collection = crate::store::snapshot_collection::collection(agents_collection, true);

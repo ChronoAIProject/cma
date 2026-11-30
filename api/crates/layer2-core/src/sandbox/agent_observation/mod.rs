@@ -335,6 +335,8 @@ impl AgentObservationSubscription {
         self.id
     }
     pub async fn changed(&mut self) -> Result<AgentEventStreamHeader, AgentReadError> {
+        use super::agent_event_read_diagnostics as diagnostics;
+        diagnostics::phase("shared_observation_update");
         self.authorization
             .clone()
             .bounded(async {
@@ -348,6 +350,7 @@ impl AgentObservationSubscription {
                     .ok_or_else(unavailable)?
             })
             .await
+            .inspect_err(diagnostics::failed)
     }
     pub fn current(&self) -> bool {
         !self.receiver.borrow().as_ref().is_some_and(Result::is_err) && !self.custody_lost()

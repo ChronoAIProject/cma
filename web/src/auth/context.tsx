@@ -10,6 +10,7 @@ import {
 import type { ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { AuthProvider, AuthState, SignInOptions } from './types';
+import { SignOutConfirmationRequired } from './types';
 import { parseRoute, routePath } from '../routing/routes';
 import { retainDocumentShareToken } from '../documents/shareToken';
 import { retainAgentShareForSignIn } from '../resources/agentShareToken';
@@ -20,6 +21,7 @@ import { clearNewChannelDraft } from '../services/channelForm/newChannelDraft';
 import { retainPreparationDraftOwner } from '../preparation/preparationDraftIdentity';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
 import {
+  consumeConfirmedSignOut,
   isSignOutNotice,
   openSignOutChannel,
   readSignOutNotice,
@@ -39,7 +41,7 @@ interface AuthContextValue {
   readonly explicitlySignedOut: boolean;
   readonly retry: () => void;
   readonly signIn: (returnTo?: string, options?: SignInOptions) => Promise<void>;
-  readonly signOut: () => Promise<void>;
+  readonly signOut: (confirm?: boolean) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -90,6 +92,9 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
   const [explicitlySignedOut, setExplicitlySignedOut] = useState(false);
   const signedOut = useRef(false);
   const signOutPending = useRef(false);
+  const signOutConfirmation = useRef<
+    { version: number; continueSignOut: () => Promise<() => void> } | undefined
+  >(undefined);
   const signOutNotice = useRef<string | null>(null);
   const currentRead = useRef(0);
   const sessionReads = useRef<AbortController | undefined>(undefined);
@@ -110,6 +115,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
   const retry = useCallback(() => refreshRef.current(), []);
 
   useEffect(() => {
+    if (consumeConfirmedSignOut()) clearSignedOutTab();
     // Guards against a resolved promise landing after unmount, which React 19
     // StrictMode makes routine by running effects twice in development.
     let live = true;
@@ -396,41 +402,53 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
     [provider, allowSessionReads],
   );
 
-  const signOut = useCallback(async () => {
-    const resume = suspendRecoveryRef.current();
-    const version = ++currentRead.current;
-    signOutPending.current = true;
-    flushSync(() => {
-      releaseNavigationGuard();
-      allowSessionReads(false);
-      setOutage(undefined);
-      setState({ status: 'checking' });
-    });
-    try {
-      const complete = await provider.signOut();
-      if (version !== currentRead.current) return;
-      // A failed or ambiguous logout must retain the owner's recovery records.
-      // Confirmed logout clears them before the provider can leave this page.
-      clearSignedOutTab();
-      complete?.();
-      signOutNotice.current = readSignOutNotice();
-      signedOut.current = true;
-      signOutPending.current = false;
-      setExplicitlySignedOut(true);
-      const next = { status: 'anonymous' } as const;
-      setState(next);
-      resume(next);
-    } catch {
-      if (version !== currentRead.current) return;
-      // Keep background identity checks suspended so reconnect cannot replace
-      // the retry while sign-out is still unconfirmed.
-      setState({
-        status: 'error',
-        reason: 'sign_out_failed',
-        message: 'Your session may still be active. Try signing out again.',
+  const signOut = useCallback(
+    async (confirm = false) => {
+      const continuation = signOutConfirmation.current;
+      if (confirm && continuation?.version !== currentRead.current) return;
+      signOutConfirmation.current = undefined;
+      const resume = suspendRecoveryRef.current();
+      const version = ++currentRead.current;
+      signOutPending.current = true;
+      flushSync(() => {
+        releaseNavigationGuard();
+        allowSessionReads(false);
+        setOutage(undefined);
+        setState({ status: 'checking' });
       });
-    }
-  }, [provider, allowSessionReads]);
+      try {
+        const complete =
+          confirm && continuation ? await continuation.continueSignOut() : await provider.signOut();
+        if (version !== currentRead.current) return;
+        // A failed or ambiguous logout must retain the owner's recovery records.
+        // Confirmed logout clears them before the provider can leave this page.
+        clearSignedOutTab();
+        complete?.();
+        signOutNotice.current = readSignOutNotice();
+        signedOut.current = true;
+        signOutPending.current = false;
+        setExplicitlySignedOut(true);
+        const next = { status: 'anonymous' } as const;
+        setState(next);
+        resume(next);
+      } catch (error) {
+        if (version !== currentRead.current) return;
+        const canContinueSignOut = !confirm && error instanceof SignOutConfirmationRequired;
+        if (canContinueSignOut) {
+          signOutConfirmation.current = { version, continueSignOut: error.continueSignOut };
+        }
+        // Keep background identity checks suspended so reconnect cannot replace
+        // the retry while sign-out is still unconfirmed.
+        setState({
+          status: 'error',
+          reason: 'sign_out_failed',
+          canContinueSignOut,
+          message: 'Your session may still be active. Try signing out again.',
+        });
+      }
+    },
+    [provider, allowSessionReads],
+  );
 
   const value = useMemo<AuthContextValue>(
     () => ({ state, outage, sessionReadSignal, explicitlySignedOut, retry, signIn, signOut }),
