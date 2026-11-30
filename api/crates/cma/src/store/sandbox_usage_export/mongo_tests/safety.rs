@@ -100,7 +100,7 @@ async fn superseded_usage_callback_preserves_cursor_and_emits_no_charge() {
         event.transaction_id(),
         source_id(&parent, events_before + 1)
     );
-    let after = states.find_one(resource).await.unwrap().unwrap();
+    let after = states.find_one(resource.clone()).await.unwrap().unwrap();
     assert_eq!(
         after.get_i64("revision").unwrap(),
         before.get_i64("revision").unwrap() + 1
@@ -110,6 +110,19 @@ async fn superseded_usage_callback_preserves_cursor_and_emits_no_charge() {
         events_before + 1
     );
     assert_eq!(fixture.count(CAPTURES).await, captures_before + 1);
+    let current = sandboxes.find_one(resource.clone()).await.unwrap().unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .checkpoint_usage_at(parent.id.as_str(), TWO_MINUTES, true, &authority)
+            .await
+            .unwrap(),
+        UsageCheckpointOutcome::Unchanged
+    );
+    assert_eq!(
+        sandboxes.find_one(resource).await.unwrap().unwrap(),
+        current
+    );
     fixture.db.drop().await.unwrap();
 }
 

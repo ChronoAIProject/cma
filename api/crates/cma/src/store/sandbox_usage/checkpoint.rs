@@ -177,9 +177,12 @@ impl MongoSandboxStore {
             start_transaction(&mut session).await.map_err(unavailable)?;
             let outcome =
                 match checkpoint_in(self, &mut session, id, at, funded, Some(authority)).await {
-                    Ok(UsageCheckpointOutcome::Superseded) => {
+                    Ok(
+                        outcome @ (UsageCheckpointOutcome::Unchanged
+                        | UsageCheckpointOutcome::Superseded),
+                    ) => {
                         let _ = session.abort_guarded().await;
-                        return Ok(UsageCheckpointOutcome::Superseded);
+                        return Ok(outcome);
                     }
                     Ok(outcome) => outcome,
                     Err(TransactionEventError::Driver(error)) if is_transient(&error) => {
