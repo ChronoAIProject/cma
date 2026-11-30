@@ -225,7 +225,7 @@ async function submit(
         if (
           !receiptObserved &&
           error instanceof ApiError &&
-          error.status === 409 &&
+          (error.status === 409 || error.status === 503) &&
           error.code === 'agent_command_admission_aborted'
         ) {
           request.signal.throwIfAborted();

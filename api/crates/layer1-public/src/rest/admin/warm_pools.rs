@@ -30,10 +30,13 @@ pub struct ResizeWarmPoolBody {
     pub target_replicas: u32,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct WarmPoolFailure {
     pub phase: String,
     pub reason: String,
+    /// Optional bounded diagnostic subreason for deferrals such as `sandbox_unsettled`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subreason: Option<String>,
     pub observed_at_ms: i64,
     pub retry_after_ms: i64,
 }
