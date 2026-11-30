@@ -330,6 +330,7 @@ async fn open_receipt(Json(request): Json<RequestFrame>) -> Json<ResponseFrame> 
     let RequestFrame::OpenAgent(FencedRequest {
         authority_fence,
         request,
+        provenance: None,
         restart_runtime: None,
     }) = request
     else {
