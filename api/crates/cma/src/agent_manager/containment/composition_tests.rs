@@ -6,6 +6,9 @@ use mongodb::bson::{doc, DateTime, Document};
 mod support;
 use support::{configured, ClassifiedReceiver};
 
+#[path = "composition_transport_tests.rs"]
+mod transport_tests;
+
 #[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn all_flag_combinations_dispatch_only_the_selected_housekeeping_consumer() {

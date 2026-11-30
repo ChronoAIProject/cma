@@ -42,6 +42,7 @@ impl ReceiverRevocation for ReceiverFence {
                 let kind = failure.settlement_failure();
                 outcome.record(kind);
                 if let Some(authority) = self.authority.upgrade() {
+                    authority.observe_settlement_failure(&self.identity, failure.observation, kind);
                     authority.record_failure(failure.observation).await;
                 }
                 Err(kind)
