@@ -71,6 +71,25 @@ impl DeterministicKeyTree {
         )
     }
 
+    /// Derive an external compensation key from the admitted operation and an
+    /// immutable target identity. Claim renewal and takeover leave it unchanged.
+    pub fn compensation_effect_key(
+        &self,
+        kind: CompensationDebtKind,
+        action: &str,
+        target: &str,
+    ) -> DerivedOpKey {
+        DerivedOpKey::from_parts(&[
+            &self.resource_id,
+            &self.op_id,
+            &self.op_fence.to_string(),
+            "compensation",
+            kind.as_str(),
+            action,
+            target,
+        ])
+    }
+
     fn effect_key(&self, target: &str, action: &str) -> DerivedOpKey {
         DerivedOpKey::from_parts(&[
             &self.resource_id,
