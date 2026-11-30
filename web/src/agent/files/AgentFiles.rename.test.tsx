@@ -109,6 +109,6 @@ it('focuses the renamed file in the preview if hidden files are filtered from th
   expect(await screen.findByRole('textbox', { name: 'Contents of .notes.txt' })).toHaveValue(
     'hello',
   );
-  expect(screen.queryByRole('button', { name: '.notes.txt', exact: true })).toBeNull();
+  expect(screen.queryByRole('button', { name: '.notes.txt' })).toBeNull();
   expect(screen.getByText('.notes.txt', { selector: 'code' })).toHaveFocus();
 });
