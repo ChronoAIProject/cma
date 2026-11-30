@@ -103,6 +103,9 @@ contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
 contract_nextest eg run \
   -E 'package(=cmaeg) and test(=worker_credentials::mongo::integration_tests::worker_history_cross_client_visibility_append_only_grants_and_cutover_barrier)' \
   --run-ignored only --test-threads 1
+# Exercise the startup authority read and quarantine against persisted BSON.
+contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
+  -E 'package(=cmaeg) and kind(lib) and test(=serve_storage::tests::writer_floor_quarantine_distinguishes_absence_and_preserves_corrupt_records)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(=channels::create_cleanup_tests::retirement_at_the_record_limit_preserves_tracked_worker_credentials)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
