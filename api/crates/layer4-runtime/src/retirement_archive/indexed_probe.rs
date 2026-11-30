@@ -60,11 +60,7 @@ async fn qualify(path: &Path, config: &RuntimeConfig, id: &str, collected: bool)
         .finish(
             entry
                 .record
-                .completed(&layer3_adapter::wire::AgentHomeRemoveReceipt {
-                    operation_id: operation.operation_id.clone(),
-                    request_sha256: operation.request_sha256.clone(),
-                    agent_id: AgentSlot::new(name),
-                })?,
+                .completed(&historical_home_removal(&operation, name))?,
         )
         .await?;
     let before = ledger.snapshot().await?;

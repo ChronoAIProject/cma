@@ -35,11 +35,7 @@ pub(super) async fn run(path: &Path, config: &RuntimeConfig) -> Result<()> {
             .finish(
                 entry
                     .record
-                    .completed(&layer3_adapter::wire::AgentHomeRemoveReceipt {
-                        operation_id: operation.operation_id.clone(),
-                        request_sha256: operation.request_sha256.clone(),
-                        agent_id: AgentSlot::new(name),
-                    })?,
+                    .completed(&super::probe::historical_home_removal(&operation, name))?,
             )
             .await?;
         let mut cursor = None;
