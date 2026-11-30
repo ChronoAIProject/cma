@@ -181,11 +181,11 @@ async fn cold_journal_fences_each_wire_send_and_blocks_rollback_on_a_lost_acknow
 
     let revoked = authorization(&db, &scope, 2, "discovery").await;
     assert!(store
-        .rollback_receipt(&scope, 2, revoked, start)
+        .rollback_receipt(&scope, 2, revoked, start, None)
         .await
         .is_err());
     let receipt = store
-        .rollback_receipt(&scope, 2, revoked, revoked)
+        .rollback_receipt(&scope, 2, revoked, revoked, None)
         .await
         .unwrap();
     assert!(!receipt.clear());
@@ -232,7 +232,7 @@ async fn cold_journal_fences_each_wire_send_and_blocks_rollback_on_a_lost_acknow
         .get_timestamp("operationTime")
         .unwrap();
     let receipt = store
-        .rollback_receipt(&scope, 2, revoked, now)
+        .rollback_receipt(&scope, 2, revoked, now, None)
         .await
         .unwrap();
     assert!(receipt.clear());
@@ -245,7 +245,7 @@ async fn cold_journal_fences_each_wire_send_and_blocks_rollback_on_a_lost_acknow
     authorization(&db, &scope, 3, "all_eligible").await;
     authorization(&db, &scope, 4, "discovery").await;
     assert!(store
-        .rollback_receipt(&scope, 2, revoked, now)
+        .rollback_receipt(&scope, 2, revoked, now, None)
         .await
         .is_err());
     db.drop().await.unwrap();
@@ -311,7 +311,7 @@ async fn cold_journal_holds_lost_marker_and_prejournal_rows() {
     assert!(!store.record(&row, Phase::Removing, false).await.unwrap());
     let revoked = authorization(&db, &scope, 2, "discovery").await;
     let receipt = store
-        .rollback_receipt(&scope, 2, revoked, revoked)
+        .rollback_receipt(&scope, 2, revoked, revoked, None)
         .await
         .unwrap();
     assert!(!receipt.clear());
@@ -319,5 +319,152 @@ async fn cold_journal_holds_lost_marker_and_prejournal_rows() {
     assert_eq!(receipt["legacy_rows"], 1);
     assert_eq!(receipt["attempts"][0]["resolution"], "rejected");
     assert_eq!(receipt["attempts"][1]["resolution"], "pending");
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn cold_journal_pending_retirement_on_final_snapshot_page_blocks_rollback() {
+    use super::super::journal::Attempt;
+    use layer3_adapter::agent_sandbox::ColdPoolAuditEvidence;
+    use mongodb::{
+        bson::{self, Document},
+        event::{command::CommandEvent, EventHandler},
+        options::ClientOptions,
+        Client,
+    };
+    use std::sync::{Arc, Mutex};
+
+    let (db, store, scope) = fixture().await;
+    authorization(&db, &scope, 1, "all_eligible").await;
+    let original = binding();
+    let attempts = (0..=100)
+        .map(|index| {
+            let mut binding = original.clone();
+            binding.name = format!("pool-{index:03}");
+            binding.uid = format!("pool-uid-{index:03}");
+            let settled = index < 100;
+            let attempt = Attempt {
+                request: mutation(ColdPoolOperation::MarkerPatch, &binding),
+                authorization_epoch: 1,
+                principal: "fixture".into(),
+                lease_owner: "fixture".into(),
+                lease_generation: 1,
+                settled,
+                initial_observation: None,
+                response: settled.then(|| response(200, Some("101"))),
+                absence_confirmed_at: None,
+            };
+            (binding, attempt)
+        })
+        .collect::<Vec<_>>();
+    let rows = attempts
+        .iter()
+        .map(|(binding, attempt)| {
+            let mut row = doc! {
+                "_id": store.identity(binding),
+                "document_schema_version": VERSION,
+                "lease_generation": 1_i64,
+                "lease_owner": "fixture",
+                "phase": if attempt.settled { "removing" } else { "marking" },
+                "binding": bson::serialize_to_document(binding).unwrap(),
+                "journal_version": 1_i64,
+                "journal_scope": bson::serialize_to_bson(&scope).unwrap(),
+                "mutation_attempts": [bson::serialize_to_document(attempt).unwrap()],
+            };
+            if !attempt.settled {
+                row.insert("pending_mutation", &attempt.request.audit_id);
+            }
+            row
+        })
+        .collect::<Vec<Document>>();
+    store.rows.insert_many(rows).await.unwrap();
+    let revoked = authorization(&db, &scope, 2, "discovery").await;
+
+    let pages = Arc::new(Mutex::new(Vec::new()));
+    let observed = pages.clone();
+    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Succeeded(event) = event {
+            if event.command_name == "getMore" {
+                let cursor = event.reply.get_document("cursor").unwrap();
+                observed
+                    .lock()
+                    .unwrap()
+                    .push(cursor.get_array("nextBatch").unwrap().len());
+            }
+        }
+    }));
+    let reader_db = Client::with_options(options).unwrap().database(db.name());
+    let reader = MongoColdPoolRetirements::open(&reader_db, "test");
+    let held = reader
+        .rollback_receipt(&scope, 2, revoked, revoked, None)
+        .await
+        .unwrap();
+    assert!(!held.clear());
+    let held = serde_json::to_value(held).unwrap();
+    let resolved = held["attempts"].as_array().unwrap();
+    assert_eq!(resolved.len(), 101);
+    assert!(resolved[..100]
+        .iter()
+        .all(|attempt| attempt["resolution"] == "applied"));
+    let (binding, tail) = attempts.last().unwrap();
+    let request = &tail.request;
+    assert_eq!(resolved[100]["audit_id"], request.audit_id);
+    assert_eq!(resolved[100]["resolution"], "pending");
+    assert_eq!(
+        *pages.lock().unwrap(),
+        [1],
+        "only the pending row is on the final page"
+    );
+
+    let before = store
+        .rows
+        .find_one(doc! {"_id":store.identity(binding)})
+        .await
+        .unwrap()
+        .unwrap();
+    let predecessor = uuid::Uuid::new_v4().to_string();
+    let original = json!({
+        "apiVersion":"extensions.agents.x-k8s.io/v1beta1","kind":"SandboxWarmPool",
+        "metadata":{"name":binding.name,"namespace":"test","uid":binding.uid,"resourceVersion":"100"}
+    });
+    let mut marked = original.clone();
+    marked["metadata"]["resourceVersion"] = json!("101");
+    marked["metadata"]["annotations"] = json!({"cma/native-cold-pool-retiring":"true"});
+    let audit: ColdPoolAuditEvidence = serde_json::from_value(json!({
+        "scope":scope, "shared_observation_domain":true,
+        "completions":[{
+            "auditID":predecessor,"stage":"ResponseComplete","verb":"get","requestURI":request.path,
+            "user":{"username":"fixture"},"requestReceivedTimestamp":"2025-01-01T00:00:01Z",
+            "stageTimestamp":"2025-01-01T00:00:02Z","responseStatus":{"code":200},"responseObject":original
+        },{
+            "auditID":request.audit_id,"stage":"ResponseComplete","verb":"patch","requestURI":request.path,
+            "user":{"username":"fixture"},"requestReceivedTimestamp":"2025-01-01T00:00:03Z",
+            "stageTimestamp":"2025-01-01T00:00:04Z","responseStatus":{"code":200},
+            "requestObject":request.body,"responseObject":marked
+        }],
+        "attempts":[{"audit_id":request.audit_id,"predecessor":predecessor}]
+    })).unwrap();
+    let cleared = reader
+        .rollback_receipt(&scope, 2, revoked, revoked, Some(&audit))
+        .await
+        .unwrap();
+    assert!(cleared.clear());
+    let cleared = serde_json::to_value(cleared).unwrap();
+    assert_eq!(cleared["attempts"][100]["audit_id"], request.audit_id);
+    assert_eq!(cleared["attempts"][100]["resolution"], "audit_applied");
+    assert_eq!(*pages.lock().unwrap(), [1, 1]);
+    assert_eq!(
+        store
+            .rows
+            .find_one(doc! {"_id":store.identity(binding)})
+            .await
+            .unwrap()
+            .unwrap(),
+        before
+    );
     db.drop().await.unwrap();
 }

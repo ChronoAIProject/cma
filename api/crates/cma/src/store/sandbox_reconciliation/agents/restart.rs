@@ -1,10 +1,10 @@
 use super::ApplyError;
 use layer2_core::sandbox::{
     store::{
-        is_native_retirement_sandbox, SandboxRuntimeLossAgentMutation, SandboxRuntimeLossRequest,
-        SandboxStoreError,
+        is_native_retirement_sandbox, AgentControlStoreError, SandboxRuntimeLossAgentMutation,
+        SandboxRuntimeLossRequest, SandboxStoreError,
     },
-    Agent, AgentStatus, AgentWorkStep, Sandbox, SandboxStatus,
+    Agent, AgentStatus, AgentStopReason, AgentWorkStep, Sandbox, SandboxStatus,
 };
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
@@ -21,20 +21,24 @@ use crate::store::{
     sandbox_mongo::{record_bson, signed, MongoSandboxStore},
 };
 
+pub(super) struct RetiredRestartSettlement {
+    pub(super) agent: Agent,
+    pub(super) fields: Document,
+    pub(super) unset: Document,
+}
+
 /// Provider finality (or verified non-native inventory absence) is the only
 /// alternative to a pinned runtime acknowledgement. This remains part of the
 /// same transaction as the stopped Agent publication.
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn restrict_to_retired_runtime_with_session(
+pub(super) async fn prepare_retired_runtime_with_session(
     store: &MongoSandboxStore,
     sandbox: &Sandbox,
     current: &Agent,
     change: &SandboxRuntimeLossAgentMutation,
     request: &SandboxRuntimeLossRequest,
     filter: &mut Document,
-    fields: &mut Document,
     session: &mut ClientSession,
-) -> Result<Option<Document>, ApplyError> {
+) -> Result<Option<RetiredRestartSettlement>, ApplyError> {
     if !applies(sandbox, current, change) {
         return Ok(None);
     }
@@ -51,28 +55,18 @@ pub(super) async fn restrict_to_retired_runtime_with_session(
     } else {
         None
     };
-    apply(
-        sandbox,
-        current,
-        change,
-        request,
-        row.as_ref(),
-        filter,
-        fields,
-    )
+    apply(sandbox, current, change, request, row.as_ref(), filter)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn restrict_to_retired_runtime_scoped(
+pub(super) async fn prepare_retired_runtime_scoped(
     store: &MongoSandboxStore,
     sandbox: &Sandbox,
     current: &Agent,
     change: &SandboxRuntimeLossAgentMutation,
     request: &SandboxRuntimeLossRequest,
     filter: &mut Document,
-    fields: &mut Document,
     scope: &mut TransactionScope<'_>,
-) -> Result<Option<Document>, ApplyError> {
+) -> Result<Option<RetiredRestartSettlement>, ApplyError> {
     if !applies(sandbox, current, change) {
         return Ok(None);
     }
@@ -87,15 +81,7 @@ pub(super) async fn restrict_to_retired_runtime_scoped(
     } else {
         None
     };
-    apply(
-        sandbox,
-        current,
-        change,
-        request,
-        row.as_ref(),
-        filter,
-        fields,
-    )
+    apply(sandbox, current, change, request, row.as_ref(), filter)
 }
 
 fn applies(sandbox: &Sandbox, current: &Agent, change: &SandboxRuntimeLossAgentMutation) -> bool {
@@ -114,8 +100,7 @@ fn apply(
     request: &SandboxRuntimeLossRequest,
     row: Option<&Document>,
     filter: &mut Document,
-    fields: &mut Document,
-) -> Result<Option<Document>, ApplyError> {
+) -> Result<Option<RetiredRestartSettlement>, ApplyError> {
     let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
     if !request.native_retirement_finality && is_native_retirement_sandbox(sandbox) {
         return Err(conflict());
@@ -133,6 +118,8 @@ fn apply(
         .and_then(|home| home.attachment())
         .and_then(|home| home.identity().ok())
         .ok_or_else(conflict)?;
+    let mut next = change.agent.clone();
+    let mut fields = Document::new();
     if current.work.step == AgentWorkStep::RestartTeardown {
         let row = row.ok_or_else(conflict)?;
         let (teardown, operation) =
@@ -160,6 +147,38 @@ fn apply(
                 .ok_or_else(conflict)?
                 .clone(),
         );
+        match &operation.request {
+            ControlRequest::Delete(_) => {
+                if next.stop_reason != Some(AgentStopReason::Owner)
+                    || next.work.step != AgentWorkStep::None
+                {
+                    return Err(conflict());
+                }
+                let source_revision = next.revision;
+                next.request_delete(request.observed_at.clone())
+                    .map_err(|_| conflict())?;
+                fields.extend(
+                    operation
+                        .delete_after_restart_teardown(source_revision)
+                        .receipt_update(&next)
+                        .map_err(|error| ApplyError::Domain(control_error(error)))?,
+                );
+            }
+            ControlRequest::Stop(stop) => {
+                if next.stop_reason.as_ref() == Some(&stop.reason) {
+                    let witness_revision = row
+                        .get_document(TEARDOWN)
+                        .map_err(|_| conflict())?
+                        .get_i64("revision")
+                        .map_err(|_| conflict())?;
+                    fields.extend(
+                        operation
+                            .receipt_at(witness_revision)
+                            .map_err(|error| ApplyError::Domain(control_error(error)))?,
+                    );
+                }
+            }
+        }
         let kind = if request.native_retirement_finality {
             "native_retirement_finality"
         } else {
@@ -174,24 +193,10 @@ fn apply(
                 "sandbox_revision": signed(sandbox.revision, "retired restart sandbox revision")
                     .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
             },
-            "revision": signed(change.agent.revision, "retired restart revision")
+            "revision": signed(next.revision, "retired restart revision")
                 .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
         };
         fields.insert(FINISHED, settled);
-        if let ControlRequest::Stop(stop) = &operation.request {
-            if change.agent.stop_reason.as_ref() == Some(&stop.reason) {
-                let witness_revision = row
-                    .get_document(TEARDOWN)
-                    .map_err(|_| conflict())?
-                    .get_i64("revision")
-                    .map_err(|_| conflict())?;
-                fields.extend(
-                    operation
-                        .receipt_at(witness_revision)
-                        .map_err(|_| conflict())?,
-                );
-            }
-        }
     } else {
         filter.extend(doc! {
             "control_restart_active_v1.source.runtime.boot_id": boot,
@@ -201,10 +206,23 @@ fn apply(
             TEARDOWN: { "$exists": false },
         });
     }
-    Ok(Some(doc! {
-        ACTIVE_RESTART_FIELD: "",
-        DISPATCH_FIELD: "",
-        TEARDOWN: "",
-        RESTART_PREDECESSOR_FIELD: "",
+    Ok(Some(RetiredRestartSettlement {
+        agent: next,
+        fields,
+        unset: doc! {
+            ACTIVE_RESTART_FIELD: "",
+            DISPATCH_FIELD: "",
+            TEARDOWN: "",
+            RESTART_PREDECESSOR_FIELD: "",
+        },
     }))
+}
+
+fn control_error(error: AgentControlStoreError) -> SandboxStoreError {
+    match error {
+        AgentControlStoreError::Corrupt(detail) => SandboxStoreError::Corrupt(detail),
+        AgentControlStoreError::NotFound => SandboxStoreError::NotFound,
+        AgentControlStoreError::Unavailable(detail) => SandboxStoreError::Unavailable(detail),
+        _ => SandboxStoreError::Conflict,
+    }
 }

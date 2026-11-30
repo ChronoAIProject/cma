@@ -146,6 +146,50 @@ pub struct AgentFileWriteReceipt {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct AgentFileRenameRequest {
+    /// Determined by resource authorization; never accepted from a public request.
+    pub owner_access: bool,
+    /// Provider credential/control paths, relative to /home, supplied by the adapter.
+    pub protected_paths: Vec<String>,
+    pub sandbox_id: String,
+    pub runtime_generation: u64,
+    pub boot_id: String,
+    pub path: String,
+    pub new_path: String,
+}
+
+impl AgentFileRenameRequest {
+    pub fn valid_paths(&self) -> bool {
+        let source_parent = self.path.rsplit_once('/').map_or("", |(parent, _)| parent);
+        let (destination_parent, name) = self
+            .new_path
+            .rsplit_once('/')
+            .unwrap_or(("", &self.new_path));
+        !self.path.is_empty()
+            && valid_path(&self.path)
+            && valid_path(&self.new_path)
+            && self.path.split('/').all(|part| !matches!(part, "" | "."))
+            && self
+                .new_path
+                .split('/')
+                .all(|part| !matches!(part, "" | "."))
+            && source_parent == destination_parent
+            && self.path != self.new_path
+            && !name.trim().is_empty()
+            && name.len() <= 255
+            && !name.chars().any(char::is_control)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentFileRenameReceipt {
+    pub path: String,
+    pub new_path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AgentFileDeleteRequest {
     /// Determined by resource authorization; never accepted from a public request.
     pub owner_access: bool,

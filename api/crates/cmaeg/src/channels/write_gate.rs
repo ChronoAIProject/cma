@@ -43,9 +43,6 @@ pub struct WriteFlags {
     pub dynamic_sources: bool,
     /// Admits Discord/WhatsApp raw verification without enabling dynamic topology.
     pub relay_raw_verification: bool,
-    /// Exact proxy bindings are admitted only after compatible readers deploy.
-    pub lark_resources: bool,
-    pub lark_message_effects: bool,
     /// Admits new existing-group opt-ins after compatible group readers deploy.
     pub native_whatsapp_groups: bool,
     pub native_whatsapp: bool,
@@ -60,7 +57,6 @@ pub struct WriteFlags {
     pub telegram_topic_lifecycle: bool,
     pub telegram_topic_creation: bool,
     pub discord_thread_lifecycle: bool,
-    pub native_lark_conversation_history: bool,
     pub discord_conversation_history: bool,
     pub discord_reactions: bool,
 }
@@ -88,36 +84,6 @@ pub(crate) fn check(
     super::custom_execution::write_gate(current, next, flags.durable_custom_execution)?;
     super::native_telegram::check_write(current, next, flags)?;
     super::relay_telegram::check_write(current, next, flags.relay_telegram_member_joins)?;
-    if let Some(index) = next.sources.iter().position(|source| {
-        matches!(
-            source,
-            Source::NyxidRelay {
-                lark_message_effects: Some(_),
-                ..
-            }
-        ) && !flags.lark_message_effects
-            && !current.is_some_and(|old| old.sources.contains(source))
-    }) {
-        return Err(ValidationError::new(
-            format!("/sources/{index}/lark_message_effects"),
-            "lark_message_effects_writes_disabled",
-        ));
-    }
-    if let Some(index) = next.sources.iter().position(|source| {
-        matches!(
-            source,
-            Source::NyxidRelay {
-                lark_resources: Some(_),
-                ..
-            }
-        ) && !flags.lark_resources
-            && !current.is_some_and(|old| old.sources.contains(source))
-    }) {
-        return Err(ValidationError::new(
-            format!("/sources/{index}/lark_resources"),
-            "lark_resource_writes_disabled",
-        ));
-    }
     if let Some(index) = next.sources.iter().position(|source| {
         matches!(
             source,
@@ -170,16 +136,6 @@ pub(crate) fn check(
     }) {
         return Err(ValidationError::new(
             format!("/sources/{index}/intents"), "discord_reactions_disabled",
-        ));
-    }
-    if let Some(index) = next.sources.iter().position(|source| {
-        matches!(source, Source::NativeLark(s) if s.conversation_history)
-            && !flags.native_lark_conversation_history
-            && !current.is_some_and(|old| old.sources.contains(source))
-    }) {
-        return Err(ValidationError::new(
-            format!("/sources/{index}/conversation_history"),
-            "native_lark_conversation_history_disabled",
         ));
     }
     if next.reply.thread_contract.is_some()

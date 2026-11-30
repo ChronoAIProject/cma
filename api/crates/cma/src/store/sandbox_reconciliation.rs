@@ -237,7 +237,15 @@ impl SandboxReconciliationStore for MongoSandboxStore {
         request: SandboxRuntimeLossRequest,
     ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
         validate_sandbox_runtime_loss_request(&request)?;
-        recover(self, request, None).await
+        recover(self, request, None, false).await
+    }
+
+    async fn recover_startup_runtime_loss(
+        &self,
+        request: SandboxRuntimeLossRequest,
+    ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
+        validate_sandbox_runtime_loss_request(&request)?;
+        recover(self, request, None, self.startup_document_containment).await
     }
 }
 
@@ -245,6 +253,7 @@ async fn recover(
     store: &MongoSandboxStore,
     request: SandboxRuntimeLossRequest,
     retirement: Option<&RetirementAction>,
+    contain_event_gap: bool,
 ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
     let mut last_transient = None;
     for attempt in 0..TRANSACTION_ATTEMPTS {
@@ -265,6 +274,19 @@ async fn recover(
                 return Ok(outcome);
             }
             Ok(RecoveryApplication::Persist(receipt)) => receipt,
+            Err(ApplyError::EventSequenceConflict) => {
+                let aborted = session.abort_guarded().await;
+                if !contain_event_gap {
+                    return Err(SandboxStoreError::SequenceConflict);
+                }
+                aborted.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+                if super::sandbox_quarantine::event_gap(store, &request).await? {
+                    return Err(SandboxStoreError::Corrupt(
+                        "Sandbox event history is quarantined".into(),
+                    ));
+                }
+                return Err(SandboxStoreError::Conflict);
+            }
             Err(ApplyError::Domain(error)) => {
                 let _ = session.abort_guarded().await;
                 return Err(error);
@@ -367,7 +389,7 @@ impl MongoSandboxStore {
         action: &RetirementAction,
     ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
         validate_sandbox_runtime_loss_request(&request)?;
-        recover(self, request, Some(action)).await
+        recover(self, request, Some(action), false).await
     }
 
     pub(crate) fn with_runtime_loss_bounded_proof(mut self, enabled: bool) -> Self {
