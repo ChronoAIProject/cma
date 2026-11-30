@@ -78,7 +78,7 @@ impl ProviderHostedControlTransport {
 
     /// The exchange carries its original lifecycle envelope. The receiver
     /// lease authorizes only this transport, and never supplies a mutation fence.
-    pub(in crate::hosted) async fn exchange_on_receiver<
+    pub(in crate::hosted::provider_transport) async fn exchange_on_receiver<
         T,
         F: std::future::Future<Output = crate::Result<T>>,
     >(
