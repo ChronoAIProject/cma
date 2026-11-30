@@ -71,6 +71,31 @@ pub struct ColdPoolMutation {
 }
 
 impl ColdPoolMutation {
+    pub fn from_dispatch_key(
+        binding: &NativePoolBinding,
+        operation: ColdPoolOperation,
+        namespace: &str,
+        resource_version: &str,
+        dispatch_key: &str,
+    ) -> Result<Self> {
+        let (name, uid) = operation.name_uid(binding);
+        let request = Self {
+            audit_id: audit_id(dispatch_key)?,
+            operation,
+            namespace: namespace.into(),
+            path: format!(
+                "/apis/{API_VERSION}/namespaces/{namespace}/{}/{name}",
+                operation.resource()
+            ),
+            resource_version: resource_version.into(),
+            body: operation.body(uid, resource_version),
+        };
+        if !request.valid_for(binding) {
+            return Err(rejected("cold pool request identity is invalid"));
+        }
+        Ok(request)
+    }
+
     pub fn valid_for(&self, binding: &NativePoolBinding) -> bool {
         let (name, uid) = self.operation.name_uid(binding);
         let namespace = &self.namespace;
@@ -144,17 +169,18 @@ pub(super) async fn send(
     resource_version: &str,
     dispatch_key: &str,
 ) -> Result<bool> {
-    let (name, uid) = operation.name_uid(binding);
-    let mutation = ColdPoolMutation {
-        audit_id: audit_id(dispatch_key)?,
+    let mutation = ColdPoolMutation::from_dispatch_key(
+        binding,
         operation,
-        namespace: namespace.into(),
-        path: format!("{}/{name}", api.resource_url()),
-        resource_version: resource_version.into(),
-        body: operation.body(uid, resource_version),
-    };
-    if !mutation.valid_for(binding) {
-        return Err(rejected("cold pool request identity is invalid"));
+        namespace,
+        resource_version,
+        dispatch_key,
+    )?;
+    let (name, _) = operation.name_uid(binding);
+    if mutation.path != format!("{}/{name}", api.resource_url()) {
+        return Err(rejected(
+            "cold pool request is bound to another provider API",
+        ));
     }
     let content_type = match operation {
         ColdPoolOperation::MarkerPatch => "application/merge-patch+json",
@@ -173,9 +199,6 @@ pub(super) async fn send(
         )
         .body(Body::from(bytes))
         .map_err(|_| rejected("cold pool request cannot be built"))?;
-    if !guard.authorize(binding, &mutation).await? {
-        return Ok(false);
-    }
     let response = api
         .clone()
         .into_client()
@@ -291,6 +314,31 @@ mod tests {
         assert_eq!(super::audit_id(&first).unwrap(), audit);
         assert_ne!(super::audit_id(&next).unwrap(), audit);
         assert!(super::audit_id("unadmitted").is_err());
+    }
+
+    #[tokio::test]
+    async fn cold_pool_dispatch_keeps_original_uid_version_and_audit_id() {
+        use super::{ColdPoolMutation, ColdPoolOperation};
+
+        let fixture = Fixture::new().await;
+        let claim = super::super::home_tests::assigned(&fixture).await;
+        let binding = &claim.request.pool;
+        let request = ColdPoolMutation::from_dispatch_key(
+            binding,
+            ColdPoolOperation::PoolDelete,
+            "cma-test",
+            "17",
+            &"b".repeat(64),
+        )
+        .unwrap();
+        assert!(request.valid_for(binding));
+        assert_eq!(request.body["preconditions"]["uid"], binding.uid);
+        assert_eq!(request.body["preconditions"]["resourceVersion"], "17");
+        assert_eq!(request.audit_id, super::audit_id(&"b".repeat(64)).unwrap());
+
+        let mut replacement = binding.clone();
+        replacement.uid = "replacement-uid".into();
+        assert!(!request.valid_for(&replacement));
     }
 
     #[tokio::test]

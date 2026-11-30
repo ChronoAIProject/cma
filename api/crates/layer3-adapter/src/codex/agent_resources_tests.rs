@@ -1,7 +1,84 @@
-use super::super::adapter::checked_prepared_adoption;
 use super::*;
-use crate::wire::{FencedReceipt, FencedRequest};
-use std::cell::Cell;
+use crate::{
+    provider::ProviderSandboxRequest,
+    wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame},
+    AdapterError, Result,
+};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[derive(Default)]
+struct BatchBackend {
+    memory: InMemoryHostedBackend,
+    corrupt: AtomicUsize,
+    calls: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl HostedBackend for BatchBackend {
+    async fn provision(&self, request: ProviderSandboxRequest) -> Result<RuntimeHandle> {
+        self.memory.provision(request).await
+    }
+
+    async fn exchange(
+        &self,
+        handle: &RuntimeHandle,
+        request: RequestFrame,
+    ) -> Result<ResponseFrame> {
+        self.memory.exchange(handle, request).await
+    }
+
+    async fn prepare_agent_resources(
+        &self,
+        _: &RuntimeHandle,
+        requested: &v4::PrepareAgentResourcesRequest,
+    ) -> Result<v4::PrepareAgentResourcesResponse> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(requested, &request());
+        let mut reply = received(requested);
+        match self.corrupt.load(Ordering::SeqCst) {
+            0 => {}
+            1 => reply.authority_fence += 1,
+            2 => reply.receipt.rt_op_id = "b".repeat(64),
+            3 => reply.receipt.resources.worktree_path.push('x'),
+            4 => reply.receipt.resources.branch.push('x'),
+            5 => reply.receipt.resources.base_commit = "invalid".into(),
+            6 => reply.receipt.resources.agent_id = AgentSlot::new("other"),
+            7 => reply.receipt.resources.home.push('x'),
+            8 => reply.receipt.conversation_id = "unexpected-conversation".into(),
+            9 => return Err(AdapterError::StaleFence { current_fence: 8 }),
+            _ => unreachable!(),
+        }
+        Ok(reply)
+    }
+
+    async fn open_agent(
+        &self,
+        _: &RuntimeHandle,
+        _: FencedRequest<AgentLaunch>,
+        _: Option<String>,
+        _: HostedAgentOpenSettings,
+        _: mpsc::Sender<ConversationUpdate>,
+    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
+        panic!("preparation cannot open a process")
+    }
+
+    async fn teardown(&self, _: &RuntimeHandle) -> Result<()> {
+        panic!("preparation cannot delete a runtime")
+    }
+}
+
+async fn fixture() -> (CodexAdapter, Arc<BatchBackend>, RuntimeHandle) {
+    let backend = Arc::new(BatchBackend::default());
+    let adapter = CodexAdapter::new(backend.clone(), CodexSandboxSpec::default());
+    let handle = adapter
+        .provision(&SandboxSpec {
+            sandbox_id: "sandbox-test".into(),
+            ..SandboxSpec::default()
+        })
+        .await
+        .unwrap();
+    (adapter, backend, handle)
+}
 
 fn request() -> v4::PrepareAgentResourcesRequest {
     FencedRequest::new_v4(
@@ -35,7 +112,7 @@ fn request() -> v4::PrepareAgentResourcesRequest {
             originating_fence: 7,
             runtime: v4::RuntimeIdentity {
                 sandbox_id: "sandbox-test".into(),
-                generation: 3,
+                generation: 1,
                 home_identity: "a".repeat(43),
                 boot_id: "b".repeat(32),
             },
@@ -63,48 +140,39 @@ fn received(request: &v4::PrepareAgentResourcesRequest) -> v4::PrepareAgentResou
 
 #[tokio::test]
 async fn resource_batch_outer_adapter_validates_each_receipt_without_resending() {
+    let (adapter, backend, handle) = fixture().await;
     let request = request();
     let expected = received(&request);
     assert_eq!(
-        checked_prepared_adoption(&request, async { Ok(expected.clone()) })
+        adapter
+            .prepare_agent_resources(&handle, &request)
             .await
             .unwrap(),
         expected
     );
-    let calls = Cell::new(0);
+    assert_eq!(backend.calls.load(Ordering::SeqCst), 1);
     for corrupt in 1..=8 {
-        let mut reply = received(&request);
-        match corrupt {
-            1 => reply.authority_fence += 1,
-            2 => reply.receipt.rt_op_id = "b".repeat(64),
-            3 => reply.receipt.resources.worktree_path.push('x'),
-            4 => reply.receipt.resources.branch.push('x'),
-            5 => reply.receipt.resources.base_commit = "invalid".into(),
-            6 => reply.receipt.resources.agent_id = AgentSlot::new("other"),
-            7 => reply.receipt.resources.home.push('x'),
-            8 => reply.receipt.conversation_id = "unexpected-conversation".into(),
-            _ => unreachable!(),
-        }
-        let result = checked_prepared_adoption(&request, async {
-            calls.set(calls.get() + 1);
-            Ok(reply)
-        })
-        .await;
-        assert!(result.is_err(), "corruption {corrupt}");
-        assert_eq!(calls.get(), corrupt, "one request per call");
+        backend.corrupt.store(corrupt, Ordering::SeqCst);
+        let result = adapter.prepare_agent_resources(&handle, &request).await;
+        assert!(
+            matches!(result, Err(AdapterError::Rejected(_))),
+            "corruption {corrupt}"
+        );
+        assert_eq!(backend.calls.load(Ordering::SeqCst), corrupt + 1);
     }
 
-    let stale = crate::AdapterError::StaleFence { current_fence: 8 };
+    backend.corrupt.store(9, Ordering::SeqCst);
     assert_eq!(
-        checked_prepared_adoption(&request, async { Err(stale.clone()) }).await,
-        Err(stale)
+        adapter.prepare_agent_resources(&handle, &request).await,
+        Err(AdapterError::StaleFence { current_fence: 8 })
     );
+    assert_eq!(backend.calls.load(Ordering::SeqCst), 10);
 }
 
 #[tokio::test]
 async fn resource_batch_invalid_identity_or_worktree_never_reaches_runtime() {
+    let (adapter, backend, handle) = fixture().await;
     let original = request();
-    let calls = Cell::new(0);
     for invalid in 0..4 {
         let mut request = original.clone();
         match invalid {
@@ -114,12 +182,10 @@ async fn resource_batch_invalid_identity_or_worktree_never_reaches_runtime() {
             3 => request.request.resources.worktree.name = "../other".into(),
             _ => unreachable!(),
         }
-        let result = checked_prepared_adoption(&request, async {
-            calls.set(calls.get() + 1);
-            Ok(received(&original))
-        })
-        .await;
-        assert!(result.is_err());
+        assert!(matches!(
+            adapter.prepare_agent_resources(&handle, &request).await,
+            Err(AdapterError::Rejected(_))
+        ));
+        assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
     }
-    assert_eq!(calls.get(), 0);
 }
