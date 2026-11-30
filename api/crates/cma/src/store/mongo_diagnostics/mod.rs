@@ -1,6 +1,7 @@
 //! Metadata-only Mongo diagnostics. Never format a command, reply, error or address.
 use super::mongo_latency::connection_key;
 use layer2_core::diagnostic_context::DiagnosticContext;
+use layer3_adapter::diagnostic_log::{Outcome, Window, SLOW};
 use mongodb::event::cmap::CmapEvent;
 use std::{
     collections::HashMap,
@@ -17,7 +18,13 @@ mod summary;
 use sha2::{Digest, Sha256};
 use summary::Summary;
 const MAX_PENDING: usize = 4096;
-const SLOW: Duration = Duration::from_millis(100);
+static DETAIL: Window = Window::new();
+
+pub(crate) fn emit_diagnostics() {
+    summary::emit_minute();
+    DETAIL.emit("MongoDB diagnostic details");
+    summary::emit_detail_counts();
+}
 const SAMPLE_EVERY: u64 = 100;
 
 #[derive(Clone)]
@@ -167,7 +174,7 @@ impl Diagnostics {
             duration,
         );
         summary::emit(completed);
-        if command.sampled || duration >= SLOW || failed {
+        if command.sampled || duration >= SLOW || failed || !outcome_known {
             // Unsampled starts are deferred until completion so every slow command
             // retains its started metadata without logging every fast command.
             if !command.sampled {
@@ -256,7 +263,15 @@ impl Diagnostics {
                     .record(&command, "checkout", event.duration, None, true);
                 summary::emit(completed);
                 readiness::event(self.2.as_ref(), &command, "checkout_failed", event.duration);
-                command.emit("checkout_failed", event.duration, None, 0, false);
+                let label = if matches!(
+                    event.reason,
+                    mongodb::event::cmap::ConnectionCheckoutFailedReason::Timeout
+                ) {
+                    "checkout_timeout"
+                } else {
+                    "checkout_failed"
+                };
+                command.emit(label, event.duration, None, 0, false);
             }
             _ => readiness::lifecycle(self.2.as_ref(), self.1, event),
         }
@@ -386,8 +401,25 @@ impl Command {
         hold_us: u64,
         deferred: bool,
     ) {
+        let outcome = match event {
+            "checkout_timeout" => Outcome::Timeout,
+            "failed" | "checkout_failed" | "connection_closed" => Outcome::Failed,
+            "completed" => Outcome::Unknown,
+            _ if duration >= SLOW => Outcome::Slow,
+            _ => Outcome::Healthy,
+        };
+        let Some(level) = DETAIL.record([self.pool, self.context.phase, event], duration, outcome)
+        else {
+            return;
+        };
+        if level == tracing::Level::DEBUG
+            && !tracing::enabled!(target: "mongo_diagnostic", tracing::Level::DEBUG)
+        {
+            return;
+        }
         output::send(output::Record::Detail {
             command: self.clone(),
+            level,
             event,
             duration,
             docs,
@@ -395,6 +427,7 @@ impl Command {
             deferred,
         });
     }
+    #[allow(clippy::too_many_arguments)]
     fn write(
         &self,
         event: &'static str,
@@ -403,15 +436,23 @@ impl Command {
         hold_us: u64,
         deferred: bool,
         queue_delay_us: u64,
+        level: tracing::Level,
     ) {
-        tracing::info!(target: "mongo_diagnostic", parent: None,
+        macro_rules! log {
+            ($level:expr) => { tracing::event!(target: "mongo_diagnostic", parent: None, $level,
             event, outcome_known = self.outcome_known, queue_delay_us, pool = self.pool, hold_hash = %self.hold_hash, route = self.context.route.as_ref(), request_hash = %self.context.request_hash,
             worker = self.context.worker, phase = self.context.phase,
             command = self.command, collection = self.collection,
             duration_us = micros(duration), docs_returned = docs.unwrap_or(0), docs_returned_known = docs.is_some(), session = self.session,
             transaction = self.transaction, transaction_known = self.transaction_known, command_duration_scope = "driver_command_span", connection_hold_elapsed_us = hold_us,
             sample_every = SAMPLE_EVERY, slow = duration >= SLOW, deferred,
-            "MongoDB diagnostic event");
+            "MongoDB diagnostic event"); };
+        }
+        if level == tracing::Level::DEBUG {
+            log!(tracing::Level::DEBUG);
+        } else {
+            log!(tracing::Level::WARN);
+        }
     }
 }
 #[cfg(test)]

@@ -40,6 +40,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Output {
 async fn slow_success_failure_and_hold_emit_safe_fields_without_parent_values() {
     let output = Output::default();
     let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
         .json()
         // JSON 0.3.23 otherwise falls back to the current span for root events.
         .with_current_span(false)
@@ -103,6 +104,13 @@ async fn slow_success_failure_and_hold_emit_safe_fields_without_parent_values() 
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_eq!(events.len(), 5);
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event["level"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["DEBUG", "WARN", "DEBUG", "WARN", "WARN"]
+    );
     for event in &events {
         let fields = &event["fields"];
         for key in [
@@ -153,7 +161,8 @@ fn production_text_format_excludes_caller_fields_from_events_and_summaries() {
     let span = tracing::info_span!("private_parent", owner = "private-owner-sentinel");
     let _entered = span.enter();
     super::output::initialize();
-    let command = metadata("find", "agents", false, false);
+    let mut command = metadata("find", "agents", false, false);
+    command.context.phase = "text_format_fixture";
     command.emit("failed", SLOW, None, 0, false);
     let mut totals = Summary::default();
     totals.record(&command, "command", SLOW, None, true);

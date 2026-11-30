@@ -1,10 +1,14 @@
 //! Unsampled totals. Sum hold_us only from metric=hold, never command events.
 use super::{micros, Command};
+use layer3_adapter::diagnostic_log::{Outcome, Window, PERIOD, SLOW};
 use std::{
     collections::HashMap,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+static GROUPS: Window = Window::new();
+static MINUTE: Mutex<Option<Minute>> = Mutex::new(None);
+
 const MAX_GROUPS: usize = 1024;
 // Fixed inclusive bounds preserve the 25 ms decision threshold without keeping
 // samples or introducing labels. The final bucket is strictly above the last bound.
@@ -110,13 +114,35 @@ pub(in crate::store) struct Row {
     value: Totals,
     elapsed: Duration,
     untracked: u64,
+    level: tracing::Level,
 }
 pub(super) fn emit(completed: Option<Completed>) {
     if let Some(completed) = completed {
+        publish_totals(&completed);
         for (key, value) in completed.window.groups {
+            let outcome = if value.failures != 0 {
+                Outcome::Failed
+            } else if value.max_us >= micros(SLOW) {
+                Outcome::Slow
+            } else if value.outcomes_unknown != 0 {
+                Outcome::Unknown
+            } else {
+                Outcome::Healthy
+            };
+            let elapsed = Duration::from_micros(value.max_us);
+            let Some(level) = GROUPS.record([key.pool, key.phase, key.metric], elapsed, outcome)
+            else {
+                continue;
+            };
+            if level == tracing::Level::DEBUG
+                && !tracing::enabled!(target: "mongo_diagnostic_summary", tracing::Level::DEBUG)
+            {
+                continue;
+            }
             super::output::send(super::output::Record::Summary(Row {
                 key,
                 value,
+                level,
                 elapsed: completed.elapsed,
                 untracked: completed.window.untracked,
             }));
@@ -129,15 +155,121 @@ pub(super) fn write(row: Row, queue_delay_us: u64) {
         value,
         elapsed,
         untracked,
+        level,
     } = row;
-    tracing::info!(target: "mongo_diagnostic_summary", parent: None,
+    macro_rules! log {
+        ($level:expr) => { tracing::event!(target: "mongo_diagnostic_summary", parent: None, $level,
         queue_delay_us, pool = key.pool, route = key.route.as_ref(), worker = key.worker, phase = key.phase,
         command = key.command, collection = key.collection, metric = key.metric,
         count = value.count, total_us = value.total_us, max_us = value.max_us,
         duration_bucket_bounds_us = ?DURATION_BOUNDS_US, duration_bucket_counts = ?value.duration_buckets,
         docs_returned = value.docs, docs_returned_known_count = value.docs_known, outcomes_unknown = value.outcomes_unknown, failures = value.failures,
         window_us = micros(elapsed), untracked,
-        "MongoDB attributed totals");
+        "MongoDB attributed totals"); };
+    }
+    if level == tracing::Level::DEBUG {
+        log!(tracing::Level::DEBUG);
+    } else {
+        log!(tracing::Level::WARN);
+    }
+}
+
+pub(super) fn emit_detail_counts() {
+    GROUPS.emit("MongoDB attribution groups");
+}
+
+struct Minute {
+    start: Instant,
+    values: [Totals; 3],
+    untracked: u64,
+}
+
+impl Minute {
+    fn new(now: Instant) -> Self {
+        Self {
+            start: now,
+            values: Default::default(),
+            untracked: 0,
+        }
+    }
+
+    fn add(&mut self, completed: &Completed) {
+        self.untracked = self.untracked.saturating_add(completed.window.untracked);
+        for (key, value) in &completed.window.groups {
+            let index = match key.metric {
+                "checkout" => 1,
+                "hold" => 2,
+                _ => 0,
+            };
+            let total = &mut self.values[index];
+            total.count = total.count.saturating_add(value.count);
+            total.failures = total.failures.saturating_add(value.failures);
+            total.outcomes_unknown = total
+                .outcomes_unknown
+                .saturating_add(value.outcomes_unknown);
+            total.max_us = total.max_us.max(value.max_us);
+            for (count, other) in total
+                .duration_buckets
+                .iter_mut()
+                .zip(value.duration_buckets)
+            {
+                *count = count.saturating_add(other);
+            }
+        }
+    }
+}
+
+fn tail_us(total: &Totals) -> u64 {
+    // Report the inclusive bucket upper bound and use the observed maximum for overflow.
+    if total.count == 0 {
+        return 0;
+    }
+    let rank = total.count - total.count / 20;
+    let mut seen = 0u64;
+    for (count, bound) in total.duration_buckets.iter().zip(DURATION_BOUNDS_US) {
+        seen = seen.saturating_add(*count);
+        if seen >= rank {
+            return bound.min(total.max_us);
+        }
+    }
+    total.max_us
+}
+
+fn publish_totals(completed: &Completed) {
+    let now = Instant::now();
+    MINUTE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(|| Minute::new(now - completed.elapsed))
+        .add(completed);
+}
+
+pub(super) fn emit_minute() {
+    let completed = {
+        let mut minute = MINUTE.lock().unwrap_or_else(|e| e.into_inner());
+        if minute
+            .as_ref()
+            .is_some_and(|minute| minute.start.elapsed() >= PERIOD)
+        {
+            minute.replace(Minute::new(Instant::now())).filter(|value| {
+                value.untracked != 0 || value.values.iter().any(|total| total.count != 0)
+            })
+        } else {
+            None
+        }
+    };
+    if let Some(minute) = completed {
+        let [command, checkout, hold] = minute.values;
+        tracing::info!(target: "mongo_diagnostic_summary", parent: None,
+            window_ms = minute.start.elapsed().as_millis() as u64,
+            commands = command.count, checkouts = checkout.count, holds = hold.count,
+            command_failures = command.failures, checkout_failures = checkout.failures,
+            closed_holds = hold.failures, unknown_command_outcomes = command.outcomes_unknown,
+            untracked = minute.untracked, command_p95_upper_us = tail_us(&command),
+            checkout_p95_upper_us = tail_us(&checkout), hold_p95_upper_us = tail_us(&hold),
+            command_max_us = command.max_us, checkout_max_us = checkout.max_us, hold_max_us = hold.max_us,
+            "MongoDB activity summary");
+    }
 }
 
 #[cfg(test)]
@@ -275,6 +407,7 @@ mod tests {
         assert!(super::super::output::initialize());
         let mut command = super::super::metadata("find", "auth_subjects", false, false);
         command.context.request_hash = "private-request-correlation".into();
+        command.context.phase = "histogram_fixture";
         let mut summary = Summary::default();
         summary.record(&command, "command", Duration::from_millis(25), None, true);
         emit(Some(summary.drain()));
@@ -296,5 +429,47 @@ mod tests {
             fields["count"].as_u64().unwrap()
         );
         assert_eq!(fields["failures"], 1);
+    }
+}
+
+#[cfg(test)]
+mod minute_tests {
+    use super::*;
+
+    #[test]
+    fn minute_combines_pools_without_mixing_command_checkout_and_hold_histograms() {
+        let mut minute = Minute::new(Instant::now());
+        for pool in ["general", "foreground"] {
+            let mut summary = Summary::default();
+            let mut command = super::super::metadata("find", "agents", false, false);
+            command.pool = pool;
+            for (metric, milliseconds, failed) in [
+                ("command", 25, false),
+                ("command", 26, true),
+                ("checkout", 2, false),
+                ("hold", 6_001, false),
+            ] {
+                summary.record(
+                    &command,
+                    metric,
+                    Duration::from_millis(milliseconds),
+                    None,
+                    failed,
+                );
+            }
+            summary.untracked = 3;
+            minute.add(&summary.drain());
+        }
+        let [command, checkout, hold] = &minute.values;
+        assert_eq!(
+            (command.count, command.failures, command.outcomes_unknown),
+            (4, 2, 4)
+        );
+        assert_eq!((checkout.count, hold.count, minute.untracked), (2, 2, 6));
+        assert_eq!(
+            (tail_us(command), tail_us(checkout), tail_us(hold)),
+            (26_000, 2_000, 6_001_000)
+        );
+        assert_eq!(tail_us(&Totals::default()), 0);
     }
 }

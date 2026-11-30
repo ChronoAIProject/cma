@@ -15,6 +15,7 @@ const INTERVAL: Duration = Duration::from_secs(10);
 pub(in crate::store) enum Record {
     Detail {
         command: Command,
+        level: tracing::Level,
         event: &'static str,
         duration: Duration,
         docs: Option<u64>,
@@ -153,12 +154,21 @@ impl Record {
         match self {
             Self::Detail {
                 command,
+                level,
                 event,
                 duration,
                 docs,
                 hold_us,
                 deferred,
-            } => command.write(event, duration, docs, hold_us, deferred, queue_delay_us),
+            } => command.write(
+                event,
+                duration,
+                docs,
+                hold_us,
+                deferred,
+                queue_delay_us,
+                level,
+            ),
             Self::Summary(row) => summary::write(row, queue_delay_us),
             Self::Latency {
                 pool,

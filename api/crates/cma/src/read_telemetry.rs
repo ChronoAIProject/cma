@@ -25,4 +25,10 @@ pub(crate) fn emit() {
     crate::store::agent_log_telemetry::emit();
     crate::store::mongo_read_telemetry::emit();
     crate::store::emit_response_reads();
+    crate::store::emit_mongo_diagnostics();
+    crate::background::emit_diagnostics();
+    crate::readiness_diagnostics::record::emit_diagnostics();
+    layer3_adapter::binding_diagnostics::emit_diagnostics();
+    layer3_adapter::emit_inventory_diagnostics();
+    layer3_adapter::hosted::emit_http_checkout_diagnostics();
 }

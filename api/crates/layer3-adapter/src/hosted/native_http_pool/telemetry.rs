@@ -7,8 +7,23 @@
 //! The production composition has one native pool per process. The pools gauge
 //! exposes additional same-role pools instead of silently overwriting them.
 use super::{NativeHttpLane, RuntimeWorkloadClass, MAX_HTTP_SESSIONS};
+use crate::diagnostic_log::{Outcome as LogOutcome, Window, SLOW};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+static CHECKOUTS: Window = Window::new();
+static FRESH: Window = Window::new();
+static REUSED: Window = Window::new();
+
+pub(crate) fn emit_diagnostics() {
+    FRESH.emit("native HTTP fresh checkout");
+    REUSED.emit("native HTTP reused checkout");
+    CHECKOUTS.emit("native HTTP checkout failures");
+}
+
+fn lane_label(lane: NativeHttpLane) -> &'static str {
+    ["close_agent", "control", "ownership"][lane as usize]
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::hosted::provider_transport) enum Gauge {
@@ -108,18 +123,70 @@ impl Observer for Metrics {
             Event::Checkout(lane, outcome, elapsed) => {
                 self.checkouts[lane as usize][outcome as usize].increment(1);
                 self.waits[lane as usize][outcome as usize].record(elapsed.as_secs_f64());
+                if self.role == "native" {
+                    log_checkout(lane, outcome, elapsed);
+                }
             }
             Event::Refused(lane, class, reason) => {
                 self.refusals[lane as usize][class as usize][reason as usize].increment(1);
-                tracing::debug!(
-                    pool = self.role,
-                    ?lane,
-                    ?class,
-                    ?reason,
-                    "Native HTTP pool refused admission"
-                );
+                let pool = self.role;
+                let reason_label = match reason {
+                    Refusal::Reserve => "reserve",
+                    Refusal::Exhausted => "exhausted",
+                };
+                if pool != "native" {
+                    tracing::debug!(
+                        pool,
+                        ?lane,
+                        ?class,
+                        ?reason,
+                        "Native HTTP pool refused admission"
+                    );
+                } else if CHECKOUTS
+                    .record(
+                        [lane_label(lane), reason_label, ""],
+                        Duration::ZERO,
+                        LogOutcome::Failed,
+                    )
+                    .is_some()
+                {
+                    tracing::warn!(parent: None, pool, ?lane, ?class, ?reason, "Native HTTP pool refused admission");
+                }
             }
         }
+    }
+}
+
+fn log_checkout(lane: NativeHttpLane, outcome: Outcome, elapsed: Duration) {
+    let (window, kind) = match outcome {
+        Outcome::Fresh | Outcome::Reused => {
+            let window = if outcome == Outcome::Fresh {
+                &FRESH
+            } else {
+                &REUSED
+            };
+            let kind = if elapsed >= SLOW {
+                LogOutcome::Slow
+            } else {
+                LogOutcome::Healthy
+            };
+            (window, kind)
+        }
+        Outcome::Retired => (&CHECKOUTS, LogOutcome::Failed),
+        Outcome::Cancelled => (&CHECKOUTS, LogOutcome::Cancelled),
+    };
+    let lane = lane_label(lane);
+    let outcome = outcome.label();
+    let wait_ms = elapsed.as_millis() as u64;
+    match window.record([lane, outcome, ""], elapsed, kind) {
+        Some(tracing::Level::DEBUG) if outcome == "fresh" || wait_ms > 0 => {
+            tracing::debug!(parent: None,
+            lane, outcome, wait_ms, "Native runtime HTTP connection checked out")
+        }
+        Some(tracing::Level::DEBUG) => {}
+        Some(_) => tracing::warn!(parent: None,
+            lane, outcome, wait_ms, "Native runtime HTTP checkout delayed or interrupted"),
+        None => {}
     }
 }
 

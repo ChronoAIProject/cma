@@ -1,5 +1,8 @@
 //! Process-local discovery checkpoints. Only a complete inventory is exposed.
-use crate::{AdapterError, Result};
+use crate::{
+    diagnostic_log::{Outcome, Window, SLOW},
+    AdapterError, Result,
+};
 use std::{future::Future, time::Duration};
 use tokio::time::Instant;
 
@@ -25,6 +28,12 @@ impl Child {
             Self::AttachmentRead => "attachment_read",
         }
     }
+}
+
+static LOG: Window = Window::new();
+
+pub fn emit_diagnostics() {
+    LOG.emit("sandbox maintenance inventory");
 }
 
 const DEADLINE: Duration = Duration::from_secs(5);
@@ -68,11 +77,23 @@ impl Drop for Timing {
         } else {
             self.outcome
         };
-        tracing::info!(parent: None,
-            child = self.child.name(), outcome, count = 1_u64,
-            elapsed_ms = self.started.elapsed().as_millis() as u64,
-            "sandbox maintenance inventory child completed"
-        );
+        let elapsed = self.started.elapsed();
+        let child = self.child.name();
+        let kind = match outcome {
+            "deadline" => Outcome::Timeout,
+            "cancelled" => Outcome::Cancelled,
+            "unavailable" => Outcome::Failed,
+            _ if elapsed >= SLOW => Outcome::Slow,
+            _ => Outcome::Healthy,
+        };
+        let elapsed_ms = elapsed.as_millis() as u64;
+        match LOG.record([child, outcome, ""], elapsed, kind) {
+            Some(tracing::Level::DEBUG) => tracing::debug!(parent: None,
+                child, outcome, count = 1_u64, elapsed_ms, "sandbox maintenance inventory child completed"),
+            Some(_) => tracing::warn!(parent: None,
+                child, outcome, count = 1_u64, elapsed_ms, "sandbox maintenance inventory child completed"),
+            None => {}
+        }
     }
 }
 

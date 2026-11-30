@@ -486,3 +486,7 @@ mod binding;
 mod capacity_proof;
 #[path = "provider_stale_turn.rs"]
 mod stale_turn;
+
+pub(super) fn emit_http_checkout_diagnostics() {
+    native_pool::telemetry::emit_diagnostics();
+}

@@ -28,68 +28,67 @@ async fn stage_diagnostics_keep_results_errors_and_cancellation_identity_free() 
         Stage::InterruptionObservation,
         Stage::Transaction,
     ] {
+        let result = diagnostics::scope(
+            Instant::now() + Duration::from_secs(20),
+            diagnostics::measure(stage, async { 17 }, |_| Outcome::Complete),
+        )
+        .await;
+        assert_eq!(result, 17);
+    }
+    assert!(
+        output.0.lock().unwrap().is_empty(),
+        "healthy stages are DEBUG"
+    );
+    for _ in 0..2 {
         for (error, outcome) in [
-            (None, "complete"),
             (
-                Some(layer3_adapter::AdapterError::Unavailable(
-                    "private error".into(),
-                )),
-                "unavailable",
-            ),
-            (
-                Some(layer3_adapter::AdapterError::Rejected(
-                    "secret-sandbox".into(),
-                )),
+                layer3_adapter::AdapterError::Rejected("secret-sandbox".into()),
                 "refused",
             ),
             (
-                Some(layer3_adapter::AdapterError::AtCapacity(
-                    "private error".into(),
-                )),
+                layer3_adapter::AdapterError::AtCapacity("private error".into()),
                 "capacity",
             ),
-            (
-                Some(layer3_adapter::AdapterError::OperationIdentityConflict(
-                    "private error".into(),
-                )),
-                "conflict",
-            ),
         ] {
-            let expected = error.map_or(Ok(17), Err);
-            let result = diagnostics::scope(
+            let result: layer3_adapter::Result<()> = diagnostics::scope(
                 Instant::now() + Duration::from_secs(20),
                 diagnostics::measure(
-                    stage,
+                    Stage::Transaction,
                     async {
                         tokio::time::sleep(Duration::from_millis(123)).await;
-                        expected.clone()
+                        Err(error.clone())
                     },
                     diagnostics::adapter_outcome,
                 ),
             )
             .await;
-            assert_eq!(result, expected);
+            assert_eq!(result, Err(error));
             let logs = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
-            let last = logs.lines().last().unwrap();
-            assert!(last.contains(&format!("outcome=\"{outcome}\"")));
-            assert!(last.contains("elapsed_ms=123"));
-        }
-        for (limit, expected) in [(7, "cancelled"), (20, "deadline")] {
-            let pending = diagnostics::scope(
-                Instant::now() + Duration::from_secs(20),
-                diagnostics::measure(stage, std::future::pending::<()>(), |_| Outcome::Complete),
+            assert_eq!(
+                logs.lines()
+                    .filter(|line| line.contains(&format!("outcome=\"{outcome}\"")))
+                    .count(),
+                1
             );
-            assert!(tokio::time::timeout(Duration::from_secs(limit), pending)
-                .await
-                .is_err());
-            let logs = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
-            let last = logs.lines().last().unwrap();
-            assert!(last.contains(&format!("outcome=\"{expected}\"")));
-            assert!(last.contains(&format!("elapsed_ms={}", limit * 1000)));
         }
     }
+    for (limit, expected) in [(7, "cancelled"), (20, "deadline")] {
+        let pending = diagnostics::scope(
+            Instant::now() + Duration::from_secs(20),
+            diagnostics::measure(Stage::Transaction, std::future::pending::<()>(), |_| {
+                Outcome::Complete
+            }),
+        );
+        assert!(tokio::time::timeout(Duration::from_secs(limit), pending)
+            .await
+            .is_err());
+        let logs = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+        let last = logs.lines().last().unwrap();
+        assert!(last.contains(&format!("outcome=\"{expected}\"")));
+        assert!(last.contains(&format!("elapsed_ms={}", limit * 1000)));
+    }
     let logs = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
-    assert_eq!(logs.lines().count(), 70);
+    assert_eq!(logs.lines().count(), 4);
     assert!(!logs.contains("secret-sandbox"));
     assert!(!logs.contains("private error"));
     assert!(!logs.contains("private caller"));

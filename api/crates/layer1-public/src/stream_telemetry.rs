@@ -4,9 +4,10 @@ use std::{
     pin::Pin,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, LazyLock,
+        Arc, LazyLock, Mutex,
     },
     task::{Context, Poll as TaskPoll},
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Copy)]
@@ -53,6 +54,7 @@ pub(crate) fn agent_live_delivered(published: tokio::time::Instant) {
 struct Counters {
     active: [AtomicU64; LABELS.len()],
     polls: [[AtomicU64; OUTCOMES.len()]; LABELS.len()],
+    log_window: Mutex<PollWindow>,
 }
 static COUNTERS: LazyLock<Arc<Counters>> = LazyLock::new(Arc::default);
 
@@ -230,8 +232,33 @@ impl Contract {
 pub fn emit() {
     counters().emit();
 }
+#[derive(Default)]
+struct PollWindow {
+    start: Option<Instant>,
+    previous: [u64; OUTCOMES.len()],
+}
+
+impl PollWindow {
+    fn sample(
+        &mut self,
+        now: Instant,
+        totals: [u64; OUTCOMES.len()],
+    ) -> Option<[u64; OUTCOMES.len()]> {
+        let start = self.start.get_or_insert(now);
+        if now.duration_since(*start) < Duration::from_secs(60) {
+            return None;
+        }
+        *start = now;
+        let previous = std::mem::replace(&mut self.previous, totals);
+        Some(std::array::from_fn(|i| {
+            totals[i].saturating_sub(previous[i])
+        }))
+    }
+}
+
 impl Counters {
     fn emit(&self) {
+        let mut totals = [0u64; OUTCOMES.len()];
         for (index, kind) in LABELS.iter().enumerate() {
             metrics::gauge!("cma_sse_contract_coverage", "stream_kind" => *kind).set(
                 if matches!(*kind, "agui" | "responses" | "responses_v2") {
@@ -245,11 +272,20 @@ impl Counters {
             tracing::info!(parent: None, metric = "cma_public_streams_active", stream_kind = kind,
                 value = self.active[index].load(Ordering::Relaxed), "public stream gauge");
             for (outcome, label) in OUTCOMES.iter().enumerate() {
-                metrics::counter!("cma_public_stream_polls_total", "stream_kind" => *kind, "outcome" => *label).absolute(self.polls[index][outcome].load(Ordering::Relaxed));
-                tracing::info!(parent: None, metric = "cma_public_stream_polls_total", stream_kind = kind,
-                    outcome = label, value = self.polls[index][outcome].load(Ordering::Relaxed),
-                    "public stream poll counter");
+                let value = self.polls[index][outcome].load(Ordering::Relaxed);
+                totals[outcome] = totals[outcome].saturating_add(value);
+                metrics::counter!("cma_public_stream_polls_total", "stream_kind" => *kind, "outcome" => *label).absolute(value);
+                tracing::debug!(parent: None, metric = "cma_public_stream_polls_total", stream_kind = kind,
+                    outcome = label, value, "public stream poll counter");
             }
+        }
+        let deltas = self
+            .log_window
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .sample(Instant::now(), totals);
+        if let Some([quiet, output, failed]) = deltas {
+            tracing::info!(parent: None, quiet, output, failed, "Public stream poll summary");
         }
     }
 }
