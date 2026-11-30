@@ -301,7 +301,7 @@ async fn binding_rest_to_hosted_runtime_recovers_and_cleans_up_actual_resources(
     assert_eq!(h.stored(&sandbox_id).await, admitted);
     for tick in 70..85 {
         h.worker
-            .run_one(&sandbox_id, start + Duration::from_secs(tick))
+            .run_due(start + Duration::from_secs(tick))
             .await
             .unwrap();
         bindings.reconcile(20).await.unwrap();
@@ -309,12 +309,20 @@ async fn binding_rest_to_hosted_runtime_recovers_and_cleans_up_actual_resources(
             break;
         }
     }
+    assert_eq!(
+        call(&app, "GET", path, None, StatusCode::OK).await["state"],
+        "ready"
+    );
     let after = h.stored(&sandbox_id).await;
     assert_eq!(after.status, SandboxStatus::Active);
     assert_eq!(after.runtime, before.runtime);
     assert_eq!(after.credential.key_generation, 2);
     assert_eq!(after.credential.current.as_ref(), Some(replacement));
     assert!(after.credential.pending.is_none());
+    assert!(after.credential.revoke_debt.is_empty());
+    let retained = h.credentials.custodied(&sandbox_id).await.unwrap();
+    assert_eq!(retained.len(), 1);
+    assert_eq!(&retained[0].authority, replacement);
     assert_eq!(
         after.credential.effective_reaches(),
         before.credential.effective_reaches()
