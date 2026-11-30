@@ -4,13 +4,17 @@ use crate::store::member_write_diagnostics::MemberWrite;
 use crate::store::transaction_terminal::{
     with_member_permit, AdmittedTransaction, GuardedTerminal as _,
 };
-use layer2_core::agent_ownership::{candidates, STORE_DEADLINE_MS};
+use crate::telemetry::work::lifecycle::{record_cas, CasOutcome, CasWorker};
+use layer2_core::{
+    agent_ownership::{AgentPlacementTarget, ParentPlacement, STORE_DEADLINE_MS},
+    sandbox_shard_id,
+};
 use mongodb::options::ReturnDocument;
 use std::time::Duration;
 use tokio::time::Instant;
 
 enum Change<'a> {
-    Acquire(&'a AgentId, &'a str, &'a Membership),
+    Acquire(&'a AgentPlacementTarget, &'a str, &'a dyn ParentPlacement),
     Renew(RenewalDiagnostic<'a>),
     Release(&'a OwnershipToken),
 }
@@ -61,12 +65,12 @@ impl From<mongodb::error::Error> for AttemptError {
 impl MongoAgentOwnership {
     pub(super) async fn acquire_owner(
         &self,
-        id: &AgentId,
+        target: &AgentPlacementTarget,
         instance: &str,
+        placement: &dyn ParentPlacement,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
-        let membership = self.membership().await?;
-        self.ensure_owner_row(id).await?;
-        self.change(Change::Acquire(id, instance, &membership))
+        self.ensure_owner_row(&target.agent_id).await?;
+        self.change(Change::Acquire(target, instance, placement))
             .await
     }
 
@@ -197,7 +201,10 @@ impl MongoAgentOwnership {
                 AttemptOutcome::Finished(result) => return Ok(result),
                 AttemptOutcome::Retry(error) => {
                     let backoff = Instant::now();
-                    wait_after_abort(error, &mut delay, last_conflict).await;
+                    // A competing transaction can retain the shared member row across retries.
+                    *last_conflict = Some(error.to_string());
+                    tokio::time::sleep(delay).await;
+                    delay = (delay * 2).min(Duration::from_millis(100));
                     if let Some(diagnostic) = change.renewal() {
                         diagnostic.backoff_completed(backoff.elapsed());
                     }
@@ -217,8 +224,8 @@ impl MongoAgentOwnership {
         change.phase("start_transaction");
         let result = match start_transaction(session).await {
             Ok(()) => match change {
-                Change::Acquire(id, instance, membership) => {
-                    self.acquire_attempt(id, instance, membership, session)
+                Change::Acquire(target, instance, placement) => {
+                    self.acquire_attempt(target, instance, *placement, session)
                         .await
                 }
                 Change::Renew(diagnostic) => self.renew_attempt(diagnostic, session).await,
@@ -259,11 +266,32 @@ impl MongoAgentOwnership {
 
     async fn acquire_attempt(
         &self,
-        id: &AgentId,
+        target: &AgentPlacementTarget,
         instance: &str,
-        membership: &Membership,
+        placement: &dyn ParentPlacement,
         session: &mut ClientSession,
     ) -> Result<Option<OwnershipLease>, AttemptError> {
+        let id = &target.agent_id;
+        let parent = target.sandbox_id.as_str();
+        let shard_id = i32::from(sandbox_shard_id(parent));
+        if self
+            .database
+            .collection::<Document>(super::super::sandbox_mongo::AGENTS)
+            .find_one(doc! {"_id": id.as_str(), "$expr": {"$and": [
+                {"$eq": [{"$type": "$sandbox_id"}, "string"]},
+                {"$eq": ["$sandbox_id", {"$literal": parent}]},
+                {"$eq": [{"$type": "$record.sandbox_id"}, "string"]},
+                {"$eq": ["$record.sandbox_id", {"$literal": parent}]},
+                {"$in": [{"$type": "$shard_id"}, ["int", "long"]]},
+                {"$eq": ["$shard_id", shard_id]},
+            ]}})
+            .projection(doc! {"_id": 1})
+            .session(&mut *session)
+            .await?
+            .is_none()
+        {
+            return Err(OwnershipError::Stale.into());
+        }
         let row = self
             .owners
             .find_one(doc! {"_id": id.as_str()})
@@ -293,8 +321,10 @@ impl MongoAgentOwnership {
                 Ok(None)
             };
         }
-        if candidates(id, membership, previous)?
-            .first()
+        // Each retry selects from a fresh store sample after checking the incumbent.
+        let membership = self.current_membership().await?;
+        if placement
+            .preferred_member(&target.sandbox_id, &membership)?
             .is_none_or(|member| member.instance_id != instance)
         {
             return Ok(None);
@@ -340,8 +370,9 @@ impl MongoAgentOwnership {
             )
             .return_document(ReturnDocument::After)
             .session(&mut *session)
-            .await?
-            .ok_or(OwnershipError::Stale)?;
+            .await;
+        record_cas(CasWorker::Ownership, acquisition_outcome(&acquired));
+        let acquired = acquired?.ok_or(OwnershipError::Stale)?;
         if let Some(previous) = prior_member {
             self.decrement("transfer_release", previous, session)
                 .await?;
@@ -449,15 +480,20 @@ impl MongoAgentOwnership {
     }
 }
 
-// Another Agent's valid effect can hold the shared member document for longer
-// than five immediate attempts. Retry definite aborts within the same absolute
-// store deadline, with a short delay so the competing transaction can finish.
-async fn wait_after_abort(
-    error: mongodb::error::Error,
-    delay: &mut Duration,
-    last_conflict: &mut Option<String>,
-) {
-    *last_conflict = Some(error.to_string());
-    tokio::time::sleep(*delay).await;
-    *delay = (*delay * 2).min(Duration::from_millis(100));
+fn acquisition_outcome(result: &mongodb::error::Result<Option<Document>>) -> CasOutcome {
+    use mongodb::error::{ErrorKind, WriteFailure};
+    match result {
+        Ok(Some(_)) => CasOutcome::Applied,
+        Ok(None) => CasOutcome::StaleFence,
+        Err(error) => match error.kind.as_ref() {
+            ErrorKind::Command(failure) if failure.code == 112 => CasOutcome::WriteConflict,
+            ErrorKind::Write(WriteFailure::WriteError(failure)) if failure.code == 112 => {
+                CasOutcome::WriteConflict
+            }
+            ErrorKind::Io(_) | ErrorKind::Write(WriteFailure::WriteConcernError(_)) => {
+                CasOutcome::Unknown
+            }
+            _ => CasOutcome::Other,
+        },
+    }
 }

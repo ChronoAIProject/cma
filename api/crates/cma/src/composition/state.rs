@@ -14,7 +14,9 @@ impl StartupComposition {
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
         openapi::warm(layer1_public::rest::openapi_cache::warm).await?;
-        let stores = stores::connect(config).await?;
+        // Mint the boot incarnation once so registration and worker leases identify the same process.
+        let instance_id = uuid::Uuid::new_v4().to_string();
+        let stores = stores::connect(config, &instance_id).await?;
         if stores
             .runtime_pointer
             .as_ref()
@@ -28,6 +30,7 @@ impl StartupComposition {
             ControlPlaneComposition::assemble(
                 config,
                 stores,
+                instance_id,
                 #[cfg(feature = "qualification-hooks")]
                 qualification,
             )
@@ -42,6 +45,8 @@ pub(crate) struct ControlPlaneComposition {
     pub router: Router,
     pub agent_manager: Option<Arc<crate::agent_manager::AgentManager>>,
     pub agent_relay: Option<Arc<crate::agent_manager::relay::Relay>>,
+    pub shard_router: Arc<crate::agent_manager::shard_router::ShardRouter>,
+    pub(super) shard_membership: Option<agent_manager::ShardMembership>,
     pub activity_worker: Option<crate::activity::queue::ActivityWorker>,
     pub workers: crate::worker_supervision::Workers,
     pub worker_observations: crate::store::worker_observations::Observations,
@@ -60,4 +65,55 @@ pub(crate) struct ControlPlaneComposition {
     pub runtime_pointer: Option<Arc<crate::runtime_pointer::RuntimePointerController>>,
     pub native_prepared: crate::sandbox::native_prepared::NativePreparedWorker,
     pub agent_access_worker: crate::agent_access_worker::AgentAccessWorker,
+}
+
+impl ControlPlaneComposition {
+    pub(crate) fn start_lifecycle_generation(
+        &mut self,
+        shutdown: &mut crate::shutdown::ShutdownCoordinator,
+    ) {
+        if let Some(membership) = self.shard_membership.take() {
+            membership.register(shutdown);
+        }
+    }
+
+    /// Give the outbox the same stop signal and joined shutdown as the other execution workers.
+    #[allow(dead_code)] // E1 calls this when D4's concrete worker is available.
+    pub(crate) fn register_outbox_worker(
+        shutdown: &mut crate::shutdown::ShutdownCoordinator,
+        spawn: impl FnOnce(tokio::sync::watch::Receiver<bool>) -> tokio::task::JoinHandle<()>,
+    ) {
+        let handle = spawn(shutdown.subscribe());
+        shutdown.push("outbox", handle);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ControlPlaneComposition;
+    use crate::shutdown::{signalled, ShutdownCoordinator};
+    use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn outbox_registration_joins_worker_after_shutdown() {
+        let mut shutdown = ShutdownCoordinator::new();
+        let (stopped, mut completion) = oneshot::channel();
+        let mut starts = 0;
+
+        ControlPlaneComposition::register_outbox_worker(&mut shutdown, |signal| {
+            starts += 1;
+            tokio::spawn(async move {
+                signalled(signal).await;
+                stopped.send(()).expect("shutdown observer is alive");
+            })
+        });
+
+        assert_eq!(starts, 1);
+        assert_eq!(
+            completion.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        );
+        assert_eq!(shutdown.drain().await, 0);
+        assert_eq!(completion.try_recv(), Ok(()));
+    }
 }

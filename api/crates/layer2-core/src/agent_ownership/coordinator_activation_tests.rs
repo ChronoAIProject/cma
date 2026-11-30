@@ -2,7 +2,9 @@ use std::sync::atomic::AtomicBool;
 
 use tokio::sync::Notify;
 
-use super::super::super::test_support::MemoryOwnershipStore;
+use super::super::super::test_support::{
+    fixture_parent, fixture_parent_candidates, MemoryOwnershipStore,
+};
 use super::super::super::{Membership, OwnershipFailure, PROTOCOL_VERSION};
 use super::*;
 
@@ -58,7 +60,9 @@ async fn a_prepared_member_is_invisible_and_acquires_nothing_until_activated() {
             .unwrap();
         let membership = store.membership().await.unwrap();
         assert_eq!(
-            candidates(&agent("agent"), &membership, None).unwrap()[0].instance_id,
+            fixture_parent_candidates(&fixture_parent(&agent("agent")), &membership, None).unwrap()
+                [0]
+            .instance_id,
             "serving"
         );
         assert!(serving.acquire(&agent("agent")).await.unwrap().is_some());
@@ -71,7 +75,11 @@ async fn a_prepared_member_is_invisible_and_acquires_nothing_until_activated() {
         let membership = store.membership().await.unwrap();
         let preferred = (0..64)
             .map(|index| agent(&format!("agent-{index}")))
-            .find(|id| candidates(id, &membership, None).unwrap()[0].instance_id == "starting")
+            .find(|id| {
+                fixture_parent_candidates(&fixture_parent(id), &membership, None).unwrap()[0]
+                    .instance_id
+                    == "starting"
+            })
             .expect("some Agent prefers the new member");
         assert!(starting.acquire(&preferred).await.unwrap().is_some());
         // Activation is idempotent once registered.

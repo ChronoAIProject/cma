@@ -7,6 +7,104 @@ use serde::de::DeserializeOwned;
 
 pub(super) mod floor;
 
+pub(super) mod admitted {
+    use super::*;
+    use crate::store::MongoSandboxStore;
+    use futures_util::TryStreamExt as _;
+    use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
+    use layer2_core::sandbox::store::{SandboxStoreError, MAX_PAGE_SIZE};
+    use layer2_core::{sandbox_shard_id, SandboxId};
+
+    pub(crate) type DueKey = (i64, SandboxId);
+
+    impl MongoSandboxStore {
+        pub(crate) async fn due_sandbox_operations(
+            &self,
+            scope: &WorkScope<'_>,
+            now_ms: i64,
+            after: Option<&ScopedCursor<DueKey>>,
+            limit: u16,
+        ) -> Result<DuePage<SandboxId, DueKey>, SandboxStoreError> {
+            if limit == 0
+                || limit > MAX_PAGE_SIZE
+                || after.is_some_and(|cursor| !scope.accepts_cursor(cursor))
+            {
+                return Err(SandboxStoreError::InvalidPage);
+            }
+            if scope.buckets.is_empty() {
+                return Ok(DuePage {
+                    candidates: Vec::new(),
+                    next: None,
+                });
+            }
+            let mut predicates = vec![
+                doc! { "shard_id": { "$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>() } },
+                doc! { "status": { "$in": ["provisioning", "pausing", "reviving", "rotating", "retiring"] } },
+                doc! { "op_lease.phase": { "$in": ["executing", "fencing_rollback"] } },
+                doc! { "$or": [
+                    { "op_retry_at_ms": null },
+                    { "op_retry_at_ms": { "$lte": now_ms } },
+                ] },
+                doc! { "$or": [
+                    { "op_lease.owner_member": scope.member_instance_id },
+                    { "op_lease.lease_until_ms": { "$lte": now_ms } },
+                ] },
+            ];
+            if let Some(cursor) = after {
+                predicates.push(doc! { "$or": [
+                    { "op_lease.lease_until_ms": { "$gt": cursor.after.0 } },
+                    { "op_lease.lease_until_ms": cursor.after.0,
+                      "_id": { "$gt": cursor.after.1.as_str() } },
+                ] });
+            }
+            let rows: Vec<Document> = self
+                .sandboxes
+                .find(doc! { "$and": predicates })
+                .projection(doc! { "_id": 1, "op_lease.lease_until_ms": 1, "shard_id": 1 })
+                .sort(doc! { "op_lease.lease_until_ms": 1, "_id": 1 })
+                .limit(i64::from(limit) + 1)
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+                .try_collect()
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            let has_next = rows.len() > usize::from(limit);
+            let mut candidates = Vec::with_capacity(rows.len().min(usize::from(limit)));
+            let mut next = None;
+            for row in rows.into_iter().take(usize::from(limit)) {
+                let invalid =
+                    |_| SandboxStoreError::Corrupt("invalid Sandbox work candidate".into());
+                let id = SandboxId(row.get_str("_id").map_err(invalid)?.to_owned());
+                let shard_id = match row.get("shard_id") {
+                    Some(Bson::Int32(value)) => u16::try_from(*value).ok(),
+                    Some(Bson::Int64(value)) => u16::try_from(*value).ok(),
+                    _ => None,
+                }
+                .filter(|shard| *shard == sandbox_shard_id(id.as_str()))
+                .ok_or_else(|| SandboxStoreError::Corrupt("invalid Sandbox shard".into()))?;
+                let lease_until = row
+                    .get_document("op_lease")
+                    .map_err(invalid)?
+                    .get_i64("lease_until_ms")
+                    .map_err(invalid)?;
+                candidates.push(ScopedCandidate {
+                    id: id.clone(),
+                    sandbox_id: id.clone(),
+                    shard_id,
+                    placement_revision: scope.placement_revision,
+                });
+                if has_next {
+                    next = Some(ScopedCursor {
+                        placement_revision: scope.placement_revision,
+                        after: (lease_until, id),
+                    });
+                }
+            }
+            Ok(DuePage { candidates, next })
+        }
+    }
+}
+
 pub(super) const RENEWED_VERSION: i64 = 3;
 /// Version four is the first envelope that may contain the strict warm
 /// installation proof. Older renewed readers must refuse it before decoding.

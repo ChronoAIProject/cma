@@ -1,6 +1,8 @@
 //! Renewal deadlines progress independently of retirement and receiver IO.
 use super::*;
-use layer2_core::agent_ownership::{Authority, OwnershipError, HEARTBEAT_INTERVAL_MS};
+use layer2_core::agent_ownership::{
+    Authority, MembershipUpdate, OwnershipError, HEARTBEAT_INTERVAL_MS,
+};
 use std::future::Future;
 
 #[derive(Debug)]
@@ -37,7 +39,7 @@ pub(super) fn spawn(manager: &Arc<AgentManager>) -> tokio::task::JoinHandle<Resu
         .await;
         let failed = result.is_err();
         if let (Some(manager), Err(failure)) = (weak.upgrade(), &result) {
-            let expired = failure.phase == "ownership_maintenance"
+            let expired = matches!(failure.phase, "ownership_maintenance" | "membership_view")
                 && matches!(failure.error, OwnershipError::Stale)
                 && coordinator.membership_expired();
             manager.failed_by_expiry.store(expired, Ordering::Release);
@@ -172,6 +174,82 @@ where
         biased;
         result = renewing => result,
         result = housekeeping => result,
+        result = maintain_membership_view(&coordinator) => result,
+        result = maintain_lifecycle_leases(&coordinator) => result,
+    }
+}
+
+async fn maintain_membership_view(
+    coordinator: &OwnershipCoordinator,
+) -> Result<(), RenewalFailure> {
+    let mut updates = coordinator.subscribe_membership();
+    let mut retry_at = None;
+    loop {
+        let expires_at = match &*updates.borrow_and_update() {
+            MembershipUpdate::Confirmed(view) => Some(view.valid_until),
+            MembershipUpdate::Unavailable { .. } => None,
+        };
+        tokio::select! {
+            biased;
+            _ = coordinator.maintenance_stopped() => {
+                return if coordinator.is_draining() {
+                    Ok(())
+                } else {
+                    Err(RenewalFailure { phase: "membership_view", error: OwnershipError::Stale })
+                };
+            }
+            _ = updates.changed() => (),
+            _ = wait_until(expires_at) => {
+                coordinator.expire_membership_view();
+                retry_at.get_or_insert_with(Instant::now);
+            }
+            _ = coordinator.membership_refresh_requested() => {
+                retry_at.get_or_insert_with(Instant::now);
+            }
+            _ = wait_until(retry_at) => {
+                let refresh = coordinator.refresh_membership_view().await;
+                retry_at = match refresh {
+                    Ok(()) if matches!(*updates.borrow(), MembershipUpdate::Confirmed(_)) => None,
+                    Ok(()) | Err(OwnershipError::Unavailable(_)) => {
+                        Some(Instant::now() + Duration::from_millis(250))
+                    }
+                    Err(OwnershipError::Stale) if coordinator.is_draining() => return Ok(()),
+                    Err(error) => return Err(RenewalFailure { phase: "membership_view", error }),
+                };
+            }
+        }
+    }
+}
+
+async fn maintain_lifecycle_leases(
+    coordinator: &OwnershipCoordinator,
+) -> Result<(), RenewalFailure> {
+    let interval = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
+    let mut ticks = tokio::time::interval_at(Instant::now() + interval, interval);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            biased;
+            _ = coordinator.maintenance_stopped() => {
+                return if coordinator.is_draining() {
+                    Ok(())
+                } else {
+                    Err(RenewalFailure { phase: "lifecycle_renewal", error: OwnershipError::Stale })
+                };
+            }
+            _ = ticks.tick() => {
+                if let Err(error) = coordinator.renew_tracked_lifecycle_leases().await {
+                    tracing::warn!(%error, "Lifecycle lease renewal remains unconfirmed");
+                }
+            }
+        }
+    }
+}
+
+async fn wait_until(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
     }
 }
 
