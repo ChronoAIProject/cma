@@ -59,27 +59,49 @@ pub(super) async fn enqueue(
         insert(db, session, creation, CREDENTIAL_REVOKE, payload).await?;
     }
 
-    if let Some(lifecycle) = optional_document(record, "lifecycle")? {
-        if let Some(home) = optional_document(lifecycle, "home")? {
-            if home.get_bool("released").ok() != Some(true) {
-                let request = home
-                    .get_document("request")
-                    .map_err(|_| "missing legacy home request")?;
-                if required_string(request, "sandbox_id")? != creation.id {
-                    return Err("legacy home belongs to a different sandbox");
-                }
-                let mut payload = doc! {"legacy_home": home.clone()};
-                if let Some(receipt) = optional_document(home, "receipt")? {
-                    payload.insert("home_pvc", required_string(receipt, "storage_reference")?);
-                }
-                if let Some(runtime) = optional_document(record, "runtime")? {
-                    payload.insert("legacy_runtime", runtime.clone());
-                }
-                insert(db, session, creation, HOME_STORAGE_RELEASE, payload).await?;
-            }
-        }
+    if let Some(payload) = home_storage_payload(record, creation.id)? {
+        insert(db, session, creation, HOME_STORAGE_RELEASE, payload).await?;
     }
     Ok(())
+}
+
+pub(super) fn home_storage_payload(
+    record: &Document,
+    sandbox_id: &str,
+) -> Result<Option<Document>> {
+    let lifecycle = optional_document(record, "lifecycle")?;
+    let home = lifecycle
+        .map(|lifecycle| optional_document(lifecycle, "home"))
+        .transpose()?
+        .flatten();
+    if home.is_some_and(|home| home.get_bool("released").ok() == Some(true)) {
+        return Ok(None);
+    }
+
+    let mut payload = doc! {};
+    if let Some(home) = home {
+        let request = home
+            .get_document("request")
+            .map_err(|_| "missing legacy home request")?;
+        if required_string(request, "sandbox_id")? != sandbox_id {
+            return Err("legacy home belongs to a different sandbox");
+        }
+        payload.insert("legacy_home", home.clone());
+        if let Some(receipt) = optional_document(home, "receipt")? {
+            payload.insert("home_pvc", required_string(receipt, "storage_reference")?);
+        }
+    }
+    // Allocation can precede publication of the home record. Preserve the
+    // original binding or reservation for the worker to verify before release.
+    if let Some(runtime) = optional_document(record, "runtime")? {
+        payload.insert("legacy_runtime", runtime.clone());
+    }
+    if let Some(lifecycle) = lifecycle {
+        if let Some(reservation) = optional_document(lifecycle, "runtime_provision")? {
+            payload.insert("legacy_runtime_provision", reservation.clone());
+        }
+    }
+    Ok((!payload.is_empty()).then_some(payload))
 }
 
 async fn credential_payload(
@@ -184,11 +206,11 @@ async fn credential_payload(
     let work = record
         .get_document("work")
         .map_err(|_| "missing legacy work state")?;
-    let step = work
-        .get_document("step")
-        .map_err(|_| "missing legacy work step")?;
+    let step = optional_document(work, "step")?
+        .map(|step| required_string(step, "kind"))
+        .transpose()?;
     if !payload.contains_key("mint_op_id")
-        && required_string(step, "kind")? == "mint_initial_credential"
+        && step == Some("mint_initial_credential")
         && (optional_document(work, "lease")?.is_some()
             || matches!(
                 work.get("attempts"),
@@ -200,7 +222,16 @@ async fn credential_payload(
     Ok((!payload.is_empty()).then_some(payload))
 }
 
-async fn insert(
+pub(super) fn immutable_debt(creation: &Creation<'_>, kind: &str, payload: &Document) -> Document {
+    let key = debt_key(creation.id, kind, creation.fence as u64);
+    doc! {
+        "_id": key, "sandbox_id": creation.id, "owner_id": creation.owner,
+        "kind": kind, "op_fence": creation.fence, "payload": payload,
+        "shard_id": creation.shard,
+    }
+}
+
+pub(super) async fn insert(
     db: &Database,
     session: &mut ClientSession,
     creation: &Creation<'_>,
@@ -218,11 +249,7 @@ async fn insert(
     // fails with a duplicate ID instead of releasing the slot with wrong debt.
     db.collection::<Document>(OUTBOX_DEBTS)
         .update_one(
-            doc! {
-                "_id": &key, "sandbox_id": creation.id, "owner_id": creation.owner,
-                "kind": kind, "op_fence": creation.fence, "payload": payload,
-                "shard_id": creation.shard,
-            },
+            immutable_debt(creation, kind, &payload),
             doc! {"$setOnInsert": row},
         )
         .upsert(true)
