@@ -45,6 +45,10 @@ pub(super) async fn admission_document(
 ) -> Result<Document, ApplyError> {
     use layer2_core::sandbox::agent_io::AgentCommand;
     let mut document = records::document(record)?;
+    document.insert(
+        "admitted_at_ms",
+        mongodb::bson::DateTime::now().timestamp_millis(),
+    );
     if pending_startup {
         records::set_status(&mut document, records::PENDING_STARTUP)?;
         document.insert("startup_operation", startup_identity(agent)?);
