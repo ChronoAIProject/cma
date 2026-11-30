@@ -30,7 +30,7 @@ pub(super) mod mongo {
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn readyz_50k_reaches_200_while_reconciliation_is_held() {
         if std::env::var_os("CMA_E1_PROCESS_CHILD").is_some() {
-            crate::startup::serve().await.unwrap();
+            crate::startup::run_fixture_process().await;
             return;
         }
         let fixture = Fixture::start(COUNT, false).await;

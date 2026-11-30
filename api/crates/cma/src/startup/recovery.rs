@@ -297,6 +297,15 @@ fn first_ready(startup: Option<(u64, Instant)>, observed: &std::sync::atomic::At
 mod tests;
 
 #[cfg(test)]
+pub(super) fn withdraw_fixture_placement(router: Arc<agent_manager::shard_router::ShardRouter>) {
+    let gate = Gate::new();
+    let generation = gate::Generation::new(Router::new(), None, None, None)
+        .with_execution((1, Instant::now()), router);
+    assert!(gate.publish(generation));
+    gate.withdraw();
+}
+
+#[cfg(test)]
 mod mongo_regressions {
     use super::tests::mongo::{bind_test_address, http, until_ready, Fixture};
     use super::*;
@@ -339,6 +348,12 @@ mod mongo_regressions {
                 } else {
                     until_ready(&http(), &origin, "/readyz", &mut process, started).await;
                     process.kill().await.unwrap();
+                    if authority == "isolated" {
+                        for replicas in ["true", "false"] {
+                            let command = fixture.command(&bind, &inventory.to_string(), authority);
+                            verify_fixture_shard_membership(command, replicas).await;
+                        }
+                    }
                 }
                 fixture.cleanup().await;
             }
