@@ -111,7 +111,15 @@ async fn computer_environment_public_route_preserves_file_scope_and_denies_forei
         http::{Method, StatusCode},
     };
     use tower::ServiceExt;
-    for (name, writable) in [("filesystem_owner", true), ("filesystem_viewer", false)] {
+    for (name, writable, file_rename) in [
+        (
+            "filesystem_owner",
+            true,
+            Some(serde_json::Value::Bool(true)),
+        ),
+        ("filesystem_rename_disabled", true, None),
+        ("filesystem_viewer", false, None),
+    ] {
         let fixture = scenario(name).await.unwrap();
         let response = fixture
             .router
@@ -130,6 +138,7 @@ async fn computer_environment_public_route_preserves_file_scope_and_denies_forei
         assert_eq!(body["agent_id"], "agt_shared_read");
         assert_eq!(body["files"]["scope"], "mounted_home");
         assert_eq!(body["files"]["writable"], writable);
+        assert_eq!(body.get("file_rename"), file_rename.as_ref(), "{name}");
         assert_eq!(body["operation_output"]["scope"], "agent_turn_history");
         assert_eq!(body["browser"]["state"], "unsupported");
         assert!(!body.to_string().contains("runtime_address"));
