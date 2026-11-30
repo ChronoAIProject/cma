@@ -104,6 +104,20 @@ impl AgentChannelUsageStore for MongoSandboxStore {
         request: ChannelUsageMutation,
     ) -> Result<ChannelUsageEvent, SandboxStoreError> {
         request.validate()?;
+        let generation = if matches!(request.change, ChannelUsageChange::Use { .. }) {
+            let snapshot = self
+                .agent_channel_usage_snapshot(&request.creation.agent_id)
+                .await?;
+            request.require_current(&snapshot.provenance)?;
+            snapshot
+                .provenance
+                .resource
+                .lineage
+                .agent
+                .and_then(|agent| agent.conversation.runtime_generation)
+        } else {
+            None
+        };
         for _ in 0..TRANSACTION_ATTEMPTS {
             let mut session = match begin(self).await {
                 Ok(session) => session,
@@ -112,7 +126,9 @@ impl AgentChannelUsageStore for MongoSandboxStore {
                 Err(error) if known_abort(&error) => continue,
                 Err(_) => return Err(unavailable()),
             };
-            let (event, replay) = match apply(self, &request, &mut session).await {
+            let applied =
+                apply_with_runtime_generation(self, &request, generation, &mut session).await;
+            let (event, replay) = match applied {
                 Ok(result) => result,
                 Err(UsageError::Driver(error)) if is_confirmed_body_retry(&error) => {
                     let _ = session.abort_guarded().await;
@@ -177,8 +193,7 @@ async fn begin(store: &MongoSandboxStore) -> Result<ClientSession, mongodb::erro
     Ok(session)
 }
 
-/// Composes with authorized Bridge transactions so binding and accepted-command
-/// history commits atomically with its actual source action.
+#[cfg(test)]
 pub(super) async fn apply(
     store: &MongoSandboxStore,
     request: &ChannelUsageMutation,
@@ -187,7 +202,7 @@ pub(super) async fn apply(
     apply_with_runtime_generation(store, request, None, session).await
 }
 
-/// Runtime producers pass the generation captured with command acceptance.
+/// Commit channel usage with the originating transaction and captured generation.
 /// Management mutations have policy and lineage authority in the same session.
 pub(super) async fn apply_with_runtime_generation(
     store: &MongoSandboxStore,
