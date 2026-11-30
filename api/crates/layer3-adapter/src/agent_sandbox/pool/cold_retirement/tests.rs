@@ -5,6 +5,8 @@ use super::super::{
     NativePoolTarget,
 };
 use super::*;
+use kube::api::{Patch, PatchParams};
+use serde_json::json;
 use serde_json::Value;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
