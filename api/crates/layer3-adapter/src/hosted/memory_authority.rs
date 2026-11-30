@@ -218,6 +218,11 @@ impl InMemoryHostedBackend {
         P: MutationPayload + Sync,
         R: Serialize + DeserializeOwned,
     {
+        if envelope.restart_runtime.is_some() {
+            return Err(AdapterError::Rejected(
+                "v4 mutation cannot carry legacy restart authority".into(),
+            ));
+        }
         let slot = match &scope {
             MutationScope::Agent { slot, .. } => Some(slot),
             _ => None,
@@ -312,6 +317,46 @@ impl InMemoryHostedBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::hosted::memory::lifecycle_tests::{bootstrap_request, fixture};
+    use crate::wire::v4::BootstrapRuntimeRequest;
+    use crate::SandboxAdapter;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn legacy_restart_binding_is_refused_before_fence_or_replay_admission() {
+        let (adapter, backend, handle, receiver) = fixture().await;
+        let request = bootstrap_request(&receiver, "fixture-legacy-binding");
+        let mut invalid = serde_json::to_value(&request).unwrap();
+        invalid["authority_fence"] = json!(5);
+        invalid["restart_runtime"] = json!({
+            "runtime": {
+                "sandbox_id": receiver.sandbox_id,
+                "generation": receiver.generation,
+                "home_identity": receiver.home_identity,
+            },
+            "boot_id": receiver.boot_id,
+        });
+        let invalid: BootstrapRuntimeRequest = serde_json::from_value(invalid).unwrap();
+        let refusal = Err(AdapterError::Rejected(
+            "v4 mutation cannot carry legacy restart authority".into(),
+        ));
+
+        assert_eq!(adapter.bootstrap_runtime(&handle, &invalid).await, refusal);
+        let snapshot = backend.snapshot(&handle).await.unwrap();
+        assert!(snapshot.workspaces.is_empty());
+        assert!(!snapshot.credential_delivered);
+
+        let admitted = adapter.bootstrap_runtime(&handle, &request).await.unwrap();
+        let snapshot = backend.snapshot(&handle).await.unwrap();
+        assert_eq!(snapshot.workspaces.len(), 1);
+        assert_eq!(adapter.bootstrap_runtime(&handle, &invalid).await, refusal);
+        assert_eq!(
+            adapter.bootstrap_runtime(&handle, &request).await.unwrap(),
+            admitted
+        );
+        assert_eq!(backend.snapshot(&handle).await.unwrap(), snapshot);
+    }
 
     #[test]
     fn evicted_receipts_cannot_execute_again_at_a_higher_authority() {
