@@ -6,7 +6,7 @@ import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { Presence } from '../ui/Presence';
 import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
-import { useRuntimeUpdate } from './useRuntimeUpdate';
+import { useRuntimeUpdate, type RuntimeUpdateObservation } from './useRuntimeUpdate';
 import { SandboxRuntimeFacts, runtimeLifecycleNotice } from './SandboxRuntimeFacts';
 import './SandboxRecoveryNotice.css';
 
@@ -49,7 +49,7 @@ export function SandboxRuntimeUpdate({
   client,
   sandboxId,
   ownerId,
-  revision,
+  observation,
   update,
   stale,
   busy,
@@ -64,7 +64,7 @@ export function SandboxRuntimeUpdate({
   readonly client: CmaWebClient;
   readonly sandboxId: string;
   readonly ownerId: string;
-  readonly revision: number;
+  readonly observation: RuntimeUpdateObservation;
   readonly update: RuntimeUpdate;
   readonly stale: boolean;
   readonly busy: boolean;
@@ -91,7 +91,7 @@ export function SandboxRuntimeUpdate({
     client,
     sandboxId,
     ownerId,
-    revision,
+    observation,
     !stale && !busy,
     onAccepted,
   );
@@ -152,7 +152,7 @@ export function SandboxRuntimeUpdate({
     current.canUpdate &&
     !!retryTarget &&
     !unavailable &&
-    !(command.intent?.targetChanged && command.intent.target === retryTarget);
+    !(command.intent?.targetChangedAt !== undefined && command.intent.target === retryTarget);
   const failure =
     state === 'failed' && !parked && !unresolved && !submitting && !stale && !busy
       ? failedUpdateMessage(current, current.canUpdate && !!retryTarget && !unavailable)

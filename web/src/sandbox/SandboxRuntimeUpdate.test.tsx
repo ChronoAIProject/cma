@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { ApiError } from '@cma/client';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SandboxRuntimeUpdate as Update } from '../api/types';
 import { agentClient } from '../test/agent';
 import { SandboxRuntimeUpdate } from './SandboxRuntimeUpdate';
+
+afterEach(() => vi.useRealTimers());
 
 const icon = () => document.querySelector('.sandbox-recovery__icon .statedot');
 
@@ -21,7 +23,7 @@ const props = () => ({
   client: agentClient(),
   sandboxId: 'sbx-runtime',
   ownerId: 'owner',
-  revision: 5,
+  observation: { revision: 5, observedAt: '2026-09-05T00:00:00.000Z' },
   update: available,
   stale: false,
   busy: false,
@@ -251,6 +253,72 @@ describe('owner runtime update control', () => {
       updateSandboxRuntime.mock.calls[0]?.[2].idempotencyKey,
     );
   });
+
+  it.each([false, true])(
+    'allows fresh confirmation of the refused image at the same Sandbox revision (intervening release: %s)',
+    async (interveningRelease) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(props().observation.observedAt));
+      const nextImage = 'registry.example/runtime@sha256:next';
+      const updateSandboxRuntime = vi
+        .fn()
+        .mockRejectedValueOnce(new ApiError(409, 'Conflict', 'runtime_update_target_changed'))
+        .mockResolvedValue({
+          runtimeUpdate: { ...available, state: 'updating', canUpdate: false },
+          revision: 6,
+        });
+      const input = {
+        ...props(),
+        client: agentClient({ updateSandboxRuntime }),
+        update: {
+          ...available,
+          state: 'failed' as const,
+          targetVersion: available.currentVersion!,
+          retryTargetVersion: available.latestVersion,
+        },
+      };
+      const view = render(<SandboxRuntimeUpdate {...input} />);
+      const open = () =>
+        fireEvent.click(screen.getByRole('button', { name: 'Retry runtime update' }));
+      const confirm = () =>
+        act(async () => fireEvent.click(screen.getByRole('button', { name: 'Confirm retry' })));
+
+      open();
+      expect(screen.getByRole('dialog')).toHaveTextContent(available.latestVersion);
+      await confirm();
+      expect(
+        screen.getByText('The available Runtime image changed. Review and confirm the new image.'),
+      ).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Retry runtime update' })).toBeDisabled();
+
+      if (interveningRelease) {
+        vi.setSystemTime(new Date('2026-09-05T00:00:03Z'));
+        view.rerender(
+          <SandboxRuntimeUpdate
+            {...input}
+            observation={{ ...input.observation, observedAt: new Date().toISOString() }}
+            update={{ ...input.update, latestVersion: nextImage, retryTargetVersion: nextImage }}
+          />,
+        );
+        expect(screen.getByRole('button', { name: 'Retry runtime update' })).toBeEnabled();
+      }
+      vi.setSystemTime(new Date('2026-09-05T00:00:05Z'));
+      view.rerender(
+        <SandboxRuntimeUpdate
+          {...input}
+          observation={{ ...input.observation, observedAt: new Date().toISOString() }}
+        />,
+      );
+      expect(screen.getByRole('button', { name: 'Retry runtime update' })).toBeEnabled();
+      open();
+      expect(screen.getByRole('dialog')).toHaveTextContent(available.latestVersion);
+      expect(updateSandboxRuntime).toHaveBeenCalledOnce();
+      await confirm();
+      const [first, second] = updateSandboxRuntime.mock.calls;
+      expect(second?.[1]).toBe(available.latestVersion);
+      expect(first?.[2].idempotencyKey).not.toBe(second?.[2].idempotencyKey);
+    },
+  );
 
   it('requires a fresh confirmation after the release fence refuses the displayed image', async () => {
     const nextImage = 'registry.example/runtime@sha256:next';

@@ -4,13 +4,14 @@ import { CommandKeys, type CmaWebClient } from '../api/client';
 import type { SandboxRuntimeUpdate } from '../api/types';
 
 type Receipt = { readonly runtimeUpdate: SandboxRuntimeUpdate; readonly revision: number };
+export type RuntimeUpdateObservation = { readonly revision: number; readonly observedAt: string };
 interface Intent {
   readonly target: string;
   readonly key: string;
   readonly receipt?: Receipt;
   readonly message?: string;
   readonly refused?: boolean;
-  readonly targetChanged?: boolean;
+  readonly targetChangedAt?: number;
   readonly parkedConversation?: boolean;
   readonly recoveryConflict?: { readonly requestId?: string };
 }
@@ -23,7 +24,7 @@ export function useRuntimeUpdate(
   client: CmaWebClient,
   sandboxId: string,
   ownerId: string,
-  revision: number,
+  observation: RuntimeUpdateObservation,
   permitted: boolean,
   onAccepted: (receipt: Receipt) => void,
 ) {
@@ -37,7 +38,13 @@ export function useRuntimeUpdate(
   }));
   if (stored.scope !== scope) setStored({ scope, intent: retained.get(client)?.get(scope.key) });
   const storedIntent = stored.scope === scope ? stored.intent : undefined;
-  const observed = storedIntent?.receipt !== undefined && revision >= storedIntent.receipt.revision;
+  const observedReceipt =
+    storedIntent?.receipt !== undefined && observation.revision >= storedIntent.receipt.revision;
+  // Release authority can change between reads at the same Sandbox revision.
+  const refreshedAfterRefusal =
+    storedIntent?.targetChangedAt !== undefined &&
+    Date.parse(observation.observedAt) > storedIntent.targetChangedAt;
+  const observed = observedReceipt || refreshedAfterRefusal;
   const intent = observed ? undefined : storedIntent;
   const work = useRef<AbortController | undefined>(undefined);
   const [running, setRunning] = useState<AbortController>();
@@ -93,7 +100,7 @@ export function useRuntimeUpdate(
         publish({
           ...next,
           refused,
-          targetChanged,
+          targetChangedAt: targetChanged ? Date.now() : undefined,
           recoveryConflict,
           message: targetChanged
             ? 'The available Runtime image changed. Review and confirm the new image.'
