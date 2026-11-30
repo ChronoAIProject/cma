@@ -130,7 +130,8 @@ pub(super) async fn production_adapter(
                 &settings.namespace,
                 &settings.deployment,
             )
-            .map_err(|e| e.to_string())?,
+            .map_err(|e| e.to_string())?
+            .with_audit_principal(config.runtime.native_pool_audit_principal.clone()),
         );
         if separate_native {
             if let Some(policy) = &config.runtime.agent_sandbox_home_policy {

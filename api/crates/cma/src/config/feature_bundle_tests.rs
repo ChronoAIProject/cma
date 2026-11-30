@@ -299,3 +299,42 @@ fn native_install_fallback_uses_the_same_boolean_gate_from_either_source() {
     assert!(configured(&[(BUNDLE, &format!("{SWITCH}=TRUE"))]).is_err());
     assert!(configured(&[(SWITCH, "TRUE")]).is_err());
 }
+
+#[test]
+fn resource_list_batch_reads_uses_the_same_boolean_gate_from_either_source() {
+    const SWITCH: &str = "CHRONO_RESOURCE_LIST_BATCH_READS_ENABLED";
+    assert!(!configured(&[]).unwrap().features.resource_list_batch_reads);
+
+    for (value, expected, override_value) in [("true", true, "false"), ("false", false, "true")] {
+        let bundle = format!("{INGRESS}=true,{SWITCH}={value}");
+        let bundled = configured(&[(BUNDLE, &bundle)]).unwrap();
+        let standalone = configured(&[(INGRESS, "true"), (SWITCH, value)]).unwrap();
+        assert_eq!(bundled.features, standalone.features);
+        assert_eq!(bundled.features.resource_list_batch_reads, expected);
+
+        let single_bundle = format!("{SWITCH}={value}");
+        let single_bundled = configured(&[(BUNDLE, &single_bundle)]).unwrap();
+        let single_standalone = configured(&[(SWITCH, value)]).unwrap();
+        assert_eq!(single_bundled.features, single_standalone.features);
+        assert_eq!(single_bundled.features.resource_list_batch_reads, expected);
+
+        let overridden = configured(&[(BUNDLE, &bundle), (SWITCH, override_value)]).unwrap();
+        assert_eq!(overridden.features.resource_list_batch_reads, !expected);
+    }
+
+    for invalid in ["", "TRUE", "1", "\"true\""] {
+        let bundle = format!("{SWITCH}={invalid}");
+        assert_eq!(
+            configured(&[(BUNDLE, &bundle)]).unwrap_err(),
+            format!("{BUNDLE} entry 1 must set {SWITCH} to true or false")
+        );
+    }
+
+    let valid_bundle = format!("{SWITCH}=true");
+    for invalid in ["", "TRUE", "1", " true "] {
+        assert_eq!(
+            configured(&[(BUNDLE, &valid_bundle), (SWITCH, invalid)]).unwrap_err(),
+            format!("{SWITCH} must be true or false")
+        );
+    }
+}
