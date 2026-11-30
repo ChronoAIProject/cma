@@ -75,7 +75,7 @@ impl CmaManagementAuth {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
         };
-        matches!(parts.as_slice(), [binding, "conversations", conversation, "resets" | "profile-transfers"] if id(binding) && id(conversation))
+        matches!(parts.as_slice(), [binding, "conversations", conversation, "resets" | "profile-transfers" | "profile-transfer-eligibility"] if id(binding) && id(conversation))
     }
     pub(super) fn permits_worker_classifier(&self, url: &Url) -> bool {
         url.origin() == self.origin

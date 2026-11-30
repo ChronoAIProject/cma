@@ -90,12 +90,99 @@ async fn profile_reset_receipt_replays_after_a_later_channel_revision() {
         .env("CMAEG_ROUTED_RECOVERY_ENABLED", "true")
         .env("CMAEG_ROUTED_ADMISSION_ENABLED", "true");
     gateway.restart().await;
+    let inspect = gateway.inspect(&channel, "profile-partition", "default").await;
+    assert_eq!(inspect["mapping"]["agent_status"], "deleted");
+    assert_eq!(
+        inspect["reset_advice"],
+        json!({"eligible":false,"reason":"partition_reset_eligibility_unknown"})
+    );
+    gateway
+        .command
+        .env("CMAEG_PROFILE_TRANSFER_ADVICE_ENABLED", "true");
+    gateway.restart().await;
+    provider.enabled.store(false, Ordering::SeqCst);
+    let inspect = gateway.inspect(&channel, "profile-partition", "default").await;
+    assert_eq!(
+        inspect["reset_advice"],
+        json!({"eligible":false,"reason":"partition_reset_disabled"})
+    );
+    provider.enabled.store(true, Ordering::SeqCst);
+
+    let check_url = format!(
+        "{}/api/v1/cmaeg/bindings/{}/conversations/{}/profile-transfer-eligibility",
+        provider.base, source.binding_id, position
+    );
+    let check = json!({
+        "destination_binding_id": middle.binding_id,
+        "expected_agent_id": old.agent_id,
+        "expected_generation": source.generation,
+        "expected_incarnation": 0,
+        "owner": source.owner,
+        "organization": false
+    });
+    let http = reqwest::Client::new();
+    let denied = http.post(&check_url).json(&check).send().await.unwrap();
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    let mut wrong_owner = check.clone();
+    wrong_owner["organization"] = true.into();
+    let denied = http.post(&check_url).bearer_auth("manager-fixture")
+        .json(&wrong_owner).send().await.unwrap();
+    assert_eq!(denied.status(), StatusCode::NOT_FOUND);
+    let mut stale = check;
+    stale["expected_incarnation"] = 1.into();
+    let refused = http.post(&check_url).bearer_auth("manager-fixture")
+        .json(&stale).send().await.unwrap();
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+
+    let occupied = BindingConversation::new(
+        &middle,
+        position.to_string(),
+        layer2_core::now_rfc3339(),
+    )
+    .unwrap();
+    store
+        .save_binding_conversation(middle.revision, None, occupied.clone())
+        .await
+        .unwrap();
+    let inspect = gateway.inspect(&channel, "profile-partition", "default").await;
+    assert_eq!(
+        inspect["reset_advice"],
+        json!({"eligible":false,"reason":"partition_reset_destination_exists"})
+    );
+    assert_eq!(
+        store.bindings.conversations
+            .delete_one(doc! {"_id":conversation_storage_key(&occupied)})
+            .await.unwrap().deleted_count,
+        1
+    );
+
+    let source_before = binding_row(&store, &source.binding_id).await;
+    let destination_before = binding_row(&store, &middle.binding_id).await;
+    let assignments = gateway.database.collection::<Document>("eg_connection_records");
+    let assignment_filter = doc! {"_id":&assignment_id};
+    let assignment_before = assignments.find_one(assignment_filter.clone()).await.unwrap();
+    let logs_before = store.agent_log(&old.agent_id, 0, 100).await.unwrap();
+    let inspect = gateway.inspect(&channel, "profile-partition", "default").await;
+    assert_eq!(inspect["reset_advice"], json!({"eligible":true,"reason":null}));
+    assert_eq!(inspect["mapping"]["agent_id"], old.agent_id.as_str());
+    assert_eq!(binding_row(&store, &source.binding_id).await, source_before);
+    assert_eq!(binding_row(&store, &middle.binding_id).await, destination_before);
+    assert_eq!(assignments.find_one(assignment_filter).await.unwrap(), assignment_before);
+    assert_eq!(
+        store.binding_conversation(&source.binding_id, source.generation, position.as_str())
+            .await.unwrap(),
+        Some(old.clone())
+    );
+    assert!(store.binding_conversation(&middle.binding_id, middle.generation, position.as_str())
+        .await.unwrap().is_none());
     let body = json!({"partition_key":"profile-partition","expected_version":2,"expected_agent_id":old.agent_id});
     provider.lose_once.store(true, Ordering::SeqCst);
     gateway.reset(&channel, "profile-reset-fixture", &body, 503).await;
     let retired = store.binding_conversation(&source.binding_id, source.generation, position.as_str())
         .await.unwrap().unwrap();
     assert_eq!(retired.state, BindingConversationState::Retired);
+    assert_eq!(retired.agent_id, old.agent_id);
+    assert_eq!(store.agent_log(&old.agent_id, 0, 100).await.unwrap(), logs_before);
     let committed = retired.profile_transfer.unwrap();
     assert_eq!(committed.request.destination_binding_id, middle.binding_id);
     records.replace_one(doc! {"_id":record.as_str(),"version":2_i64}, make_definition(2)).await.unwrap();
@@ -106,6 +193,9 @@ async fn profile_reset_receipt_replays_after_a_later_channel_revision() {
     assert_eq!(first["reset"]["binding_id"], middle.binding_id);
     assert_eq!(first["reset"]["successor_agent_id"], committed.destination_agent_id.as_str());
     assert_eq!(first["reset"]["incarnation"], 1);
+    let after = gateway.inspect(&channel, "profile-partition", "default").await;
+    assert_eq!(after["mapping"]["binding_id"], middle.binding_id.as_str());
+    assert_eq!(after["mapping"]["agent_id"], committed.destination_agent_id.as_str());
     assert!(store.binding_conversation(&newest.binding_id,newest.generation,position.as_str()).await.unwrap().is_none());
     gateway.child.kill().await.unwrap();
     gateway.child.wait().await.unwrap();

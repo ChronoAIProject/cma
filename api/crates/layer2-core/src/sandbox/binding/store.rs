@@ -7,6 +7,17 @@ use crate::sandbox::store::SandboxStoreError;
 /// additionally fences the exact parent revision in the same transaction.
 #[async_trait::async_trait]
 pub trait BindingStore: Send + Sync {
+    async fn inspect_profile_transfer(
+        &self,
+        _target: super::ProfileTransferTarget<'_>,
+        _manager: &crate::SubjectId,
+        _enabled: bool,
+    ) -> Result<(), super::BindingError> {
+        Err(super::BindingError::ResetRefused(
+            "partition_reset_unsupported",
+        ))
+    }
+
     async fn transfer_profile_conversation(
         &self,
         _request: super::ProfileTransferRequest,

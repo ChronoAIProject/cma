@@ -21,6 +21,17 @@ pub struct ProfileTransferRequest {
     pub request_digest: String,
 }
 
+/// The mapping and authority a read-only transfer eligibility check observes.
+pub struct ProfileTransferTarget<'a> {
+    pub source_binding_id: &'a str,
+    pub destination_binding_id: &'a str,
+    pub conversation_id: &'a str,
+    pub expected_agent_id: &'a AgentId,
+    pub expected_generation: u64,
+    pub expected_incarnation: u64,
+    pub owner: &'a ResourceOwner,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileTransferReceipt {
@@ -33,14 +44,8 @@ pub struct ProfileTransferReceipt {
 
 impl ProfileTransferRequest {
     pub fn validate(&self) -> Result<(), BindingError> {
-        if self.source_binding_id == self.destination_binding_id
-            || !super::model::valid_id(&self.source_binding_id, 1)
-            || !super::model::valid_id(&self.destination_binding_id, 1)
-            || !super::model::valid_id(&self.conversation_id, 8)
-            || self.expected_generation == 0
-            || self.expected_destination_generation == 0
-            || self.expected_agent_id.as_str().is_empty()
-            || self.expected_agent_id.as_str().len() > 128
+        self.target().validate()?;
+        if self.expected_destination_generation == 0
             || self.manager.as_str().is_empty()
             || [&self.operation_id, &self.request_digest]
                 .into_iter()
@@ -57,17 +62,49 @@ impl ProfileTransferRequest {
         }
         Ok(())
     }
+
+    pub fn target(&self) -> ProfileTransferTarget<'_> {
+        ProfileTransferTarget {
+            source_binding_id: &self.source_binding_id,
+            destination_binding_id: &self.destination_binding_id,
+            conversation_id: &self.conversation_id,
+            expected_agent_id: &self.expected_agent_id,
+            expected_generation: self.expected_generation,
+            expected_incarnation: self.expected_incarnation,
+            owner: &self.owner,
+        }
+    }
+}
+
+impl ProfileTransferTarget<'_> {
+    fn validate(&self) -> Result<(), BindingError> {
+        if self.source_binding_id == self.destination_binding_id
+            || !super::model::valid_id(self.source_binding_id, 1)
+            || !super::model::valid_id(self.destination_binding_id, 1)
+            || !super::model::valid_id(self.conversation_id, 8)
+            || self.expected_generation == 0
+            || self.expected_agent_id.as_str().is_empty()
+            || self.expected_agent_id.as_str().len() > 128
+        {
+            return Err(BindingError::InvalidRequest(
+                "invalid profile transfer".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn authorize(
         &self,
+        manager: &SubjectId,
         source: &ProviderBinding,
         destination: &ProviderBinding,
     ) -> Result<(), BindingError> {
         if source.binding_id != self.source_binding_id
             || destination.binding_id != self.destination_binding_id
-            || source.manager != self.manager
-            || destination.manager != self.manager
-            || source.resource_owner() != self.owner
-            || destination.resource_owner() != self.owner
+            || &source.manager != manager
+            || &destination.manager != manager
+            || &source.resource_owner() != self.owner
+            || &destination.resource_owner() != self.owner
         {
             return Err(BindingError::NotFound);
         }
@@ -99,6 +136,19 @@ impl ProfileTransferReceipt {
 }
 
 impl BindingService {
+    pub async fn inspect_profile_transfer(
+        &self,
+        caller: &crate::Caller,
+        target: ProfileTransferTarget<'_>,
+        enabled: bool,
+    ) -> Result<(), BindingError> {
+        super::service::require(caller)?;
+        target.validate()?;
+        self.store
+            .inspect_profile_transfer(target, &caller.subject, enabled)
+            .await
+    }
+
     pub async fn transfer_profile_conversation(
         &self,
         caller: &crate::Caller,

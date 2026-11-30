@@ -19,6 +19,16 @@ pub(crate) struct ProfileTransferRequest {
     pub request_digest: String,
 }
 
+#[derive(Serialize)]
+pub(crate) struct ProfileTransferInspection<'a> {
+    pub destination_binding_id: &'a BindingId,
+    pub expected_agent_id: &'a str,
+    pub expected_generation: u64,
+    pub expected_incarnation: u64,
+    pub owner: &'a str,
+    pub organization: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ProfileTransfer {
@@ -36,6 +46,41 @@ pub(crate) struct ProfileTransfer {
 }
 
 impl ProviderClient {
+    pub(crate) async fn inspect_profile_transfer(
+        &self,
+        provider: &ProviderSlug,
+        binding: &BindingId,
+        conversation: &ConversationId,
+        body: &ProfileTransferInspection<'_>,
+    ) -> Result<(), ProviderError> {
+        let handle = self.handle(provider)?;
+        let url = transfer_url(
+            &handle.entry,
+            binding,
+            conversation,
+            "profile-transfer-eligibility",
+        )?;
+        let bearer = self.reset_bearer(provider, &url).await?;
+        let _permit = super::client::acquire(&handle.inflight).await?;
+        let response = handle
+            .client
+            .post(url)
+            .bearer_auth(bearer.as_str())
+            .json(body)
+            .timeout(self.request_timeout)
+            .send()
+            .await
+            .map_err(|_| {
+                ProviderError::Unavailable("profile transfer eligibility unavailable".into())
+            })?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NO_CONTENT {
+            return Ok(());
+        }
+        let bytes = bounded_body(response).await?;
+        Err(reset_response_error(status, None, &bytes))
+    }
+
     pub(crate) async fn transfer_profile(
         &self,
         provider: &ProviderSlug,
@@ -45,27 +90,7 @@ impl ProviderClient {
         body: &ProfileTransferRequest,
     ) -> Result<ProfileTransfer, ProviderError> {
         let handle = self.handle(provider)?;
-        let invalid = || ProviderError::InvalidRequest("invalid profile transfer path".into());
-        let mut url = handle
-            .entry
-            .url(
-                "conversation",
-                &[
-                    ("binding_id", binding.as_str()),
-                    ("conversation_id", conversation.as_str()),
-                ],
-            )
-            .map_err(|_| invalid())?;
-        url.path_segments_mut()
-            .map_err(|_| invalid())?
-            .push("profile-transfers");
-        if url.path()
-            != format!(
-                "/api/v1/cmaeg/bindings/{binding}/conversations/{conversation}/profile-transfers"
-            )
-        {
-            return Err(invalid());
-        }
+        let url = transfer_url(&handle.entry, binding, conversation, "profile-transfers")?;
         let bearer = self.reset_bearer(provider, &url).await?;
         let _permit = super::client::acquire(&handle.inflight).await?;
         let response = handle
@@ -120,4 +145,31 @@ impl ProviderClient {
         }
         Ok(result)
     }
+}
+
+fn transfer_url(
+    entry: &super::ProviderEntry,
+    binding: &BindingId,
+    conversation: &ConversationId,
+    operation: &str,
+) -> Result<url::Url, ProviderError> {
+    let invalid = || ProviderError::InvalidRequest("invalid profile transfer path".into());
+    let mut url = entry
+        .url(
+            "conversation",
+            &[
+                ("binding_id", binding.as_str()),
+                ("conversation_id", conversation.as_str()),
+            ],
+        )
+        .map_err(|_| invalid())?;
+    url.path_segments_mut()
+        .map_err(|_| invalid())?
+        .push(operation);
+    if url.path()
+        != format!("/api/v1/cmaeg/bindings/{binding}/conversations/{conversation}/{operation}")
+    {
+        return Err(invalid());
+    }
+    Ok(url)
 }

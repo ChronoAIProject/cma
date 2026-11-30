@@ -172,6 +172,7 @@ pub struct Config {
     pub thread_contract_writes_enabled: bool,
     pub multi_consumer_writes_enabled: bool,
     pub profile_revisions_enabled: bool,
+    pub profile_transfer_advice_enabled: bool,
     pub dynamic_sources_writes_enabled: bool,
     pub relay_raw_verification_writes_enabled: bool,
     pub native_lark_writes_enabled: bool,
@@ -277,6 +278,9 @@ impl Config {
             )?,
             profile_revisions_enabled: routing::write_flag(
                 "CMAEG_CHANNEL_PROFILE_REVISIONS_ENABLED",
+            )?,
+            profile_transfer_advice_enabled: routing::write_flag(
+                "CMAEG_PROFILE_TRANSFER_ADVICE_ENABLED",
             )?,
             multi_consumer_writes_enabled: routing::write_flag(
                 "CMAEG_MULTI_CONSUMER_WRITES_ENABLED",
