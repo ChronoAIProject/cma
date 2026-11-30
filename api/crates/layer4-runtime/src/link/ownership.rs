@@ -1,4 +1,4 @@
-use crate::supervisor::Supervisor;
+use crate::{failure::RuntimeError, supervisor::Supervisor};
 use axum::{
     extract::{Path, State},
     response::{IntoResponse, Response},
@@ -8,18 +8,15 @@ use layer3_adapter::owner_protocol::{OwnerConfirmation, TransportOwner};
 use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use std::sync::Arc;
 
-fn require_agent(agent: &str, owner: &TransportOwner) -> Result<(), crate::failure::RuntimeError> {
+fn require_agent(agent: &str, owner: &TransportOwner) -> Result<(), RuntimeError> {
     if owner.agent_id != agent {
-        return Err(crate::failure::RuntimeError::rejected(
+        return Err(RuntimeError::rejected(
             "manager_ownership_identity",
             "ownership token names another Agent",
         ));
     }
     owner.validate().map_err(|_| {
-        crate::failure::RuntimeError::rejected(
-            "manager_ownership_invalid",
-            "ownership token is invalid",
-        )
+        RuntimeError::rejected("manager_ownership_invalid", "ownership token is invalid")
     })
 }
 
@@ -46,7 +43,7 @@ pub(super) async fn dispatch(
     let response = supervisor.dispatch(request).await;
     drop(permit);
     if session.permit().await.is_err() {
-        crate::failure::RuntimeError::rejected(
+        RuntimeError::rejected(
             "manager_ownership_stale",
             "transport ownership expired during control execution",
         )
