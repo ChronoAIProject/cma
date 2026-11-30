@@ -30,6 +30,125 @@ fn checkpoint(epoch: u64) -> SandboxCheckpointRef {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn workspace_directory_tombstones_keep_unacknowledged_incarnations() {
+    use crate::store::workspace_removal::{IncarnationPath, TombstoneParent};
+    use layer2_core::sandbox::lifecycle_v2::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::SandboxHome;
+    use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
+    use mongodb::bson::serialize_to_bson;
+
+    let (client, name) = database("workspace_tombstone_receipts").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let mut parent = sandbox("sbx_tombstones");
+    parent.status = SandboxStatus::Paused;
+    parent.runtime = None;
+    parent.work = SandboxWorkState::new(SandboxWorkStep::None, NOW.into());
+    parent.lifecycle.checkpoints.latest = Some(checkpoint(1));
+    parent.lifecycle.checkpoint_epoch_high_water = 1;
+    let mut home = SandboxHome::reserve(
+        &parent.id,
+        HomeVolumePolicy {
+            mode: Default::default(),
+            storage_class: "fixture-storage".into(),
+            capacity_gib: 64,
+            template_name: "fixture".into(),
+            template_generation: "fixture-generation".into(),
+        },
+    )
+    .unwrap();
+    home.bind(HomeVolumeReceipt {
+        native_authority: None,
+        volume_id: home.request.volume_id.clone(),
+        request_sha256: home.request.computed_sha256(),
+        storage_reference: "fixture-storage-reference".into(),
+        storage_generation: "fixture-storage-generation".into(),
+    })
+    .unwrap();
+    parent.lifecycle.runtime_generation_high_water = 1;
+    parent.lifecycle.home = Some(Box::new(home));
+    store.create_sandbox(parent.clone()).await.unwrap();
+
+    let lease = ActiveOpLease::successor(
+        None,
+        "fixture-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "fixture-member".into(),
+        0,
+    )
+    .unwrap();
+    store
+        .sandboxes
+        .update_one(
+            doc! {"_id": parent.id.as_str()},
+            doc! {"$set": {"op_lease": serialize_to_bson(&lease).unwrap()}},
+        )
+        .await
+        .unwrap();
+    let authority = TombstoneParent {
+        sandbox: &parent,
+        op_fence: lease.op_fence,
+    };
+    let first = IncarnationPath {
+        incarnation_id: "wks_old".into(),
+        path: "/home/cma/project".into(),
+    };
+    let next = IncarnationPath {
+        incarnation_id: "wks_new".into(),
+        path: first.path.clone(),
+    };
+    let mut tx = client.start_session().await.unwrap();
+    crate::store::sandbox_mongo::start_transaction(&mut tx)
+        .await
+        .unwrap();
+    assert!(store
+        .append_dir_tombstones(&mut tx, &authority, &[first.clone(), first])
+        .await
+        .is_ok());
+    let captured = store
+        .read_dir_tombstones(&mut tx, &authority)
+        .await
+        .ok()
+        .unwrap();
+    assert_eq!(captured.len(), 1);
+    assert_eq!(captured[0].incarnation_id, "wks_old");
+    tx.commit_transaction().await.unwrap();
+
+    crate::store::sandbox_mongo::start_transaction(&mut tx)
+        .await
+        .unwrap();
+    assert!(store
+        .append_dir_tombstones(&mut tx, &authority, &[next])
+        .await
+        .is_ok());
+    let stale = TombstoneParent {
+        sandbox: &parent,
+        op_fence: lease.op_fence + 1,
+    };
+    assert!(matches!(
+        store.clear_dir_tombstones(&mut tx, &stale, &captured).await,
+        Err(crate::store::workspace_admission::ApplyError::Domain(
+            SandboxStoreError::Conflict
+        ))
+    ));
+    assert!(store
+        .clear_dir_tombstones(&mut tx, &authority, &captured)
+        .await
+        .is_ok());
+    let remaining = store
+        .read_dir_tombstones(&mut tx, &authority)
+        .await
+        .ok()
+        .unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].incarnation_id, "wks_new");
+    assert_eq!(remaining[0].path, captured[0].path);
+    assert_eq!(remaining[0].home_identity, captured[0].home_identity);
+    tx.commit_transaction().await.unwrap();
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn paused_and_pausing_sandbox_refuse_workspace_removal_without_mutating_parent_or_siblings() {
     let (client, name) = database("paused_removal_refuse").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
