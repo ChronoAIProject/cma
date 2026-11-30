@@ -8,7 +8,9 @@ use kube::{
 use crate::HomeVolumeAttachment;
 
 use super::{
-    api_error, model, rejected, retirement_inventory::{associated, owners}, spare_inventory::CLAIM_UID_LABEL,
+    api_error, model, rejected,
+    retirement_inventory::{associated, owners},
+    spare_inventory::CLAIM_UID_LABEL,
     unavailable, AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolCleanup,
     NativePoolMember, Result, API_VERSION, OWNER_LABEL,
 };
@@ -204,18 +206,17 @@ impl AgentSandboxPools {
             {
                 return Err(unavailable("native member Pods remain present"));
             }
-            let mut sandbox_owners = owners(&pod)
-                .iter()
-                .filter(|owner| {
-                    owner.kind == "Sandbox" && owner.api_version.starts_with("agents.x-k8s.io/")
-                })
-                .peekable();
+            let pod_owners = owners(&pod);
             // A late member may lose its Sandbox owner reference before its
             // identity reaches the cleanup plan. Pool evidence still blocks.
-            if sandbox_owners.peek().is_none() && associated(&pod, &original.request.pool) {
+            if !pod_owners.iter().any(is_sandbox_owner) && associated(&pod, &original.request.pool)
+            {
                 return Err(unavailable("native Pod parent finality remains uncertain"));
             }
-            for owner in sandbox_owners {
+            for owner in pod_owners {
+                if !is_sandbox_owner(owner) {
+                    continue;
+                }
                 if member_names.contains(owner.name.as_str()) {
                     return Err(unavailable("native member Pods remain present"));
                 }
@@ -270,6 +271,12 @@ impl AgentSandboxPools {
         }
         Ok(())
     }
+}
+
+fn is_sandbox_owner(
+    owner: &k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference,
+) -> bool {
+    owner.kind == "Sandbox" && owner.api_version.starts_with("agents.x-k8s.io/")
 }
 
 fn foreign_orphan(pod: &DynamicObject, member_name: &str, pool: &NativePoolBinding) -> bool {
