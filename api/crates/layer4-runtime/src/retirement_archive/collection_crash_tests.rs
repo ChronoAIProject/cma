@@ -338,6 +338,7 @@ fn synthetic_mutation(originating_fence: u64, action: &'static str) -> Mutation 
             boot_id: "a".repeat(32),
         },
         historical_workspace: Some("workspace".into()),
+        historical_worktree: Some("successor".into()),
     }
 }
 
