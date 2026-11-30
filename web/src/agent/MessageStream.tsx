@@ -264,14 +264,6 @@ export function MessageStream({
           </div>
         ) : null}
         {children}
-        {feedback?.error ? (
-          <div className="message-footer__error" role="status">
-            <span>{feedback.error}</span>
-            <Button size="sm" onClick={feedback.reload}>
-              Retry message feedback
-            </Button>
-          </div>
-        ) : null}
         <div ref={endRef} />
       </div>
       {historyOnly ? null : (

@@ -17,7 +17,10 @@ impl AgentObservationStore for Facts {
     async fn commands(
         &self,
         ids: &[layer2_core::ids::AgentResponseId],
-    ) -> Result<Vec<Result<AdmittedAgentCommand, AgentReadError>>, AgentReadError> {
+    ) -> Result<
+        Vec<Result<layer2_core::sandbox::agent_observation::ObservedCommand, AgentReadError>>,
+        AgentReadError,
+    > {
         let mut rows = Vec::new();
         for id in ids {
             rows.push(
@@ -25,7 +28,13 @@ impl AgentObservationStore for Facts {
                     .get_response_command(id)
                     .await
                     .map_err(|_| AgentReadError::NotFound)
-                    .and_then(|record| record.ok_or(AgentReadError::NotFound)),
+                    .and_then(|record| record.ok_or(AgentReadError::NotFound))
+                    .map(
+                        |record| layer2_core::sandbox::agent_observation::ObservedCommand {
+                            record,
+                            review_required: false,
+                        },
+                    ),
             );
         }
         Ok(rows)

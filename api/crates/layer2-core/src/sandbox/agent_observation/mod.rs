@@ -77,6 +77,12 @@ pub struct AgentObservationRefresh {
     pub snapshot: Option<Result<ResourceAccessSnapshot, AgentReadError>>,
 }
 
+#[derive(Clone)]
+pub struct ObservedCommand {
+    pub record: super::agent_io::AdmittedAgentCommand,
+    pub review_required: bool,
+}
+
 #[async_trait::async_trait]
 pub trait AgentObservationStore: Send + Sync {
     fn ready(&self) -> bool;
@@ -95,8 +101,7 @@ pub trait AgentObservationStore: Send + Sync {
     async fn commands(
         &self,
         _ids: &[crate::ids::AgentResponseId],
-    ) -> Result<Vec<Result<super::agent_io::AdmittedAgentCommand, AgentReadError>>, AgentReadError>
-    {
+    ) -> Result<Vec<Result<ObservedCommand, AgentReadError>>, AgentReadError> {
         Err(unavailable())
     }
     /// Current read custody and resource facts for release requests only. No

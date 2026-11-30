@@ -2,7 +2,7 @@ use super::super::{
     fixture::{prefix, Fixture},
     selection_read_tests,
     tests::{request, spec},
-    NativePoolTarget,
+    NativePoolDispatchMarker, NativePoolTarget,
 };
 use super::*;
 use std::sync::{
@@ -17,6 +17,8 @@ pub(in crate::agent_sandbox::pool) struct Admission {
     released: Mutex<Vec<String>>,
     target_attempts: AtomicUsize,
     audit_enabled: AtomicBool,
+    marker_enabled: AtomicBool,
+    markers: Mutex<Vec<NativePoolDispatchMarker>>,
     reject_audit_append: AtomicBool,
     audit_steps: Mutex<Vec<(String, String)>>,
 }
@@ -29,8 +31,14 @@ impl Admission {
 
 #[async_trait::async_trait]
 impl NativePoolAdmissionFence for Admission {
-    fn records_dispatch_audit(&self) -> bool {
-        self.audit_enabled.load(Ordering::Relaxed)
+    fn dispatch_audit_mode(&self) -> Option<NativePoolAuditMode> {
+        self.audit_enabled.load(Ordering::Relaxed).then(|| {
+            if self.marker_enabled.load(Ordering::Relaxed) {
+                NativePoolAuditMode::Marker
+            } else {
+                NativePoolAuditMode::Audit
+            }
+        })
     }
 
     async fn append_dispatch_audit(
@@ -46,6 +54,10 @@ impl NativePoolAdmissionFence for Admission {
         }
         assert!(!request.name.is_empty());
         assert_eq!(request.request_digest.len(), 64);
+        if let Some(marker) = &request.marker {
+            assert_ne!(request.audit_id, marker.id);
+            self.markers.lock().unwrap().push(marker.clone());
+        }
         self.audit_steps
             .lock()
             .unwrap()
@@ -106,6 +118,8 @@ impl NativePoolAdmissionFence for Admission {
     }
 }
 
+mod markers;
+
 fn auditable_client(fixture: &Fixture, admission: &Arc<Admission>) -> AgentSandboxPools {
     let inner = fixture.kubernetes.clone();
     let recorded = admission.clone();
@@ -159,6 +173,7 @@ async fn dispatch_audit_records_before_wire_and_seals_a_lost_response() {
     assert_ne!(steps[0].1, steps[3].1);
     assert_eq!(steps[6], ("sealed".into(), "2".into()));
     assert!(admission.released().is_empty());
+    assert!(admission.markers.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

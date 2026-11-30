@@ -131,6 +131,7 @@ fn row(id: &str, running: bool, metrics: [Aggregate; 3], at: u64) -> (Row, [Aggr
             display_name: None,
         },
         status: if running { "active" } else { "paused" }.into(),
+        lifecycle: None,
         runtime_version: None,
         agent_count: 1,
         last_activity_at: Some(at),

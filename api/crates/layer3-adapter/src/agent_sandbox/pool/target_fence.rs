@@ -162,7 +162,7 @@ impl AgentSandboxPools {
         patch: serde_json::Value,
         outcome: &mut super::admission::DispatchOutcome,
     ) -> Result<NativePoolStatus> {
-        let response = outcome.patch(&self.pools, &binding.name, patch).await?;
+        let response = outcome.patch(&self.pools, desired, patch).await?;
         let updated = match response {
             Ok(updated) => updated,
             Err(error) => {

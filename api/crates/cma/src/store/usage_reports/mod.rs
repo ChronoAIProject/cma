@@ -9,6 +9,7 @@ mod controlled_updates;
 mod diagnostics;
 mod initial_snapshot;
 pub(crate) mod inventory;
+pub(crate) mod lifecycle;
 mod on_demand_views;
 mod options;
 mod owner_allocation;

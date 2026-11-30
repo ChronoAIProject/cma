@@ -38,6 +38,9 @@ export type {
   UsageMetricPage,
   UsageMetricSeries,
   UsageMetricStatus,
+  UsageMetricLifecycleAvailability,
+  UsageMetricLifecycleOperationPurpose,
+  UsageMetricLifecycle,
 } from './schema.js';
 
 export interface UsageMetricQuery {
