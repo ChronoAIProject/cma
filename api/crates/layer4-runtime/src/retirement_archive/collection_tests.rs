@@ -53,7 +53,7 @@ impl Fixture {
         .unwrap()
     }
     async fn source(&self, create: bool) -> Ledger {
-        Ledger::open(
+        Ledger::open_historical_fixture(
             self.root.join("active"),
             self.config.clone(),
             create,

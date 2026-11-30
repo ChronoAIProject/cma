@@ -294,7 +294,7 @@ async fn collection_successor_can_read_original_acknowledgement_with_original_bi
 
     // The same runtime configuration is insufficient to resume a pending
     // deactivation against a different SQLite store.
-    let foreign = Ledger::open(
+    let foreign = Ledger::open_historical_fixture(
         fixture.root.join("unrelated"),
         fixture.config.clone(),
         true,

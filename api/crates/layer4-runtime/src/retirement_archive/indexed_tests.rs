@@ -29,9 +29,14 @@ impl Fixture {
     }
 
     async fn indexed_sources(&self) -> (Context, Vec<SourceRow>, GroupProof, Operation) {
-        let ledger = Ledger::open(self.root.join("active"), self.config.clone(), true, 32_768)
-            .await
-            .unwrap();
+        let ledger = Ledger::open_historical_fixture(
+            self.root.join("active"),
+            self.config.clone(),
+            true,
+            32_768,
+        )
+        .await
+        .unwrap();
         let (operation, _, _) = self.records("indexed");
         ledger
             .admit(u64::MAX, vec![operation.clone()])

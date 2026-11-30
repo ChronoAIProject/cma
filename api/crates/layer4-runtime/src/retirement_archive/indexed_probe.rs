@@ -38,7 +38,7 @@ pub(super) async fn run(path: &Path) -> Result<()> {
 }
 
 async fn qualify(path: &Path, config: &RuntimeConfig, id: &str, collected: bool) -> Result<()> {
-    let ledger = Ledger::open(
+    let ledger = Ledger::open_historical_fixture(
         path.with_extension("source"),
         config.clone(),
         !collected,
@@ -192,7 +192,13 @@ async fn qualify(path: &Path, config: &RuntimeConfig, id: &str, collected: bool)
         Version::Indexed,
     )
     .await?;
-    let ledger = Ledger::open(path.with_extension("source"), config.clone(), false, 16_384).await?;
+    let ledger = Ledger::open_historical_fixture(
+        path.with_extension("source"),
+        config.clone(),
+        false,
+        16_384,
+    )
+    .await?;
     let after = ledger.snapshot().await?;
     if after.operations != 0
         || after.authority != 0

@@ -7,7 +7,7 @@ use layer3_adapter::runtime_ledger_retirement::{
 
 impl Fixture {
     async fn active(&self, create: bool) -> Ledger {
-        Ledger::open(
+        Ledger::open_historical_fixture(
             self.root.join("active"),
             self.config.clone(),
             create,

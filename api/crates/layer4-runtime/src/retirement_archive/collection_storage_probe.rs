@@ -18,7 +18,7 @@ pub(super) async fn run(path: &Path, config: &RuntimeConfig) -> Result<()> {
         .into_iter()
         .enumerate()
     {
-        let source = Ledger::open(
+        let source = Ledger::open_historical_fixture(
             path.with_extension("source"),
             config.clone(),
             index == 0,
