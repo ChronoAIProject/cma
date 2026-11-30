@@ -59,6 +59,8 @@ pub(crate) fn transport_failure(
                 ErrorKind::ConnectionRefused
                 | ErrorKind::ConnectionReset
                 | ErrorKind::ConnectionAborted
+                | ErrorKind::NetworkUnreachable
+                | ErrorKind::HostUnreachable
                 | ErrorKind::BrokenPipe
                 | ErrorKind::UnexpectedEof => return Failure::Unavailable,
                 _ => (),
@@ -102,7 +104,7 @@ pub(crate) fn kube_failure(error: &kube::Error) -> ReceiverSettlementFailure {
     };
     match status {
         408 | 504 => Failure::Deadline,
-        429 | 500..=599 => Failure::Unavailable,
+        429 | 502 | 503 => Failure::Unavailable,
         400 | 401 | 403 | 405 | 409 | 422 => Failure::Invalid,
         _ => Failure::Unclassified,
     }
@@ -119,8 +121,13 @@ mod tests {
             (403, Failure::Invalid),
             (404, Failure::Unclassified),
             (429, Failure::Unavailable),
+            (500, Failure::Unclassified),
+            (501, Failure::Unclassified),
+            (502, Failure::Unavailable),
             (503, Failure::Unavailable),
             (504, Failure::Deadline),
+            (505, Failure::Unclassified),
+            (599, Failure::Unclassified),
         ] {
             let response = kube::core::Status {
                 code: status,
@@ -138,6 +145,20 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn unreachable_network_and_host_are_transient_but_unclassified_io_is_terminal() {
+        use std::io::{Error, ErrorKind};
+
+        for kind in [ErrorKind::NetworkUnreachable, ErrorKind::HostUnreachable] {
+            let error = Error::from(kind);
+            assert_eq!(transport_failure(&error), Failure::Unavailable);
+        }
+        assert_eq!(
+            transport_failure(&Error::from(ErrorKind::Other)),
+            Failure::Unclassified
+        );
     }
 }
 
