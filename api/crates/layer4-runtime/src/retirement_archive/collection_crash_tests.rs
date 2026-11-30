@@ -179,6 +179,23 @@ async fn verify_retirement_after_ring_trim(awaiting_ack: bool) {
             .unwrap(),
         MutationEntry::New
     ));
+    let bounded_path = fixture.root.join("bounded-retirement");
+    let bounded_id = uuid::Uuid::new_v4().to_string();
+    let bounded_archive = Archive::open_version(
+        bounded_path.clone(),
+        config.clone(),
+        bounded_id.clone(),
+        true,
+        256,
+        Version::Bounded,
+    )
+    .await
+    .unwrap();
+    assert!(bounded_archive
+        .retain_bounded_retirement_evidence(&runtime, store_id.clone(), pending.clone())
+        .await
+        .is_err());
+    let mut retained = None;
     for fence in 1..=257 {
         let mutation = synthetic_purge(fence);
         let receipt = PurgeAgentSlotReceipt {
@@ -194,6 +211,12 @@ async fn verify_retirement_after_ring_trim(awaiting_ack: bool) {
             runtime.begin_mutation(&permit).await.unwrap().unwrap(),
             MutationEntry::New
         ));
+        if fence == 1 {
+            assert!(bounded_archive
+                .retain_bounded_retirement_evidence(&runtime, store_id.clone(), synthetic_purge(1))
+                .await
+                .is_err());
+        }
         runtime
             .finish_mutation(
                 &permit,
@@ -204,13 +227,87 @@ async fn verify_retirement_after_ring_trim(awaiting_ack: bool) {
             .await
             .unwrap()
             .unwrap();
+        if fence == 1 {
+            let reference = bounded_archive
+                .retain_bounded_retirement_evidence(&runtime, store_id.clone(), synthetic_purge(1))
+                .await
+                .unwrap();
+            let evidence = bounded_archive
+                .read_bounded_retirement_evidence(reference.clone(), synthetic_purge(1))
+                .await
+                .unwrap();
+            assert_eq!(
+                evidence.receipt(),
+                &PurgeAgentSlotReceipt {
+                    rt_op_id: synthetic_purge(1).rt_op_id,
+                    slot: AgentSlot::new("successor")
+                }
+            );
+            let bytes = evidence.encode().unwrap();
+            assert_eq!(reference.sha256, format!("{:x}", Sha256::digest(&bytes)));
+            assert_eq!(
+                reference.active_revision,
+                runtime.snapshot().await.unwrap().revision as u64
+            );
+            retained = Some((reference, bytes));
+        }
     }
+    bounded_archive.close().await.unwrap();
     runtime.reclaim_receipt_pages().await.unwrap();
     runtime.close().await.unwrap();
     let runtime = Ledger::open(runtime_path, config.clone(), false, 32_768)
         .await
         .unwrap();
     assert_eq!(runtime.store_id().await.unwrap(), store_id);
+    assert!(runtime
+        .read_bounded_retirement_evidence(store_id.clone(), synthetic_purge(1))
+        .await
+        .is_err());
+    let bounded_archive = Archive::open_version(
+        bounded_path,
+        config.clone(),
+        bounded_id,
+        false,
+        256,
+        Version::Bounded,
+    )
+    .await
+    .unwrap();
+    let (bounded_reference, bounded_bytes) = retained.unwrap();
+    let evidence = bounded_archive
+        .read_bounded_retirement_evidence(bounded_reference.clone(), synthetic_purge(1))
+        .await
+        .unwrap();
+    assert_eq!(evidence.encode().unwrap(), bounded_bytes);
+    assert_eq!(
+        evidence.active_revision(),
+        bounded_reference.active_revision
+    );
+    assert!(runtime.snapshot().await.unwrap().revision as u64 > evidence.active_revision());
+    assert!(bounded_archive
+        .read_bounded_retirement_evidence(bounded_reference.clone(), synthetic_purge(2))
+        .await
+        .is_err());
+    let mut changed_reference = bounded_reference.clone();
+    changed_reference.store_id = uuid::Uuid::new_v4().to_string();
+    assert!(bounded_archive
+        .read_bounded_retirement_evidence(changed_reference, synthetic_purge(1))
+        .await
+        .is_err());
+    let mut changed_reference = bounded_reference.clone();
+    changed_reference.active_revision += 1;
+    assert!(bounded_archive
+        .read_bounded_retirement_evidence(changed_reference, synthetic_purge(1))
+        .await
+        .is_err());
+    let mut changed_mutation = synthetic_purge(1);
+    changed_mutation.originating_fence = 2;
+    assert!(bounded_archive
+        .read_bounded_retirement_evidence(bounded_reference, changed_mutation)
+        .await
+        .is_err());
+    assert!(bounded_archive.require_ready().await.is_err());
+    bounded_archive.close().await.unwrap();
     assert!(matches!(
         runtime.admit_mutation(1, synthetic_purge(1)).await.unwrap(),
         Err(MutationRefusal::StaleFence { current_fence: 257 })

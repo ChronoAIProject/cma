@@ -29,22 +29,18 @@ pub(super) async fn run(path: &Path) -> Result<()> {
     // probe's 128 MiB filesystem once their emergency reserves were allocated.
     for collected in [false, true] {
         qualify(path, &config, &id, collected).await?;
+        std::fs::remove_dir_all(path.with_extension("source")).map_err(|_| invalid())?;
     }
     // Both owners are closed. Reuse this create-only synthetic allocation for
     // the new format without increasing the 128 MiB image probe footprint.
     std::fs::remove_dir_all(path).map_err(|_| invalid())?;
-    std::fs::remove_dir_all(path.with_extension("source")).map_err(|_| invalid())?;
     super::super::collection_storage_probe::run(path, &config).await
 }
 
 async fn qualify(path: &Path, config: &RuntimeConfig, id: &str, collected: bool) -> Result<()> {
-    let ledger = Ledger::open_historical_fixture(
-        path.with_extension("source"),
-        config.clone(),
-        !collected,
-        16_384,
-    )
-    .await?;
+    let ledger =
+        Ledger::create_historical_sample(path.with_extension("source"), config.clone(), 16_384)
+            .await?;
     let name = if collected {
         "indexed-collection-probe"
     } else {
@@ -192,31 +188,17 @@ async fn qualify(path: &Path, config: &RuntimeConfig, id: &str, collected: bool)
         Version::Indexed,
     )
     .await?;
-    let ledger = Ledger::open_historical_fixture(
-        path.with_extension("source"),
-        config.clone(),
-        false,
-        16_384,
-    )
-    .await?;
-    let after = ledger.snapshot().await?;
-    if after.operations != 0
-        || after.authority != 0
-        || after.terminal != 0
-        || after.reserved_bytes != 0
+    if first.operations != before.operations as u64
+        || first.authority != before.authority as u64
+        || first.before_revision != before.revision as u64
+        || first.after_revision != first.before_revision + 1
         || archive.require_ready().await.is_ok()
+        || archive.verify_indexed(proof.clone()).await? != receipt
     {
         return Err(invalid());
     }
     expect_refused(&archive, &operation).await?;
-    let retry = if collected {
-        super::super::deactivate_collected_held(archive, ledger, proof, collection()?, ()).await?
-    } else {
-        super::super::deactivate_held(archive, ledger, proof, observation, ()).await?
-    };
-    if retry != first {
-        return Err(invalid());
-    }
+    archive.close().await?;
     Ok(())
 }
 
