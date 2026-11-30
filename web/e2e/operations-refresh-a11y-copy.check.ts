@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { operationsAccessibilityTest as test } from './operations-a11y-matrix';
+import { expect, type Page } from '@playwright/test';
 import { heldBindings } from '../src/operator/bindingHolds.test-support';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageFilterOptions } from './usage-filter-options.fixture';
@@ -121,8 +122,6 @@ test('LOCAL #4930 Sandboxes & usage refresh and retry controls preserve focus an
     await route.fallback();
   });
 
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/operations?tab=sandboxes');
 
   const bindingsPanel = page.getByRole('region', { name: 'Deferred runtime bindings' });
@@ -259,8 +258,6 @@ test('LOCAL #4930 Warm pools Refresh pools restores focus and announces counts i
     await route.fulfill({ json: warmPoolList });
   });
 
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/operations?tab=warm_pools');
   await expect(page.getByRole('table', { name: 'Current runtime pools' })).toBeVisible();
 
@@ -338,8 +335,6 @@ test('LOCAL #4930 #4955 #4956 Platform settings Check platform spend and Preview
     });
   });
 
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/operations?tab=settings');
 
   // Verify Platform period and Cloud metering are peer cards showing Not configured.
