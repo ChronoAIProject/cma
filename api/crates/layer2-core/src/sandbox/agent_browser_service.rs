@@ -93,7 +93,7 @@ impl AgentFileService {
         });
         let observation = self
             .read_browser(
-                &authorized,
+                sandbox,
                 agent_id,
                 operation,
                 scoped_observer,
@@ -125,21 +125,43 @@ impl AgentFileService {
                 "view_history_required",
             ));
         }
-        if self.adapter.browser().is_none() {
-            return Ok(EnvironmentFeature::unsupported());
+        let sandbox = &authorized.snapshot.lineage.sandbox;
+        let observes_runtime =
+            self.adapter.browser().is_some() && sandbox.status == SandboxStatus::Active;
+        let feature = self.observe_browser_feature(sandbox, agent_id).await;
+        // The release fence for runtime I/O requires an active Sandbox. The
+        // paused and unsupported branches report the authorized snapshot alone.
+        if observes_runtime {
+            self.finish(authorized, agent_id, ResourceCapability::ViewDetails)
+                .await?;
         }
-        if authorized.snapshot.lineage.sandbox.status != SandboxStatus::Active {
-            return Ok(feature(
+        Ok(feature)
+    }
+
+    pub(super) async fn observe_browser_feature(
+        &self,
+        sandbox: &Sandbox,
+        agent_id: &AgentId,
+    ) -> EnvironmentFeature {
+        let feature = |state, reason| EnvironmentFeature {
+            state,
+            reason,
+            scope: "agent_browser",
+            writable: false,
+        };
+        if self.adapter.browser().is_none() {
+            return EnvironmentFeature::unsupported();
+        }
+        if sandbox.status != SandboxStatus::Active {
+            return feature(
                 EnvironmentAvailability::TemporarilyUnavailable,
                 "browser_paused",
-            ));
+            );
         }
         let observed = self
-            .read_browser(authorized, agent_id, BrowserOperation::Status, None, None)
+            .read_browser(sandbox, agent_id, BrowserOperation::Status, None, None)
             .await;
-        self.finish(authorized, agent_id, ResourceCapability::ViewDetails)
-            .await?;
-        Ok(match observed {
+        match observed {
             Ok(value) => match value.state {
                 BrowserState::Live | BrowserState::Loading | BrowserState::Ready => {
                     feature(EnvironmentAvailability::Available, "enabled_agent_browser")
@@ -163,12 +185,12 @@ impl AgentFileService {
                 EnvironmentAvailability::TemporarilyUnavailable,
                 "browser_disconnected",
             ),
-        })
+        }
     }
 
     async fn read_browser(
         &self,
-        authorized: &AuthorizedResource,
+        sandbox: &Sandbox,
         agent_id: &AgentId,
         operation: BrowserOperation,
         observer: Option<String>,
@@ -177,7 +199,6 @@ impl AgentFileService {
         let Some(adapter) = self.adapter.browser() else {
             return Ok(BrowserObservation::idle(BrowserState::Unsupported));
         };
-        let sandbox = &authorized.snapshot.lineage.sandbox;
         let binding = sandbox.runtime.as_ref().ok_or(AgentFileError::NotReady)?;
         let request = BrowserRequest {
             sandbox_id: sandbox.id.to_string(),

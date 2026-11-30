@@ -28,6 +28,7 @@ function newChannel() {
   const fetcher = vi.fn();
   vi.stubGlobal('fetch', fetcher);
   render(<ChannelEditor ownerSubject="owner" onDone={vi.fn()} denied={vi.fn()} />);
+  fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gpt-fixture' } });
   return fetcher;
 }
 function choose(label: string, option: string) {

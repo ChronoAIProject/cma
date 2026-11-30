@@ -11,6 +11,7 @@ pub mod profile;
 pub mod provider;
 mod proxy_grant;
 mod records;
+pub mod request_audit;
 pub mod request_observation;
 pub mod service_config;
 pub mod shutdown;
@@ -24,7 +25,7 @@ pub use records::{
 };
 
 pub use proxy_grant::ProxyGrant;
-pub use store::{AuthStore, LoginAttempt, RecoveryIntent};
+pub use store::{AuthStore, LoginAttempt, RecoveryIntent, SignInSubject};
 
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]

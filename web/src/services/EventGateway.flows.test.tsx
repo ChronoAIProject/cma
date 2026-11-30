@@ -188,6 +188,7 @@ it('retains an uncertain create across navigation and removes a freshly created 
   fireEvent.change(within(form).getByLabelText('Route IDs 1'), {
     target: { value: 'fixture-route' },
   });
+  fireEvent.change(within(form).getByLabelText('Model'), { target: { value: 'gpt-fixture' } });
   await clickAndSettle(within(form).getByRole('button', { name: 'Create channel' }));
   expect(editor.getByRole('button', { name: 'Retry same request' })).toBeVisible();
   openExisting();

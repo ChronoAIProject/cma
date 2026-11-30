@@ -52,6 +52,8 @@ export function AllocationChart({
   reportId,
   reportCoverage,
   active,
+  metric,
+  onMetricChange,
   onFailure,
 }: {
   readonly page?: UsageMetricPage;
@@ -60,9 +62,10 @@ export function AllocationChart({
   readonly reportId: string;
   readonly reportCoverage?: AllocationCoverageEvidence;
   readonly active: boolean;
+  readonly metric: Metric;
+  readonly onMetricChange: (metric: Metric) => void;
   readonly onFailure: (failure: MetricsFailure) => void;
 }) {
-  const [metric, setMetric] = useState<Metric>('cpu');
   const [group, setGroup] = useState<'sandbox' | 'owner'>('sandbox');
   const id = useId();
   const [tableOpen, setTableOpen] = useState(false);
@@ -72,6 +75,12 @@ export function AllocationChart({
     [page?.items, metric],
   );
   const plotted = rows.slice(0, 8);
+  const coverageDetail =
+    rows.length > plotted.length
+      ? `Chart coverage includes only the ${plotted.length} Sandboxes with the largest allocation on this page. The data table includes every Sandbox on this page.`
+      : page && BigInt(page.total_count) > BigInt(rows.length)
+        ? 'Chart coverage includes only the Sandboxes on this page.'
+        : undefined;
   const byOwner = admin && group === 'owner';
   if (!rows.length && !admin) return null;
   return (
@@ -81,7 +90,6 @@ export function AllocationChart({
           <h3>Allocation by {group === 'owner' && admin ? 'owner' : 'Sandbox'}</h3>
           <p id={id} hidden={byOwner || !page}>
             {page?.items.length ?? 0} of {sandboxCount(page?.total_count)} on this page.
-            {rows.length > 8 ? ' Largest 8 shown; all page values are in the data table.' : ''}
           </p>
         </div>
         <div className="usage-metric-actions">
@@ -92,7 +100,7 @@ export function AllocationChart({
               value: value as Metric,
               label: item.label,
             }))}
-            onChange={setMetric}
+            onChange={onMetricChange}
           />
           {admin && (
             <Picker
@@ -197,6 +205,7 @@ export function AllocationChart({
           <AllocationCoverageNote
             scope="Plotted Sandboxes"
             value={combineAllocationCoverage(plotted.map((row) => row.history))}
+            detail={coverageDetail}
           />
           <details
             className="usage-chart-data"
@@ -220,7 +229,7 @@ export function AllocationChart({
                     </TableCell>
                     <TableCell align="end">{displayQuantity(row.value)}</TableCell>
                     <TableCell>
-                      <AllocationCoverageStatus value={row.history} />
+                      <AllocationCoverageStatus value={row.history} scope="sandbox" />
                     </TableCell>
                   </tr>
                 ))}

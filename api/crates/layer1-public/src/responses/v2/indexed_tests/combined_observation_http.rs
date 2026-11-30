@@ -1,52 +1,6 @@
 use super::*;
 use layer2_core::sandbox::store::AgentLogStore;
 
-struct BoundCommands(Arc<InMemorySandboxStore>);
-impl BoundCommands {
-    fn bound(&self, mut command: AdmittedAgentCommand) -> AdmittedAgentCommand {
-        command.status = AgentResponseStatus::InProgress;
-        command.work.dispatch = Some(CommandDispatch {
-            claim: CommandClaim {
-                agent_id: command.receipt.envelope.agent_id.clone(),
-                command_id: command.receipt.envelope.command_id.clone(),
-                holder: "combined-test".into(),
-                fence: 1,
-            },
-            operation_sequence: 1,
-            turn_sequence: 3,
-            runtime_generation: 1,
-            fenced_at: AT.into(),
-            delivery: layer2_core::sandbox::AgentOperationDelivery::DispatchFenced,
-        });
-        command
-    }
-}
-#[async_trait]
-impl AgentCommandStore for BoundCommands {
-    async fn reserve_command(
-        &self,
-        request: CommandReservation,
-    ) -> Result<CommandReservationResult, CommandLedgerError> {
-        self.0.reserve_command(request).await
-    }
-    async fn get_command(
-        &self,
-        id: &layer2_core::ids::AgentCommandId,
-    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        Ok(self.0.get_command(id).await?.map(|c| self.bound(c)))
-    }
-    async fn get_response_command(
-        &self,
-        id: &layer2_core::ids::AgentResponseId,
-    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        Ok(self
-            .0
-            .get_response_command(id)
-            .await?
-            .map(|c| self.bound(c)))
-    }
-}
-
 struct Legacy {
     indexed: Arc<Source>,
     bounded: bool,
@@ -65,6 +19,26 @@ impl AgentResponseLogStore for Legacy {
             Ok(None)
         }
     }
+    async fn agent_bound_response_window(
+        &self,
+        agent: &Agent,
+        binding: &layer2_core::sandbox::agent_io::CommandOutputBinding,
+        _: bool,
+    ) -> Result<
+        layer2_core::sandbox::store::AgentResponseCapture<Option<AgentResponseLogWindow>>,
+        SandboxStoreError,
+    > {
+        let rows = &self.indexed.data.rows;
+        binding.verify(
+            rows.get(&binding.operation_sequence),
+            rows.get(&binding.turn_sequence),
+        )?;
+        Ok(layer2_core::sandbox::store::AgentResponseCapture::exact(
+            self.agent_response_log_window(agent, Some(binding.turn_sequence))
+                .await?,
+        ))
+    }
+
     async fn agent_response_log_window(
         &self,
         agent: &Agent,
@@ -142,9 +116,9 @@ async fn public_retrieve_preserves_indexed_bounded_and_complete_legacy_bytes() {
         tool("call", "running"),
         output("call", "output"),
         update("call", "completed"),
-        AgentLogKind::TurnCompleted { turn_sequence: 3 },
+        AgentLogKind::TurnCompleted { turn_sequence: 4 },
     ]);
-    let f = make(kinds).await;
+    let f = make_bound(kinds).await;
     let (state, receipt) = state(&f).await;
     authorize(&f, true).await;
     let path = format!(
@@ -185,8 +159,8 @@ async fn public_retrieve_preserves_indexed_bounded_and_complete_legacy_bytes() {
 async fn public_retrieve_keeps_indexed_pagination_refusal() {
     let mut kinds = beginning();
     kinds.extend((0..12).map(|_| message(&"x".repeat(400_000))));
-    kinds.push(AgentLogKind::TurnCompleted { turn_sequence: 3 });
-    let f = make(kinds).await;
+    kinds.push(AgentLogKind::TurnCompleted { turn_sequence: 4 });
+    let f = make_bound(kinds).await;
     let (state, receipt) = state(&f).await;
     let path = format!(
         "/api/v2/responses/{}",
@@ -208,7 +182,7 @@ async fn public_retrieve_keeps_indexed_pagination_refusal() {
 async fn legacy_stream_refuses_an_indexed_format_change_at_its_original_cursor() {
     let mut kinds = beginning();
     kinds.push(message("partial answer"));
-    let f = make(kinds).await;
+    let f = make_bound(kinds).await;
     let (mut state, receipt) = state(&f).await;
     let source = Arc::new(Legacy {
         indexed: f.source.clone(),
@@ -221,7 +195,15 @@ async fn legacy_stream_refuses_an_indexed_format_change_at_its_original_cursor()
         .authorize_event_stream(&context("owner-a"), None, &f.agent.id)
         .await
         .unwrap();
-    let response = crate::responses::v2::stream::open(state, held, receipt, None, Some(true)).await;
+    let response = crate::responses::v2::stream::open(
+        state,
+        held,
+        receipt,
+        None,
+        Some(true),
+        crate::responses::v2::read_cycle::ObservationFailures::new(None, false, None),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     source.switch.store(true, Ordering::SeqCst);
     let bytes = tokio::time::timeout(

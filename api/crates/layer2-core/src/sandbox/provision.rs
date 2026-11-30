@@ -57,6 +57,80 @@ pub struct SandboxWorkLease {
     pub expires_at: String,
 }
 
+/// Provider-verified version of the owner authority used to revoke an exact key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RetirementAuthorityVersion {
+    pub grant: [u8; 16],
+    pub scope: [u8; 32],
+    pub granted_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_generation: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RetirementCredentialRecovery {
+    pub newer_than_ms: u64,
+    pub expected_scope: [u8; 32],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_token_generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub authorization_updated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admitted: Option<RetirementAuthorityVersion>,
+}
+
+impl RetirementCredentialRecovery {
+    /// Replace a saved admission only with independently verified current authority.
+    /// Legacy admissions carry the full consent digest in place of the required scope.
+    pub fn replacement_admission(self, authority: RetirementAuthorityVersion) -> Option<Self> {
+        let previous = self.admitted?;
+        let generation = authority.token_generation?;
+        if let Some(old_generation) = previous.token_generation {
+            let same_consent = authority.granted_at_ms == previous.granted_at_ms
+                && authority.grant == previous.grant;
+            let newer_consent = authority.granted_at_ms > previous.granted_at_ms;
+            if authority.scope != previous.scope
+                || generation < old_generation
+                || !(newer_consent || (same_consent && generation > old_generation))
+            {
+                return None;
+            }
+        } else if authority.granted_at_ms <= previous.granted_at_ms {
+            return None;
+        }
+        let replacement = Self {
+            newer_than_ms: previous.granted_at_ms,
+            expected_scope: authority.scope,
+            previous_token_generation: previous.token_generation,
+            authorization_updated: false,
+            admitted: Some(authority),
+        };
+        replacement.admits(authority).then_some(replacement)
+    }
+
+    pub fn admits(&self, authority: RetirementAuthorityVersion) -> bool {
+        let Some(generation) = authority.token_generation else {
+            return self.previous_token_generation.is_none()
+                && authority.granted_at_ms > self.newer_than_ms
+                && authority.scope == self.expected_scope;
+        };
+        if let Some(previous) = self.previous_token_generation {
+            return authority.scope == self.expected_scope
+                && generation >= previous
+                && (generation > previous
+                    || authority.granted_at_ms > self.newer_than_ms
+                    || self.authorization_updated);
+        }
+        // Retained rows may contain the hash of the entire historical consent.
+        // A verified authorization update can recheck the actual Sandbox scope.
+        self.authorization_updated
+            || (authority.scope == self.expected_scope
+                && authority.granted_at_ms > self.newer_than_ms)
+    }
+}
+
 /// Durable scheduling and fencing state for lifecycle work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -70,6 +144,8 @@ pub struct SandboxWorkState {
     /// worker consumes it only after a fresh runtime inspection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prepared_installation_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retirement_credential_recovery: Option<RetirementCredentialRecovery>,
     pub step: SandboxWorkStep,
     pub ready_at: String,
     pub next_fence: u64,
@@ -84,6 +160,7 @@ impl SandboxWorkState {
             authority_protocol: None,
             execution: None,
             prepared_installation_digest: None,
+            retirement_credential_recovery: None,
             step,
             ready_at,
             next_fence: 1,
@@ -130,6 +207,9 @@ impl SandboxWorkState {
     }
 
     pub fn schedule(&mut self, step: SandboxWorkStep, ready_at: String) {
+        if self.step != step {
+            self.retirement_credential_recovery = None;
+        }
         self.step = step;
         self.ready_at = ready_at;
         self.attempts = 0;
@@ -207,5 +287,70 @@ mod tests {
         state.prepared_installation_digest = Some("a".repeat(64));
         let encoded = serde_json::to_value(state).unwrap();
         assert!(serde_json::from_value::<LegacySandboxWorkState>(encoded).is_err());
+    }
+}
+
+#[cfg(test)]
+mod retirement_authority_tests {
+    use super::*;
+
+    #[test]
+    fn retirement_authority_requires_a_strictly_newer_same_scope_grant() {
+        let recovery = RetirementCredentialRecovery {
+            newer_than_ms: 42,
+            expected_scope: [1; 32],
+            previous_token_generation: None,
+            authorization_updated: false,
+            admitted: None,
+        };
+        let version = RetirementAuthorityVersion {
+            grant: [1; 16],
+            scope: [1; 32],
+            granted_at_ms: 43,
+            token_generation: None,
+        };
+        assert!(recovery.admits(version));
+        assert!(!recovery.admits(RetirementAuthorityVersion {
+            granted_at_ms: 42,
+            ..version
+        }));
+        assert!(!recovery.admits(RetirementAuthorityVersion {
+            scope: [2; 32],
+            ..version
+        }));
+    }
+
+    #[test]
+    fn retirement_authority_accepts_fresh_token_for_unchanged_consent() {
+        let recovery = RetirementCredentialRecovery {
+            newer_than_ms: 42,
+            expected_scope: [1; 32],
+            previous_token_generation: Some(3),
+            authorization_updated: false,
+            admitted: None,
+        };
+        let version = RetirementAuthorityVersion {
+            grant: [1; 16],
+            scope: [1; 32],
+            granted_at_ms: 42,
+            token_generation: Some(4),
+        };
+        assert!(recovery.admits(version));
+        assert!(!recovery.admits(RetirementAuthorityVersion {
+            token_generation: Some(3),
+            ..version
+        }));
+        assert!(!recovery.admits(RetirementAuthorityVersion {
+            scope: [2; 32],
+            ..version
+        }));
+        let updated = RetirementCredentialRecovery {
+            authorization_updated: true,
+            ..recovery
+        };
+        assert!(!updated.admits(RetirementAuthorityVersion {
+            token_generation: Some(2),
+            ..version
+        }));
     }
 }

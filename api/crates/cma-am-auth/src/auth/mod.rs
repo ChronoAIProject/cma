@@ -62,6 +62,7 @@ mod sandbox_prerequisite;
 pub mod service_authorization;
 pub mod service_portal;
 pub mod session_routes;
+mod sign_in_subject;
 mod signup_options;
 mod silent_preference;
 #[cfg(any(test, feature = "test-support"))]
@@ -73,6 +74,7 @@ mod usage_reporting;
 pub mod verification_diagnostics;
 pub use crate::provider::verification_error;
 mod worker_credentials;
+pub use worker_credentials::VerifiedAuditWriter;
 
 pub use flow::account_router;
 pub use flow::router;
@@ -80,7 +82,7 @@ pub use middleware::attach_subject;
 pub use records::SignInRecords;
 pub use tokens::ProviderMetadata;
 
-use persistence::{AuthStore, DurableSubjectTokens, SecretDigest, SubjectAuthState};
+use persistence::{AuthStore, SecretDigest, SubjectAuthState};
 use profile::Profile;
 
 pub const AUTH_COOKIE: &str = "cma_session";
@@ -143,10 +145,12 @@ pub struct AuthState {
     agent_key_service_id: Option<String>,
     oauth_api_resource: Option<String>,
     resource_request_enabled: bool,
+    proxy_require_request_proof: bool,
     silent_sign_in_enabled: bool,
     pub(super) legal_terms: Option<layer2_core::legal_consent::LegalTerms>,
     browser_session_join_enabled: bool,
     service_authorization: Option<Arc<dyn service_authorization::GrantAuthority>>,
+    retirement_wake: Option<Arc<dyn service_authorization::RetirementWake>>,
     #[cfg(test)]
     preference_clock: fn() -> SystemTime,
     identity_proxy: Option<nyxid_proxy::jwt::Verifier>,
@@ -211,10 +215,12 @@ impl AuthState {
             agent_key_service_id: None,
             oauth_api_resource: None,
             resource_request_enabled: false,
+            proxy_require_request_proof: false,
             silent_sign_in_enabled: false,
             legal_terms: None,
             browser_session_join_enabled: false,
             service_authorization: None,
+            retirement_wake: None,
             #[cfg(test)]
             preference_clock: SystemTime::now,
             identity_proxy: None,
@@ -296,9 +302,23 @@ impl AuthState {
         &self,
         headers: &HeaderMap,
     ) -> Result<Option<RequestAuth>, StoreError> {
+        self.resolve_request_with_proxy_inventory(headers, false, None, false)
+            .await
+    }
+
+    async fn resolve_request_with_proxy_inventory(
+        &self,
+        headers: &HeaderMap,
+        personal_inventory: bool,
+        browser_proof: Option<&mut Option<relay::BrowserRelayProof>>,
+        read_only: bool,
+    ) -> Result<Option<RequestAuth>, StoreError> {
+        if self.rejects_unverified_proxy_headers(headers) {
+            return Ok(None);
+        }
         if headers.contains_key(nyxid_proxy::HEADER) {
             if self.identity_proxy.is_some() {
-                return self.proxy_request(headers).await;
+                return self.proxy_request(headers, personal_inventory).await;
             }
             nyxid_proxy::note_disabled();
         }
@@ -313,6 +333,16 @@ impl AuthState {
                     }
                 }
                 if self.agent_key_service_id.is_none() {
+                    use verification_diagnostics::{record, Endpoint, Reason, Stage};
+                    record(
+                        Endpoint::AgentKey,
+                        Stage::Configuration,
+                        Reason::MissingConfiguration,
+                        None,
+                        &verification_error::ProviderVerificationError::Rejected(
+                            "agent key service verification is not configured".into(),
+                        ),
+                    );
                     return Ok(None);
                 }
                 return identity::request_for_bearer(self, token).await;
@@ -331,51 +361,9 @@ impl AuthState {
                 if let Some(cookie) = session_routes::request_cookie(headers, AUTH_COOKIE) {
                     let id = SecretDigest::identify(AUTH_COOKIE_DOMAIN, cookie);
                     if let Some((login, state)) = self.read_browser_session(&id).await? {
-                        if login.expires_at <= SystemTime::now() {
-                            let _ = self.store.delete_browser_login(&id).await;
-                            return Ok(None);
-                        }
-                        let state = if self.browser_session_join_enabled {
-                            state
-                        } else {
-                            self.store.subject(&login.subject).await?
-                        };
-                        let Some(mut state) = state else {
-                            return Ok(Some(RequestAuth {
-                                binding: None,
-                                credential_source:
-                                    layer2_core::resource_access::CredentialSource::Retained,
-                                subject: login.subject,
-                                authorization: Authorization::none(),
-                                profile: Profile::default(),
-                                delegated_credential: None,
-                            }));
-                        };
-                        if state.subject != login.subject {
-                            return Err(StoreError::Malformed(
-                                "browser authority crossed its identity boundary".into(),
-                            ));
-                        }
-                        let had_tokens = state.tokens.is_some();
-                        refresh::refresh_if_needed(self, &mut state).await?;
-                        if had_tokens && state.tokens.is_none() {
-                            return Ok(None);
-                        }
-                        let resolved = cookie_authorization::request_for_browser_cookie(
-                            self,
-                            &login.subject,
-                            state,
-                        )
-                        .await?;
-                        // Every browser verification rechecks logout after IO,
-                        // including logout committed by another replica.
-                        if !self.store.browser_login(&id).await?.is_some_and(|current| {
-                            current.subject == login.subject
-                                && current.expires_at > SystemTime::now()
-                        }) {
-                            return Ok(None);
-                        }
-                        return Ok(resolved);
+                        return self
+                            .resolve_browser_session(id, login, state, browser_proof, read_only)
+                            .await;
                     }
                 }
                 let Some(token) = bearer::bearer_token(headers) else {
@@ -384,48 +372,6 @@ impl AuthState {
                 identity::request_for_bearer(self, token).await
             }
         }
-    }
-
-    pub async fn store_sign_in(
-        &self,
-        subject: SubjectId,
-        tokens: DurableSubjectTokens,
-        authorization: Authorization,
-        profile: Profile,
-    ) -> Result<(), StoreError> {
-        self.identity_store.clear();
-        for _ in 0..32 {
-            let mut next = SubjectAuthState::new(
-                subject.clone(),
-                authorization.clone(),
-                profile.clone(),
-                Some(tokens.clone()),
-            );
-            let current = match self.store.subject(&subject).await {
-                Ok(current) => current,
-                Err(error) => {
-                    if self.store.replace_unfenced_subject(next).await? {
-                        return Ok(());
-                    }
-                    return Err(error);
-                }
-            };
-            let stored = if let Some(current) = current {
-                next.revision = persistence::next_auth_counter(current.revision)?;
-                next.token_generation = persistence::next_auth_counter(current.token_generation)?;
-                self.store
-                    .replace_subject(&current.incarnation, current.revision, next)
-                    .await?
-            } else {
-                self.store.insert_subject(next).await?
-            };
-            if stored {
-                return Ok(());
-            }
-        }
-        Err(StoreError::Unavailable(
-            "subject sign-in remained contended".into(),
-        ))
     }
 }
 

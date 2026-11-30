@@ -12,15 +12,15 @@ use layer2_core::sandbox::{
 use layer2_core::{OperationClaim, OperationReservation, OperationStore, RuntimeCapabilities};
 use tower::ServiceExt as _;
 
-struct NoOperations;
+pub(super) struct NoOperations;
 
 #[async_trait::async_trait]
 impl OperationStore for NoOperations {
     async fn reserve(&self, _: &OperationClaim) -> Result<OperationReservation, StoreError> {
-        panic!("unauthenticated requests must not reserve work")
+        panic!("this request must not reserve work")
     }
     async fn complete(&self, _: &OperationClaim, _: Vec<u8>) -> Result<(), StoreError> {
-        panic!("unauthenticated requests must not complete work")
+        panic!("this request must not complete work")
     }
 }
 
@@ -326,11 +326,12 @@ async fn rejection_of_a_replaced_cookie_generation_never_signs_out_the_current_l
             _ => unreachable!(),
         }
         fixture.store.put_subject(changed.clone()).await.unwrap();
+        fixture.control.userinfo.write().await.gate = None;
         gate.release.notify_one();
         for pending in pending {
             let (status, body) = pending.await.unwrap();
-            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{change}");
-            assert_eq!(body["code"], "store_failed");
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{change}");
+            assert_eq!(body["code"], "not_authenticated");
         }
         browser.unchanged(&fixture, &changed).await;
     }

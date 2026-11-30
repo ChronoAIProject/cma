@@ -119,6 +119,20 @@ pub(super) async fn attach(auth: &AuthState, request: Request, next: Next) -> Re
     {
         return observation.rejected(response);
     }
+    if crate::request_audit::bind(crate::request_audit::VerifiedActor {
+        subject: verified.subject.clone(),
+        channel: layer2_core::ActivityChannel::Api,
+        credential: crate::request_audit::Credential::RequestBoundRead,
+        scope: "request_bound",
+    })
+    .await
+    .is_err()
+    {
+        return refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "activity_admission_unavailable",
+        );
+    }
     let context = CallerContext {
         credential_source: CredentialSource::RequestBoundRead {
             expires_at: verified.expires_at,
@@ -153,6 +167,9 @@ pub(super) async fn attach(auth: &AuthState, request: Request, next: Next) -> Re
     parts.headers.remove(HEADER);
     parts.headers.remove(header::AUTHORIZATION);
     parts.headers.remove(header::COOKIE);
+    if auth.proxy_require_request_proof {
+        parts.headers.remove(super::nyxid_proxy::HEADER);
+    }
     parts
         .extensions
         .remove::<layer1_public::DelegatedCredential>();

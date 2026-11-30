@@ -4,6 +4,7 @@ import type { User } from './auth/types';
 import type { BotRoute } from './bots/BotPage';
 import type { AppRoute } from './routing/routes';
 import type { CmaWebClient } from './api/client';
+import { UnavailableView } from './ConsoleViews';
 
 export function canManageBots(user: User, client: CmaWebClient): boolean {
   return (
@@ -38,10 +39,10 @@ export function BotManagement({
     client.botViews === undefined
   )
     return (
-      <section className="console__empty">
-        <h1>Bot management unavailable</h1>
-        <p>Your account needs permission to manage its Bots.</p>
-      </section>
+      <UnavailableView
+        title="Bot management unavailable"
+        reason="Ask your CMA administrator if you need access to manage Bots."
+      />
     );
   return (
     <Suspense

@@ -34,6 +34,7 @@ export interface ToolCall {
   readonly finishedAt?: string;
   readonly progressAt?: string;
   readonly output?: { readonly text: string; readonly truncated: boolean };
+  readonly exitCode?: number;
   readonly order?: number;
   readonly sequence?: number;
   readonly id: string;
@@ -73,6 +74,7 @@ export interface PlanSnapshot {
 
 export interface NativeApprovalRequest {
   readonly source?: 'native';
+  readonly runId?: string;
   readonly order?: number;
   readonly sequence?: number;
   readonly id: string;

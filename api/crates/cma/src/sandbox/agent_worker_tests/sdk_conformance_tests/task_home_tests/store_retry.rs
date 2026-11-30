@@ -148,6 +148,10 @@ fn error_class(error: &SandboxStoreError) -> &'static str {
         CheckpointInProgress => "CheckpointInProgress",
         LifecycleBusy { .. } => "LifecycleBusy",
         SequenceConflict => "SequenceConflict",
+        CaptureAdvanced => "CaptureAdvanced",
+        CommandOutputMismatch => "CommandOutputMismatch",
+
+        AgentMessageUpdateUnpublished(_) => "AgentMessageUpdateUnpublished",
         AgentLogCapacityExceeded => "AgentLogCapacityExceeded",
         LimitReached { .. } => "LimitReached",
         GlobalCapacityReached => "GlobalCapacityReached",
@@ -165,5 +169,6 @@ fn error_class(error: &SandboxStoreError) -> &'static str {
         InvalidTransaction(_) => "InvalidTransaction",
         Unavailable(_) => "Unavailable",
         Corrupt(_) => "Corrupt",
+        FirstMessageAttributionInvalid => "FirstMessageAttributionInvalid",
     }
 }

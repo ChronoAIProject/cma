@@ -97,6 +97,7 @@ export const OperationOutput = memo(function OperationOutput({
                 <span title="Recorded tool interval">{duration}</span>
               )}
             </header>
+            {tool.exitCode === undefined ? null : <p>Exit code {tool.exitCode}</p>}
             {tool.detail ? (
               <details>
                 <summary>Recorded details</summary>

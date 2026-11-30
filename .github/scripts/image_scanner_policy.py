@@ -16,20 +16,20 @@ APPROVED_CLASSIFICATIONS: dict[str, tuple[str, str]] = {}
 # (content manifest SHA256, authentic SA-01 review SHA256). Remains disabled
 # until the exact catalog and resolver have received that independent verdict.
 APPROVED_CONTENT_POLICY = (
-    "aafd541c0243e1931a0d2387e4de12d71e1c265f6986c78362f3c246b430233a",
-    "6e6a175226dc22d5f681780e10a4b2b5bbc9aac163859d61a4af1fcf9bb6d818",
+    "a1f6fa40bef54662b6d5643608e42780bb860fed20f0e7eb1977a7d94fd8dd33",
+    "d85b11ab254cc55500a33b831693e549b726609df74464e055bd98372585342a",
 )
 PACKAGE_EVIDENCE = Path(".github/scripts/image-package-evidence.json")
 OMARCHY_PACKAGE_EVIDENCE = Path(".github/scripts/image-omarchy-package-evidence.json")
 # Independently reviewed evidence and verdict digests. Evidence gathered from
 # the candidate image cannot supply either pin.
 APPROVED_PACKAGE_EVIDENCE = (
-    "667c88b1e226a9cb18366ae16b15adc26f757b71e384a67084845fd73dffd811",
-    "6108ace24b30f06ad8c2f4d8aaf84b17df4625495da64ea07911ed1ed545f3e7",
+    "0ecccfb36bb63c1b458734fdecb45e9bc9228842e38d6609c177e820aa55ed96",
+    "325c8ac4b3a8251660e6462e317d553afcfca13a2506401600da00d9c0df75bc",
 )
 APPROVED_OMARCHY_PACKAGE_EVIDENCE = (
-    "d9cc03df381455a1ee78e6d681ea575dcbf8b36c1e397824a9b60b0d8a6e76fd",
-    "6108ace24b30f06ad8c2f4d8aaf84b17df4625495da64ea07911ed1ed545f3e7",
+    "925a59a3be1a0c37f3f8116abb2713d815a2660346fb86f8a5503387c3d30b6b",
+    "325c8ac4b3a8251660e6462e317d553afcfca13a2506401600da00d9c0df75bc",
 )
 # Runtime scope requires a new exact-manifest review before activation.
 CONTENT_FILES = frozenset({"image_content_policy.py", "image_content_identity.py", "image-content-policy.json",

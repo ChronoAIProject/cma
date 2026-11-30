@@ -1,5 +1,7 @@
 use super::*;
+mod direct_erasure;
 mod fixture;
+mod opener_erasure;
 mod races;
 mod standing;
 mod uncertainty;

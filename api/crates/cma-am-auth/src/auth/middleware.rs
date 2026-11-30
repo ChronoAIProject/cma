@@ -40,6 +40,26 @@ async fn attach_subject_inner(
     mut request: axum::extract::Request,
     next: Next,
 ) -> Response {
+    let lookup = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .is_some_and(|path| path.as_str() == layer1_public::responses::v2::CONTROL_RECEIPT_PATH);
+    if lookup
+        && (request.headers().contains_key(super::nyxid_proxy::HEADER)
+            || request
+                .headers()
+                .contains_key(super::resource_request::HEADER))
+    {
+        // The current proxy proof contract authorizes only bodyless reads and
+        // cannot establish the replay principal for this body-bound request.
+        return layer1_public::responses::v2::authentication_required();
+    }
+    let peer_claim = request
+        .extensions_mut()
+        .remove::<super::relay::PeerBrowserClaim>();
+    if let Some(claim) = peer_claim {
+        return attach_file_preview_peer(&auth, request, next, claim).await;
+    }
     if request.uri().path() == layer1_public::rest::creation_outcomes::LOOKUP_PATH {
         if !auth.creation_outcomes_enabled {
             return StatusCode::NOT_FOUND.into_response();
@@ -62,13 +82,47 @@ async fn attach_subject_inner(
         drop(observation);
         return next.run(request).await;
     }
+    if auth.rejects_unverified_proxy_headers(request.headers()) {
+        let observation = crate::request_observation::Resolution::start(&request, "ambient");
+        return observation.rejected(
+            (
+                StatusCode::UNAUTHORIZED,
+                [(axum::http::header::CONTENT_TYPE, "application/problem+json")],
+                Json(serde_json::json!({
+                    "type": "about:blank",
+                    "title": "Request proof required",
+                    "status": 401,
+                    "code": "nyxid_proxy_request_proof_required",
+                })),
+            )
+                .into_response(),
+        );
+    }
     let mut observation = crate::request_observation::Resolution::start(&request, "ambient");
+    let personal_inventory = is_personal_inventory(&request);
+    let mut browser_proof = None;
+    let capture_file_preview = request
+        .extensions()
+        .get::<super::relay::ReuseFilePreviewIdentity>()
+        .is_some()
+        && request.method() == axum::http::Method::GET
+        && request
+            .extensions()
+            .get::<axum::extract::MatchedPath>()
+            .is_some_and(|path| path.as_str() == "/api/v1/agents/{id}/files/content");
+    // Keep the resolver's state out of each diagnostic scope's future.
+    let resolution = Box::pin(auth.resolve_request_with_proxy_inventory(
+        request.headers(),
+        personal_inventory,
+        (capture_file_preview || lookup).then_some(&mut browser_proof),
+        lookup,
+    ));
     let ((resolved, failure), retry_after) = super::identity_throttle::capture(
         layer2_core::diagnostic_context::DiagnosticContext::current()
             .with_phase("identity")
             .scope(diagnostics::capture(super::identity_lifetime::scope(
                 &auth,
-                auth.resolve_request(request.headers()),
+                resolution,
                 super::identity_retry::unavailable,
             ))),
     )
@@ -144,6 +198,45 @@ async fn attach_subject_inner(
         {
             return response;
         }
+        if crate::request_audit::active() {
+            use crate::request_audit::{self, Credential, VerifiedActor};
+            use layer2_core::resource_access::CredentialSource;
+            use layer2_core::ActivityChannel;
+
+            let (channel, credential, scope) = match resolved.credential_source {
+                _ if verified_proxy => (ActivityChannel::Api, Credential::IdentityProxy, "proxy"),
+                CredentialSource::Retained
+                    if matches!(auth.mode, super::AuthMode::Provider { .. }) =>
+                {
+                    (ActivityChannel::Web, Credential::WebSession, "personal")
+                }
+                CredentialSource::Binding => {
+                    (ActivityChannel::Service, Credential::BindingKey, "binding")
+                }
+                CredentialSource::Independent { .. } => {
+                    let credential = if super::bearer::bearer_token(request.headers())
+                        .is_some_and(|token| super::agent_keys::is_agent_key(&token))
+                    {
+                        Credential::AgentKey
+                    } else {
+                        Credential::DirectBearer
+                    };
+                    (ActivityChannel::Api, credential, "personal")
+                }
+                _ => (ActivityChannel::Unknown, Credential::Other, "unspecified"),
+            };
+            if request_audit::bind(VerifiedActor {
+                subject: resolved.subject.clone(),
+                channel,
+                credential,
+                scope,
+            })
+            .await
+            .is_err()
+            {
+                return store_failure();
+            }
+        }
         if request.uri().path() == "/api/v1/bots"
             || request.uri().path().starts_with("/api/v1/bots/")
         {
@@ -195,13 +288,99 @@ async fn attach_subject_inner(
                 .extensions_mut()
                 .insert(DelegatedCredential::new(value));
         }
+        if let Some(proof) = browser_proof
+            .take_if(|_| !lookup)
+            .map(|proof| proof.bind(request.uri()))
+        {
+            request.extensions_mut().insert(proof);
+        }
         request.extensions_mut().insert(resolved.authorization);
         request.extensions_mut().insert(resolved.profile);
         request
             .extensions_mut()
             .insert(AuthenticatedSubject(resolved.subject));
     }
+    if let Some(proof) = browser_proof {
+        let context = request
+            .extensions()
+            .get::<layer2_core::resource_access::CallerContext>()
+            .cloned();
+        let response = next.run(request).await;
+        let Some(context) = context else {
+            return layer1_public::responses::v2::authentication_required();
+        };
+        return match proof.current_for_receipt(&auth, &context).await {
+            Ok(()) => response,
+            Err(StatusCode::SERVICE_UNAVAILABLE) => {
+                layer1_public::responses::v2::control_receipt_unavailable()
+            }
+            Err(_) => layer1_public::responses::v2::authentication_required(),
+        };
+    }
     next.run(request).await
+}
+
+async fn attach_file_preview_peer(
+    auth: &AuthState,
+    mut request: axum::extract::Request,
+    next: Next,
+    claim: super::relay::PeerBrowserClaim,
+) -> Response {
+    let mut observation = crate::request_observation::Resolution::start(&request, "relay_browser");
+    let (resolved, receipt) = match claim
+        .resolve(auth, request.headers(), request.method(), request.uri())
+        .await
+    {
+        Ok(value) => value,
+        Err(StatusCode::SERVICE_UNAVAILABLE) => return observation.rejected(store_failure()),
+        Err(status) => return observation.rejected(status.into_response()),
+    };
+    if let Some(response) = auth
+        .account_gate(
+            request.method().as_str(),
+            request.uri().path(),
+            &resolved.subject,
+            auth.owner_session_authority(&resolved).is_some(),
+        )
+        .await
+    {
+        return observation.rejected(response);
+    }
+    if let Err(status) = receipt.require_time() {
+        return observation.rejected(status.into_response());
+    }
+    request
+        .extensions_mut()
+        .insert(auth.resource_request_context(&resolved));
+    request.extensions_mut().insert(resolved.authorization);
+    request.extensions_mut().insert(resolved.profile);
+    request
+        .extensions_mut()
+        .insert(AuthenticatedSubject(resolved.subject));
+    if let Some(credential) = resolved.delegated_credential {
+        request
+            .extensions_mut()
+            .insert(DelegatedCredential::new(credential));
+    }
+    request.extensions_mut().insert(receipt.clone());
+    observation.finish("resolved", crate::request_observation::Consumer::PublicUser);
+    drop(observation);
+    match tokio::time::timeout_at(receipt.deadline(), next.run(request)).await {
+        Ok(response) if receipt.require_time().is_ok() => response,
+        _ => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
+fn is_personal_inventory(request: &axum::extract::Request) -> bool {
+    let path = request.uri().path();
+    request.method() == axum::http::Method::GET
+        && matches!(path, "/api/v1/agents" | "/api/v1/sandboxes")
+        && !request.uri().query().is_some_and(|query| {
+            url::form_urlencoded::parse(query.as_bytes()).any(|(key, value)| {
+                key == "organization"
+                    || (path == "/api/v1/sandboxes" && key == "shared" && value != "false")
+            })
+        })
 }
 
 pub fn identity_failure() -> Response {

@@ -5,7 +5,7 @@ mod output_generation;
 use super::sandbox_mongo::MongoSandboxStore;
 use futures_util::TryStreamExt;
 use layer2_core::{
-    agent_ownership::{Member, OwnershipCoordinator},
+    agent_ownership::{Member, Membership, OwnershipCoordinator},
     resource_access::ResourceAccessStore,
     sandbox::{agent_observation::*, AgentReadError},
     AgentId,
@@ -23,12 +23,22 @@ const LEASE_MS: i64 = 15_000;
 pub(crate) struct MongoAgentObservation {
     source: Arc<MongoSandboxStore>,
     leases: Collection<Document>,
+    members: Collection<Document>,
     coordinator: Arc<OwnershipCoordinator>,
 }
 
 pub(crate) struct ObservationDestination {
     pub member: Member,
     pub authority: Arc<AgentObservationAuthority>,
+    pub reselected: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ObservationDestinationError {
+    #[error("observation member unavailable")]
+    MemberUnavailable,
+    #[error(transparent)]
+    Dependency(#[from] AgentReadError),
 }
 
 impl MongoAgentObservation {
@@ -45,6 +55,10 @@ impl MongoAgentObservation {
         // retain their watermark; correctness never relies on TTL cleanup.
         Ok(Arc::new(Self {
             leases: super::durability::majority_collection(&database, COLLECTION),
+            members: super::durability::majority_collection(
+                &database,
+                super::agent_ownership::MEMBERS,
+            ),
             source,
             coordinator,
         }))
@@ -54,15 +68,30 @@ impl MongoAgentObservation {
         &self,
         id: &AgentId,
         created_at: &str,
-    ) -> Result<ObservationDestination, AgentReadError> {
+    ) -> Result<ObservationDestination, ObservationDestinationError> {
+        self.resolve_destination(id, created_at, true).await
+    }
+
+    pub(crate) async fn peer_destination(
+        &self,
+        id: &AgentId,
+        created_at: &str,
+    ) -> Result<ObservationDestination, ObservationDestinationError> {
+        self.resolve_destination(id, created_at, false).await
+    }
+
+    async fn resolve_destination(
+        &self,
+        id: &AgentId,
+        created_at: &str,
+        allow_acquisition: bool,
+    ) -> Result<ObservationDestination, ObservationDestinationError> {
         let started = Instant::now();
         if !self.coordinator.is_ready() {
-            return Err(unavailable("member unavailable"));
+            return Err(ObservationDestinationError::MemberUnavailable);
         }
-        let membership = layer2_core::agent_ownership::bounded(self.coordinator.store.membership())
-            .await
-            .map_err(unavailable)?;
-        membership.require_compatible().map_err(unavailable)?;
+        let membership = self.observation_membership().await?;
+        let mut replace = None;
         if let Some(row) = self
             .leases
             .find_one(doc! {"_id": id.as_str()})
@@ -70,9 +99,23 @@ impl MongoAgentObservation {
             .map_err(unavailable)?
         {
             let retained = lease::read(&row)?;
-            if retained.expires > membership.now_ms {
-                return lease::destination(retained, created_at, &membership, started);
+            if retained.token.created_at != created_at {
+                return Err(unavailable("read custody incarnation changed").into());
             }
+            if retained.expires > membership.now_ms {
+                let token = retained.token.clone();
+                match lease::destination(retained, created_at, &membership, started) {
+                    Err(ObservationDestinationError::MemberUnavailable) if allow_acquisition => {
+                        replace = Some(token);
+                    }
+                    result => return result,
+                }
+            }
+        }
+        // A forwarded request verifies custody chosen by ingress. Replacing an
+        // owner here could turn one public attempt into two acquisition flows.
+        if !allow_acquisition {
+            return Err(ObservationDestinationError::MemberUnavailable);
         }
         // Reuse the native owner's placement when it exists, but do not acquire
         // or renew a native effect lease merely to read a stopped Agent's log.
@@ -81,21 +124,33 @@ impl MongoAgentObservation {
             .map_err(unavailable)?;
         let selected = native
             .as_ref()
-            .and_then(|owner| {
-                membership.members.iter().find(|member| {
-                    member.instance_id == owner.token.instance_id
-                        && member.is_live(membership.now_ms)
-                        && !member.draining
-                })
-            })
+            .and_then(|owner| lease::serving_member(&owner.token.instance_id, &membership))
             .or_else(|| {
                 layer2_core::agent_ownership::candidates(id, &membership, None)
                     .ok()
                     .and_then(|candidates| candidates.first().copied())
             })
-            .ok_or_else(|| unavailable("no eligible observation member"))?;
-        let row = self.acquire(id, created_at, &selected.instance_id).await?;
-        lease::destination(lease::read(&row)?, created_at, &membership, started)
+            .ok_or(ObservationDestinationError::MemberUnavailable)?;
+        let row = self
+            .acquire(id, created_at, &selected.instance_id, replace.as_ref())
+            .await?;
+        let current_membership = self.observation_membership().await?;
+        if !self.coordinator.is_ready() {
+            return Err(ObservationDestinationError::MemberUnavailable);
+        }
+        let mut destination =
+            lease::destination(lease::read(&row)?, created_at, &current_membership, started)?;
+        destination.reselected =
+            replace.is_some_and(|previous| previous != destination.authority.token);
+        Ok(destination)
+    }
+
+    async fn observation_membership(&self) -> Result<Membership, AgentReadError> {
+        let membership = layer2_core::agent_ownership::bounded(self.coordinator.store.membership())
+            .await
+            .map_err(unavailable)?;
+        membership.require_compatible().map_err(unavailable)?;
+        Ok(membership)
     }
 
     async fn moved_native_owners(

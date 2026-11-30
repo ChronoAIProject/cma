@@ -12,7 +12,7 @@ import { useLifecycleIntent } from './lifecycleIntent';
 import { lifecycleFailureMessage } from './lifecycleFailure';
 import { useLifecycleAgent } from './lifecycleAgent';
 import { useLifecycleTransport } from './lifecycleTransport';
-import { TaskCreationStatus } from './TaskCreationStatus';
+import { TaskCreationStatus, TaskQuotaNotice } from './TaskCreationStatus';
 import { TaskHomeLayout } from './TaskHomeLayout';
 import { TaskTemplatePanel } from './TaskTemplatePanel';
 import { TaskComposer } from './TaskComposer';
@@ -165,8 +165,9 @@ function TaskHomeContent({
     if (!lifecycle.bindAgent(agent.id)) return;
     opened.current = operation.id;
     handoff();
+    home?.onSetupHandoff?.(operation);
     onCreated({ kind: 'agent', agentId: agent.id });
-  }, [agent, handoff, lifecycle, onCreated, operation, preparationDraft]);
+  }, [agent, handoff, home, lifecycle, onCreated, operation, preparationDraft]);
   const submission = taskSubmission(
     { ...draft, template },
     {
@@ -381,6 +382,8 @@ function TaskHomeContent({
       ) : null}
       <TaskCreationStatus
         titleId={titleId}
+        motion={{ client, viewerId, authEpoch: home?.authEpoch, visible: home?.visible }}
+        connectionRequired={Boolean(lifecycle.connection)}
         draft={<PreparationDraft draft={preparationDraft} />}
         intent={intent}
         operation={operation}
@@ -449,15 +452,7 @@ function TaskHomeContent({
           onRecheck={() => void lifecycle.submit()}
         />
       ) : null}
-      {quotaFailed ? (
-        <p role="alert">
-          The Sandbox environment limit is now reached. Your task draft is saved. Manage
-          environments and check capacity before starting again.
-          {quotaFailure?.quota_usage
-            ? ` Active: ${quotaFailure.quota_usage.active}. Deletions using slots: ${quotaFailure.quota_usage.retiring_charged}. Deletions that released slots: ${quotaFailure.quota_usage.retiring_released}.`
-            : null}
-        </p>
-      ) : null}
+      {quotaFailed ? <TaskQuotaNotice quotaUsage={quotaFailure?.quota_usage} /> : null}
       <RepositoryPreparationHelp
         client={client}
         viewerId={viewerId}

@@ -5,7 +5,7 @@
 //! permissions. Accepted commands retain that admission's permission ceiling;
 //! the owner's renewable credential is execution custody, never a replacement
 //! for the proxy's authority. Ending a NyxBot turn does not cancel work CMA has
-//! already accepted. New requests always require a fresh valid assertion.
+//! already accepted. Legacy ingress checks assertion expiry on each request.
 
 use axum::http::HeaderMap;
 use layer2_core::resource_access::CredentialSource;
@@ -58,6 +58,20 @@ mod diagnostic_tests;
 pub use crate::ProxyGrant;
 
 impl AuthState {
+    /// Refuse identity-only proxy ingress while retaining accepted-command custody.
+    pub fn with_proxy_require_request_proof(mut self: Arc<Self>, enabled: bool) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("configure before sharing")
+            .proxy_require_request_proof = enabled;
+        self
+    }
+
+    pub(super) fn rejects_unverified_proxy_headers(&self, headers: &HeaderMap) -> bool {
+        self.proxy_require_request_proof
+            && (headers.contains_key(HEADER)
+                || headers.contains_key(super::resource_request::HEADER))
+    }
+
     pub fn with_identity_proxy(
         mut self: Arc<Self>,
         enabled: bool,
@@ -105,6 +119,7 @@ impl AuthState {
     pub(super) async fn proxy_request(
         &self,
         headers: &HeaderMap,
+        personal_inventory: bool,
     ) -> Result<Option<RequestAuth>, StoreError> {
         let token = match jwt::identity_token(headers) {
             Ok(Some(token)) => token,
@@ -136,26 +151,47 @@ impl AuthState {
         let subject = SubjectId::new(identity.subject.clone());
         let authorization =
             crate::permissions::capabilities_from_permissions(identity.permissions.iter().cloned());
+        let assertion_only = || RequestAuth {
+            binding: None,
+            credential_source: CredentialSource::Independent {
+                expires_at: Some(identity.expires_at),
+            },
+            subject: subject.clone(),
+            authorization: authorization.clone(),
+            profile: identity.profile,
+            delegated_credential: None,
+        };
         let Some(mut owner) = self.store.subject(&subject).await? else {
-            // Resource reads and ordinary synchronous APIs do not require CMA
-            // enrollment. Managed runtime creation has its existing setup gate.
-            return Ok(Some(RequestAuth {
-                binding: None,
-                credential_source: CredentialSource::Independent {
-                    expires_at: Some(identity.expires_at),
-                },
-                subject,
-                authorization,
-                profile: identity.profile,
-                delegated_credential: None,
-            }));
+            // Renewable CMA credentials are optional for synchronous resources.
+            return Ok(Some(assertion_only()));
         };
         if owner.subject != subject {
             return Err(StoreError::Malformed("proxy owner mismatch".into()));
         }
         refresh::refresh_if_needed(self, &mut owner).await?;
-        let mut request =
-            cookie_authorization::request_for_cookie(self, &subject, owner.clone()).await?;
+        let owner_incarnation = owner.incarnation.clone();
+        let mut request = if personal_inventory {
+            let retained = cookie_authorization::verify_with_timeout(
+                self,
+                &subject,
+                owner,
+                cookie_authorization::PROVIDER_VERIFICATION_TIMEOUT,
+            )
+            .await?;
+            match retained {
+                Some(request) if request.delegated_credential.is_some() => request,
+                _ => {
+                    // The signed subject can read its own inventory when retained custody
+                    // is absent or explicitly rejected. Dependency errors still propagate.
+                    tracing::debug!(
+                        "Using signed identity for personal inventory without retained custody"
+                    );
+                    return Ok(Some(assertion_only()));
+                }
+            }
+        } else {
+            cookie_authorization::request_for_cookie(self, &subject, owner).await?
+        };
         request.authorization = intersect(&authorization, &request.authorization);
         let grant = ProxyGrant {
             id: ProxyGrant::identity(
@@ -169,7 +205,7 @@ impl AuthState {
             assertion_id: identity.jti,
             subject,
             authorization: request.authorization.clone(),
-            owner_incarnation: owner.incarnation,
+            owner_incarnation,
         };
         grant.validate()?;
         // Persist the ceiling once; a replay cannot replace its owner incarnation

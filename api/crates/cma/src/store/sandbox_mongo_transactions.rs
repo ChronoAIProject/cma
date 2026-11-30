@@ -1,5 +1,7 @@
 //! Agent Manager transaction isolation, publication fencing and terminal commands.
+use crate::store::member_write_diagnostics::CommandTiming;
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::store::transaction_terminal::KillOnDrop;
 use cma_am_mongo_primitives::transactions::{
     commit_with, CommitFailure, CommitOperation, CommitResolution,
 };
@@ -13,13 +15,38 @@ pub use cma_am_mongo_primitives::transactions::{
 
 pub(crate) type CommitOutcome = CommitResolution<Error>;
 
-struct GuardedCommit<'a>(&'a mut ClientSession);
+/// Bounded jittered backoff for confirmed-aborted transient Mongo transactions.
+pub(in crate::store) fn transient_retry_delay(attempt: usize) -> std::time::Duration {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static JITTER: AtomicU64 = AtomicU64::new(0);
+    if attempt == 0 {
+        return std::time::Duration::ZERO;
+    }
+    let base_ms = 10_u64 << (attempt - 1).min(3);
+    let jitter_ms = JITTER.fetch_add(1, Ordering::Relaxed) % 8;
+    std::time::Duration::from_millis(base_ms + jitter_ms)
+}
+
+struct GuardedCommit<'a> {
+    session: &'a mut ClientSession,
+    observe_checkpoint: bool,
+}
 
 impl CommitOperation for GuardedCommit<'_> {
     type Error = Error;
 
     async fn commit(&mut self) -> Result<(), CommitFailure<Error>> {
-        self.0.commit_guarded().await.map_err(CommitFailure::from)
+        let result = self
+            .session
+            .commit_guarded()
+            .await
+            .map_err(CommitFailure::from);
+        if self.observe_checkpoint && matches!(result, Err(CommitFailure::Unknown(_))) {
+            crate::telemetry::agent_output::terminal::commit_retry(
+                layer3_adapter::terminal_observation::Outcome::UnknownCommit,
+            );
+        }
+        result
     }
 }
 
@@ -30,8 +57,30 @@ pub(crate) async fn start_transaction(session: &mut ClientSession) -> Result<(),
         .write_concern(WriteConcern::majority())
         .await?;
     // Read before the work-publication fence's Sandbox or Workspace write.
-    if let Err(error) = crate::store::transaction_barrier::open(session).await {
-        if let Err(abort) = session.abort_guarded().await {
+    let mut timing = CommandTiming::start("transaction_snapshot", Some(session.id()));
+    let barrier = crate::store::contention::transaction_phase(
+        "transaction_barrier",
+        "read",
+        crate::store::transaction_barrier::open(session),
+    )
+    .await;
+    if let Some(timing) = &mut timing {
+        timing.finish(&barrier, None);
+    }
+    if let Err(error) = barrier {
+        // This was the first command. Server selection failed before it could
+        // reach MongoDB, so there is no mutation to abort synchronously.
+        let aborted = if crate::store::contention::server_selection_failed(&error) {
+            Ok(())
+        } else {
+            crate::store::contention::transaction_phase(
+                "transaction_barrier",
+                "abort",
+                session.abort_guarded(),
+            )
+            .await
+        };
+        if let Err(abort) = aborted {
             tracing::warn!(error = %abort, "ordinary work transaction abort was not acknowledged");
         }
         return Err(error);
@@ -46,13 +95,25 @@ pub(crate) async fn start_transaction(session: &mut ClientSession) -> Result<(),
 }
 
 pub(crate) async fn commit_transaction(session: &mut ClientSession) -> CommitOutcome {
+    commit_guarded(session, false).await
+}
+
+pub(in crate::store) async fn commit_checkpoint(session: &mut ClientSession) -> CommitOutcome {
+    commit_guarded(session, true).await
+}
+
+async fn commit_guarded(session: &mut ClientSession, observe_checkpoint: bool) -> CommitOutcome {
     if let Err(error) = layer2_core::sandbox::store::WorkAuthority::current() {
         if let Err(abort) = session.abort_guarded().await {
             tracing::warn!(error = %abort, "expired work publication abort was not acknowledged");
         }
         return CommitOutcome::Failed(Error::custom(error));
     }
-    commit_with(&mut GuardedCommit(session)).await
+    commit_with(&mut GuardedCommit {
+        session,
+        observe_checkpoint,
+    })
+    .await
 }
 
 /// Only an acknowledged abort before any commit send releases durable custody.
@@ -65,32 +126,36 @@ pub(in crate::store) async fn commit_transaction_with_refusal(
     session: &mut ClientSession,
 ) -> Result<CommitOutcome, PrecommitRefusal> {
     if let Err(refusal) = layer2_core::sandbox::store::WorkAuthority::current() {
-        // The driver's convenience abort suppresses command failures. Observe
-        // the reply on this same session/transaction and pinned route first.
-        let reply = session
-            .client()
-            .database("admin")
-            .run_command(mongodb::bson::doc! {"abortTransaction":1_i32})
-            .session(&mut *session)
-            .await;
-        // Close local driver state; this second best-effort abort proves nothing
-        // about an uncertain first reply and cannot release the durable marker.
-        if session.abort_guarded().await.is_err() {
-            tracing::warn!(
-                stage = "precommit_refusal",
-                outcome = "local_abort_failed",
-                "publication custody remains governed by the original abort reply"
-            );
-        }
-        return Err(match reply {
-            Ok(reply) if acknowledged_abort_reply(&reply) => PrecommitRefusal::Aborted(refusal),
-            Ok(_) => PrecommitRefusal::AbortUnacknowledged(Error::custom(
-                "precommit abort acknowledgment is uncertain",
-            )),
+        return Err(match abort_with_acknowledgment(session).await {
+            Ok(()) => PrecommitRefusal::Aborted(refusal),
             Err(error) => PrecommitRefusal::AbortUnacknowledged(error),
         });
     }
-    Ok(commit_with(&mut GuardedCommit(session)).await)
+    Ok(commit_with(&mut GuardedCommit {
+        session,
+        observe_checkpoint: false,
+    })
+    .await)
+}
+
+pub(in crate::store) async fn abort_with_acknowledgment(
+    session: &mut ClientSession,
+) -> Result<(), Error> {
+    // The driver's convenience abort suppresses command failures. Observe the
+    // reply on the same session and pinned route, then close local driver state.
+    let guard = KillOnDrop::arm(session);
+    let reply = session
+        .client()
+        .database("admin")
+        .run_command(mongodb::bson::doc! {"abortTransaction":1_i32})
+        .session(&mut *session)
+        .await;
+    guard.disarm();
+    let _ = session.abort_guarded().await;
+    if acknowledged_abort_reply(&reply?) {
+        return Ok(());
+    }
+    Err(Error::custom("precommit abort acknowledgment is uncertain"))
 }
 
 fn acknowledged_abort_reply(reply: &mongodb::bson::Document) -> bool {

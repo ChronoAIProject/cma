@@ -118,7 +118,9 @@ export function metricQuery(
     to - from > 2592000 ||
     to > now / 1000
   ) {
-    throw new Error('Choose a valid range of up to 30 days, ending no later than now.');
+    throw new Error(
+      'From must be earlier than To. Choose a range of up to 30 days, ending no later than now.',
+    );
   }
   return {
     from,

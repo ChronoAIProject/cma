@@ -4,16 +4,23 @@ use futures_util::{FutureExt, TryStreamExt};
 use layer2_core::agent_ownership::{OwnershipStore, DEFAULT_LEASE_MS};
 use mongodb::bson::{doc, Document};
 use std::{panic::AssertUnwindSafe, time::Duration};
+use tokio::time::Instant;
 
 #[path = "process_recovery/child.rs"]
 mod child;
 use child::ReplicaProcess;
+
+#[path = "process_recovery/rename_contention.rs"]
+mod rename_contention;
 
 const FIRST_TITLE: &str = "Title acknowledged before process loss";
 const NEXT_TITLE: &str = "Title acknowledged by the successor";
 const FIRST_REQUEST: &str = "00000000-0000-4000-8000-000000000101";
 const NEXT_REQUEST: &str = "00000000-0000-4000-8000-000000000102";
 const STALE_REQUEST: &str = "00000000-0000-4000-8000-000000000103";
+const TAKEOVER_POLL: Duration = Duration::from_millis(50);
+// Match the scheduling and database allowance in the workspace process-loss fixture.
+const TAKEOVER_SLACK_MS: i64 = 3_000;
 
 #[tokio::test]
 #[ignore = "requires a disposable loopback Mongo replica set via CHRONO_TEST_MONGODB_URI"]
@@ -109,16 +116,7 @@ async fn verify_recovery(
         use std::os::unix::process::ExitStatusExt;
         assert_eq!(status.signal(), Some(9));
     }
-    let successor = tokio::time::timeout(Duration::from_millis(DEFAULT_LEASE_MS), async {
-        loop {
-            if let Some(authority) = replicas[peer].acquire().await {
-                break authority;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("surviving process must acquire within one production lease");
+    let successor = wait_for_takeover(database, &original, &mut replicas[peer]).await;
     assert_eq!(successor.instance_id, replicas[peer].instance());
     assert!(successor.epoch > original.epoch);
     assert_eq!(
@@ -165,6 +163,72 @@ async fn verify_recovery(
     assert_eq!(events[0], original_events[0]);
     assert!(events[1].0 > events[0].0);
     assert_eq!(events[1].1, NEXT_TITLE);
+}
+
+async fn wait_for_takeover(
+    database: &mongodb::Database,
+    original: &OwnershipToken,
+    survivor: &mut ReplicaProcess,
+) -> OwnershipToken {
+    // The killed process can no longer renew. Read its exact durable row even
+    // if it expired during teardown, using the same clock as the lease writes.
+    let owners = cma_am_mongo_primitives::majority_collection::<Document>(
+        database,
+        "cma_agent_manager_owners",
+    );
+    let sampled_at = Instant::now();
+    let mut rows = owners
+        .aggregate([
+            doc! {"$match": {
+                "_id": original.agent_id.as_str(),
+                "instance_id": &original.instance_id,
+                "epoch": i64::try_from(original.epoch).unwrap(),
+                "protocol": i64::from(original.protocol),
+            }},
+            doc! {"$project": {"remaining_ms": {"$subtract": ["$expires_at", "$$NOW"]}}},
+        ])
+        .await
+        .unwrap();
+    let row = rows
+        .try_next()
+        .await
+        .unwrap()
+        .expect("original durable owner row");
+    let remaining_ms = row.get_i64("remaining_ms").unwrap();
+    assert!(
+        remaining_ms <= DEFAULT_LEASE_MS as i64,
+        "invalid production lease"
+    );
+    let expiry = sampled_at + Duration::from_millis(remaining_ms.max(0) as u64);
+    // Anchor before the Mongo read so its latency counts against the allowance.
+    let budget_ms = (remaining_ms + TAKEOVER_SLACK_MS).max(0) as u64;
+    let deadline = sampled_at + Duration::from_millis(budget_ms);
+    let successor = tokio::time::timeout_at(deadline, async {
+        loop {
+            if let Some(authority) = survivor.acquire().await {
+                break authority;
+            }
+            tokio::time::sleep(TAKEOVER_POLL).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!(
+        "surviving process did not acquire within {TAKEOVER_SLACK_MS} ms after durable lease expiry (remaining at sampling: {remaining_ms} ms)"
+    ));
+    let acquired_at = Instant::now();
+    assert!(
+        acquired_at >= expiry,
+        "successor replied before durable lease expiry"
+    );
+    assert!(
+        acquired_at <= deadline,
+        "takeover reply exceeded the deadline"
+    );
+    eprintln!(
+        "rename-takeover remaining_ms={remaining_ms} elapsed_ms={} slack_ms={TAKEOVER_SLACK_MS}",
+        (acquired_at - sampled_at).as_millis()
+    );
+    successor
 }
 
 async fn rename(

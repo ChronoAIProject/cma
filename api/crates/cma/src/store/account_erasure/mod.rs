@@ -23,6 +23,7 @@ mod profile_refs;
 mod progress;
 mod records;
 mod references;
+mod resource_execution;
 mod scan;
 mod selectors;
 pub(crate) use drain_qualification::TransactionDrainQualification;
@@ -66,6 +67,24 @@ pub(crate) async fn erase_records(
     cursor: &mut Cursor,
     now: &str,
 ) -> Result<Batch, Error> {
+    erase_records_for_test(
+        db,
+        targets,
+        cursor,
+        now,
+        TransactionDrainQualification::fixture(),
+    )
+    .await
+}
+
+#[cfg(test)]
+pub(in crate::store) async fn erase_records_for_test(
+    db: &Database,
+    targets: &[Target<'_>],
+    cursor: &mut Cursor,
+    now: &str,
+    qualification: TransactionDrainQualification,
+) -> Result<Batch, Error> {
     cursor.test_drain_seconds.get_or_insert(0);
     erase_records_with_options(
         db,
@@ -73,7 +92,7 @@ pub(crate) async fn erase_records(
         cursor,
         now,
         Options {
-            drain_qualification: Some(TransactionDrainQualification::fixture()),
+            drain_qualification: Some(qualification),
             billing_enabled: false,
             allocation_rollups_enabled: Some(false),
             agent_shared_observation: Some(false),
@@ -99,6 +118,7 @@ pub(crate) enum CohortBlock {
         operation: &'static str,
     },
     TransactionDrainQualificationRequired,
+    ExecutionErasureQualificationRequired,
     InvalidTransactionDrain {
         parameter: &'static str,
         maximum_seconds: u64,
@@ -194,6 +214,7 @@ pub(crate) struct Cursor {
     allocation_absent: Option<bool>,
     observer_absent: Option<bool>,
     usage_projections_absent: Option<bool>,
+    execution_namespaces: BTreeSet<String>,
     drain_until: Option<mongodb::bson::DateTime>,
     drain_complete: bool,
     #[cfg(test)]
@@ -267,3 +288,7 @@ mod round4_query_tests;
 mod scan_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(in crate::store) use tests::{
+    acknowledge_test_batch, try_drain_execution as test_try_drain_execution,
+};

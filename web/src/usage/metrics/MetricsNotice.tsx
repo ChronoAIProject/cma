@@ -1,7 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
+import { signInPath } from '../../auth/nyxid';
+import { classifyReturnTarget } from '../../auth/returnTarget';
 import { Alert } from '../../ui/Alert';
 import { Button } from '../../ui/Button';
 import type { MetricsFailure } from './failure';
+import { UsageReportOwnerContext } from './reportOwner';
+import { retainUsageSelectionForSignIn } from './selection';
 
 export function MetricsNotice({
   failure,
@@ -12,6 +16,7 @@ export function MetricsNotice({
   readonly onRetry: () => void;
   readonly retryLabel?: string;
 }) {
+  const { principal } = useContext(UsageReportOwnerContext);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!failure?.retryAt) return;
@@ -22,6 +27,21 @@ export function MetricsNotice({
     return () => clearTimeout(timer);
   }, [failure]);
   if (!failure) return null;
+  if (failure.signInRequired) {
+    const destination = classifyReturnTarget(window.location.pathname);
+    return (
+      <Alert tone="warning" title={failure.title}>
+        <p>{failure.message}</p>
+        <a
+          className="button button--outline button--sm"
+          href={signInPath(destination.kind === 'reject' ? undefined : destination.target)}
+          onClick={() => retainUsageSelectionForSignIn(principal)}
+        >
+          Sign in again
+        </a>
+      </Alert>
+    );
+  }
   const waiting = failure.retryAt !== undefined && failure.retryAt > now;
   return (
     <Alert tone="error" title={failure.title}>

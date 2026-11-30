@@ -1,24 +1,42 @@
-import type { ReactNode } from 'react';
-import { CharacterAvatar } from '../character/CharacterAvatar';
+import { useMemo, type ReactNode } from 'react';
+import type { CmaWebClient } from '../api/client';
+import { AgentMascot } from '../brand/AgentMascot';
+import { AgentProvisioningProgress } from '../create/AgentProvisioningProgress';
+import { provisioningDuration } from '../create/agentProvisioning';
+import { useProvisioningClock } from '../create/useProvisioningClock';
 import { Badge } from '../ui/Badge';
-import { activityLabel } from '../shell/treePresentation';
 import type { PreparationPresentation } from './preparationPresentation';
 import { PreparationMessage } from './PreparationMessage';
 import './PreparationView.css';
 
-function EvidenceTime({ value }: { readonly value: string }) {
+export interface PreparationMotionContext {
+  readonly client: CmaWebClient;
+  readonly viewerId?: string;
+  readonly authEpoch?: number;
+  readonly visible?: boolean;
+}
+
+interface PreparationMotion extends PreparationMotionContext {
+  readonly requestKey?: string;
+  readonly agentId?: string;
+  readonly incarnation?: string;
+}
+
+function EvidenceTime({ value, now }: { readonly value: string; readonly now: number }) {
   const absolute = new Date(value).toLocaleString();
-  const relative = activityLabel(value);
+  const relative = provisioningDuration(value, now);
   return (
     <time dateTime={value} title={absolute} aria-label={absolute} tabIndex={0}>
-      {relative === 'Now' ? 'Just now' : `${relative} ago`}
+      {relative === undefined || relative === '0s' ? 'Just now' : `${relative} ago`}
     </time>
   );
 }
 
 export function PreparationView({
   model,
+  motion,
   message,
+  recordedProgress,
   details,
   actions,
   notices,
@@ -26,29 +44,41 @@ export function PreparationView({
   titleId,
 }: {
   readonly model: PreparationPresentation;
+  readonly motion?: PreparationMotion;
   readonly message?: string;
+  readonly recordedProgress?: ReactNode;
   readonly details?: ReactNode;
   readonly actions?: ReactNode;
   readonly notices?: ReactNode;
   readonly draft?: ReactNode;
   readonly titleId?: string;
 }) {
+  const { client, viewerId, authEpoch, requestKey, agentId, incarnation, visible } = motion ?? {};
+  const scope = useMemo(
+    () => ({ client, viewerId, authEpoch, requestKey, agentId, incarnation }),
+    [client, viewerId, authEpoch, requestKey, agentId, incarnation],
+  );
+  const updating = model.accepted && !model.ready && !model.started && model.stage !== 'failed';
+  const now = useProvisioningClock(updating && visible !== false);
   if (model.started) return null;
   return (
     <section className="preparation" aria-label="Task preparation">
       <header className="preparation__header">
         <h1 id={titleId}>{model.title}</h1>
-        <Badge tone={model.stage === 'failed' ? 'warning' : 'neutral'} wrap live>
+        <Badge tone={model.stage === 'failed' ? 'warning' : 'neutral'} wrap>
           {model.label}
         </Badge>
       </header>
       {message !== undefined ? <PreparationMessage text={message} /> : null}
       <div className="preparation__hero">
-        <CharacterAvatar
-          pose={model.stage === 'failed' ? 'failed' : 'preparing'}
-          size={88}
-          still={!model.animate}
-        />
+        <span inert={visible === false || undefined}>
+          <AgentMascot
+            visual={model.visual}
+            size={48}
+            decorative
+            playback={{ scope, enabled: model.animate && Boolean(viewerId) }}
+          />
+        </span>
         <div>
           <h2>{model.headline}</h2>
           {model.notStarted ? (
@@ -67,7 +97,7 @@ export function PreparationView({
           <strong>{model.accepted ? 'Request accepted' : 'Checking request acceptance'}</strong>
           {model.accepted ? (
             model.acceptedAt ? (
-              <EvidenceTime value={model.acceptedAt} />
+              <EvidenceTime value={model.acceptedAt} now={now} />
             ) : (
               <span>Acceptance time unavailable</span>
             )
@@ -88,7 +118,7 @@ export function PreparationView({
           </strong>
           {model.progressAt ? (
             <span>
-              Last progress <EvidenceTime value={model.progressAt} />
+              Last progress <EvidenceTime value={model.progressAt} now={now} />
             </span>
           ) : null}
         </li>
@@ -98,6 +128,17 @@ export function PreparationView({
           </strong>
         </li>
       </ol>
+      {recordedProgress}
+      <AgentProvisioningProgress
+        receipt={model.receipt}
+        operation={model.operation}
+        task={{
+          now,
+          stage: model.stage,
+          label: model.label,
+          phaseHistoryUnavailable: Boolean(recordedProgress && !model.operation),
+        }}
+      />
       {model.error ? (
         <p className="preparation__error" role="alert">
           {model.error}

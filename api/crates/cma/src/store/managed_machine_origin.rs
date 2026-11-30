@@ -1,14 +1,18 @@
 //! Recover managed Machine provenance from the original retained creation.
+use layer1_public::rest::GitHubRepositoryNeed;
 use layer2_core::profiles::{
     content_digest, private_sandbox_profile_id, private_workspace_profile_id,
 };
 use layer2_core::released_runtime::ReleasedLane;
 use layer2_core::sandbox::{
-    Sandbox, SandboxOrigin, SandboxRuntimeImageOrigin, SandboxStatus, SandboxStoreError,
+    RepositoryCredentialRequirement, Sandbox, SandboxOrigin, SandboxRuntimeImageOrigin,
+    SandboxStatus, SandboxStoreError, SandboxWorkStep,
 };
 use mongodb::{bson::doc, ClientSession};
 
-use super::agent_lifecycle_operations::{LifecycleRecord, COLLECTION};
+use super::agent_lifecycle_operations::{
+    LifecycleBehavior, LifecycleInput, LifecycleRecord, COLLECTION,
+};
 use super::sandbox_events::TransactionEventError::{self, Domain, Driver};
 use super::sandbox_mongo::MongoSandboxStore;
 
@@ -88,6 +92,8 @@ fn qualify_successor(current: &Sandbox, at: &str) -> Result<Sandbox, SandboxStor
 }
 
 fn original_image(sandbox: &Sandbox) -> Option<&str> {
+    // Managed credentials schedule their next rotation during activation.
+    // An unclaimed wait is idle for retained image rotation as well.
     if !matches!(
         sandbox.status,
         SandboxStatus::Active | SandboxStatus::Paused
@@ -96,7 +102,10 @@ fn original_image(sandbox: &Sandbox) -> Option<&str> {
         || sandbox.lifecycle.runtime_migration_admission.is_some()
         || sandbox.lifecycle.operation.is_some()
         || sandbox.work.lease.is_some()
-        || sandbox.work.step.is_pending()
+        || !matches!(
+            sandbox.work.step,
+            SandboxWorkStep::None | SandboxWorkStep::WaitForCredentialRotation
+        )
     {
         return None;
     }
@@ -113,14 +122,18 @@ fn original_image(sandbox: &Sandbox) -> Option<&str> {
     .then_some(original)
 }
 
-fn verify_creation(sandbox: &Sandbox, row: &LifecycleRecord) -> Result<(), SandboxStoreError> {
+pub(super) fn verify_creation(
+    sandbox: &Sandbox,
+    row: &LifecycleRecord,
+) -> Result<(), SandboxStoreError> {
     let original = original_image(sandbox).ok_or_else(unproved)?;
     let sandbox_key = format!("agent-manager:{}:sandbox", row.key);
     let workspace_key = format!("agent-manager:{}:workspace", row.key);
     let [reference] = sandbox.profile.content.workspace_profiles.as_slice() else {
         return Err(unproved());
     };
-    if row.admitted_machine_image() != Some(original)
+    if row.owner != sandbox.owner.as_str()
+        || row.admitted_machine_image() != Some(original)
         || row
             .released_lane
             .is_some_and(|lane| lane != ReleasedLane::Machine)
@@ -137,7 +150,8 @@ fn verify_creation(sandbox: &Sandbox, row: &LifecycleRecord) -> Result<(), Sandb
     {
         return Err(unproved());
     }
-    let expected = crate::agent_lifecycle::canary_sandbox_content(&row.input, reference.clone())
+    let input = reconstruct_repository_input(sandbox, row, original)?;
+    let expected = crate::agent_lifecycle::canary_sandbox_content(&input, reference.clone())
         .map_err(|_| unproved())?;
     if expected != sandbox.profile.content
         || content_digest(&expected).ok().as_ref() != Some(&sandbox.profile.digest)
@@ -147,6 +161,90 @@ fn verify_creation(sandbox: &Sandbox, row: &LifecycleRecord) -> Result<(), Sandb
     Ok(())
 }
 
+fn reconstruct_repository_input(
+    sandbox: &Sandbox,
+    row: &LifecycleRecord,
+    original: &str,
+) -> Result<LifecycleInput, SandboxStoreError> {
+    let mut input = row.input.clone();
+    if let Some(pin) = row.public_repository.as_ref() {
+        let selected_authority = input
+            .request
+            .repository
+            .as_ref()
+            .is_some_and(|repo| repo.operation.is_some() || repo.connection_id.is_some());
+        if !matches!(
+            input.behavior,
+            LifecycleBehavior::RepositoryChoice | LifecycleBehavior::PublicRepository
+        ) || input.request.repository.is_none()
+            || row.repository_access_pin.is_some()
+            || row.repository_commit.is_some()
+            || selected_authority
+            || sandbox.credential.source.initial_connection().is_some()
+            || layer3_adapter::public_repository_archive_url(&pin.url, &pin.commit).is_none()
+        {
+            return Err(unproved());
+        }
+        input.behavior = LifecycleBehavior::PublicRepository;
+    } else if let Some(pin) = row.repository_access_pin.as_ref() {
+        let Some(repository) = input.request.repository.as_mut() else {
+            return Err(unproved());
+        };
+        if input.behavior == LifecycleBehavior::PublicRepository {
+            return Err(unproved());
+        }
+        let need = repository
+            .operation
+            .unwrap_or(GitHubRepositoryNeed::PrivateRepositoryRead);
+        let requirement = match need {
+            GitHubRepositoryNeed::PublicRepositoryWrite => {
+                RepositoryCredentialRequirement::PublicRepositoryWrite
+            }
+            GitHubRepositoryNeed::PrivateRepositoryRead => {
+                RepositoryCredentialRequirement::PrivateRepositoryRead
+            }
+        };
+        if pin.owner != sandbox.owner.as_str()
+            || pin.repository != repository.url
+            || pin.runtime_image != original
+            || pin.connection.requirement != requirement
+            || pin.connection.selection.service.as_str() != crate::trigger::GITHUB_SERVICE
+            || pin.connection.selection.connection_id.is_empty()
+            || pin.connection.repository.is_empty()
+            || repository
+                .connection_id
+                .as_deref()
+                .is_some_and(|id| id != pin.connection.selection.connection_id.as_str())
+            || row.repository_commit.as_deref() != Some(pin.commit.as_str())
+            || !valid_commit(&pin.commit)
+            || sandbox.credential.source.initial_connection() != Some(&pin.connection)
+        {
+            return Err(unproved());
+        }
+        if input.behavior == LifecycleBehavior::RepositoryChoice {
+            input.behavior = LifecycleBehavior::ManagedRepository;
+        }
+        repository.reference = Some(pin.commit.clone());
+        repository.operation = Some(need);
+        repository.url = format!("https://github.com/{}", pin.connection.repository);
+        repository.connection_id = Some(pin.connection.selection.connection_id.clone());
+    } else if sandbox.credential.source.initial_connection().is_some() {
+        return Err(unproved());
+    }
+    Ok(input)
+}
+
+fn valid_commit(commit: &str) -> bool {
+    matches!(commit.len(), 40 | 64)
+        && commit
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+
 fn unproved() -> SandboxStoreError {
     SandboxStoreError::InvalidTransaction("retained Machine creation authority is unproved")
 }
+
+#[cfg(test)]
+#[path = "managed_machine_origin_tests.rs"]
+mod tests;

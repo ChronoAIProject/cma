@@ -109,6 +109,8 @@ fn allowed(method: &Method, path: &str) -> bool {
         ["", "v1", "channels", value] if id(value) => {
             matches!(*method, Method::GET | Method::PUT | Method::DELETE)
         }
+        ["", "v1", "channels", value, "partition"] if id(value) => method == Method::GET,
+        ["", "v1", "channels", value, "partition", "resets"] if id(value) => method == Method::POST,
         ["", "v1", "channels", value, "test"] if id(value) => method == Method::POST,
         ["", "v1", "channels", value, "sources", index, "test"]
             if id(value)

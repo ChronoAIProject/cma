@@ -10,7 +10,7 @@ import { stateMeta } from '../shell/treePresentation';
 import { IconAgentPresetOutline16, IconDataOutline16, IconFolderOpenOutline16 } from '../ui/icons';
 import { resourceCount } from '../vocabulary/count';
 import type { ResourceViewsClient } from './client';
-import type { AccessSummary } from './accessSummary';
+import type { AccessSummaryState } from './accessSummary';
 import { ResourceAccessSummary } from './ResourceAccessSummary';
 import { loadSandbox, loadWorkspace } from './loadHierarchy';
 import { useAuthorizedRead } from './useAuthorizedRead';
@@ -50,7 +50,7 @@ export function SandboxBranch({
   onAccessChanged,
 }: BranchProps & {
   readonly sandbox: AccessibleSandboxSummary;
-  readonly accessSummary?: AccessSummary;
+  readonly accessSummary?: AccessSummaryState;
 }) {
   const node = `sandbox:${sandbox.id}`;
   const { status } = sandboxStatusPresentation(sandbox);

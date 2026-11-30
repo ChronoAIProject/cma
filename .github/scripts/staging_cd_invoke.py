@@ -109,6 +109,8 @@ def execute(script, release_file, mode, started, env, *, timeout=None, target=ST
     if limit is None:
         limit = controller_seconds(mode, target)
     child_env = {**env, CONTROLLER_TOTAL_ENV: str(limit)}
+    if target == STAGING and mode == "release":
+        child_env["CD_WEB_AVAILABILITY_SCRIPTS"] = str(Path(__file__).resolve().parent)
     left = remaining(started, limit)
     wait = min(left, timeout) if timeout is not None else left
     args = [sys.executable, "-B", str(script), "--release-set", str(release_file),
@@ -240,7 +242,7 @@ def deploy(env, masker, script_reader=private_script, runner=None,
     for credential in credentials.values():
         masker(credential)
     with precondition("budget"):
-        remaining(started, mode=mode)
+        remaining(started, mode=mode, env=env)
     with precondition("checkout"):
         script = script_reader(env)
     with precondition("policy"):
@@ -290,7 +292,7 @@ def deploy(env, masker, script_reader=private_script, runner=None,
                 os.chmod(path, 0o600)
                 stream.write(canonical(request))
         with precondition("budget"):
-            remaining(started, mode=mode)
+            remaining(started, mode=mode, env=env)
         if runner is None:
             runner = partial(execute, limit=limit)
         try:

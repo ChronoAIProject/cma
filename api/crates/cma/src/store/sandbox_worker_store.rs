@@ -46,12 +46,13 @@ impl SandboxWorkerStore for MongoSandboxStore {
         &self,
         sandbox: &layer2_core::sandbox::Sandbox,
     ) -> Result<Option<layer3_adapter::ReleasedRuntime>, SandboxStoreError> {
-        let Some(lanes) = &self.released_lanes else {
-            return Ok(None);
-        };
         let database = self.client.database(&self.sandboxes.namespace().db);
-        super::agent_lifecycle_operations::released::admitted_release(&database, lanes, sandbox)
-            .await
+        super::agent_lifecycle_operations::released::admitted_release(
+            &database,
+            self.released_lanes.as_ref(),
+            sandbox,
+        )
+        .await
     }
 
     async fn due_sandbox_work(
@@ -67,7 +68,7 @@ impl SandboxWorkerStore for MongoSandboxStore {
             .empty(
                 super::empty_discovery::Kind::Sandboxes,
                 &self.sandboxes,
-                doc! {"work_pending":true},
+                super::sandbox_quarantine::exclude(doc! {"work_pending":true}),
             )
             .await
         {
@@ -76,7 +77,7 @@ impl SandboxWorkerStore for MongoSandboxStore {
         let mut cursor = self
             .sandboxes
             .find(crate::store::work_schema::query(
-                without_ledger_maintenance(doc! {
+                super::sandbox_quarantine::exclude(without_ledger_maintenance(doc! {
                     "document_schema_version": DOCUMENT_SCHEMA_VERSION,
                     "work_pending": true,
                     "$nor": [{"record.lifecycle.retirement_archive.verified": {"$type":"null"}}],
@@ -85,7 +86,7 @@ impl SandboxWorkerStore for MongoSandboxStore {
                         { "work_lease_expires_at": Bson::Null },
                         { "work_lease_expires_at": { "$lte": now } },
                     ],
-                }),
+                })),
             ))
             .projection(doc! { "_id": 1 })
             .sort(doc! { "work_ready_at": 1, "_id": 1 })
@@ -117,7 +118,6 @@ impl SandboxWorkerStore for MongoSandboxStore {
         now: String,
         lease_expires_at: String,
     ) -> Result<Option<layer2_core::sandbox::Sandbox>, SandboxStoreError> {
-        let acquisition = super::work_claim_authority::eligible(&lease_expires_at)?;
         for _ in 0..TRANSACTION_ATTEMPTS {
             let Some(mut sandbox) = self.ordinary_work_sandbox(id).await? else {
                 return Ok(None);
@@ -128,14 +128,15 @@ impl SandboxWorkerStore for MongoSandboxStore {
             {
                 return Ok(None);
             }
-            if self.renewable_work {
-                sandbox.work.authority_protocol =
-                    Some(layer2_core::sandbox::store::WorkAuthorityProtocol::RenewedV1);
-            }
+            let expires_at =
+                sandbox
+                    .work
+                    .claim_expiry(self.renewable_work, &now, lease_expires_at.clone())?;
+            let acquisition = super::work_claim_authority::eligible(&expires_at)?;
             let expected = sandbox.revision;
             sandbox
                 .work
-                .claim(holder.to_string(), &now, lease_expires_at.clone())
+                .claim(holder.to_string(), &now, expires_at)
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             sandbox.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
             sandbox.updated_at = now.clone();
@@ -288,7 +289,9 @@ impl MongoSandboxStore {
         id: &SandboxId,
     ) -> Result<Option<layer2_core::sandbox::Sandbox>, SandboxStoreError> {
         self.sandboxes
-            .find_one(without_ledger_maintenance(doc! { "_id": id.as_str() }))
+            .find_one(super::sandbox_quarantine::exclude(
+                without_ledger_maintenance(doc! { "_id": id.as_str() }),
+            ))
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
             .as_ref()
@@ -418,14 +421,17 @@ async fn purge_in_transaction(
         .try_collect::<Vec<_>>()
         .await
         .map_err(PurgeError::Driver)?;
-    super::agent_title_effect::purge::require_finality(store, &agent_documents, session)
-        .await
-        .map_err(|error| match error {
-            super::agent_log_integrity::TransactionLogError::Driver(error) => {
-                PurgeError::Driver(error)
-            }
-            super::agent_log_integrity::TransactionLogError::Domain(_) => PurgeError::Conflict,
-        })?;
+    super::agent_title_effect::purge::require_finality(
+        store,
+        &agent_documents,
+        Some(&sandbox),
+        session,
+    )
+    .await
+    .map_err(|error| match error {
+        super::agent_log_integrity::TransactionLogError::Driver(error) => PurgeError::Driver(error),
+        super::agent_log_integrity::TransactionLogError::Domain(_) => PurgeError::Conflict,
+    })?;
     let agent_ids = agent_documents
         .iter()
         .filter_map(|document| document.get_str("_id").ok())

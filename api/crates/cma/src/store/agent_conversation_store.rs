@@ -3,13 +3,19 @@
 use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::ids::AgentId;
+use layer2_core::sandbox::agent_live_skills::AgentSkillInstallStatus;
 use layer2_core::sandbox::store::{
     AgentConversationMutation, AgentConversationStore, SandboxStoreError,
 };
-use layer2_core::sandbox::{Agent, AgentLogEntry, PendingAgentApprovals};
+use layer2_core::sandbox::{
+    Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationKind,
+    PendingAgentApprovals,
+};
 use layer2_core::seconds_from_rfc3339;
 use mongodb::bson::doc;
+use mongodb::error::{ErrorKind, WriteFailure};
 use mongodb::options::ReadConcern;
+use sha2::{Digest, Sha256};
 
 use super::agent_log::{scan_complete_log_with_session, scan_complete_log_with_snapshot_session};
 use super::agent_log_integrity::{
@@ -43,6 +49,20 @@ pub(in crate::store) mod reopen;
 mod reopen_tests;
 
 pub(super) use checkpoint::carry_fields as carry_checkpoint_fields;
+
+fn publish_work(store: &MongoSandboxStore, logs: &[AgentLogEntry], confirmation: &'static str) {
+    crate::telemetry::work::published(logs, confirmation);
+    if let Some(terminal) = logs.iter().find(|entry| {
+        matches!(
+            entry.kind,
+            layer2_core::sandbox::AgentLogKind::TurnCompleted { .. }
+                | layer2_core::sandbox::AgentLogKind::TurnFailed { .. }
+                | layer2_core::sandbox::AgentLogKind::TurnInterrupted { .. }
+        )
+    }) {
+        let _ = store.agent_turn_terminal.send(terminal.agent_id.clone());
+    }
+}
 
 #[cfg_attr(test, derive(Clone))]
 pub(super) struct ConversationReceipt {
@@ -121,6 +141,38 @@ async fn commit_conversation_inner(
             }
             Err(ApplyError::Driver(error)) if is_transient(&error) => {
                 let _ = session.abort_guarded().await;
+                let write_conflict = match error.kind.as_ref() {
+                    ErrorKind::Command(error) => error.code == 112,
+                    ErrorKind::Write(WriteFailure::WriteError(error)) => error.code == 112,
+                    _ => false,
+                };
+                if write_conflict {
+                    let operation = match mutation.agent_logs.as_slice() {
+                        [AgentLogKind::TitleSet { source, .. }] if source == "owner_override" => {
+                            Some("rename")
+                        }
+                        [AgentLogKind::SkillInstallationChanged {
+                            status: AgentSkillInstallStatus::Pending,
+                            ..
+                        }] => Some("skill_install"),
+                        [AgentLogKind::OperationDeliveryChanged {
+                            operation: AgentOperationKind::UpdateSettings,
+                            state: AgentOperationDelivery::DispatchFenced,
+                            ..
+                        }] => Some("settings"),
+                        _ => None,
+                    };
+                    if let Some(operation) = operation {
+                        tracing::debug!(
+                            target: "cma::agent_manager::writer_publication",
+                            parent: None,
+                            agent_sha256 = %format_args!("{:x}", Sha256::digest(mutation.agent.id.as_str().as_bytes())),
+                            operation,
+                            failure = "known_aborted_cas",
+                            "Agent writer publication transaction aborted before retry"
+                        );
+                    }
+                }
                 last_transient = Some(error.to_string());
                 continue;
             }
@@ -132,7 +184,7 @@ async fn commit_conversation_inner(
         admission::require_current(&mutation, &mut session).await?;
         match commit_transaction(&mut session).await {
             CommitOutcome::Committed => {
-                crate::telemetry::work::published(&receipt.logs, "committed");
+                publish_work(store, &receipt.logs, "committed");
                 return Ok(receipt.logs);
             }
             CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
@@ -153,7 +205,7 @@ async fn commit_conversation_inner(
                     ))
                     .await?
                     {
-                        crate::telemetry::work::published(&receipt.logs, "reconciled");
+                        publish_work(&store, &receipt.logs, "reconciled");
                         Ok(receipt.logs)
                     } else {
                         Err(SandboxStoreError::Unavailable(format!(
