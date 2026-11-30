@@ -433,14 +433,35 @@ export class LocalAgentV2 {
         });
       if (path === '/api/v2/commands/cmd_control')
         return this.json(response, commandStatus(this.started, true));
-      if (path === '/api/v2/commands/cmd_1') {
-        const turn = this.items.find((item) => item.response_binding?.command_id === 'cmd_1');
+      if (path.startsWith('/api/v2/commands/')) {
+        const commandId = path.split('/').at(-1);
+        const turn = this.items.find((item) => item.response_binding?.command_id === commandId);
+        if (!turn && commandId !== 'cmd_1') {
+          return this.json(
+            response,
+            {
+              error: {
+                type: 'invalid_request_error',
+                code: 'response_not_found',
+                message: 'Unavailable',
+                param: null,
+              },
+            },
+            404,
+          );
+        }
         const sequence = turn?.response_binding?.turn_sequence;
         const completed = this.items.some(
           (item) => item.kind.type === 'turn_completed' && item.kind.turn_sequence === sequence,
         );
+        const status = commandStatus(this.started);
         return this.json(response, {
-          ...commandStatus(this.started),
+          ...status,
+          receipt: {
+            ...status.receipt,
+            command_id: commandId,
+            response_id: turn?.response_binding?.response_id ?? status.receipt.response_id,
+          },
           status: turn === undefined ? 'queued' : completed ? 'completed' : 'in_progress',
           turn_sequence: sequence ?? null,
           observed_cursor: turn === undefined ? null : this.items.length,
