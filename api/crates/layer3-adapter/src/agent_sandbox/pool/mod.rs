@@ -57,7 +57,7 @@ pub use control::{
     NativePoolRetirement,
 };
 pub use dispatch_audit::{
-    verify_native_pool_dispatch_identity, NativePoolAuditMode, NativePoolAuditRequest,
+    verify_native_pool_dispatch_result, NativePoolAuditMode, NativePoolAuditRequest,
     NativePoolDispatchMarker, DISPATCH_MARKER_ANNOTATION,
 };
 pub use home_origin::NativePoolHomeOrigin;
