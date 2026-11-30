@@ -26,6 +26,12 @@ pub enum NativePoolRetirement {
     PendingDrain,
 }
 
+/// Recheck revocable control-plane authority immediately before a cold-pool mutation.
+#[async_trait::async_trait]
+pub trait ColdPoolMutationGuard: Send + Sync {
+    async fn allows(&self, binding: &NativePoolBinding) -> Result<bool>;
+}
+
 /// Native pool effects exposed to durable control-plane workers and operators.
 #[async_trait::async_trait]
 pub trait NativePoolControl: Send + Sync {
@@ -54,6 +60,7 @@ pub trait NativePoolControl: Send + Sync {
         &self,
         _binding: &NativePoolBinding,
         _created_before: i64,
+        _guard: &dyn ColdPoolMutationGuard,
     ) -> Result<bool> {
         Err(crate::AdapterError::Unsupported(
             "cold pool retirement is unavailable".into(),
@@ -63,6 +70,7 @@ pub trait NativePoolControl: Send + Sync {
     async fn retire_cold_pool_outcome(
         &self,
         _binding: &NativePoolBinding,
+        _guard: &dyn ColdPoolMutationGuard,
     ) -> Result<NativePoolRetirement> {
         Err(crate::AdapterError::Unsupported(
             "cold pool retirement is unavailable".into(),
@@ -244,15 +252,18 @@ impl NativePoolControl for AgentSandboxPools {
         &self,
         binding: &NativePoolBinding,
         created_before: i64,
+        guard: &dyn ColdPoolMutationGuard,
     ) -> Result<bool> {
-        self.begin_cold_retirement(binding, created_before).await
+        self.begin_cold_retirement(binding, created_before, guard)
+            .await
     }
 
     async fn retire_cold_pool_outcome(
         &self,
         binding: &NativePoolBinding,
+        guard: &dyn ColdPoolMutationGuard,
     ) -> Result<NativePoolRetirement> {
-        self.retire_cold_pool_outcome(binding).await
+        self.retire_cold_pool_outcome(binding, guard).await
     }
 
     async fn begin_retirement(&self, binding: &NativePoolBinding) -> Result<()> {
