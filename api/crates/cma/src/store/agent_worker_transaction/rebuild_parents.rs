@@ -74,8 +74,9 @@ pub(super) async fn fence(
             "channel_reuse_cleanup_execution": { "$exists": false },
             "owned_workspace_cleanup_admission_v1": { "$exists": false },
         };
-        let mut filter = if agent.work.step == AgentWorkStep::CloseProcess
-            && mutation.agent.work.step == AgentWorkStep::PublishStopped
+        let mut filter = if (agent.work.step == AgentWorkStep::CloseProcess
+            && mutation.agent.work.step == AgentWorkStep::PublishStopped)
+            || super::owner_stop::interrupts_turn(mutation)
         {
             crate::store::work_schema::for_collection(collection, filter)
         } else {

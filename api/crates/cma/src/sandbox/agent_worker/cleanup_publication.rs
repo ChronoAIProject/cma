@@ -15,7 +15,8 @@ use std::time::SystemTime;
 
 impl AgentWorker {
     async fn prove_owner_stop(&self, agent: &Agent) -> Option<AgentWorkPublicationParents> {
-        if !self.config.owner_stop_settlement_enabled
+        let settings = self.config.stop_settlement;
+        if (!settings.owner && !settings.workspace_removal)
             || agent.requested_stop_reason != Some(AgentStopReason::Owner)
             || agent.conversation.active_turn.is_none()
         {
@@ -31,6 +32,7 @@ impl AgentWorker {
             return None;
         }
         let context = self.cleanup_context(agent).await.ok()?;
+        let purpose = settings.purpose(&context.workspace)?;
         crate::sandbox::agent_process_proof::prove_closed(
             self.dependencies.adapter.as_ref(),
             agent,
@@ -38,7 +40,7 @@ impl AgentWorker {
             &context.workspace,
             &context.worktree,
             &context.runtime,
-            crate::sandbox::agent_process_proof::CloseProofPurpose::SettleStop,
+            purpose,
         )
         .await
         .ok()?;

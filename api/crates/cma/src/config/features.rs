@@ -212,6 +212,10 @@ impl FeatureFlags {
                 lookup,
                 "CHRONO_AGENT_OWNER_STOP_SETTLEMENT_ENABLED",
             )?,
+            workspace_removal_turn_settlement_enabled: flag(
+                lookup,
+                "CHRONO_WORKSPACE_REMOVAL_TURN_SETTLEMENT_ENABLED",
+            )?,
             agent_log_scan_cooperative_enabled: flag(
                 lookup,
                 "CHRONO_AGENT_LOG_SCAN_COOPERATIVE_ENABLED",

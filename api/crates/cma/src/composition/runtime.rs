@@ -201,7 +201,10 @@ pub(super) fn lifecycle_config(
         park_runtime_update_sandbox: config.runtime.staging_sandbox.park_runtime_update.clone(),
         log_recovery_refusal_sandbox: config.runtime.staging_sandbox.log_recovery_refusal.clone(),
         cleanup_continuation_enabled: config.features.cleanup_continuation_enabled,
-        owner_stop_settlement_enabled: config.features.owner_stop_settlement_enabled,
+        stop_settlement: crate::sandbox::agent_process_proof::StopSettlement {
+            owner: config.features.owner_stop_settlement_enabled,
+            workspace_removal: config.features.workspace_removal_turn_settlement_enabled,
+        },
         bounded_live_fragments: config.features.bounded_live_fragments,
         coordinated_ingress: config.features.coordinated_ingress,
         quiet_output: config.features.quiet_output,

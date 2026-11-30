@@ -63,7 +63,7 @@ pub(crate) struct SandboxLifecycleConfig {
     pub park_runtime_update_sandbox: Option<layer2_core::SandboxId>,
     pub log_recovery_refusal_sandbox: Option<layer2_core::SandboxId>,
     pub cleanup_continuation_enabled: bool,
-    pub owner_stop_settlement_enabled: bool,
+    pub stop_settlement: super::agent_process_proof::StopSettlement,
     pub bounded_live_fragments: bool,
     pub quiet_output: Option<layer2_core::sandbox::AgentOutputCoalescePolicy>,
     pub incremental_text: bool,
@@ -291,7 +291,7 @@ impl SandboxLifecycleComposition {
         .with_work_retry_policy(config.work_retry_policy_enabled)
         .with_managed_documents(config.managed_documents_enabled)
         .with_access_transport_migration(config.access_transport_migration);
-        agent_config.owner_stop_settlement_enabled = config.owner_stop_settlement_enabled;
+        agent_config.stop_settlement = config.stop_settlement;
         agent_config.inspection_refusal = config.inspection_refusal;
         if config.native_retirement_finality_enabled {
             agent_config.retirement_reporter = Some(dependencies.store.clone());
