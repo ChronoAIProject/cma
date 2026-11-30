@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::process::Stdio;
+use std::fs::File;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -9,8 +9,6 @@ use layer3_adapter::agent_capacity_recovery::{
     CapacityRecoveryRequest,
 };
 use layer3_adapter::AgentLaunch;
-#[cfg(unix)]
-use std::os::unix::process::CommandExt as _;
 use tokio::io::{AsyncReadExt as _, BufReader};
 use tokio::sync::{mpsc, Mutex};
 
@@ -120,29 +118,20 @@ impl Bridge {
         environment: &BTreeMap<String, String>,
         recovery_enabled: bool,
     ) -> std::io::Result<Self> {
-        let mut process = tokio::process::Command::new(&launch.program);
-        process
-            .args(&launch.args)
-            .current_dir(&launch.cwd)
-            .env_clear()
-            .envs(environment)
-            .env("HOME", &launch.home)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(unix)]
-        unsafe {
-            process.as_std_mut().pre_exec(|| {
-                if libc::setsid() == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
+        Self::start_contained(launch, environment, recovery_enabled, None)
+    }
+
+    /// The slot owner supplies the opened cgroup.procs of its verified
+    /// delegated cgroup, or chooses the process-session fallback with None.
+    pub(crate) fn start_contained(
+        launch: &AgentLaunch,
+        environment: &BTreeMap<String, String>,
+        recovery_enabled: bool,
+        cgroup_procs: Option<&File>,
+    ) -> std::io::Result<Self> {
         let spawn = crate::writer_fence::ManagedSpawnPermit::begin();
         let spawn_started = Instant::now();
-        let mut child = process.spawn()?;
+        let mut child = observation::spawn_process(launch, environment, cgroup_procs)?;
         let spawn_elapsed = spawn_started.elapsed();
         let managed = spawn.register(child.id());
         let open_diagnostics = Arc::new(OpenDiagnostics::new(launch.agent_id.as_str()));

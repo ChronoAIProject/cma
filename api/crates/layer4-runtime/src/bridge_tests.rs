@@ -63,6 +63,35 @@ async fn separate_bridges_have_independent_streams() {
     second.terminate().await.unwrap();
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn bridge_places_the_child_before_exec_and_refuses_a_failed_placement() {
+    let directory = tempfile::tempdir().unwrap();
+    let placement = directory.path().join("placement");
+    let mut launch = launch();
+    launch.cwd = directory.path().to_str().unwrap().into();
+    launch.args[1] =
+        "IFS= read -r placed < placement && test \"$placed\" = 0 && : > started".into();
+    let readonly = File::open({
+        std::fs::write(&placement, b"").unwrap();
+        &placement
+    })
+    .unwrap();
+    assert!(Bridge::start_contained(&launch, &BTreeMap::new(), false, Some(&readonly)).is_err());
+    assert!(!directory.path().join("started").exists());
+
+    let writable = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&placement)
+        .unwrap();
+    let bridge =
+        Bridge::start_contained(&launch, &BTreeMap::new(), false, Some(&writable)).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), bridge.ended())
+        .await
+        .unwrap();
+    assert!(directory.path().join("started").exists());
+}
+
 #[tokio::test]
 async fn detached_output_is_replayed() {
     let bridge = Bridge::start(&launch(), &BTreeMap::new()).unwrap();
