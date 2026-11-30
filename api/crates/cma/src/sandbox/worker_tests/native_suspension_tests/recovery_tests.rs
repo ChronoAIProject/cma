@@ -51,7 +51,26 @@ pub(super) async fn after_durable_boundary(sandbox: &Sandbox) -> SystemTime {
 
 #[tokio::test]
 async fn process_loss_retains_object_home_and_conversations_across_every_worker_restart() {
-    let (fixture, active, mut now) = active_fixture().await;
+    let mut fixture = Fixture::new().await;
+    let original_image = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
+    let created = fixture.harness.create().await;
+    let mut now = start_time(&created);
+    let active = fixture
+        .drive(
+            &created.id,
+            &mut now,
+            SandboxStatus::Active,
+            &original_image,
+        )
+        .await;
+    fixture.harness.adapter = fixture.adapter(&original_image);
+    crate::sandbox::runtime_attachment::adopt_bound_runtime(
+        fixture.harness.adapter.as_ref(),
+        &active,
+        "test",
+    )
+    .await
+    .unwrap();
     let agent = lifecycle_recovery_tests::prepare_agent(&fixture.harness, &active, now, 1).await;
     let original = fixture.backend.snapshot().await;
     fixture.backend.restart_process().await;

@@ -55,6 +55,32 @@ impl SandboxWorkerStore for MongoSandboxStore {
         .await
     }
 
+    async fn runtime_loss_image(
+        &self,
+        sandbox: &layer2_core::sandbox::Sandbox,
+    ) -> Result<Option<String>, SandboxStoreError> {
+        let Some(operation) = &sandbox.lifecycle.operation else {
+            return Ok(None);
+        };
+        let row = self.sandboxes.find_one(doc! {
+            "_id": sandbox.id.as_str(),
+            "revision": signed(sandbox.revision, "runtime-loss Sandbox revision").map_err(|_| SandboxStoreError::Conflict)?,
+        })
+        .projection(doc! {"runtime_loss_image": 1})
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        .ok_or(SandboxStoreError::Conflict)?;
+        let Some(evidence) = row.get_document("runtime_loss_image").ok() else {
+            return Ok(None);
+        };
+        if evidence.get_str("operation_id").ok()
+            != Some(operation.authority().operation_id.as_str())
+        {
+            return Ok(None);
+        }
+        Ok(evidence.get_str("image").ok().map(str::to_owned))
+    }
+
     async fn due_sandbox_work(
         &self,
         now: &str,
