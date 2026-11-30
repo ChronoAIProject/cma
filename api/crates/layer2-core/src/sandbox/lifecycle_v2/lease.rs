@@ -118,6 +118,20 @@ impl ActiveOpLease {
         if owner_member.is_empty() || owner_member == self.owner_member {
             return None;
         }
+        self.advance_custody(owner_member, now_ms)
+    }
+
+    /// Reacquire expired custody for the same member. Commit once against the
+    /// exact incumbent lease and status, including `lease_until_ms <= now_ms`
+    /// using the store clock. Advance the fence to invalidate earlier attempts.
+    pub fn reacquire_expired(&self, now_ms: i64) -> Option<Self> {
+        if now_ms < self.lease_until_ms || self.owner_member.is_empty() {
+            return None;
+        }
+        self.advance_custody(self.owner_member.clone(), now_ms)
+    }
+
+    fn advance_custody(&self, owner_member: String, now_ms: i64) -> Option<Self> {
         Some(Self {
             op_fence: next_fence(self.op_fence)?,
             admitted_fence: Some(self.admitted_fence.unwrap_or(self.op_fence)),
