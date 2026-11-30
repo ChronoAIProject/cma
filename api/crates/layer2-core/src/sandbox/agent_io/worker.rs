@@ -412,11 +412,18 @@ impl AgentCommandWorker {
                 .await
                 .map(|_| Duration::ZERO);
         }
-        current.require_claim(claim, &now_rfc3339())?;
+        let now = now_rfc3339();
+        current.require_claim(claim, &now)?;
         match attempt {
             CommandAttempt::Finished => Err(CommandLedgerError::Corrupt),
+            CommandAttempt::RetryAttachment if current.queue_expired(&now) => bounded(
+                self.store
+                    .reject_command(claim, CommandFailureCode::QueueTimeout, now),
+            )
+            .await
+            .map(|_| Duration::ZERO),
             CommandAttempt::Retry | CommandAttempt::RetryAttachment => {
-                bounded(self.store.release_command_claim(claim, now_rfc3339())).await?;
+                bounded(self.store.release_command_claim(claim, now.clone())).await?;
                 // Only a confirmed release of an unbound command can yield this
                 // cooldown. Ordinary appends use interactive pacing; controls
                 // use a short bounded delay to avoid spinning while reattaching.
@@ -426,7 +433,7 @@ impl AgentCommandWorker {
                             &current.receipt.envelope,
                             &current.receipt.admitted_at,
                             &current.queue_deadline,
-                            &now_rfc3339(),
+                            &now,
                         )
                     } else {
                         ATTACHMENT_CONTROL_RETRY_DELAY
@@ -436,11 +443,9 @@ impl AgentCommandWorker {
                 };
                 Ok(unclaimed_cooldown(&current, delay))
             }
-            CommandAttempt::Reject(code) => {
-                bounded(self.store.reject_command(claim, code, now_rfc3339()))
-                    .await
-                    .map(|_| Duration::ZERO)
-            }
+            CommandAttempt::Reject(code) => bounded(self.store.reject_command(claim, code, now))
+                .await
+                .map(|_| Duration::ZERO),
         }
     }
 }
