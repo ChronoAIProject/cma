@@ -4,10 +4,11 @@ use std::future::Future;
 use std::time::Duration;
 
 use layer2_core::operation_keys::{DerivedOpKey, DeterministicKeyTree};
-use layer2_core::sandbox::lifecycle_v2::{ActiveOpLease, OpExecPhase};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::SandboxId;
 use serde::{Deserialize, Serialize};
+use tokio::time::Instant;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OperationResource {
@@ -23,6 +24,7 @@ pub(crate) struct OperationContext {
     pub lease: ActiveOpLease,
     pub owner_epoch: u64,
     pub runtime_generation: u64,
+    pub attempt: u32,
     pub quiescence_target: QuiescenceTarget,
 }
 
@@ -35,7 +37,7 @@ impl OperationContext {
     }
 
     pub(crate) fn keys(&self) -> DeterministicKeyTree {
-        DeterministicKeyTree::new(self.resource_id(), &self.lease.op_id, self.lease.op_fence)
+        self.lease.effect_keys(self.resource_id())
     }
 
     pub(crate) fn quiescence_key(&self) -> DerivedOpKey {
@@ -47,13 +49,14 @@ impl OperationContext {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ProviderObjectVersion {
     pub uid: String,
     pub resource_version: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum QuiescenceTarget {
     Allocation {
         allocation_id: String,
@@ -69,7 +72,7 @@ pub(crate) enum QuiescenceTarget {
 }
 
 /// Identity confirmed by the effect receipt and bound to its observation.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub(crate) struct QuiescenceAuthority {
     /// Action ID echoed by the authenticated receipt.
     pub action_key: String,
@@ -79,7 +82,8 @@ pub(crate) struct QuiescenceAuthority {
 }
 
 /// Facts observed after the external fence took effect on the recorded target.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum QuiescenceEvidence {
     Allocation {
         authority: QuiescenceAuthority,
@@ -215,6 +219,8 @@ pub(crate) enum ExecError {
     Store(#[from] SandboxStoreError),
     #[error("rollback evidence does not match the admitted operation")]
     MismatchedProof,
+    #[error("admitted deadline is outside the clock's range")]
+    InvalidDeadline,
 }
 
 #[async_trait::async_trait]
@@ -273,19 +279,23 @@ impl<'a> FencedTimeoutGuard<'a> {
             if remaining_ms <= 0 {
                 Some(RollbackCause::Deadline)
             } else {
-                match tokio::time::timeout(Duration::from_millis(remaining_ms as u64), phase_b)
-                    .await
-                {
-                    Ok(Ok(output)) if (self.now_ms)() < deadline => {
+                let expires = Instant::now()
+                    .checked_add(Duration::from_millis(remaining_ms as u64))
+                    .ok_or(ExecError::InvalidDeadline)?;
+                let effect = tokio::time::timeout_at(expires, phase_b).await;
+                let now = (self.now_ms)();
+                let within_budget = now < deadline && Instant::now() < expires;
+                match effect {
+                    Ok(Ok(output)) if within_budget => {
                         return Ok(outcome(commit_c(output).await?, Outcome::Published));
                     }
-                    Ok(Err(PhaseBError::RetryAfter(delay))) if (self.now_ms)() < deadline => {
+                    Ok(Err(PhaseBError::RetryAfter(delay))) if within_budget => {
                         let delay_ms = i64::try_from(delay.as_millis()).unwrap_or(i64::MAX);
-                        let ready_at = (self.now_ms)().saturating_add(delay_ms).min(deadline);
+                        let ready_at = now.saturating_add(delay_ms).min(deadline);
                         let result = self.persistence.schedule_retry(ctx, ready_at).await?;
                         return Ok(outcome(result, Outcome::RetryScheduled));
                     }
-                    Ok(Err(PhaseBError::Fatal)) if (self.now_ms)() < deadline => {
+                    Ok(Err(PhaseBError::Fatal)) if within_budget => {
                         Some(RollbackCause::EffectRefused)
                     }
                     _ => Some(RollbackCause::Deadline),
@@ -320,7 +330,7 @@ fn outcome(result: Confirmed<()>, applied: Outcome) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use layer2_core::sandbox::lifecycle_v2::MajorOpKind;
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
 
     struct ConfirmedRollback;
 
@@ -345,20 +355,22 @@ mod tests {
     }
 
     fn slot_context() -> OperationContext {
+        let mut lease = ActiveOpLease::successor(
+            None,
+            "stop-original".into(),
+            MajorOpKind::StopAgent,
+            "member-a".into(),
+            0,
+        )
+        .unwrap();
+        lease.phase = OpExecPhase::FencingRollback;
         OperationContext {
             sandbox_id: SandboxId("sbx-proof-fixture".into()),
             resource: OperationResource::Agent("agt-proof-fixture".into()),
-            lease: ActiveOpLease {
-                op_id: "stop-original".into(),
-                op_kind: MajorOpKind::StopAgent,
-                op_fence: 4,
-                owner_member: "member-a".into(),
-                lease_until_ms: 5_000,
-                deadline_at_ms: 45_000,
-                phase: OpExecPhase::FencingRollback,
-            },
+            lease,
             owner_epoch: 2,
             runtime_generation: 9,
+            attempt: 0,
             quiescence_target: QuiescenceTarget::AgentSlot {
                 runtime_id: "runtime-retained".into(),
                 boot_id: "boot-a".into(),
@@ -388,8 +400,15 @@ mod tests {
     async fn old_zero_process_receipt_keeps_successor_rollback_pending() {
         let original = slot_context();
         let mut new_operation = original.clone();
-        new_operation.lease.op_id = "stop-successor".into();
-        new_operation.lease.op_fence += 1;
+        new_operation.lease = ActiveOpLease::successor(
+            Some(&original.lease),
+            "stop-successor".into(),
+            MajorOpKind::StopAgent,
+            original.lease.owner_member.clone(),
+            100,
+        )
+        .unwrap();
+        new_operation.lease.phase = OpExecPhase::FencingRollback;
         let mut new_generation = original.clone();
         new_generation.runtime_generation += 1;
         let mut new_boot = original.clone();
@@ -399,7 +418,9 @@ mod tests {
         let mut new_epoch = original.clone();
         new_epoch.owner_epoch += 1;
         let mut new_member = original.clone();
-        new_member.lease.owner_member = "member-b".into();
+        new_member.lease = original.lease.take_over("member-b".into(), 5_001).unwrap();
+        assert_ne!(new_member.lease.op_fence, original.lease.op_fence);
+        assert_eq!(new_member.quiescence_key(), original.quiescence_key());
         let guard = FencedTimeoutGuard::new(&ConfirmedRollback, &|| 1);
 
         for successor in [
