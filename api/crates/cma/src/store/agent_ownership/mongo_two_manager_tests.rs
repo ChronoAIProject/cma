@@ -138,9 +138,20 @@ async fn two_managers_keep_serving_through_one_members_bounded_effect_contention
     let effect = seed_fixture_agent(&store, &effect).await;
     let renewing = seed_fixture_agent(&store, &renewing).await;
     let peer = seed_fixture_agent(&store, &peer).await;
-    let effect_owner = a.acquire_target(&effect).await.unwrap().unwrap();
+    let effect_owner = a.acquire(&effect.agent_id).await.unwrap().unwrap();
     let renewing_owner = a.acquire_target(&renewing).await.unwrap().unwrap();
     let peer_owner = b.acquire_target(&peer).await.unwrap().unwrap();
+    assert_eq!(effect_owner.placement_target(), Some(&effect));
+    assert_eq!(renewing_owner.placement_target(), Some(&renewing));
+    assert_eq!(peer_owner.placement_target(), Some(&peer));
+    let wrong_parent = AgentPlacementTarget {
+        sandbox_id: peer.sandbox_id.clone(),
+        ..effect.clone()
+    };
+    assert!(matches!(
+        a.acquire_target(&wrong_parent).await,
+        Err(OwnershipError::Stale)
+    ));
     store
         .database
         .create_collection("test_fenced_effects")
