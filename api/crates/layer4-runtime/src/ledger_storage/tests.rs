@@ -64,6 +64,104 @@ async fn connection_pragmas_are_verified_and_wrong_durability_is_refused() {
 }
 
 #[tokio::test]
+async fn incremental_vacuum_reclaims_bounded_pages_and_keeps_live_rows() {
+    let fixture = Fixture::new();
+    let storage = Storage::open(fixture.database(), true, 512).await.unwrap();
+    storage
+        .call(|db| {
+            assert!(connection::is_incremental(db)?);
+            db.execute_batch(
+                "CREATE TABLE records (id INTEGER PRIMARY KEY, fence BLOB, payload BLOB) STRICT;
+                 INSERT INTO records VALUES (1, x'8000000000000001', x'01');
+                 WITH RECURSIVE n(i) AS (VALUES(2) UNION ALL SELECT i+1 FROM n WHERE i < 140)
+                 INSERT INTO records SELECT i, x'01', zeroblob(4096) FROM n;
+                 DELETE FROM records WHERE id > 1;",
+            )
+            .unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let path = fixture.database().join("ledger.sqlite3");
+    let before = std::fs::metadata(&path).unwrap().len();
+    assert_eq!(
+        storage
+            .call(|db| connection::reclaim_incremental(db))
+            .await
+            .unwrap(),
+        64
+    );
+    let after = std::fs::metadata(&path).unwrap().len();
+    assert!(after < before);
+    assert!(before - after <= 65 * 4096);
+    storage.close().await.unwrap();
+
+    let storage = Storage::open(fixture.database(), false, 512).await.unwrap();
+    storage
+        .call(|db| {
+            assert!(connection::is_incremental(db)?);
+            let retained: (i64, Vec<u8>, Vec<u8>) = db
+                .query_row("SELECT count(*), fence, payload FROM records", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })
+                .unwrap();
+            assert_eq!(
+                retained,
+                (1, 0x8000_0000_0000_0001u64.to_be_bytes().to_vec(), vec![1])
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+    storage.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn incremental_vacuum_propagates_a_real_sqlite_failure() {
+    use super::fault_vfs::{Event, Vfs};
+
+    let fixture = Fixture::new();
+    let faulty = Vfs::new();
+    let storage = Storage::open_fault_vfs(fixture.database(), true, 512, faulty.name())
+        .await
+        .unwrap();
+    storage
+        .call(|db| {
+            db.execute_batch(
+                "CREATE TABLE retained (value INTEGER NOT NULL);
+             INSERT INTO retained VALUES (7);
+             CREATE TABLE disposable (payload BLOB);
+             INSERT INTO disposable VALUES (zeroblob(524288)); DROP TABLE disposable;",
+            )
+            .map_err(|_| storage_error())
+        })
+        .await
+        .unwrap();
+    faulty.state.arm(Event::JournalWrite);
+    let error = storage
+        .call(|db| connection::reclaim_incremental(db))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "mutation_ledger_storage_hold");
+    assert!(faulty.state.events().contains(&Event::JournalWrite));
+    storage.close().await.unwrap();
+    assert_eq!(super::reserve::remaining(&fixture.database()).unwrap(), 0);
+
+    let restored = Storage::open(fixture.database(), false, 512).await.unwrap();
+    restored
+        .call(|db| {
+            let value = db
+                .query_row("SELECT value FROM retained", [], |row| row.get::<_, i64>(0))
+                .map_err(|_| invalid())?;
+            assert_eq!(value, 7);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    restored.close().await.unwrap();
+}
+
+#[tokio::test]
 async fn lifetime_writer_lock_prevents_a_second_connection_and_releases_on_close() {
     let fixture = Fixture::new();
     let storage = Storage::open(fixture.database(), true, 32).await.unwrap();

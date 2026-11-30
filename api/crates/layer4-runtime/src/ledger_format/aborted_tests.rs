@@ -128,10 +128,10 @@ async fn staged_effect_schema_accounting_and_identity_residue_never_get_discarde
         "UPDATE metadata SET generation=x'0000000000000002'",
         "UPDATE metadata SET home='foreign'",
         "UPDATE metadata SET admission='import_held'",
-        "DELETE FROM metadata", "DELETE FROM accounting", "DROP TABLE cleanup_budget",
+        "DELETE FROM metadata", "DELETE FROM accounting", "DROP TABLE mutation_receipts",
         "INSERT INTO authority VALUES(x'0000000000000001','resource',x'0000000000000001',x'01',NULL,NULL)",
         "INSERT INTO scope_budget VALUES(x'0000000000000001',0,0)",
-        "INSERT INTO cleanup_budget VALUES(x'0000000000000001','resource',1)",
+        "INSERT INTO mutation_scopes(scope,current_fence) VALUES('slot',x'0000000000000001')",
         "INSERT INTO operations VALUES(x'0000000000000001','operation',x'01',0,1,NULL)",
         "INSERT INTO logical_processes VALUES(x'0000000000000001','agent','/cwd','/home')",
     ] {
@@ -272,15 +272,12 @@ async fn interrupted_initial_supervisor_restarts_and_reports_durable_installatio
     )
     .await
     .unwrap();
-    let response = supervisor
-        .dispatch(layer3_adapter::wire::RequestFrame::Install(
-            layer3_adapter::InstallRequest::new("recovered-initial-install", vec![]),
-        ))
-        .await;
-    assert!(
-        matches!(response, layer3_adapter::wire::ResponseFrame::Install(_)),
-        "{response:?}"
-    );
+    let (status, body) = publication_tests::bootstrap(&fixture, &supervisor).await;
+    assert_eq!(status, 200, "{body}");
+    let reply: layer3_adapter::wire::v4::BootstrapRuntimeResponse =
+        serde_json::from_value(body).unwrap();
+    assert_eq!(reply.authority_fence, 1);
+    assert_eq!(reply.receipt.rt_op_id, "b".repeat(64));
     let status = supervisor
         .dispatch(layer3_adapter::wire::RequestFrame::RuntimeStatus(
             layer3_adapter::RuntimeStatusRequest {
