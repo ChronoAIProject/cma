@@ -51,6 +51,19 @@ async fn historical_archive_readback(schema_sha256: &str, collections: &[&str]) 
     .await
     .unwrap();
     assert!(super::super::matches_current(&previous, current).unwrap());
+    let (checked, external) =
+        super::super::export::read_census(&store, &request, &bytes, &custody, None, &previous)
+            .await
+            .unwrap();
+    assert_eq!(external, previous.external);
+    for row in &previous.database {
+        assert_eq!(
+            checked
+                .iter()
+                .find(|current| current.collection == row.collection),
+            Some(row)
+        );
+    }
     let held = store.inspect(&request.sandbox_id).await.unwrap();
     for (collection, row, other) in [
         (
