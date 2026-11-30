@@ -3,12 +3,13 @@ use std::collections::BTreeMap;
 use sha2::{Digest, Sha256};
 
 use super::super::deployment::provider_request_identity;
-use super::{InMemoryHostedBackend, MemoryOperation, MemoryRuntime};
+use super::{InMemoryHostedBackend, MemoryRuntime};
 use crate::provider::ProviderSandboxRequest;
+use crate::wire::v4::{PreparedAgentResources, PublishedWorkspace};
 use crate::wire::{ResponseFrame, WireFailure, WireOperation};
 use crate::{
-    AdapterError, AgentHomePlan, AgentLaunch, AgentSlot, CommandReceipt, RuntimeHandle,
-    RuntimeLifecycle, RuntimeObservation, WorkspaceReceipt, WorktreeReceipt,
+    AdapterError, AgentHomePlan, AgentSlot, CommandReceipt, ConversationId, RuntimeHandle,
+    RuntimeLifecycle, RuntimeObservation,
 };
 use serde::Serialize;
 
@@ -17,13 +18,10 @@ use serde::Serialize;
 pub struct InMemoryRuntimeSnapshot {
     pub request: ProviderSandboxRequest,
     pub credential_delivered: bool,
-    pub workspaces: BTreeMap<String, WorkspaceReceipt>,
-    pub worktrees: BTreeMap<(String, String), WorktreeReceipt>,
+    pub workspaces: BTreeMap<String, PublishedWorkspace>,
+    pub worktrees: BTreeMap<(String, String), PreparedAgentResources>,
     pub homes: BTreeMap<AgentSlot, AgentHomePlan>,
-    pub agents: BTreeMap<AgentSlot, AgentLaunch>,
-    pub writer_fence_captures: u64,
-    pub writers_held: bool,
-    pub restored_object: Option<String>,
+    pub agents: BTreeMap<AgentSlot, ConversationId>,
 }
 
 impl MemoryRuntime {
@@ -37,11 +35,9 @@ impl MemoryRuntime {
             agents: self
                 .agents
                 .iter()
-                .map(|(slot, agent)| (slot.clone(), agent.launch.clone()))
+                .filter(|(_, agent)| agent.running)
+                .map(|(slot, agent)| (slot.clone(), agent.conversation_id.clone()))
                 .collect(),
-            writer_fence_captures: self.writer_fence_captures,
-            writers_held: self.held_checkpoint.is_some(),
-            restored_object: self.restored_object.clone(),
         }
     }
 }
@@ -102,72 +98,24 @@ pub(super) fn reclaim(
     Ok(runtimes.remove(&observation.handle))
 }
 
-pub(super) fn require_credential(
-    runtime: &MemoryRuntime,
-    operation: WireOperation,
-) -> crate::Result<()> {
-    if runtime.install.is_some()
-        && runtime.restore_bootstrap.is_none()
-        && matches!(
-            operation,
-            WireOperation::PrepareWorkspace
-                | WireOperation::WorkspaceSetup
-                | WireOperation::AddWorktree
-                | WireOperation::MaterializeAgentHome
-                | WireOperation::OpenAgent
-                | WireOperation::CacheSkillArchive
-        )
-    {
-        return Ok(());
-    }
-    if runtime.credential_delivered
-        && (runtime.restore_bootstrap.is_none() || runtime.restored_object.is_some())
-    {
+pub(super) fn require_credential(runtime: &MemoryRuntime) -> crate::Result<()> {
+    if runtime.credential_delivered {
         Ok(())
     } else {
-        Err(AdapterError::Rejected(format!(
-            "{operation:?}: credential_not_delivered"
-        )))
+        Err(AdapterError::Rejected(
+            "runtime credential is not ready".into(),
+        ))
     }
 }
 
-pub(super) fn replay_operation(
-    runtime: &MemoryRuntime,
-    operation_id: &str,
-    request_sha256: &str,
-    payload_sha256: &str,
-    operation: WireOperation,
-) -> crate::Result<Option<ResponseFrame>> {
-    let Some(stored) = runtime.operations.get(operation_id) else {
-        return Ok(None);
-    };
-    if stored.request_sha256 != request_sha256 || stored.payload_sha256 != payload_sha256 {
-        return if operation == WireOperation::OpenAgent {
-            Err(AdapterError::OperationIdentityConflict(format!(
-                "{operation:?}: operation_replay_mismatch"
-            )))
-        } else {
-            refused(operation, "operation_replay_mismatch")
-        };
+pub(super) async fn check_authority(slot: Option<&AgentSlot>) -> crate::Result<()> {
+    if let Some(authority) = crate::owner_protocol::current_authority() {
+        if slot.is_some_and(|slot| authority.owner().agent_id != slot.as_str()) {
+            return Err(AdapterError::AccessRevoked);
+        }
+        authority.check().await?;
     }
-    Ok(Some(stored.response.clone()))
-}
-
-pub(super) fn remember_operation(
-    runtime: &mut MemoryRuntime,
-    operation_id: String,
-    request_sha256: String,
-    payload_sha256: String,
-    response: ResponseFrame,
-) {
-    runtime.operations.insert(
-        operation_id,
-        MemoryOperation {
-            request_sha256,
-            payload_sha256,
-            response,
-        },
-    );
+    Ok(())
 }
 
 pub(super) fn refused<T>(operation: WireOperation, code: &str) -> crate::Result<T> {
@@ -233,4 +181,72 @@ pub(super) fn channel(conversation_id: Option<String>) -> crate::ConversationCha
         input: crate::ConversationInputSender::spawn(1, |_| async { Ok(()) }),
         conversation_id,
     }
+}
+
+pub(super) fn inspect(
+    runtime: &MemoryRuntime,
+    request: crate::RuntimeStatusRequest,
+) -> crate::Result<ResponseFrame> {
+    request.validate()?;
+    let identity = runtime_identity(runtime)?;
+    if identity.sandbox_id != request.sandbox_id
+        || identity.generation != request.generation
+        || identity.home_identity != request.home_identity
+    {
+        return refused(
+            WireOperation::RuntimeStatus,
+            "runtime_status_identity_invalid",
+        );
+    }
+    let status = crate::RuntimeStatus {
+        agent_filesystem: false,
+        agent_attachment_upload: false,
+        agent_skill_install: true,
+        agent_skill_upgrade: true,
+        agent_model_catalog: true,
+        agent_browser: false,
+        exact_github_credential_route: false,
+        github_repository_scope: false,
+        sandbox_id: request.sandbox_id.clone(),
+        generation: request.generation,
+        home_identity: request.home_identity.clone(),
+        boot_id: runtime.boot_id.clone(),
+        installation_ready: runtime.installation_ready,
+        credential_ready: runtime.credential_delivered,
+        restore_pending: false,
+        agent_processes: runtime
+            .agents
+            .values()
+            .filter(|agent| agent.running)
+            .count()
+            .try_into()
+            .map_err(|_| AdapterError::Rejected("invalid agent process count".into()))?,
+    };
+    status.validate_for(&request)?;
+    Ok(ResponseFrame::RuntimeStatus(status))
+}
+
+pub(super) fn runtime_identity(
+    runtime: &MemoryRuntime,
+) -> crate::Result<crate::wire::v4::RuntimeIdentity> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+
+    let identity = provider_request_identity(&runtime.request)?;
+    let home_identity = runtime
+        .request
+        .env
+        .get("CHRONO_RUNTIME_HOME_IDENTITY")
+        .cloned()
+        .unwrap_or_else(|| {
+            URL_SAFE_NO_PAD.encode(Sha256::digest(format!(
+                "memory-home:{}",
+                identity.sandbox_id
+            )))
+        });
+    Ok(crate::wire::v4::RuntimeIdentity {
+        sandbox_id: identity.sandbox_id,
+        generation: identity.generation,
+        home_identity,
+        boot_id: runtime.boot_id.clone(),
+    })
 }
