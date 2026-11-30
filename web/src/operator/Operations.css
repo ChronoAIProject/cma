@@ -41,6 +41,7 @@
   min-height: 0;
   overflow: auto;
   padding: 24px;
+  scrollbar-gutter: stable;
 }
 .operator-scroll h2 {
   margin: 0 0 16px;
