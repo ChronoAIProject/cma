@@ -13,6 +13,7 @@ use super::{durability::majority_collection, sandbox_mongo::is_duplicate_key};
 
 mod dependencies;
 mod mutation_mode;
+pub(crate) use dependencies::{same_image, Hold};
 pub(crate) use mutation_mode::MutationMode;
 
 const COLLECTION: &str = "native_cold_pool_retirements";

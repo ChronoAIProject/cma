@@ -35,7 +35,7 @@ pub(super) fn worker_observations(
         .with_work_retry_policy(config.features.work_retry_policy_enabled)
 }
 
-pub(super) struct RuntimeServices {
+pub(crate) struct RuntimeServices {
     pub migrations: Arc<layer2_core::sandbox::SandboxCustomRuntimeMigrationService>,
     pub warm_pools: Arc<NativeWarmPools>,
     pub pointer: Option<Arc<crate::runtime_pointer::RuntimePointerController>>,
@@ -71,8 +71,10 @@ impl RuntimeServices {
                 config.deployment_id.clone(),
             ),
         );
+        let pointer_backed = stores.runtime_pointer.is_some();
         let cold_pool_scope = admission
             .as_deref()
+            .filter(|_| pointer_backed)
             .map(MongoNativePoolAdmission::cold_pool_scope);
         let targets = stores.native_warm_pools.clone().with_admission(admission);
         let warm_pools = NativeWarmPools::new(
@@ -98,11 +100,12 @@ impl RuntimeServices {
         .with_default_pool_holds(stores.sandbox_model.default_pool_holds.clone())
         .with_empty_pool_startup(config.features.am_empty_warm_pool_startup)
         .with_released_runtime(stores.released_runtime.clone());
-        let warm_pools = if stores.runtime_pointer.is_some() {
+        let warm_pools = if pointer_backed || config.features.fixed_pin_cold_pool_discovery {
             warm_pools.with_cold_pool_discovery(
                 targets.cold_pool_retirements(),
                 config.runtime.runtime_canary_releases.clone(),
                 cold_pool_scope,
+                (!pointer_backed).then(|| stores.released_runtime.snapshot()),
             )
         } else {
             warm_pools
