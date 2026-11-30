@@ -20,6 +20,8 @@ enum Order {
     Pinned,
     LostCommitReply,
     UnknownAbort,
+    ProofUnavailable,
+    ProofCorrupt,
 }
 
 struct RaceStore {
@@ -30,6 +32,7 @@ struct RaceStore {
     armed: AtomicBool,
     order: Order,
     reserves: AtomicUsize,
+    first_request: Mutex<Option<CommandReservation>>,
     task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
@@ -40,6 +43,20 @@ impl AgentCommandStore for RaceStore {
         request: CommandReservation,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
         let attempt = self.reserves.fetch_add(1, Ordering::SeqCst);
+        {
+            let mut first = self.first_request.lock().unwrap();
+            if attempt == 0 {
+                *first = Some(request.clone());
+            } else if attempt == 1 && self.order != Order::UserWins {
+                let original = first.as_ref().unwrap();
+                assert_eq!(request.envelope, original.envelope);
+                assert_eq!(request.response_id, original.response_id);
+                assert_eq!(request.key_sha256, original.key_sha256);
+                assert_eq!(request.queue_deadline, original.queue_deadline);
+                assert_eq!(request.admitted_at, original.admitted_at);
+                assert!(request.expected_agent_revision > original.expected_agent_revision);
+            }
+        }
         if self.armed.swap(false, Ordering::SeqCst) {
             let worker = self.worker.clone();
             let setup = self.setup.clone();
@@ -106,7 +123,11 @@ impl AgentCommandStore for RaceStore {
         agent: &AgentId,
         operation: u64,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
-        self.inner.get_operation_command(agent, operation).await
+        match self.order {
+            Order::ProofUnavailable => Err(CommandLedgerError::Unavailable),
+            Order::ProofCorrupt => Err(CommandLedgerError::Corrupt),
+            _ => self.inner.get_operation_command(agent, operation).await,
+        }
     }
 }
 
@@ -171,6 +192,8 @@ async fn onboarding_setup_fence_race_preserves_refusals() {
         Order::Stop,
         Order::Pinned,
         Order::UnknownAbort,
+        Order::ProofUnavailable,
+        Order::ProofCorrupt,
     ] {
         Box::pin(admission_case(order)).await;
     }
@@ -203,6 +226,7 @@ async fn admission_case(order: Order) {
         armed: AtomicBool::new(order != Order::UserWins),
         order,
         reserves: AtomicUsize::new(0),
+        first_request: Mutex::new(None),
         task: tokio::sync::Mutex::new(None),
     });
     race.gate
@@ -266,8 +290,21 @@ async fn admission_case(order: Order) {
         race.gate.release.notify_one();
         race.task.lock().await.take().unwrap().await.unwrap();
     }
-    if matches!(order, Order::TaskWins | Order::Stop | Order::UnknownAbort) {
-        assert_ne!(first.status(), StatusCode::OK, "{order:?}");
+    if matches!(
+        order,
+        Order::TaskWins
+            | Order::Stop
+            | Order::UnknownAbort
+            | Order::ProofUnavailable
+            | Order::ProofCorrupt
+    ) {
+        match order {
+            Order::UnknownAbort | Order::ProofUnavailable => {
+                assert_eq!(first.status(), StatusCode::SERVICE_UNAVAILABLE)
+            }
+            Order::ProofCorrupt => assert_eq!(first.status(), StatusCode::INTERNAL_SERVER_ERROR),
+            _ => assert!(!first.status().is_success(), "{order:?}"),
+        }
         assert_eq!(race.reserves.load(Ordering::SeqCst), 1);
         assert_eq!(
             f.store
