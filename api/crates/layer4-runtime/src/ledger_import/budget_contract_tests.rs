@@ -55,6 +55,7 @@ async fn v4_import_keeps_pending_and_tombstones_when_trimming_terminals() {
     use crate::mutation_journal::Operation;
     use layer3_adapter::{AgentCloseRequest, AgentSlot};
     use rusqlite::{Connection, OpenFlags};
+    use sha2::{Digest, Sha256};
 
     let fixture = semantic::fixture();
     let config = &fixture.config;
@@ -115,9 +116,15 @@ async fn v4_import_keeps_pending_and_tombstones_when_trimming_terminals() {
     );
 
     let output = fixture.root.join("complete-import");
-    stage::create(config.clone(), &path, digest, &output)
+    let summary = stage::create(config.clone(), &path, digest, &output)
         .await
         .unwrap();
+    assert_eq!(summary["operations"], 259);
+    let ready = std::fs::read(output.join("ready.json")).unwrap();
+    assert_eq!(
+        summary["ready_sha256"],
+        format!("{:x}", Sha256::digest(ready))
+    );
     let db = open(&output);
     let mut retained = db.prepare("SELECT operation_id,record FROM operations WHERE status IN (2,3) ORDER BY operation_id DESC").unwrap();
     let rows = retained

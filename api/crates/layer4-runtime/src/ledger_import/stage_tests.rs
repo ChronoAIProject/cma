@@ -89,9 +89,11 @@ async fn numbered_open_with_missing_or_moved_predecessor_keeps_import_held() {
 }
 
 #[tokio::test]
-async fn v4_import_keeps_pending_and_tombstones_when_trimming_terminals() {
+async fn imported_terminal_bytes_and_unsigned_authority_survive_with_a_durable_hold() {
     let fixture = fixture();
-    for fence in 1..=4097 {
+    // The semantic validator and archive tests exercise the 4,097-file input.
+    // Use the same distinct surviving fences here to isolate durable readback.
+    for fence in [1, 4097] {
         authority(&fixture.config, fence, &add());
     }
     authority(&fixture.config, 5000, &remove());

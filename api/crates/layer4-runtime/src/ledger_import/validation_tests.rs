@@ -89,7 +89,7 @@ fn historical_order_uses_selected_source_times_after_reopening_the_seal() {
 
     let (plan, analysis) = sealed::open(&fixture.config, &path, digest).unwrap();
     let order: Vec<_> = analysis
-        .ordered_journals(&plan.inventory)
+        .retained_journals(&plan.inventory)
         .unwrap()
         .into_iter()
         .map(|(scope, index)| (scope, plan.inventory.entries[index].name.as_str()))

@@ -149,7 +149,7 @@ async fn fill(
         boundary(Boundary::Authority)?;
     }
     let mut processes = Vec::new();
-    for (scope, index) in analysis.ordered_journals(&plan.inventory)? {
+    for (scope, index) in analysis.retained_journals(&plan.inventory)? {
         let bytes = plan.inventory.read(index, budget)?;
         let mut scoped = config.clone();
         if scope != 0 {
