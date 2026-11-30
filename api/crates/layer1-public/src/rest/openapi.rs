@@ -126,7 +126,6 @@ use self::schemas::*;
         super::agents::lifecycle_creation::create_lifecycle,
         super::agents::read_lifecycle_operation,
         super::agents::cancel_lifecycle_operation,
-        super::agents::repository_recovery::verify,
         super::creation_outcomes::routes::lookup,
         super::agents::list,
         super::agents::read,

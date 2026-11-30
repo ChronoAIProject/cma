@@ -1,8 +1,10 @@
-import { isConnectionTarget, lifecycleOperation } from './rest/lifecycleOperation';
 import { createUsageClient } from '../usage/client';
 import {
   ProtocolError,
+  TransportError,
   agentLifecycleFailure,
+  repositoryAccessRefusal,
+  repositoryScopeRepair,
   type AgentLifecycleFailure,
   type Cma,
 } from '@cma/client';
@@ -10,9 +12,11 @@ import { AgentLifecycleCreateError } from './client';
 import type {
   AgentLifecycleConnectionRequired,
   AgentLifecycleCreateInput,
+  AgentLifecycleOperationView,
   CmaWebClient,
   ReadOptions,
 } from './client';
+import type { ConnectionTarget } from '../connections/client';
 import type { CreateInlineWorkspaceInput, ProfileReference } from './types';
 import {
   agentDetail,
@@ -31,6 +35,7 @@ import { computerClient } from './rest/computer';
 import { exportRawHistory } from './rest/history';
 import { readReplyPreview } from './rest/replyPreview';
 import { readOriginalRequest } from './rest/originalRequest';
+import { BusinessReadError, readBusinessProblem } from './rest/businessReadProblem';
 import { readWorkspaceDetail } from './rest/workspaceRead';
 
 /** The write succeeded; a failed detail read must not release its command key. */
@@ -198,9 +203,64 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
         status: typeof value.status === 'string' ? value.status : undefined,
       };
     },
-    readAgentLifecycle: (id, options) => lifecycleOperation(id, options),
-    verifyAgentLifecycleRepository: (id, command, options) =>
-      lifecycleOperation(id, options, command),
+    readAgentLifecycle: async (
+      operationId: string,
+      options,
+    ): Promise<AgentLifecycleOperationView> => {
+      const response = await fetch(
+        `/api/agent-manager/v1/agent-lifecycle/${encodeURIComponent(operationId)}`,
+        {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          signal: options?.signal,
+        },
+      ).catch((error: unknown) => {
+        options?.signal?.throwIfAborted();
+        if (error instanceof TypeError)
+          throw new TransportError('Agent lifecycle status could not be reached.', {
+            cause: error,
+          });
+        throw error;
+      });
+      if (!response.ok)
+        throw new BusinessReadError(await readBusinessProblem(response, options?.signal));
+      const value = (await response.json().catch((error: unknown) => {
+        options?.signal?.throwIfAborted();
+        if (error instanceof SyntaxError)
+          throw new ProtocolError('Agent Manager returned an invalid lifecycle operation.');
+        if (error instanceof TypeError)
+          throw new TransportError('Agent lifecycle status could not be read.', { cause: error });
+        throw error;
+      })) as AgentLifecycleOperationView;
+      if (
+        !value ||
+        typeof value !== 'object' ||
+        value.id !== operationId ||
+        (value.accepted_at !== undefined &&
+          (typeof value.accepted_at !== 'string' ||
+            !Number.isFinite(Date.parse(value.accepted_at)))) ||
+        !['queued', 'running', 'waiting_for_connection', 'succeeded', 'failed'].includes(
+          value.status,
+        ) ||
+        typeof value.phase !== 'string' ||
+        !Array.isArray(value.events) ||
+        (value.connection !== undefined &&
+          (!value.connection ||
+            typeof value.connection !== 'object' ||
+            !Array.isArray(value.connection.services) ||
+            !value.connection.services.every((service) => typeof service === 'string') ||
+            !isConnectionTarget(value.connection.target))) ||
+        (value.status === 'waiting_for_connection' && value.connection === undefined) ||
+        (value.status === 'succeeded' && (typeof value.agent_id !== 'string' || !value.agent_id))
+      )
+        throw new ProtocolError('Agent Manager returned an invalid lifecycle operation.');
+      if (value.connection?.repository_access !== undefined)
+        repositoryAccessRefusal(value.connection.repository_access);
+      if (value.connection?.repository_scope_repair !== undefined)
+        repositoryScopeRepair(value.connection.repository_scope_repair);
+      if (value.failure !== undefined) agentLifecycleFailure(value.failure);
+      return value;
+    },
     uploadAgentAttachment: (id, file, options) => sdk.agentAttachments.upload(id, file, options),
     botViews: sdk,
     readSandboxCapacity: (options) => sdk.sandboxes.capacity(options),
@@ -242,6 +302,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
         signal: options?.signal,
         ...(options?.cache === undefined ? {} : { cache: options.cache }),
         toolOutput: true,
+        toolExitCodes: true,
       });
       return {
         items: page.items.map((event) => ({
@@ -269,6 +330,7 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
           agentMessages: turn.agent_messages,
           messages: turn.messages.map((message) => ({
             sequence: message.sequence,
+            ...(message.command_id === undefined ? {} : { commandId: message.command_id }),
             role: message.role,
             content: message.content,
             appendedAt: message.appended_at,
@@ -391,4 +453,33 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
     },
     deleteAgent: (id, options) => sdk.agents.delete(id, options),
   };
+}
+
+function isConnectionTarget(value: unknown): value is ConnectionTarget {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as { type?: unknown; id?: unknown; profile?: unknown };
+  if (
+    (candidate.type === 'sandbox' ||
+      candidate.type === 'workspace' ||
+      candidate.type === 'agent' ||
+      candidate.type === 'launch' ||
+      candidate.type === 'agent_access_request') &&
+    typeof candidate.id === 'string' &&
+    candidate.id.length > 0
+  )
+    return true;
+  if (
+    candidate.type !== 'sandbox_profile' ||
+    typeof candidate.profile !== 'object' ||
+    candidate.profile === null
+  )
+    return false;
+  const profile = candidate.profile as { id?: unknown; revision?: unknown };
+  return (
+    typeof profile.id === 'string' &&
+    profile.id.length > 0 &&
+    typeof profile.revision === 'number' &&
+    Number.isSafeInteger(profile.revision) &&
+    profile.revision > 0
+  );
 }

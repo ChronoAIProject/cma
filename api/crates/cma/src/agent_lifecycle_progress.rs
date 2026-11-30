@@ -116,17 +116,6 @@ impl InlineAgentLifecycle {
 
 #[async_trait]
 impl AgentLifecycleOperationReader for InlineAgentLifecycle {
-    async fn verify_repository_connection(
-        &self,
-        caller: &Caller,
-        context: &CallerContext,
-        operation_id: &str,
-        selection: layer1_public::rest::AgentLifecycleRepositoryRecovery,
-    ) -> Result<AgentLifecycleOperationView, AgentLifecycleProvisioningError> {
-        self.recover_repository_connection(caller, context, operation_id, selection)
-            .await
-    }
-
     async fn cancel_unallocated(
         &self,
         caller: &Caller,
@@ -182,7 +171,6 @@ impl AgentLifecycleOperationReader for InlineAgentLifecycle {
             .map_err(|_| AgentLifecycleOperationReadError::Unavailable)?
             .ok_or(AgentLifecycleOperationReadError::NotFound)?;
         let mut view = record.view();
-        view.repository_wait_token = self.repository_recovery_token(caller, &record);
         view.callback_url = callback_url(
             self.agent_records.as_ref(),
             &self.agent_page_origin,

@@ -1,15 +1,21 @@
-import { useMemo, type RefObject } from 'react';
-import type { AgentResourceState } from '../controllerTypes';
+import { useLayoutEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from 'react';
+import type { AgentCommand, AgentResourceState } from '../controllerTypes';
 import type { ConversationState } from '../model';
 import type { AgentV2Session } from './client';
 import { useControlStatus } from './controlStatus';
-import { StopObservation } from './stopObservation';
+import { backgrounded, StopObservation } from './stopObservation';
+import type { StopRetryPhase } from './stopRetryObservation';
+
+const noObservation = () => undefined;
+const noSubscription = () => () => {};
 
 export function useStopObservation(
   session: AgentV2Session | undefined,
   binding: ConversationState['responseBinding'],
   state: RefObject<AgentResourceState>,
   onIdentityChange: (error: unknown) => boolean,
+  reload: () => void,
+  pending?: AgentCommand,
 ) {
   const stop = useMemo(
     () =>
@@ -42,5 +48,52 @@ export function useStopObservation(
       }),
     [state],
   );
-  return { controlStatus: useControlStatus(session, binding, onIdentityChange, stop), stop };
+  const visibleSession = useRef<AgentV2Session | undefined>(undefined);
+  useLayoutEffect(() => {
+    visibleSession.current = session;
+    return () => {
+      visibleSession.current = undefined;
+    };
+  }, [session]);
+  const { notice, stopRequest, presentation, stopOwnsNotice, pendingStopKey } = useControlStatus(
+    session,
+    binding,
+    onIdentityChange,
+    stop,
+  );
+  const retry = useSyncExternalStore(
+    session?.stopRetry.subscribe ?? noSubscription,
+    session?.stopRetry.read ?? noObservation,
+  );
+  let stopRetry: StopRetryPhase | undefined;
+  if (pendingStopKey !== undefined) {
+    const stage = retry?.key === pendingStopKey ? retry.stage : undefined;
+    stopRetry =
+      stage ??
+      (pending === undefined ? { phase: 'needs-recovery', automaticRetryEnded: false } : undefined);
+  }
+  const stopPresentation = presentation && {
+    phase: presentation.phase,
+    delivered: presentation.delivered,
+    onCheckStatus: () => {
+      const current = state.current;
+      if (
+        current.status === 'ready' &&
+        current.v2 === visibleSession.current &&
+        !backgrounded() &&
+        stop.isCurrent(presentation.receipt)
+      )
+        reload();
+    },
+  };
+  return {
+    controlStatus: {
+      controlNotice: stopOwnsNotice ? undefined : notice,
+      stopRequest,
+      stopPresentation,
+      stopRetry,
+      stopRetryElsewhere: retry !== undefined && retry.key !== pendingStopKey,
+    },
+    stop,
+  };
 }

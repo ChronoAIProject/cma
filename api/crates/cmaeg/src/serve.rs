@@ -61,7 +61,7 @@ pub(crate) async fn serve(
     let mut observers = console::observer::Observers::new(config.console.enabled);
     let mut state = http::ManagementState::observed(
         providers.clone(),
-        records,
+        records.clone(),
         creator_auth,
         config.management.clone(),
         config.channel_cache.clone(),
@@ -90,7 +90,7 @@ pub(crate) async fn serve(
         (*state.records).clone(),
         state.master_keys.clone(),
     ));
-    let _reachability_probe = state.readiness.start_probe(state.records.clone());
+    let _probes = state.readiness.start_probes(records, replicas.enabled);
     let tracker = turns::TurnTracker::new(state.readiness.clone());
     let drain_control = crate::replicas::drain::Control::new(
         state.master_keys.clone(),

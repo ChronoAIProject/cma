@@ -79,9 +79,8 @@ import {
   agentProvenanceInventoryItem,
   type AgentCreationCategory,
 } from './agents/provenance.js';
-import { readAgentEvents } from './agents/events.js';
+import { readAgentEvents, type AgentEventOptions } from './agents/events.js';
 import {
-  verifyAgentLifecycleRepository,
   cancelAgentLifecycle,
   createAgentLifecycle,
   readAgentLifecycle,
@@ -250,14 +249,6 @@ export class Agents extends AgentDeliverables {
   /** Read owner-visible provisioning progress; succeeded means the Agent is ready. */
   readLifecycle(id: string, options: OperationOptions = {}) {
     return readAgentLifecycle(this.config, id, options);
-  }
-
-  verifyLifecycleRepository(
-    id: string,
-    selection: Parameters<typeof verifyAgentLifecycleRepository>[2],
-    options: OperationOptions = {},
-  ) {
-    return verifyAgentLifecycleRepository(this.config, id, selection, options);
   }
 
   /** Cancel an owner-scoped lifecycle operation before Sandbox allocation. */
@@ -431,10 +422,7 @@ export class Agents extends AgentDeliverables {
     return this.operate(id, '', 'DELETE', options);
   }
 
-  events(
-    id: string,
-    options: EventOptions & { readonly toolOutput?: boolean; readonly cache?: 'no-store' } = {},
-  ) {
+  events(id: string, options: AgentEventOptions = {}) {
     return readAgentEvents(this.config, id, options);
   }
 

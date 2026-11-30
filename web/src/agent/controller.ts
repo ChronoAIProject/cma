@@ -28,6 +28,7 @@ import {
   approvalProjectionView,
 } from './transport/approvalProjectionObserver';
 import { followV2Agent } from './transport/replay';
+import { noteTerminalProjection } from './transport/terminalTiming';
 import { useAgentActions } from './actions';
 import { lifecycleCommands, sameStopResponse } from './lifecycleCommands';
 import { useAgentActionError, useAgentIdentityChange } from './actionError';
@@ -39,7 +40,6 @@ import { useAgentSummary } from './useAgentSummary';
 import type { AgentCommand, AgentController, AgentControllerOptions } from './controllerTypes';
 export type { AgentCommand, AgentController } from './controllerTypes';
 export type { AgentResourceState, ApprovalDecision } from './controllerTypes';
-
 export function useAgentController(
   client: CmaWebClient,
   agentId: string | undefined,
@@ -121,6 +121,7 @@ export function useAgentController(
     [agentId, setState],
   );
   const reload = useAgentReload(
+    client,
     agentId,
     stateRef,
     setState,
@@ -254,7 +255,6 @@ export function useAgentController(
     suspended,
     metadataVersion,
   ]);
-
   const historyUnavailable =
     state.status === 'ready' && state.detail.id === agentId && state.historyUnavailable === true;
   const historyLoading =
@@ -268,6 +268,8 @@ export function useAgentController(
     responseTarget,
     stateRef,
     onIdentityChange,
+    reload,
+    pending,
   );
   useHistoryRetry({
     agentId,
@@ -291,7 +293,6 @@ export function useAgentController(
       ? state.replayReady === true || !historyIncomplete
       : state.conversation.agentCursor !== undefined) &&
     (v2 !== undefined || (pending !== 'send' && pending !== 'approval'));
-
   const provisioning =
     !suspended &&
     state.status === 'ready' &&
@@ -300,7 +301,7 @@ export function useAgentController(
     (state.detail.status === 'starting' ||
       (state.detail.firstMessage !== undefined &&
         !['completed', 'failed', 'recovery_required'].includes(state.detail.firstMessage.state)));
-  usePreparationProgress({
+  const setupAuthority = usePreparationProgress({
     agentId,
     client,
     pending,
@@ -312,6 +313,7 @@ export function useAgentController(
     hierarchyChanged,
     onIdentityChange,
     wake: readinessWake,
+    authority: options,
   });
   useEffect(() => {
     if (!replayEnabled || agentId === undefined) return;
@@ -353,6 +355,7 @@ export function useAgentController(
                 agentId,
                 current.historyLoading === true || current.historyUnavailable === true,
               );
+              noteTerminalProjection(current.conversation, conversation, frame, controller.signal);
               liveCursor.current = conversation.cursor;
               setState({ ...current, conversation });
             },
@@ -381,7 +384,6 @@ export function useAgentController(
     readinessWake,
     stop,
   ]);
-
   useLayoutEffect(() => {
     return () => {
       const controller = actionAbortRef.current;
@@ -449,8 +451,7 @@ export function useAgentController(
     retained,
     ...retainedInputs,
     queuedInputs: v2 === undefined ? undefined : queuedInputs,
-    controlNotice: controlStatus.notice,
-    stopRequest: controlStatus.stopRequest,
+    ...controlStatus,
     controlBaselineReady: controlReady,
     responseControls,
     controlsUnavailable: controlReadiness.controlsUnavailable(state, v2 !== undefined, suspended),
@@ -461,6 +462,7 @@ export function useAgentController(
       ? { state: 'unavailable', notice: 'Agent access is being checked. Live resources are held.' }
       : resourceAvailability,
     progressObservation,
+    setupAuthority,
     pending,
     initialSendPending: pending === 'send' && initialSend,
     actionError: actionError ?? streamError,

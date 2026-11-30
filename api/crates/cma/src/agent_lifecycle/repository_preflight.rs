@@ -42,10 +42,6 @@ impl InlineAgentLifecycle {
     ) -> Arc<Self> {
         let lifecycle =
             self.with_managed_repository_preflight(config.features.github_repository_preflight);
-        lifecycle
-            .repository_connection_recovery
-            .set(config.features.github_connection_recovery)
-            .expect("repository connection recovery is configured once before use");
         assert!(lifecycle.managed_repository_broker.set(broker).is_ok());
         lifecycle
             .managed_repository_runtime_images
@@ -192,7 +188,14 @@ impl InlineAgentLifecycle {
         let need = repository
             .operation
             .unwrap_or(GitHubRepositoryNeed::PrivateRepositoryRead);
-        let requirement = repository_requirement(need);
+        let requirement = match need {
+            GitHubRepositoryNeed::PublicRepositoryWrite => {
+                RepositoryCredentialRequirement::PublicRepositoryWrite
+            }
+            GitHubRepositoryNeed::PrivateRepositoryRead => {
+                RepositoryCredentialRequirement::PrivateRepositoryRead
+            }
+        };
         let pin = input.repository_access_pin.as_ref();
         let selected = pin.map(|pin| pin.connection.selection.connection_id.as_str());
         if let Some(pin) = pin {
@@ -246,25 +249,43 @@ impl InlineAgentLifecycle {
                 .await;
         };
 
-        let (reason, repair) = match self
-            .verify_repository_pin(
-                &caller.subject,
-                repository,
-                image,
-                selected,
-                retained_commit,
-            )
-            .await
-        {
-            Ok(verified) => {
-                let commit = verified.commit.clone();
-                let image = verified.runtime_image.clone();
+        let Some(broker) = self.managed_repository_broker.get() else {
+            return self
+                .wait_for_managed_repository_access(
+                    caller,
+                    input,
+                    Refusal::VerificationUnavailable,
+                    None,
+                )
+                .await;
+        };
+        let check = broker
+            .verify_github_repository(&caller.subject, repository, selected, retained_commit)
+            .await;
+        let (reason, repair) = match check {
+            GitHubRepositoryCheck::Verified(proved) => {
+                let commit = valid_commit(&proved.commit)?;
+                let image = image.clone();
                 if pin.is_none() {
+                    let pin = RepositoryAccessPin {
+                        owner: caller.subject.to_string(),
+                        repository: repository.url.clone(),
+                        commit: commit.clone(),
+                        runtime_image: image.clone(),
+                        connection: InitialServiceConnection {
+                            selection: ServiceConnectionSelection {
+                                service: layer2_core::ServiceId::new(GITHUB_SERVICE),
+                                connection_id: proved.connection_id,
+                            },
+                            requirement,
+                            repository: proved.repository,
+                        },
+                    };
                     self.operations
-                        .pin_repository_access(&input.lease, &verified)
+                        .pin_repository_access(&input.lease, &pin)
                         .await
                         .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?;
-                    input.repository_access_pin = Some(verified);
+                    input.repository_access_pin = Some(pin);
                 }
                 input.runtime_image = Some(image);
                 let repository = input
@@ -293,61 +314,16 @@ impl InlineAgentLifecycle {
                 }
                 return Ok(());
             }
-            Err(refusal) => refusal,
-        };
-        self.wait_for_managed_repository_access(caller, input, reason, repair)
-            .await
-    }
-
-    pub(super) async fn verify_repository_pin(
-        &self,
-        owner: &SubjectId,
-        repository: &AgentLifecycleRepository,
-        image: &str,
-        selection: Option<&str>,
-        retained_commit: Option<&str>,
-    ) -> Result<RepositoryAccessPin, (RepositoryAccessRefusal, Option<RepositoryScopeRepair>)> {
-        use RepositoryAccessRefusal as Refusal;
-        let broker = self
-            .managed_repository_broker
-            .get()
-            .ok_or((Refusal::VerificationUnavailable, None))?;
-        let need = repository
-            .operation
-            .unwrap_or(GitHubRepositoryNeed::PrivateRepositoryRead);
-        match broker
-            .verify_github_repository(owner, repository, selection, retained_commit)
-            .await
-        {
-            GitHubRepositoryCheck::Verified(proved) => Ok(RepositoryAccessPin {
-                owner: owner.to_string(),
-                repository: repository.url.clone(),
-                commit: valid_commit(&proved.commit)
-                    .map_err(|_| (Refusal::VerificationUnavailable, None))?,
-                runtime_image: image.to_owned(),
-                connection: InitialServiceConnection {
-                    selection: ServiceConnectionSelection {
-                        service: layer2_core::ServiceId::new(GITHUB_SERVICE),
-                        connection_id: proved.connection_id,
-                    },
-                    requirement: repository_requirement(need),
-                    repository: proved.repository,
-                },
-            }),
-            GitHubRepositoryCheck::RepositoryUnavailable => {
-                Err((Refusal::RepositoryUnavailable, None))
-            }
-            GitHubRepositoryCheck::ReferenceUnavailable => {
-                Err((Refusal::ReferenceUnavailable, None))
-            }
+            GitHubRepositoryCheck::RepositoryUnavailable => (Refusal::RepositoryUnavailable, None),
+            GitHubRepositoryCheck::ReferenceUnavailable => (Refusal::ReferenceUnavailable, None),
             GitHubRepositoryCheck::Scope(GitHubScopeCheck::MissingConnection) => {
-                Err((Refusal::MissingConnection, None))
+                (Refusal::MissingConnection, None)
             }
             GitHubRepositoryCheck::Scope(GitHubScopeCheck::InsufficientScope {
                 connection_id,
                 required_scope,
                 manage_url,
-            }) => Err((
+            }) => (
                 Refusal::InsufficientScope,
                 Some(RepositoryScopeRepair {
                     connection_id,
@@ -355,9 +331,11 @@ impl InlineAgentLifecycle {
                     required_scope: required_scope.into(),
                     manage_url,
                 }),
-            )),
-            GitHubRepositoryCheck::Scope(_) => Err((Refusal::VerificationUnavailable, None)),
-        }
+            ),
+            GitHubRepositoryCheck::Scope(_) => (Refusal::VerificationUnavailable, None),
+        };
+        self.wait_for_managed_repository_access(caller, input, reason, repair)
+            .await
     }
 
     async fn wait_for_managed_repository_access(
@@ -446,17 +424,6 @@ impl InlineAgentLifecycle {
             id: SandboxProfileId(target.profile_id.to_string()),
             revision: target.revision,
         })
-    }
-}
-
-fn repository_requirement(need: GitHubRepositoryNeed) -> RepositoryCredentialRequirement {
-    match need {
-        GitHubRepositoryNeed::PublicRepositoryWrite => {
-            RepositoryCredentialRequirement::PublicRepositoryWrite
-        }
-        GitHubRepositoryNeed::PrivateRepositoryRead => {
-            RepositoryCredentialRequirement::PrivateRepositoryRead
-        }
     }
 }
 

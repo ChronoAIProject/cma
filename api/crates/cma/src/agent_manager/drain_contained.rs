@@ -68,7 +68,30 @@ impl AgentManager {
         Ok(())
     }
 
+    pub(crate) async fn join_recovering_supervisor(&self, until: Instant) -> Result<(), String> {
+        self.join_supervisor_with_expiry(until, true).await?;
+        self.lifecycle
+            .get()
+            .ok_or("Agent Manager lifecycle drain is missing")?
+            .drain(until.saturating_duration_since(Instant::now()))
+            .await
+            .map_err(|_| "Agent Manager local lifecycle drain was not confirmed")?;
+        self.drain_retirement_capture(until).await?;
+        self.coordinator
+            .abort_operations_until(until)
+            .await
+            .map_err(|_| "Agent Manager lease operation termination was not confirmed".into())
+    }
+
     async fn join_supervisor(&self, until: Instant) -> Result<(), String> {
+        self.join_supervisor_with_expiry(until, false).await
+    }
+
+    async fn join_supervisor_with_expiry(
+        &self,
+        until: Instant,
+        allow_expiry: bool,
+    ) -> Result<(), String> {
         let mut retained = tokio::time::timeout_at(until, self.supervisor.lock())
             .await
             .map_err(|_| "Agent Manager supervisor join was not confirmed")?;
@@ -90,6 +113,7 @@ impl AgentManager {
         };
         let outcome = match result {
             Ok(Ok(())) => Ok(()),
+            Ok(Err(())) if allow_expiry && self.failed_by_expiry() => Ok(()),
             Ok(Err(())) => Err("Agent Manager supervisor reported an ownership failure".into()),
             Err(error) if error.is_cancelled() => Ok(()),
             Err(_) => Err("Agent Manager supervisor terminated unexpectedly".into()),

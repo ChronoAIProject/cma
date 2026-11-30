@@ -1,5 +1,6 @@
 import type { AgentModelOption, AgentSettingsView } from '../api/client';
 import type { MenuEntry } from '../ui/Menu';
+import { PERMISSION_CHOICES } from './permissionModes';
 
 type Effort = AgentSettingsView['reasoning_effort'];
 type Permission = AgentSettingsView['permission_mode'];
@@ -17,12 +18,6 @@ export const EFFORT_STOPS: readonly { readonly value: Effort; readonly label: st
   { value: 'high', label: 'High' },
   { value: 'x_high', label: 'Very high' },
 ];
-
-export const PERMISSION_CHOICES: readonly { readonly value: Permission; readonly label: string }[] =
-  [
-    { value: 'guarded', label: 'Guarded' },
-    { value: 'autonomous', label: 'Autonomous' },
-  ];
 
 export function effortLabel(effort: Effort): string {
   return EFFORT_STOPS.find((stop) => stop.value === effort)?.label ?? effort;

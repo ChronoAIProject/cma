@@ -162,8 +162,6 @@ export const resourceDispatch: Record<string, Dispatch> = {
     client.agents.readLifecycle(param('id')),
   'POST /api/v1/agent-lifecycle/{id}/cancel': ({ client, param }) =>
     client.agents.cancelLifecycle(param('id')),
-  'POST /api/v1/agent-lifecycle/{id}/verify-repository': ({ client, param, body }) =>
-    client.agents.verifyLifecycleRepository(param('id'), body),
   'GET /api/v1/desktop-capability': ({ client, query }) =>
     client.agents.desktopCapability({
       workspace_id: query.get('workspace_id') ?? undefined,

@@ -23,6 +23,7 @@ impl Following {
                 .data(body.to_string()),
             live: true,
             fragment: None,
+            terminal: None,
         }
     }
 
@@ -195,6 +196,7 @@ impl Following {
                     .data(body.to_string()),
                 live: true,
                 fragment: Some(fragment),
+                terminal: None,
             });
         }
     }

@@ -216,3 +216,23 @@ async fn event_driven_reconciliation_failure_does_not_stop_fallback() {
     shutdown.send(true).unwrap();
     scheduler.await.unwrap();
 }
+
+#[tokio::test(start_paused = true)]
+async fn ownership_acquired_wakes_event_driven_reconciliation_without_thirty_second_wait() {
+    let probe = Arc::new(Probe::default());
+    let mut scheduler = probe.scheduler(2);
+    scheduler.event_driven_reconciliation = true;
+    let ownership_acquired = scheduler.ownership_acquired.clone();
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = scheduler.spawn(signal);
+    settle().await;
+    let before = probe.reconciles.load(Ordering::SeqCst);
+
+    ownership_acquired.notify_one();
+    tokio::time::advance(SWEEP_INTERVAL).await;
+    settle().await;
+
+    assert!(probe.reconciles.load(Ordering::SeqCst) > before);
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}

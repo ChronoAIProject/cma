@@ -136,6 +136,9 @@ pub(super) fn compose(
         ))
         .layer(DefaultBodyLimit::max(REQUEST_BODY_LIMIT_BYTES))
         .layer(axum::middleware::from_fn(creation_outcome_cache_policy))
+        .layer(axum::middleware::from_fn(
+            layer1_public::responses::v2::bound_control_receipt_request,
+        ))
 }
 
 async fn creation_outcome_cache_policy(
@@ -195,6 +198,10 @@ pub(super) fn agent_files(
             filesystem_adapter,
         )
         .with_task_experience(config.task_experience.clone())
+        .with_computer_recovery(
+            config.features.computer_recovery_enabled,
+            config.agent_manager_replicas.is_some(),
+        )
         .with_background_environment(config.features.agent_environment_async)
         .with_read_timings(config.features.agent_file_read_timings),
     ))

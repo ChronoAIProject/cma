@@ -95,6 +95,7 @@ fn shared_kind(kind: AgentLogKind) -> Option<AgentLogKind> {
         | ToolCallStarted { .. }
         | ToolCallUpdated { .. }
         | ToolOutputReported { .. }
+        | ToolExitCodeReported { .. }
         | ApprovalResolved { .. }
         | ExternalApprovalRequested { .. }
         | ExternalApprovalResolved { .. }

@@ -8,6 +8,7 @@ const CONTROL_BUDGET_MS = 4000;
  * 4 s cut healthy reads off (#2268). Stay below the 15 s authorized-read guard.
  */
 const ENVIRONMENT_BUDGET_MS = 10_000;
+const RECOVERY_READ_BUDGET_MS = 12_000;
 
 export function computerClient(sdk: Cma) {
   const pending = new Map<string, Promise<unknown>>();
@@ -74,12 +75,14 @@ export function computerClient(sdk: Cma) {
   };
   return {
     browserControl,
-    environment: (agent: string, options?: ReadOptions) =>
-      run(
+    environment: (agent: string, options?: ReadOptions, recovery = false) => {
+      const timeoutMs = recovery ? RECOVERY_READ_BUDGET_MS : ENVIRONMENT_BUDGET_MS;
+      return run(
         agent,
-        () => sdk.agentFiles.environment(agent, { timeoutMs: ENVIRONMENT_BUDGET_MS }),
+        () => sdk.agentFiles.environment(agent, { timeoutMs }, recovery),
         options?.signal,
-        ENVIRONMENT_BUDGET_MS,
-      ),
+        timeoutMs,
+      );
+    },
   };
 }

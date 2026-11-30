@@ -34,6 +34,14 @@ impl AgentReadService {
         personal: bool,
     ) -> Result<AgentEventStreamSnapshot, AgentReadError> {
         let entries = self.complete_log(&agent).await?;
+        Self::project_complete_snapshot(agent, entries, personal)
+    }
+
+    pub(super) fn project_complete_snapshot(
+        agent: Agent,
+        entries: Vec<AgentLogEntry>,
+        personal: bool,
+    ) -> Result<AgentEventStreamSnapshot, AgentReadError> {
         fold_agent_log(&agent, &entries).map_err(AgentReadError::Corrupt)?;
         Ok(AgentEventStreamSnapshot {
             source_generation: None,

@@ -271,7 +271,8 @@ pub(super) async fn read(
                 super::sandbox_runtime_update::SandboxRuntimeUpdateView::new(
                     &personal.sandbox,
                     service,
-                ),
+                )
+                .await,
             )
         }
         _ => None,

@@ -117,12 +117,104 @@ it('keeps a delayed command read single-flight across focus hints', async () => 
   expect(h.command).toHaveBeenCalledOnce();
   await advance(1);
   expect(h.command).toHaveBeenCalledTimes(2);
-  await advance(1999);
+  await advance(749);
   expect(h.command).toHaveBeenCalledTimes(2);
   await advance(1);
   expect(h.command).toHaveBeenCalledTimes(3);
   hook.unmount();
 });
+
+it.each([false, true])(
+  'keeps the ordinary completion read on time when the fast probe observes progress=%s',
+  async (progress) => {
+    vi.setSystemTime(0);
+    const h = fixture();
+    const readAt: number[] = [];
+    h.command.mockImplementation(async () => {
+      readAt.push(Date.now());
+      return json(
+        progress && Date.now() === 0
+          ? {
+              ...commandStatus(null),
+              status: 'queued',
+              turn_sequence: null,
+              observed_cursor: null,
+              delivery: null,
+            }
+          : commandStatus(null, 1, Date.now() >= 700),
+      );
+    });
+    const completed = vi.spyOn(h.stop, 'completed');
+    const hook = renderHook(() =>
+      useControlStatus(h.session, target, ignoreIdentityChange, h.stop),
+    );
+    await advance(999);
+    expect(readAt).toEqual([0, 250]);
+    expect(completed).not.toHaveBeenCalled();
+    await advance(1);
+    expect(readAt).toEqual([0, 250, 1000]);
+    expect(completed).toHaveBeenCalledOnce();
+    expect(h.control).not.toHaveBeenCalled();
+    hook.unmount();
+  },
+);
+
+it('preserves the ordinary progress baseline when the early probe changes status', async () => {
+  vi.setSystemTime(0);
+  const h = fixture();
+  h.command.mockImplementationOnce(async () =>
+    json({
+      ...commandStatus(null),
+      status: 'queued',
+      turn_sequence: null,
+      observed_cursor: null,
+      delivery: null,
+    }),
+  );
+  renderHook(() => useControlStatus(h.session, target, ignoreIdentityChange, h.stop));
+  await advance(1000);
+  expect(h.command).toHaveBeenCalledTimes(3);
+  await advance(999);
+  expect(h.command).toHaveBeenCalledTimes(3);
+  await advance(1);
+  expect(h.command).toHaveBeenCalledTimes(4);
+  expect(h.control).not.toHaveBeenCalled();
+});
+
+it.each(['get', 'post-read identity'])(
+  'settles a fast probe crossing the ordinary deadline as an ordinary read (%s)',
+  async (boundary) => {
+    const h = fixture();
+    const response = deferred<Response>();
+    const identity = deferred<void>();
+    if (boundary === 'get')
+      h.command
+        .mockReturnValueOnce(Promise.resolve(json(commandStatus(null))))
+        .mockReturnValueOnce(response.promise);
+    else {
+      vi.spyOn(h.session, 'authorize')
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce(undefined)
+        .mockReturnValueOnce(identity.promise);
+    }
+    renderHook(() => useControlStatus(h.session, target, ignoreIdentityChange, h.stop));
+    await advance(250);
+    expect(h.command).toHaveBeenCalledTimes(2);
+    await advance(1000);
+    act(() => window.dispatchEvent(new Event('focus')));
+    expect(h.command).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      if (boundary === 'get') response.resolve(json(commandStatus(null)));
+      else identity.resolve();
+    });
+    await advance(1999);
+    expect(h.command).toHaveBeenCalledTimes(2);
+    await advance(1);
+    expect(h.command).toHaveBeenCalledTimes(3);
+    expect(h.control).not.toHaveBeenCalled();
+  },
+);
 
 it('clears the delivery notice when the turn ends before the status read returns', async () => {
   const h = fixture();
@@ -180,22 +272,36 @@ it.each(['hidden', 'target', 'expired', 'rebuild'])(
   },
 );
 
-it.each([429, 503])(
-  'honors a %i Retry-After without reissuing the early follow-up',
-  async (status) => {
+it.each([
+  { status: 429, retryAfter: 3000, fast: false },
+  { status: 503, retryAfter: 3000, fast: false },
+  { status: 429, retryAfter: 3000, fast: true },
+  { status: 503, retryAfter: 3000, fast: true },
+  { status: 503, retryAfter: undefined, fast: true },
+])(
+  'honors error backoff ($status, Retry-After=$retryAfter, fast=$fast)',
+  async ({ status, retryAfter, fast }) => {
     vi.spyOn(Math, 'random').mockReturnValue(0);
     const h = fixture();
-    const read = vi
-      .spyOn(h.session.responses, 'readCommand')
-      .mockRejectedValueOnce(new ApiError(status, 'Busy', undefined, undefined, 3000));
-    renderHook(() => useControlStatus(h.session, target, ignoreIdentityChange, h.stop));
-    await advance(2999);
+    const originalRead = h.session.responses.readCommand.bind(h.session.responses);
+    const read = vi.spyOn(h.session.responses, 'readCommand');
+    if (fast) read.mockImplementationOnce(originalRead);
+    read.mockRejectedValueOnce(new ApiError(status, 'Busy', undefined, undefined, retryAfter));
+    const hook = renderHook(() =>
+      useControlStatus(h.session, target, ignoreIdentityChange, h.stop),
+    );
+    await advance(fast ? 250 : 0);
+    const attempts = fast ? 2 : 1;
+    expect(read).toHaveBeenCalledTimes(attempts);
+    expect(hook.result.current.notice).toContain('status is unavailable');
+    await advance((retryAfter ?? 2000) - 1);
     act(() => window.dispatchEvent(new Event('focus')));
-    expect(read).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledTimes(attempts);
     await advance(1);
-    expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledTimes(attempts + 1);
     await advance(250);
-    expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledTimes(attempts + 1);
+    expect(h.control).not.toHaveBeenCalled();
   },
 );
 

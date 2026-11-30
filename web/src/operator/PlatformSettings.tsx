@@ -7,7 +7,7 @@ import type { OperatorClient } from './client';
 import { operatorFailure, type OperatorFailure } from './failure';
 import { FailureNotice } from './records';
 import { usageSettingsChanged } from '../usage/metrics/useMeasuredUsage';
-import { reviewSettingsDraft } from './settingsDraft';
+import { reviewSettingsDraft, validateSettingsNumericFields } from './settingsDraft';
 import { spendEditors } from './SpendControls';
 import { SpendStatus } from './SpendStatus';
 import { budgetChanged, spendBudget, spendListConflict } from './spendBudget';
@@ -93,12 +93,22 @@ function SettingsEditor({
   const [saved, setSaved] = useState(false);
   const [needsReview, setNeedsReview] = useState<'draft' | 'write'>();
   const [spendErrors, setSpendErrors] = useState<SpendErrors>({});
+  const [validationAttempt, setValidationAttempt] = useState(0);
   const submitting = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const lastFocusedAttempt = useRef(0);
+  useEffect(() => {
+    if (validationAttempt === lastFocusedAttempt.current) return;
+    lastFocusedAttempt.current = validationAttempt;
+    formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [validationAttempt]);
   const spendChanged = budgetChanged(base.model_budget, draft.model_budget);
   // PUT restores an omitted policy before the backend evaluates the write gates.
   const effectiveBudget = draft.model_budget === undefined ? base.model_budget : draft.model_budget;
   const { edit: writesAvailable, save: canSave } = spendAvailability(availability, effectiveBudget);
   const spendSaveBlocked = !canSave;
+  const numericErrors = validateSettingsNumericFields(draft);
+  const hasNumericErrors = Object.keys(numericErrors).length > 0;
   const update = (value: Settings) => {
     setDraft(value);
     setSaved(false);
@@ -145,11 +155,14 @@ function SettingsEditor({
     }
   };
   const save = async () => {
-    if (submitting.current || needsReview || spendSaveBlocked) return;
+    if (submitting.current || needsReview || spendSaveBlocked || hasNumericErrors) return;
     const budget = spendBudget(draft.model_budget);
     const errors = budget && writesAvailable ? validateSpendBudget(budget) : {};
     setSpendErrors(errors);
-    if (Object.keys(errors).length) return;
+    if (Object.keys(errors).length) {
+      setValidationAttempt((value) => value + 1);
+      return;
+    }
     submitting.current = true;
     setBusy(true);
     setFailure(undefined);
@@ -186,12 +199,14 @@ function SettingsEditor({
     spendListConflict(base.model_budget, draft.model_budget, current.settings.model_budget);
   const canReviewBudget = !current || !spendChanged || !!spendBudget(current.settings.model_budget);
   const fieldError = (path: string) =>
-    failure?.field?.replace(/^settings\./, '') === path ? failure.message : undefined;
+    numericErrors[path] ??
+    (failure?.field?.replace(/^settings\./, '') === path ? failure.message : undefined);
   const displayed = current ?? { revision, settings: base, setting_changes: changes };
   const inventory = settingsInventory(displayed.settings);
   const editors = settingEditors(draft, disabled, fieldError, update);
   const spend = spendEditors({
     value: draft.model_budget,
+    persisted: spendBudget(base.model_budget),
     disabled: disabled || !writesAvailable,
     writesAvailable,
     requestWritesAvailable: availability.model_request_budget_writes_available === true,
@@ -199,11 +214,36 @@ function SettingsEditor({
     errors: spendErrors,
     onChange: (model_budget) => {
       update({ ...draft, model_budget });
-      setSpendErrors({});
+      setSpendErrors((previous) => {
+        const keys = Object.keys(previous);
+        if (keys.length === 0) return previous;
+        const next = validateSpendBudget(model_budget);
+        return Object.fromEntries(
+          keys.flatMap((key) => {
+            const message = next[key];
+            return message === undefined ? [] : [[key, message]];
+          }),
+        );
+      });
+    },
+    onCancelPlatformPeriod: (model_budget) => {
+      update({ ...draft, model_budget });
+      setSpendErrors((previous) =>
+        Object.fromEntries(
+          Object.entries(previous).filter(([key]) => !key.startsWith('platform.')),
+        ),
+      );
     },
   });
+  const hasSpendFieldAlert =
+    Object.keys(spendErrors).length > 0 &&
+    !spendErrors.enabled &&
+    !spendErrors.owners &&
+    !spendErrors.request_models;
   return (
     <form
+      ref={formRef}
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
         void save();
@@ -293,6 +333,8 @@ function SettingsEditor({
               change={displayed.setting_changes?.[setting.id]}
               canReadAudit={canReadAudit}
               disabled={disabled}
+              onCancel={spendEditor?.onCancel}
+              showCancel={spendEditor?.showCancel}
             >
               {spendEditor?.editor ?? editors[setting.id]}
             </SettingCard>
@@ -318,11 +360,16 @@ function SettingsEditor({
         <h3>Idle Sandbox operations</h3>
         <AutoPauseControls client={client} disabled={disabled} key={revision} />
       </section>
+      {hasSpendFieldAlert ? (
+        <p role="alert" className="operator-failure">
+          Review the highlighted spend settings fields before saving.
+        </p>
+      ) : null}
       <div className="operator-actions">
         <Button
           type="submit"
           variant="primary"
-          disabled={busy || needsReview !== undefined || spendSaveBlocked}
+          disabled={busy || needsReview !== undefined || spendSaveBlocked || hasNumericErrors}
           icon={<IconCheckOutline16 />}
         >
           {refreshing ? 'Refreshing' : busy ? 'Saving' : 'Save settings'}

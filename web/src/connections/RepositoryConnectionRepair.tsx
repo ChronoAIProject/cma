@@ -101,8 +101,7 @@ interface Props {
   readonly repository_access?: RepositoryAccessRefusal;
   readonly repository_scope_repair?: RepositoryScopeRepair;
   readonly pending: boolean;
-  readonly onRecheck?: () => void;
-  readonly recovery?: ConnectionDetailsProps['selection'];
+  readonly onRecheck: () => void;
 }
 
 const refusalText: Record<RepositoryAccessRefusal, string> = {
@@ -122,7 +121,6 @@ export function RepositoryConnectionRepair({
   repository_scope_repair: repair,
   pending,
   onRecheck,
-  recovery,
 }: Props) {
   const candidate = repair && connectionUrl(repair.manage_url);
   const exact =
@@ -134,11 +132,9 @@ export function RepositoryConnectionRepair({
       tone="warning"
       title={refusalText[reason ?? 'verification_unavailable']}
       actions={
-        onRecheck ? (
-          <Button size="sm" disabled={pending} onClick={onRecheck}>
-            Recheck repository access
-          </Button>
-        ) : undefined
+        <Button size="sm" disabled={pending} onClick={onRecheck}>
+          Recheck repository access
+        </Button>
       }
     >
       <p>Your request is saved.</p>
@@ -151,8 +147,8 @@ export function RepositoryConnectionRepair({
           .
         </p>
       ) : null}
-      {reason !== 'runtime_unsupported' && (!exact || recovery) ? (
-        <GitHubConnectionDetails owner={owner} target={target} selection={recovery} />
+      {reason !== 'runtime_unsupported' && !exact ? (
+        <GitHubConnectionDetails owner={owner} target={target} />
       ) : null}
     </Alert>
   );
@@ -160,7 +156,6 @@ export function RepositoryConnectionRepair({
 
 type ConnectionDetailsProps = Pick<Props, 'target' | 'owner'> & {
   readonly selection?: {
-    readonly policy?: 'verify-repository';
     readonly id?: string;
     readonly disabled: boolean;
     readonly onSelect: (id: string) => void;
@@ -204,9 +199,7 @@ function ConnectionDetails({ target, owner, selection }: ConnectionDetailsProps)
         <>
           <p>
             {selection
-              ? selection.policy === 'verify-repository'
-                ? 'Choose a GitHub connection to verify for the original repository.'
-                : 'Choose the connection CMA should verify for this Sandbox.'
+              ? 'Choose the connection CMA should verify for this Sandbox.'
               : 'NyxID reports these connections. CMA has not verified the Agent’s connection.'}
           </p>
           <ul>
@@ -229,9 +222,8 @@ function ConnectionDetails({ target, owner, selection }: ConnectionDetailsProps)
                   <p>Live repository permissions could not be verified.</p>
                 ) : null}
                 {selection &&
-                (selection.policy === 'verify-repository' ||
-                  (row.granted_scopes?.includes('repo') &&
-                    row.account?.observed_scopes?.includes('repo'))) ? (
+                row.granted_scopes?.includes('repo') &&
+                row.account?.observed_scopes?.includes('repo') ? (
                   <Button
                     size="sm"
                     aria-pressed={selection.id === row.id}

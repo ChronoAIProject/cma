@@ -12,10 +12,6 @@ import { Input } from '../ui/Input';
 import { IconAgentPresetOutline16 } from '../ui/icons';
 import { Modal } from '../ui/Modal';
 import { useLifecycleIntent } from './lifecycleIntent';
-import {
-  RepositoryLifecycleRecovery,
-  RepositoryRecoveryDialog,
-} from './RepositoryLifecycleRecovery';
 import { lifecycleFailureMessage } from './lifecycleFailure';
 import { useLifecycleAgent } from './lifecycleAgent';
 import { useLifecycleTransport } from './lifecycleTransport';
@@ -77,7 +73,7 @@ function AgentLifecycleForm({
   const capacityUnavailable =
     newEnvironment &&
     (!capacity.value || Boolean(capacity.error) || capacity.value.available === 0);
-  const { pending, operation, connection: connectionRequest, repositoryRecovery } = lifecycle;
+  const { pending, operation, connection: connectionRequest } = lifecycle;
   const repositoryRepair = Boolean(viewerId && connectionRequest?.repository_access);
   const createdReceipt = lifecycle.intent?.receipt;
   const failure = lifecycleFailureMessage(
@@ -361,21 +357,12 @@ function AgentLifecycleForm({
           </Button>
         ) : null}
         {viewerId && connectionRequest?.repository_access ? (
-          repositoryRecovery ? (
-            <RepositoryLifecycleRecovery
-              owner={viewerId}
-              connection={connectionRequest}
-              recovery={repositoryRecovery}
-              pending={pending || lifecycle.blocked}
-            />
-          ) : (
-            <RepositoryConnectionRepair
-              owner={viewerId}
-              {...connectionRequest}
-              pending={pending || lifecycle.blocked}
-              onRecheck={() => void lifecycle.submit()}
-            />
-          )
+          <RepositoryConnectionRepair
+            owner={viewerId}
+            {...connectionRequest}
+            pending={pending || lifecycle.blocked}
+            onRecheck={() => void lifecycle.submit()}
+          />
         ) : null}
         {lifecycle.canDiscardWaiting ? (
           <DiscardWaitingCreation
@@ -391,16 +378,7 @@ function AgentLifecycleForm({
           />
         ) : null}
       </Modal>
-      {connectionRequest === undefined || repositoryRepair ? null : viewerId &&
-        repositoryRecovery ? (
-        <RepositoryRecoveryDialog
-          owner={viewerId}
-          connection={connectionRequest}
-          recovery={repositoryRecovery}
-          pending={pending || lifecycle.blocked}
-          onClose={() => lifecycle.setConnection(undefined)}
-        />
-      ) : (
+      {connectionRequest === undefined || repositoryRepair ? null : (
         <ConnectionWizard
           target={connectionRequest.target}
           expectedOwner={viewerId}

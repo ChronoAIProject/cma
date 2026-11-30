@@ -69,7 +69,6 @@ const OPERATIONS: &[(&str, &[&str])] = &[
     ("/api/v1/agents/{id}/desktop/ws", &["get"]),
     ("/api/v1/agent-lifecycle/{id}", &["get"]),
     ("/api/v1/agent-lifecycle/{id}/cancel", &["post"]),
-    ("/api/v1/agent-lifecycle/{id}/verify-repository", &["post"]),
     ("/api/v1/agents/{id}/transcript", &["get"]),
     ("/api/v1/agents/{id}/usage", &["get"]),
     ("/api/v1/agents/{id}/provider-associations", &["get"]),
@@ -147,6 +146,7 @@ const OPERATIONS: &[(&str, &[&str])] = &[
         "/api/v2/agents/{agent_id}/responses/{response_id}/controls",
         &["get", "post"],
     ),
+    (crate::responses::v2::CONTROL_RECEIPT_PATH, &["post"]),
     (
         "/api/v2/agents/{agent_id}/responses/{response_id}/interrupt",
         &["post"],

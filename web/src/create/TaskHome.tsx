@@ -30,7 +30,7 @@ import { useTaskTemplateDraftSwitch } from './TaskTemplateDraftSwitch';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import { usePreparationDraft } from '../preparation/usePreparationDraft';
 import { PreparationDraft } from '../preparation/PreparationDraft';
-import { TaskRepositoryRecovery } from './RepositoryLifecycleRecovery';
+import { RepositoryConnectionRepair } from '../connections/ConnectionWizard';
 import '../ui/Input.css';
 import './AgentLifecycleCard.css';
 import './TaskHome.css';
@@ -165,8 +165,9 @@ function TaskHomeContent({
     if (!lifecycle.bindAgent(agent.id)) return;
     opened.current = operation.id;
     handoff();
+    home?.onSetupHandoff?.(operation);
     onCreated({ kind: 'agent', agentId: agent.id });
-  }, [agent, handoff, lifecycle, onCreated, operation, preparationDraft]);
+  }, [agent, handoff, home, lifecycle, onCreated, operation, preparationDraft]);
   const submission = taskSubmission(
     { ...draft, template },
     {
@@ -413,9 +414,7 @@ function TaskHomeContent({
                 {recoverTask.label}
               </Button>
             ) : null}
-            {lifecycle.connection &&
-            !lifecycle.repositoryRecovery &&
-            !lifecycle.connection.repository_access ? (
+            {lifecycle.connection && !lifecycle.connection.repository_access ? (
               <Button
                 variant="outline"
                 placement="task-home__action"
@@ -445,7 +444,14 @@ function TaskHomeContent({
         }
       />
       {connections.dialog}
-      <TaskRepositoryRecovery owner={viewerId} lifecycle={lifecycle} />
+      {viewerId && lifecycle.connection?.repository_access ? (
+        <RepositoryConnectionRepair
+          owner={viewerId}
+          {...lifecycle.connection}
+          pending={lifecycle.pending || lifecycle.blocked}
+          onRecheck={() => void lifecycle.submit()}
+        />
+      ) : null}
       {quotaFailed ? <TaskQuotaNotice quotaUsage={quotaFailure?.quota_usage} /> : null}
       <RepositoryPreparationHelp
         client={client}

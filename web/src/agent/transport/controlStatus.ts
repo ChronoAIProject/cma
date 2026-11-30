@@ -6,7 +6,8 @@ import { transientReadFailure } from '../loadAgent';
 import { observeRead } from './readObserver';
 import type { ConversationState } from '../model';
 import { readWithIdentity } from './privateRead';
-import { backgrounded, type StopObservation } from './stopObservation';
+import { backgrounded, type StopObservation, type StopReceipt } from './stopObservation';
+import { stopPresentation, useStopDeadline, type StopDelivery } from './stopPresentation';
 
 export type StopRequestState = 'stopping' | 'checking-request';
 
@@ -64,33 +65,71 @@ export function useControlStatus(
   const [result, setResult] = useState<{
     session: AgentV2Session;
     id: string;
+    key?: string;
     text?: string;
     failed?: boolean;
+    delivered?: boolean;
+    unavailable?: boolean;
   }>();
   let commandId: string | undefined;
+  let actionKey: string | undefined;
   let stopRequest: StopRequestState | undefined;
+  let pendingStopKey: string | undefined;
+  let receipt: StopReceipt | undefined;
+  let observationKey: string | undefined;
+  let delivery: StopDelivery = 'pending';
   let noticeMatchesView = true;
+  let stopOwnsNotice = false;
   try {
     const action = retainedAction(session);
     commandId = action?.commandId;
+    actionKey = action?.key;
     if (stop && action?.cancel) {
       noticeMatchesView =
         binding?.responseId === action.responseId && binding.turnSequence === action.turnSequence;
     }
     const control = session?.journal.readControl();
     if (
+      session &&
       binding &&
       control?.body.command.type === 'cancel' &&
       control.responseId === binding.responseId &&
       control.body.turn_sequence === binding.turnSequence
     ) {
-      if (control.commandId === null) stopRequest = 'checking-request';
-      else if (!(result?.session === session && result?.id === control.commandId && result.failed))
-        stopRequest = 'stopping';
+      if (control.commandId === null) {
+        stopRequest = 'checking-request';
+        pendingStopKey = control.key;
+      } else {
+        stopOwnsNotice = action?.cancel === true && action.key === control.key;
+        receipt = {
+          journal: session.journal,
+          commandId: control.commandId,
+          responseId: binding.responseId,
+          turnSequence: binding.turnSequence,
+        };
+        observationKey = JSON.stringify([
+          session.owner,
+          session.journal.agentId,
+          control.key,
+          control.commandId,
+          binding.responseId,
+          binding.turnSequence,
+        ]);
+        if (
+          result?.session === session &&
+          result.id === control.commandId &&
+          result.key === control.key
+        ) {
+          if (result.failed) delivery = 'failed';
+          else if (result.delivered) delivery = 'confirmed';
+        }
+        if (delivery !== 'failed') stopRequest = 'stopping';
+      }
     }
   } catch {
     // Mutation and observation paths clear views whose local epoch has expired.
   }
+  const overdue = useStopDeadline(observationKey);
   useEffect(() => {
     if (session === undefined || commandId === undefined) return;
     let retry = 1000;
@@ -101,20 +140,23 @@ export function useControlStatus(
     let started = false;
     const observer = observeRead(
       async (signal) => {
+        let key: string | undefined;
         try {
           const intent = retainedAction(session);
           if (intent?.commandId !== commandId) return;
+          key = intent.key;
           const target = intent.cancel ? { ...intent, journal: session.journal } : undefined;
           const active = target !== undefined && stop?.isCurrent(target);
           if (!started) {
             started = true;
             if (target) fastUntil = stop?.reserveFast(target, Date.now());
           }
-          if (earlyRead !== undefined) {
+          const fastAttempt = earlyRead;
+          if (fastAttempt !== undefined) {
             // A stale fast timer still owes the ordinary wait if its target changed.
             const now = Date.now();
-            const delay = earlyRead.ordinaryAt - now;
-            const expired = now > earlyRead.expiresAt;
+            const delay = fastAttempt.ordinaryAt - now;
+            const expired = now > fastAttempt.expiresAt;
             earlyRead = undefined;
             if (delay > 0 && (!active || expired)) return { next: delay, cooldown: delay };
           }
@@ -146,8 +188,13 @@ export function useControlStatus(
           setResult({
             session,
             id: commandId,
+            key: intent.key,
             text: notice(command, intent.interruption),
             failed: command.status === 'failed' || command.status === 'cancelled',
+            delivered:
+              command.status === 'completed' &&
+              command.turn_sequence === intent.turnSequence &&
+              (command.delivery === 'write_confirmed' || command.delivery === 'execution_observed'),
           });
           if (
             command.status === 'completed' &&
@@ -157,6 +204,9 @@ export function useControlStatus(
             stop?.completed(target);
           if (commandIsTerminal(command)) return;
           failures = 0;
+          // An extra probe leaves the ordinary deadline and progress baseline intact.
+          const remaining = fastAttempt ? fastAttempt.ordinaryAt - Date.now() : 0;
+          if (remaining > 0) return { next: remaining, cooldown: remaining };
           const progress = JSON.stringify([
             command.status,
             command.delivery,
@@ -185,6 +235,8 @@ export function useControlStatus(
           setResult({
             session,
             id: commandId,
+            key,
+            unavailable: true,
             text: 'Your response action status is unavailable. Its original receipt is retained.',
           });
           if (!transientReadFailure(error)) return;
@@ -204,9 +256,15 @@ export function useControlStatus(
   }, [session, commandId, onIdentityChange, stop]);
   return {
     notice:
-      noticeMatchesView && result?.session === session && result?.id === commandId
+      noticeMatchesView &&
+      result?.session === session &&
+      result?.id === commandId &&
+      result?.key === actionKey
         ? result?.text
         : undefined,
     stopRequest,
+    pendingStopKey,
+    stopOwnsNotice: stopOwnsNotice && !result?.unavailable,
+    presentation: receipt && { receipt, ...stopPresentation(delivery, overdue) },
   };
 }

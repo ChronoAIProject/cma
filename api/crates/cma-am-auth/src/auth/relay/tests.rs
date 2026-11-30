@@ -13,6 +13,9 @@ use std::{
 };
 use tokio::sync::Notify;
 
+#[cfg(test)]
+mod control_receipt;
+
 #[derive(Default)]
 struct Provider {
     block: AtomicBool,
@@ -419,6 +422,58 @@ async fn relay_policy_io_cannot_adopt_replaced_browser_credential() {
         .unwrap();
     assert_eq!(proof.current().await, Err(StatusCode::UNAUTHORIZED));
     assert!(matches!(f.verify().await, Err(StatusCode::UNAUTHORIZED)));
+}
+
+#[tokio::test]
+async fn unrelated_browser_logout_preserves_inflight_bearer_verification() {
+    use axum::{
+        body::Body,
+        http::{header, Request},
+    };
+    use tower::ServiceExt;
+
+    let f = Fixture::new(false).await;
+    let unrelated = f
+        .auth
+        .issue_browser_login(SubjectId::new("fixture-other-owner"))
+        .await
+        .unwrap();
+    let before = f.provider_calls();
+    f.provider.block.store(true, Ordering::SeqCst);
+    let (resolved, ()) = tokio::join!(f.auth.resolve_request(&f.headers), async {
+        tokio::time::timeout(Duration::from_secs(2), f.provider.entered.notified())
+            .await
+            .unwrap();
+        let response = super::super::router(f.auth.clone())
+            .oneshot(
+                Request::post("/auth/logout")
+                    .header(header::ORIGIN, "http://localhost")
+                    .header("x-cma-logout", "1")
+                    .header("cookie", format!("cma_session={unrelated}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        f.provider.release.notify_one();
+    });
+    let resolved = resolved.unwrap().unwrap();
+    assert_eq!(resolved.subject, f.context.caller.subject);
+    assert_eq!(
+        resolved.delegated_credential.as_deref(),
+        Some("test-access")
+    );
+    assert_eq!(f.provider_calls(), (before.0 + 1, before.1 + 1));
+    assert!(f
+        .store
+        .browser_login(&SecretDigest::identify(
+            super::super::AUTH_COOKIE_DOMAIN,
+            &unrelated
+        ))
+        .await
+        .unwrap()
+        .is_none());
 }
 
 #[tokio::test]

@@ -142,3 +142,80 @@ fn recovery_ledger_refusals_have_fixed_content_free_categories() {
         Reason::Ineligible
     );
 }
+
+#[tokio::test]
+async fn recovery_refusal_diagnostics_log_only_allowlisted_codes_in_scope() {
+    use crate::recovery_diagnostics::with_refusal_diagnostics;
+    use std::io::{self, Write};
+    use std::sync::{Arc, Mutex};
+
+    struct Writer(Arc<Mutex<Vec<u8>>>);
+    impl Write for Writer {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let logs = Arc::new(Mutex::new(Vec::new()));
+    let sink = logs.clone();
+    let _subscriber = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_writer(move || Writer(sink.clone()))
+            .finish(),
+    );
+    let emit_refusal = |code: Option<&str>| {
+        let mut observation = Observation::new(Stage::History);
+        observation.finish(provider_refusal(code.unwrap_or_default()));
+        observation.provider_refusal(|| refusal_code::redact(code));
+    };
+    let request_hash = "a".repeat(64);
+    emit_refusal(Some("unowned_process"));
+    with_refusal_diagnostics(&request_hash, async {
+        let mut proof = Observation::new(Stage::Proof);
+        emit_refusal(Some("unowned_process"));
+        proof.finish(Reason::Unavailable);
+    })
+    .await;
+    with_refusal_diagnostics("private unsanitized request id", async {
+        emit_refusal(Some("private provider detail"));
+        emit_refusal(None);
+    })
+    .await;
+    emit_refusal(Some("process_changed"));
+
+    let output = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
+    assert_eq!(output.matches("refusal_code=").count(), 3, "{output}");
+    assert_eq!(output.matches(&request_hash).count(), 2, "{output}");
+    for code in ["unowned_process", "unknown_code", "missing_or_invalid_code"] {
+        assert!(
+            output.contains(&format!("refusal_code=\"{code}\"")),
+            "{output}"
+        );
+    }
+    for private in [
+        "private unsanitized request id",
+        "private provider detail",
+        "process_changed",
+    ] {
+        assert!(!output.contains(private), "{output}");
+    }
+}
+
+#[test]
+fn relay_refusal_codes_remain_allowlisted_and_ineligible() {
+    for code in [
+        "relay_agent_scope",
+        "relay_child_process",
+        "relay_executable_mismatch",
+        "relay_identity",
+    ] {
+        assert_eq!(refusal_code::redact(Some(code)), code);
+        assert_eq!(provider_refusal(code), Reason::Ineligible);
+    }
+}

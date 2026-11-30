@@ -21,7 +21,6 @@ pub(super) use command_execution::{
 mod agent_state;
 mod inventory;
 pub(super) mod lifecycle_creation;
-pub(super) mod repository_recovery;
 use super::agent_lifecycle::AgentLifecycleProvisioningError;
 use super::agent_openapi_shapes::{AgentView, CreateAgentRequest};
 use super::agent_shared_shapes::{
@@ -34,7 +33,6 @@ use super::profiles_sandbox::readable_revision;
 use super::BodyProblem;
 use crate::{AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredential};
 pub use agent_state::AgentRoutesState;
-use inventory::personal_agent_page;
 pub(crate) use inventory::AgentPageParams;
 pub use inventory::{personal_agent_inventory_router, PersonalAgentInventory};
 
@@ -57,10 +55,6 @@ pub(super) fn routes() -> Router<AgentRoutesState> {
         .route(
             "/api/v1/agent-lifecycle/{id}/cancel",
             post(cancel_lifecycle_operation),
-        )
-        .route(
-            "/api/v1/agent-lifecycle/{id}/verify-repository",
-            post(repository_recovery::verify),
         )
         .route("/api/v1/agents/{id}", get(read).delete(delete_agent))
         .route(
@@ -260,8 +254,8 @@ pub(crate) async fn list(
         })
         .into_response());
     }
-    let stored = state.reads.list(&caller, &query, &page).await?;
-    Ok(personal_agent_page(stored))
+    let stored = state.reads.list_inventory(&caller, &query, &page).await?;
+    Ok(inventory::personal_agent_page(stored))
 }
 
 #[utoipa::path(

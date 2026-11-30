@@ -2,6 +2,16 @@
   "version": 1,
   "openapi_operations": 341,
   "operations": {
+    "POST /auth/logout": {
+      "classification": "supplemental_auth",
+      "source": "api/crates/cma/src/auth/mod.rs# Public handler and typed error projection define the operation contract.",
+      "non_problem_statuses": {
+        "403": "api/crates/cma-am-auth/src/auth/session_routes.rs# The logout handler requires same-origin intent."
+      },
+      "required_problems": [
+        "store_failed"
+      ]
+    },
     "POST /api/v1/admin/sandboxes/{id}/runtime-migration": {
       "classification": "openapi",
       "source": "api/crates/layer1-public/src/rest/admin/runtime_migration.rs# Independent operator capabilities, strict identity guards and typed migration or observation outcomes define this route.",
@@ -975,13 +985,6 @@
       "non_problem_statuses": {
         "400": "api/crates/cma-am-auth/src/auth/flow.rs# Invalid return destinations use the redirect-flow error document without a code field."
       }
-    },
-    "GET /auth/logout": {
-      "classification": "supplemental_auth",
-      "source": "api/crates/cma/src/auth/mod.rs# Public handler and typed error projection define the operation contract.",
-      "required_problems": [
-        "store_failed"
-      ]
     },
     "GET /auth/session": {
       "classification": "supplemental_auth",
@@ -2394,6 +2397,16 @@
         "invalid_json"
       ]
     },
+    "POST /api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/responses/v2/control_receipt.rs# Cancellation receipt observation uses the original intent and current resource authorization.",
+      "required_problems": [
+        "authentication_required",
+        "response_not_found",
+        "invalid_idempotency_key",
+        "invalid_control_request"
+      ]
+    },
     "GET /api/v2/commands/{command_id}": {
       "classification": "openapi",
       "source": "api/crates/layer1-public/src/responses/v2/controls.rs# Additive response controls and safe command polling use core authorization and exact retained intent.",
@@ -2827,14 +2840,6 @@
         "temporarily_unavailable",
         "permission_denied",
         "creation_cancellation_unavailable"
-      ]
-    },
-    "POST /api/v1/agent-lifecycle/{id}/verify-repository": {
-      "classification": "openapi",
-      "source": "api/crates/layer1-public/src/rest/agents/repository_recovery.rs# Owner-scoped repository recovery with a durable wait version.",
-      "required_problems": [
-        "not_authenticated",
-        "permission_denied"
       ]
     },
     "GET /api/v1/bots/connections": {

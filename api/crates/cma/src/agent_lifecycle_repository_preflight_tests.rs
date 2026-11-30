@@ -273,6 +273,3 @@ async fn repository_preflight_waits_for_repair_before_refusing_and_pins_connecte
     }
     database.drop().await.unwrap();
 }
-
-#[path = "agent_lifecycle_repository_recovery_tests.rs"]
-mod recovery;
