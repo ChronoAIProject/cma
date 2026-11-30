@@ -289,6 +289,8 @@ export function StringList({
   max = 64,
   requiredItems = false,
   validationMessage,
+  itemValidationMessage,
+  itemMaxLength,
 }: {
   path?: string;
   label: string;
@@ -297,6 +299,8 @@ export function StringList({
   max?: number;
   requiredItems?: boolean;
   validationMessage?: string;
+  itemValidationMessage?: (item: string, index: number) => string | undefined;
+  itemMaxLength?: number;
 }) {
   const errorId = useId();
   const serverError = useServerFieldError(useValidationPath(path));
@@ -315,6 +319,8 @@ export function StringList({
             required={requiredItems}
             label={`${label} ${index + 1}`}
             value={item}
+            maxLength={itemMaxLength}
+            validationMessage={itemValidationMessage?.(item, index)}
             onChange={(next) => onChange(value.map((v, i) => (i === index ? next : v)))}
           />
           <Button
