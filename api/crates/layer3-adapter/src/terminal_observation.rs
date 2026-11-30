@@ -112,14 +112,6 @@ impl Correlation {
     }
 
     pub fn terminal(update: &ConversationUpdate) -> Option<Self> {
-        Self::from_update(update, true)
-    }
-
-    pub(crate) fn retained_terminal(update: &ConversationUpdate) -> Option<Self> {
-        Self::from_update(update, false)
-    }
-
-    fn from_update(update: &ConversationUpdate, allow_local: bool) -> Option<Self> {
         let delivery = update.delivery();
         match delivery.effect? {
             ConversationUpdate::TurnEndedForPrompt { prompt_id, .. }
@@ -129,24 +121,19 @@ impl Correlation {
                 0,
             )),
             ConversationUpdate::TurnEnded(_) | ConversationUpdate::Failed { .. } => {
-                // A legacy delivery without an exact prompt starts a local
-                // observation. Only the recorder can associate its durable turn.
-                match delivery.receipt {
-                    Some(receipt) => Some(Self::digest(
-                        b"cma-terminal-native-output-v1",
-                        receipt.source.stream_id.as_bytes(),
-                        receipt.source.cursor,
-                    )),
-                    None if allow_local => Some(Self::digest(
-                        b"cma-terminal-local-v1",
-                        uuid::Uuid::new_v4().as_bytes(),
-                        0,
-                    )),
-                    None => None,
-                }
+                let source = &delivery.receipt?.source;
+                Some(Self::digest(
+                    b"cma-terminal-native-output-v1",
+                    source.stream_id.as_bytes(),
+                    source.cursor,
+                ))
             }
             _ => None,
         }
+    }
+
+    pub(crate) fn retained_terminal(update: &ConversationUpdate) -> Option<Self> {
+        Self::terminal(update)
     }
 }
 
@@ -198,6 +185,7 @@ impl Observer {
     fn new(build: &'static str) -> Self {
         Self {
             build,
+            // One incarnation per service process, independent of delivery retries.
             process: uuid::Uuid::new_v4(),
             started: Instant::now(),
             stages: Mutex::new(StageBudget::default()),
@@ -283,6 +271,40 @@ pub fn active() -> Option<&'static Observer> {
     OBSERVER
         .get()
         .filter(|_| tracing::enabled!(target: "cma::agent_output::terminal", tracing::Level::DEBUG))
+}
+
+#[cfg(test)]
+#[test]
+fn terminal_replay_requires_a_prompt_or_a_retained_source() {
+    use crate::{PromptResponse, RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate};
+
+    let terminal =
+        ConversationUpdate::TurnEnded(PromptResponse::new(crate::TurnStopReason::EndTurn));
+    assert_eq!(Correlation::terminal(&terminal), None);
+    let (ack, _receiver) = tokio::sync::mpsc::channel(1);
+    let source = |stream: &str, cursor| RuntimeOutputSource {
+        stream_id: stream.to_owned(),
+        cursor,
+        native_conversation_id: "fixture".into(),
+        payload_sha256: "a".repeat(64),
+    };
+    let delivery = |stream, cursor| ConversationUpdate::RuntimeOutput {
+        receipt: RuntimeOutputReceipt::new(source(stream, cursor), ack.clone()),
+        update: Some(RuntimeOutputUpdate::new(terminal.clone(), true)),
+    };
+    let retained = Correlation::terminal(&delivery("fixture-stream", 15)).unwrap();
+    assert_eq!(
+        Correlation::terminal(&delivery("fixture-stream", 15)),
+        Some(retained)
+    );
+    assert_ne!(
+        Correlation::terminal(&delivery("fixture-stream", 16)),
+        Some(retained)
+    );
+    assert_ne!(
+        Correlation::terminal(&delivery("other-stream", 15)),
+        Some(retained)
+    );
 }
 
 #[cfg(test)]
