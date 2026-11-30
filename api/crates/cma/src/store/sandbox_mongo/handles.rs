@@ -141,6 +141,7 @@ impl MongoSandboxStore {
             sandbox_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),
             access_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),
             agent_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),
+            agent_command_admitted: None,
             agent_parent_ready: std::sync::Arc::new(tokio::sync::Notify::new()),
             agent_turn_terminal: tokio::sync::broadcast::channel(128).0,
         }
