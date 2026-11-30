@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -24,6 +24,19 @@ const channel: Channel = {
   },
 };
 afterEach(() => vi.restoreAllMocks());
+
+function configurationViewport(narrow: boolean) {
+  const query = Object.assign(new EventTarget(), { matches: narrow });
+  const matchMedia = window.matchMedia.bind(window);
+  vi.spyOn(window, 'matchMedia').mockImplementation((media) =>
+    media === '(max-width: 720px)' ? (query as unknown as MediaQueryList) : matchMedia(media),
+  );
+  return (matches: boolean) => {
+    query.matches = matches;
+    act(() => query.dispatchEvent(new Event('change')));
+  };
+}
+
 function Editor() {
   const [value, setValue] = useState('');
   const [extra, setExtra] = useState(false);
@@ -134,7 +147,35 @@ it.each([
   expect(screen.getByText('Group rule').nextElementSibling).toHaveTextContent(expected!);
 });
 
+it('observes configuration navigation only while it is a horizontal strip', () => {
+  const resize = configurationViewport(false);
+  const observe = vi.spyOn(ResizeObserver.prototype, 'observe');
+  const disconnect = vi.spyOn(ResizeObserver.prototype, 'disconnect');
+  render(
+    <NodeInspector channel={channel} id="responsive" selection={{ kind: 'channel' }}>
+      <Editor />
+    </NodeInspector>,
+  );
+  const nav = screen.getByRole('navigation', { name: 'Configuration sections' });
+  const overview = within(nav).getByRole('button', { name: 'Overview' });
+  expect(observe).not.toHaveBeenCalledWith(nav);
+  expect(observe).not.toHaveBeenCalledWith(overview);
+
+  resize(true);
+  expect(observe).toHaveBeenCalledWith(nav);
+  expect(observe).toHaveBeenCalledWith(overview);
+
+  const instances = observe.mock.contexts.filter(
+    (_, index) => observe.mock.calls[index]?.[0] === nav,
+  );
+  const observer = instances.at(-1);
+  expect(observer).toBeDefined();
+  resize(false);
+  expect(disconnect.mock.contexts).toContain(observer);
+});
+
 it('reveals the active configuration section nav button when opening via Activity and switching sections on narrow viewports', async () => {
+  configurationViewport(true);
   const layout = stubHorizontalStripLayout({
     containerSelector: '.channel-config-nav',
     left: 17,

@@ -66,6 +66,7 @@ impl Probe {
             parent_ready: Arc::new(Notify::new()),
             ownership_acquired: Arc::new(Notify::new()),
             event_driven_reconciliation: false,
+            pace_idle_reconciliation: false,
             resume_reconciliation: false,
         }
     }
