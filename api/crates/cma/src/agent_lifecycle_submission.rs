@@ -362,6 +362,22 @@ pub(crate) async fn replay_case(
                 assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap()["id"], id);
             }
             assert_eq!(rows.count_documents(doc! {}).await.unwrap(), 1);
+            let elected = rows.find_one(doc! { "_id": id }).await.unwrap().unwrap();
+            let scope = layer2_core::operation_keys::DeterministicKeyTree::ingress_scope_key(
+                owner.as_str(),
+                "create_agent_lifecycle",
+                "replay-storm",
+            );
+            assert_eq!(elected.get_str("ingress_scope").unwrap(), scope);
+            assert_eq!(
+                elected.get_str("payload_sha256").unwrap(),
+                payload_digest(&serde_json::from_str(body).unwrap()).unwrap(),
+            );
+            assert!(operations
+                .read_for_owner(&SubjectId::new("other-owner"), id)
+                .await
+                .unwrap()
+                .is_none());
             assert!(operations.claim(id).await.unwrap().is_some());
             assert!(operations.claim(id).await.unwrap().is_none());
         }
@@ -414,6 +430,14 @@ pub(crate) async fn replay_case(
                     .unwrap();
                 let (status, bytes) = record.terminal_receipt().unwrap().unwrap();
                 let expected = (StatusCode::from_u16(status).unwrap(), bytes);
+                assert_eq!(
+                    expected.0,
+                    if success {
+                        StatusCode::OK
+                    } else {
+                        StatusCode::CONFLICT
+                    }
+                );
                 assert_eq!(post(facades[1].clone(), key, body).await, expected);
                 assert_eq!(post(facades[2].clone(), key, body).await, expected);
                 assert!(operations.claim(id).await.unwrap().is_none());
