@@ -135,7 +135,7 @@ async fn public_control_admits_and_recovers_after_execution_observed() {
 async fn public_service(
     store: &Arc<MongoSandboxStore>,
     agent: &Agent,
-) -> (AgentCommandService, CallerContext) {
+) -> (Arc<AgentCommandService>, CallerContext) {
     let parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let workspace = ready_workspace(&parent, agent.workspace_id.as_str(), "project");
     let (mut worktree, _) = worktree_and_agent(&parent.id);
