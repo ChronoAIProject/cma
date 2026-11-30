@@ -1,13 +1,12 @@
 //! Compose CMAEG and drain turns, deliveries and connections on termination.
-use std::{future::IntoFuture, net::SocketAddr, sync::Arc};
-use tokio::sync::oneshot;
-use tower_http::{catch_panic::CatchPanicLayer, limit::RequestBodyLimitLayer};
-
 use crate::{
     connections, console, delivery, http, ingress, interactions, media, providers,
     router_with_state, service_auth, telegram, telemetry, tools, turns, Config,
     REQUEST_BODY_LIMIT_BYTES,
 };
+use std::{future::IntoFuture, net::SocketAddr, sync::Arc};
+use tokio::sync::oneshot;
+use tower_http::{catch_panic::CatchPanicLayer, limit::RequestBodyLimitLayer};
 
 /// Compose CMAEG from `config` and run it until a process termination signal arrives.
 #[allow(clippy::too_many_arguments)]
@@ -33,6 +32,7 @@ pub(crate) async fn serve(
     consumer_interactions: bool,
     telegram_effects: bool,
     telegram_media_effects: bool,
+    delivery_idle_wait: bool,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let replicas = crate::replicas::config::Config::from_env()?;
     config.console.validate_replica_mode(replicas.enabled)?;
@@ -149,7 +149,7 @@ pub(crate) async fn serve(
             transformer,
         },
     )?;
-    let delivery_engine = delivery::engine::DeliveryEngine::start_observed(
+    let delivery_engine = delivery::engine::DeliveryEngine::start_configured(
         outcomes,
         state.master_keys.clone(),
         delivery::relay_client::RelayClient::new(
@@ -206,7 +206,7 @@ pub(crate) async fn serve(
         config.delivery.clone(),
         tracker.clone(),
         custom_delivery.clone(),
-        observers.activity.clone(),
+        delivery::engine::ObservedDelivery::new(observers.activity.clone(), delivery_idle_wait),
     );
     let routed = crate::serve_routed::compose(
         &config,

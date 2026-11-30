@@ -198,6 +198,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         consumer_interactions,
         telegram_effects,
         telegram_media_effects,
+        config::delivery_idle_wait_from_env()?,
     )
     .await
 }

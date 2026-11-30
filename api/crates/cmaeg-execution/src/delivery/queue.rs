@@ -152,10 +152,15 @@ impl<C> Sender<C> {
 }
 impl<C> Receiver<C> {
     pub async fn recv(&mut self) -> Option<C> {
+        self.recv_with_residence().await.map(|(command, _)| command)
+    }
+    /// Read a command and its elapsed time in the bounded queue.
+    pub async fn recv_with_residence(&mut self) -> Option<(C, std::time::Duration)> {
         let queued = self.0.recv().await?;
+        let residence = queued.residence.started.elapsed();
         metrics::histogram!("cmaeg_delivery_queue_residence_seconds", "stage" => queued.residence.inventory.stage)
-            .record(queued.residence.started.elapsed().as_secs_f64());
-        Some(queued.command)
+            .record(residence.as_secs_f64());
+        Some((queued.command, residence))
     }
     pub fn close(&mut self) {
         self.0.close();

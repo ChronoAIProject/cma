@@ -18,6 +18,21 @@ use std::{
 };
 use tokio::{sync::oneshot, task::JoinHandle};
 pub const WORKERS: usize = 8;
+
+pub(crate) struct ObservedDelivery {
+    observer: Arc<dyn ActivityObserver>,
+    idle_wait_enabled: bool,
+}
+
+impl ObservedDelivery {
+    pub(crate) fn new(observer: Arc<dyn ActivityObserver>, idle_wait_enabled: bool) -> Self {
+        Self {
+            observer,
+            idle_wait_enabled,
+        }
+    }
+}
+
 pub struct DeliveryEngine {
     stop: Option<oneshot::Sender<()>>,
     task: JoinHandle<()>,
@@ -58,13 +73,37 @@ impl DeliveryEngine {
         custom: super::custom::CustomDelivery,
         observer: Arc<dyn ActivityObserver>,
     ) -> Self {
+        Self::start_configured(
+            receiver,
+            keys,
+            relay,
+            config,
+            tracker,
+            custom,
+            ObservedDelivery::new(observer, false),
+        )
+    }
+
+    pub(crate) fn start_configured(
+        receiver: impl Into<queue::Input<DeliveryCommand>>,
+        keys: Arc<MasterKeyRing>,
+        relay: RelayClient,
+        config: DeliveryConfig,
+        tracker: Arc<TurnTracker>,
+        custom: super::custom::CustomDelivery,
+        options: ObservedDelivery,
+    ) -> Self {
+        tracing::info!(
+            idle_wait_enabled = options.idle_wait_enabled,
+            "delivery engine started"
+        );
         let sender = Arc::new(Sender {
             custom,
             keys,
             relay,
             pacing: Pacing::default(),
             consumed: Mutex::new(Default::default()),
-            observer,
+            observer: options.observer,
         });
         let (stop, stopping) = oneshot::channel();
         let task = tokio::spawn(run(
@@ -73,6 +112,7 @@ impl DeliveryEngine {
             sender.clone(),
             config,
             tracker,
+            options.idle_wait_enabled,
         ));
         Self {
             stop: Some(stop),
@@ -107,6 +147,7 @@ async fn run(
     sender: Arc<Sender>,
     config: DeliveryConfig,
     tracker: Arc<TurnTracker>,
+    idle_wait_enabled: bool,
 ) {
     dispatch(
         receiver,
@@ -140,7 +181,15 @@ async fn run(
             };
             key(channel.as_str(), event.as_str(), consumer)[0] as usize % WORKERS
         },
-        move |commands| worker::run(commands, sender.clone(), config.clone(), tracker.clone()),
+        move |commands| {
+            worker::run(
+                commands,
+                sender.clone(),
+                config.clone(),
+                tracker.clone(),
+                idle_wait_enabled,
+            )
+        },
     )
     .await;
 }

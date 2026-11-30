@@ -10,34 +10,74 @@ use crate::{
     DeliveryConfig,
 };
 use std::{collections::HashMap, sync::Arc, time::Duration};
-use tokio::time::Instant;
+use tokio::time::{Instant, Interval, MissedTickBehavior};
 use tracing::Instrument;
 const MAX_EVENTS: usize = 8192;
 const EVENT_RETENTION: Duration = Duration::from_secs(30);
+pub(super) const TIMER_TICKS: &str = "cmaeg_delivery_timer_tick_total";
+pub(super) const TIMER_SENDS: &str = "cmaeg_delivery_timer_send_total";
+pub(super) const IDLE_ENTERS: &str = "cmaeg_delivery_idle_wait_enter_total";
+pub(super) const IDLE_WAKES: &str = "cmaeg_delivery_idle_wait_wake_total";
+const IDLE_COMMAND_LATENCY: &str = "cmaeg_delivery_idle_wait_command_latency_seconds";
+
 pub(super) async fn run(
     mut commands: super::queue::Receiver<DeliveryCommand>,
     sender: Arc<Sender>,
     config: DeliveryConfig,
     tracker: Arc<TurnTracker>,
+    idle_wait_enabled: bool,
 ) {
     // Each event/consumer belongs to one worker; the fixed state cap includes every consumer.
     let mut events = HashMap::<EventKey, EventState>::new();
-    let mut tick = tokio::time::interval(Duration::from_millis(50));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut tick = None;
+    let empty_ticks = metrics::counter!(TIMER_TICKS, "state" => "empty");
+    let active_ticks = metrics::counter!(TIMER_TICKS, "state" => "active");
+    let timer_sends = metrics::counter!(TIMER_SENDS);
+    let idle_enters = metrics::counter!(IDLE_ENTERS);
+    let idle_wakes = metrics::counter!(IDLE_WAKES);
+    let idle_command_latency = metrics::histogram!(IDLE_COMMAND_LATENCY);
     loop {
-        tokio::select! {
-            biased;
-            command = commands.recv() => {
-                let Some(command) = command else { break; };
-                let trace = command.trace();
-                handle(command, &mut events, &sender, &config, &tracker).instrument(trace).await;
+        let command = if idle_wait_enabled && events.is_empty() {
+            // Drop the interval to cancel its armed wake. Only tracked state needs timers.
+            tick = None;
+            idle_enters.increment(1);
+            let Some((command, residence)) = commands.recv_with_residence().await else {
+                break;
+            };
+            idle_wakes.increment(1);
+            idle_command_latency.record(residence.as_secs_f64());
+            Some(command)
+        } else {
+            let tick = tick.get_or_insert_with(delivery_interval);
+            tokio::select! {
+                biased;
+                command = commands.recv() => command,
+                _ = tick.tick(), if !commands.is_closed() => {
+                    if events.is_empty() {
+                        empty_ticks.increment(1);
+                    } else {
+                        active_ticks.increment(1);
+                    }
+                    expire(&mut events);
+                    if timers(&mut events, &sender, &config).await {
+                        timer_sends.increment(1);
+                    }
+                    continue;
+                }
             }
-            _ = tick.tick(), if !commands.is_closed() => {
-                expire(&mut events);
-                timers(&mut events, &sender, &config).await;
-            }
-        }
+        };
+        let Some(command) = command else { break };
+        let trace = command.trace();
+        handle(command, &mut events, &sender, &config, &tracker)
+            .instrument(trace)
+            .await;
     }
+}
+
+fn delivery_interval() -> Interval {
+    let mut tick = tokio::time::interval(Duration::from_millis(50));
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    tick
 }
 async fn handle(
     command: DeliveryCommand,
@@ -380,10 +420,11 @@ async fn timers(
     events: &mut HashMap<EventKey, EventState>,
     sender: &Sender,
     config: &DeliveryConfig,
-) {
+) -> bool {
     for state in events.values_mut() {
         if timer_step(state, sender, config).await {
-            return;
+            return true;
         }
     }
+    false
 }

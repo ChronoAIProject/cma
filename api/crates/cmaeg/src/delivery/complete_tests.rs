@@ -8,6 +8,7 @@ use super::{
 mod commonmark;
 mod destinations;
 mod durable;
+mod idle_wait;
 mod native_lark_control_tests;
 mod native_lark_document_tests;
 mod native_lark_image_replacement_tests;

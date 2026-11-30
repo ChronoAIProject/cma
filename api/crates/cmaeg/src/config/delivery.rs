@@ -31,6 +31,12 @@ pub const CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED: &str = "CMAEG_TELEGRAM_MEDIA_EFF
 pub const CMAEG_ACK_TEXT: &str = "CMAEG_ACK_TEXT";
 pub const CMAEG_HEARTBEAT_MS: &str = "CMAEG_HEARTBEAT_MS";
 pub const CMAEG_FAILURE_TEXT: &str = "CMAEG_FAILURE_TEXT";
+const CMAEG_DELIVERY_IDLE_WAIT_ENABLED: &str = "CMAEG_DELIVERY_IDLE_WAIT_ENABLED";
+
+pub(crate) fn delivery_idle_wait_from_env() -> Result<bool, ConfigError> {
+    super::routing::write_flag(CMAEG_DELIVERY_IDLE_WAIT_ENABLED)
+}
+
 #[derive(Debug, Clone)]
 pub struct DeliveryConfig {
     pub reply_timeout: Duration,
@@ -243,6 +249,20 @@ fn text(name: &'static str, default: String) -> Result<String, ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delivery_idle_wait_requires_explicit_opt_in() {
+        let read = |value: Result<&str, env::VarError>| {
+            super::super::graduated::flag(CMAEG_DELIVERY_IDLE_WAIT_ENABLED, &mut |_| {
+                value.clone().map(str::to_owned)
+            })
+        };
+        assert!(!read(Err(env::VarError::NotPresent)).unwrap());
+        assert!(!read(Ok("false")).unwrap());
+        assert!(read(Ok("true")).unwrap());
+        assert!(read(Ok("TRUE")).is_err());
+        assert!(read(Err(env::VarError::NotUnicode("invalid".into()))).is_err());
+    }
 
     #[test]
     fn whatsapp_interactions_require_explicit_reader_rollout() {
