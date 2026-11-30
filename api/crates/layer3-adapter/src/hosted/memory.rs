@@ -289,6 +289,9 @@ impl HostedBackend for InMemoryHostedBackend {
                 require_credential(runtime, operation)?;
                 process::close_agent(runtime, request)
             }
+            RequestFrame::CloseConfirmedAgentOpen(_) => {
+                refused(operation, "agent_confirmed_open_close_unsupported")
+            }
             RequestFrame::FenceAgentRestart(_) => {
                 return refused(operation, "agent_restart_fence_unsupported");
             }

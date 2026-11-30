@@ -271,6 +271,12 @@ impl Supervisor {
                 Err(error) => error.response(operation),
             };
         }
+        if let RequestFrame::CloseConfirmedAgentOpen(request) = request {
+            return match self.close_confirmed_agent_open(request).await {
+                Ok(receipt) => receipt,
+                Err(error) => error.response(operation),
+            };
+        }
         if let RequestFrame::FenceAgentRestart(request) = request {
             return match self.fence_agent_restart(request).await {
                 Ok(receipt) => ResponseFrame::FenceAgentRestart(receipt),

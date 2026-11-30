@@ -209,6 +209,10 @@ impl FeatureFlags {
                 "CHRONO_AGENT_CLEANUP_CONTINUATION_ENABLED",
             )?,
             owner_agent_restart_enabled: flag(lookup, "CHRONO_OWNER_AGENT_RESTART_ENABLED")?,
+            confirmed_open_close_enabled: flag(
+                lookup,
+                "CHRONO_AGENT_CONFIRMED_OPEN_CLOSE_ENABLED",
+            )?,
             owner_stop_settlement_enabled: flag(
                 lookup,
                 "CHRONO_AGENT_OWNER_STOP_SETTLEMENT_ENABLED",

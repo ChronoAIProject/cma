@@ -211,6 +211,38 @@ fn validate_mutation(
     retired_process_absent: bool,
 ) -> Result<(), SandboxStoreError> {
     validate_common(current, current_worktree, actual_last_seq, mutation)?;
+    if current.work.step == AgentWorkStep::FenceInteraction
+        && mutation.agent.work.step == AgentWorkStep::PublishStopped
+    {
+        validate_position(current, current_worktree, retired_process_absent)?;
+        validate_histories(current, &mutation.agent, &mutation.appended_at)?;
+        let mut expected = current.clone();
+        expected
+            .complete_confirmed_initial_open_close(
+                &mutation.holder,
+                mutation.fence,
+                mutation.appended_at.clone(),
+            )
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        if mutation.agent != expected
+            || mutation.worktree.is_some()
+            || mutation.sandbox_event.is_some()
+            || !matches!(
+                mutation.agent_logs.as_slice(),
+                [
+                    crate::sandbox::AgentLogKind::WorkStepCompleted {
+                        step: AgentWorkStep::FenceInteraction
+                    },
+                    crate::sandbox::AgentLogKind::WorkStepCompleted {
+                        step: AgentWorkStep::CloseProcess
+                    },
+                ]
+            )
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        return Ok(());
+    }
     if current.work.step == AgentWorkStep::RestartConversation
         && mutation.agent.status == AgentStatus::Ready
     {

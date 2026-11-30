@@ -188,6 +188,7 @@ impl Supervisor {
             )),
             RequestFrame::ProveAgentProcessClosed(_)
             | RequestFrame::FenceAgentRestart(_)
+            | RequestFrame::CloseConfirmedAgentOpen(_)
             | RequestFrame::WorkspaceRemovalSupport(_)
             | RequestFrame::ReconcileWorkspaceRemoval(_)
             | RequestFrame::RuntimeStatus(_)

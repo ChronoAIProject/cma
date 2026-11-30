@@ -454,6 +454,7 @@ fn request_capacity_class(request: &RequestFrame) -> RuntimeWorkloadClass {
         | RequestFrame::RemoveAgentHome(_)
         | RequestFrame::CloseAgent(_)
         | RequestFrame::FenceAgentRestart(_)
+        | RequestFrame::CloseConfirmedAgentOpen(_)
         | RequestFrame::Checkpoint(_)
         | RequestFrame::CheckpointForTeardown(_)
         | RequestFrame::ResumeCheckpointWriters(_)
