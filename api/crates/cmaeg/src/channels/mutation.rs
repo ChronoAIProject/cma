@@ -67,7 +67,9 @@ impl Reservation {
         let mut desired = intent.desired.clone();
         desired.mutation = None;
         let mut completed = Vec::new();
-        let held = records.channel_mutation_custody() || current.mutation.is_some();
+        let held = records.channel_mutation_custody()
+            || current.mutation.is_some()
+            || super::update_replay::Replay::is_keyed_fingerprint(&intent.fingerprint);
         if let Some(previous) = &current.mutation {
             if previous.operation != intent.operation
                 || previous.original_version != intent.expected_version
