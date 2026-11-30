@@ -126,12 +126,14 @@ pub(super) async fn assert_other_workspace_preserved(
 pub(super) struct RepositoryConnection {
     state: Mutex<ServiceRequirementState>,
     observed: Mutex<Vec<ServiceRequirementState>>,
+    discover_missing: bool,
 }
 impl RepositoryConnection {
-    pub(super) fn new() -> Arc<Self> {
+    pub(super) fn new(discover_missing: bool) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(ServiceRequirementState::Missing),
             observed: Mutex::new(Vec::new()),
+            discover_missing,
         })
     }
     pub(super) fn prerequisite(self: &Arc<Self>) -> Arc<dyn SandboxCredentialPrerequisite> {
@@ -155,11 +157,12 @@ impl RepositoryConnection {
             ServiceRequirementState::Unknown,
         ] {
             *self.state.lock().unwrap() = state;
-            let (_, replay) = create(service, input, "default-environment-task").await;
-            assert_eq!(replay["id"], receipt["id"]);
+            // Recovery must publish the initial missing state via background discovery.
+            if state != ServiceRequirementState::Missing || !self.discover_missing {
+                let (_, replay) = create(service, input, "default-environment-task").await;
+                assert_eq!(replay["id"], receipt["id"]);
+            }
             let mut last_operation = Value::Null;
-            // A timed-out renewal leaves its 90-second claim intact. Allow the
-            // real discovery loop to reclaim it before asserting publication.
             let waited = tokio::time::timeout(Duration::from_secs(120), async {
                 loop {
                     let operation: Value = serde_json::from_str(
@@ -169,6 +172,7 @@ impl RepositoryConnection {
                     if operation["status"] == "waiting_for_connection"
                         && self.observed.lock().unwrap().contains(&state)
                     {
+                        assert_eq!(operation["id"], receipt["id"]);
                         assert!(operation["agent_id"].is_null());
                         assert_eq!(operation["connection"]["services"], json!(["api-github"]));
                         break;

@@ -201,6 +201,7 @@ async fn campaign(admin: &Client, name: &str) {
     segments::schema::migrate(&admin.database(name))
         .await
         .unwrap();
+    crate::store::schema::floor_indexes::prepare_test_database(&admin.database(name)).await;
     let store = MongoSandboxStore::open(admin, name).await.unwrap();
     let (client, app, original_session) = uncertain::observed_client_for("tc040").await;
     let failing = MongoSandboxStore::open(&client, name).await.unwrap();

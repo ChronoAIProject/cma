@@ -15,6 +15,7 @@ it('reads current owner-visible defaults and omits private extensions', async ()
   await expect(t.client.readDefaults()).resolves.toEqual(defaults);
   expect(t.calls[0]?.url).toBe('https://cma.example.test/api/v1/defaults');
   expect(t.calls[0]?.init.credentials).toBe('include');
+  expect(t.calls[0]?.init.cache).toBe('no-store');
 });
 
 it.each([undefined, null, 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])(

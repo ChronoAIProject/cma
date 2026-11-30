@@ -126,6 +126,7 @@ export class Authentication {
     return target;
   }
 
+  /** Open the browser sign-out confirmation. */
   logoutUrl(): string {
     return urlOf(this.config, '/auth/logout');
   }

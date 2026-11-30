@@ -57,8 +57,8 @@ it.each([
   ['active detail with no observation', 'active', undefined, 'Ready', true],
   ['pausing detail with no observation', 'pausing', undefined, 'Pausing', false],
 ] as const)(
-  'uses one parent state for the header and current-turn artwork with %s',
-  async (_name, parentStatus, progressObservation, label, showArtwork) => {
+  'uses one parent state for the header, current-turn progress with %s',
+  async (_name, parentStatus, progressObservation, label, showProgress) => {
     const detail = { ...AGENT_DETAIL, sandbox: { ...AGENT_DETAIL.sandbox, status: parentStatus } };
     const client = agentClient();
     const model = controller(
@@ -79,7 +79,11 @@ it.each([
 
     const header = within(screen.getByRole('banner'));
     expect(await header.findByText(label, { exact: true })).toBeVisible();
-    expect(Boolean(container.querySelector('.turn-activity .agent-mascot'))).toBe(showArtwork);
+    const progress = screen.queryByRole('region', { name: 'What the agent is working through' });
+    expect(Boolean(progress)).toBe(showProgress);
+    expect(screen.queryByRole('region', { name: 'Agent activity' })).not.toBeInTheDocument();
+    expect(container.querySelector('.active-thinking .agent-mascot')).toBeNull();
+    if (progress) expect(within(progress).getByText('Working')).toBeVisible();
   },
 );
 
@@ -121,7 +125,8 @@ it('keeps a paused Agent consistent while the first parent read is pending', asy
   expect(model?.progressObservation).toBeUndefined();
   const expectPaused = () => {
     expect(within(screen.getByRole('banner')).getByText('Paused', { exact: true })).toBeVisible();
-    expect(container.querySelector('.turn-activity')).toBeNull();
+    expect(container.querySelector('.active-thinking')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Agent activity' })).not.toBeInTheDocument();
   };
   expectPaused();
   expect(model?.inputAvailability.allowed).toBe(false);

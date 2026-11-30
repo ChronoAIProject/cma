@@ -41,6 +41,7 @@ async fn opened_stores_share_the_one_released_runtime_authority() {
             initial_settings: Default::default(),
             released: Some(released.clone()),
             runtime_pointer_required: false,
+            startup_document_containment: false,
         },
     )
     .await

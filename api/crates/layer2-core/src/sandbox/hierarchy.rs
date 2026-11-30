@@ -230,7 +230,10 @@ impl HierarchyReadError {
                     R::Access(A::RevalidationRequired) | R::Membership(_) => {
                         "organization_authority_unavailable"
                     }
-                    R::Store(S::Unavailable | S::Corrupt) => "resource_access_unavailable",
+                    R::OwnerAgentSandboxMissing
+                    | R::Store(S::Unavailable | S::Corrupt | S::AgentSandboxAbsent(_)) => {
+                        "resource_access_unavailable"
+                    }
                 }
             }
             Self::Forbidden => "forbidden",

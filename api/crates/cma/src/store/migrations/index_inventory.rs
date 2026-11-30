@@ -12,19 +12,36 @@ pub(super) async fn strict_pending(
     collection: &str,
     desired: &Document,
 ) -> Result<Vec<Document>> {
+    strict_pending_if_present(database, collection, desired)
+        .await?
+        .ok_or("Query index inventory unavailable")
+}
+
+pub(in crate::store) async fn strict_pending_if_present(
+    database: &Database,
+    collection: &str,
+    desired: &Document,
+) -> Result<Option<Vec<Document>>> {
     let response = database
         .run_command(doc! {
             "listIndexes": collection,
             "cursor": {"batchSize": 64},
             "maxTimeMS": 5000_i32,
         })
-        .await
-        .map_err(|_| "Query index inventory unavailable")?;
+        .await;
+    let response = match response {
+        Ok(response) => response,
+        Err(error) if matches!(&*error.kind, mongodb::error::ErrorKind::Command(command) if command.code == 26) =>
+        {
+            return Ok(None);
+        }
+        Err(_) => return Err("Query index inventory unavailable"),
+    };
     crate::store::agent_log_segments::capture::preview_budget::catalog_response(&response)?;
-    strict_missing(&entries(&response)?, desired)
+    strict_missing(&entries(&response)?, desired).map(Some)
 }
 
-pub(super) fn entries(response: &Document) -> Result<Vec<Document>> {
+pub(in crate::store) fn entries(response: &Document) -> Result<Vec<Document>> {
     let cursor = response
         .get_document("cursor")
         .map_err(|_| "Query index cursor malformed")?;

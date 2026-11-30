@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { UsageOwnerAllocation } from '@cma/client';
 import type { Metric, MetricsClient } from './model';
-import { metricsFailure, type MetricsFailure } from './failure';
+import { invalidatesUsageReport, metricsFailure, type MetricsFailure } from './failure';
 import { usageRequest } from './request';
 
 interface PageState {
@@ -34,8 +34,7 @@ export function useOwnerAllocations(
       request.current ||
       previous.next === null ||
       (previous.error?.retryAt ?? 0) > Date.now() ||
-      previous.error?.denied ||
-      previous.error?.expired
+      invalidatesUsageReport(previous.error)
     )
       return;
     const controller = new AbortController();
@@ -71,7 +70,7 @@ export function useOwnerAllocations(
           const failure = metricsFailure(error);
           setCache((old) => ({
             ...old,
-            [metric]: { ...(failure.denied || failure.expired ? empty : previous), error: failure },
+            [metric]: { ...(invalidatesUsageReport(failure) ? empty : previous), error: failure },
           }));
         }
       })
