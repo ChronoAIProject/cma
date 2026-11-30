@@ -48,6 +48,9 @@ fn terminal_failure_closes_compute_at_failure_and_keeps_retained_disk() {
         }
     );
     assert_eq!(value.runtime, runtime);
+    assert!(observe(Some(&failed), &value, 2, &at(60), false)
+        .unwrap()
+        .is_none());
     let (checkpoint, interval) = observe(Some(&failed), &value, 2, &at(120), true)
         .unwrap()
         .unwrap();

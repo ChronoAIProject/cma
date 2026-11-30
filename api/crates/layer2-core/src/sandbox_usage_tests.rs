@@ -39,6 +39,9 @@ fn sandbox_usage_start_pause_resume_terminate_counts_runtime_intervals_once() {
         .unwrap();
     assert_eq!(event.kind, UsageEventKind::Paused);
     assert_eq!(paused.totals.uptime_seconds, 60);
+    assert!(observe(Some(&paused), &value, 4, &at(70), false)
+        .unwrap()
+        .is_none());
     assert_eq!(
         paused.totals_at(timestamp(&at(100)).unwrap()).unwrap(),
         paused.totals
