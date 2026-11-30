@@ -127,6 +127,10 @@ impl Supervisor {
 }
 
 impl Supervisor {
+    pub(crate) fn boot_id(&self) -> &str {
+        &self.boot_id
+    }
+
     pub(crate) fn desktop_state(&self) -> Option<crate::desktop_process::DesktopState> {
         self.desktop_process
             .as_ref()
@@ -268,6 +272,12 @@ impl Supervisor {
         if let RequestFrame::ProveAgentProcessClosed(proof) = request {
             return match self.prove_agent_process_closed(proof).await {
                 Ok(proof) => ResponseFrame::ProveAgentProcessClosed(proof),
+                Err(error) => error.response(operation),
+            };
+        }
+        if let RequestFrame::CloseConfirmedAgentOpen(request) = request {
+            return match self.close_confirmed_agent_open(request).await {
+                Ok(receipt) => receipt,
                 Err(error) => error.response(operation),
             };
         }

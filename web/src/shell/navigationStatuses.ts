@@ -60,9 +60,7 @@ export function sandboxNavigation<T>(
     }
     if (
       group === 'hidden' ||
-      (filter !== 'all' &&
-        status !== filter &&
-        !(filter === 'failed' && group === 'needs_attention'))
+      (filter !== 'all' && (group === 'needs_attention' ? filter !== 'failed' : status !== filter))
     )
       continue;
     byId.get(filter === 'all' ? group : filter)?.items.push(item);

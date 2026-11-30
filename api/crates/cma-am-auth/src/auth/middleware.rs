@@ -16,7 +16,9 @@ use layer2_core::dependency_diagnostics::{
     self as diagnostics, Dependency, Failure, Operation, Reason,
 };
 
+mod ambient_routes;
 mod failure_diagnostics;
+use ambient_routes::bypasses_ambient_auth;
 
 pub async fn attach_subject(
     state: State<Arc<AuthState>>,
@@ -25,7 +27,12 @@ pub async fn attach_subject(
 ) -> Response {
     let account_route = request.uri().path() == "/api/v1/account/deletion"
         && matches!(request.method().as_str(), "GET" | "POST");
+    let runtime_switch_route =
+        layer1_public::rest::admin::runtime_switches::matches_path(request.uri().path());
     let mut response = attach_subject_inner(state, request, next).await;
+    if runtime_switch_route {
+        layer1_public::rest::admin::runtime_switches::private_response(&mut response);
+    }
     if account_route {
         response.headers_mut().insert(
             axum::http::header::CACHE_CONTROL,
@@ -283,6 +290,18 @@ async fn attach_subject_inner(
         if let Some(authority) = owner_session {
             request.extensions_mut().insert(authority);
         }
+        if layer1_public::rest::admin::runtime_switches::matches_path(request.uri().path())
+            && resolved
+                .delegated_credential
+                .as_deref()
+                .is_some_and(|token| !super::bearer::permits_personal_authority(token))
+        {
+            return layer1_public::rest::worker_credentials::failure(
+                StatusCode::FORBIDDEN,
+                "runtime_switch_forbidden",
+                "Runtime settings require an operator acting on their own behalf.",
+            );
+        }
         if let Some(value) = resolved.delegated_credential {
             request
                 .extensions_mut()
@@ -427,63 +446,6 @@ pub fn store_failure() -> Response {
         })),
     )
         .into_response()
-}
-
-fn bypasses_ambient_auth(path: &str) -> bool {
-    // Recovery routes validate their own authority without requiring an old login.
-    if matches!(
-        path,
-        "/auth/signup-options"
-            | "/auth/login"
-            | "/auth/callback"
-            | super::service_authorization::CALLBACK_PATH
-            | "/auth/logout"
-            | "/.well-known/agent-card.json"
-    ) {
-        return true;
-    }
-    let Some(path) = path.strip_prefix('/') else {
-        return false;
-    };
-    let entry = path.split('/').collect::<Vec<_>>();
-    if matches!(entry.as_slice(),
-        ["api", "v1", "triggers", "public", public_id, "entry-intent"]
-            if !public_id.is_empty())
-        || matches!(entry.as_slice(),
-            ["api", "v1", "triggers", "public", public_id, "open", placement_id]
-                if !public_id.is_empty() && !placement_id.is_empty())
-    {
-        return true;
-    }
-    let mut segments = path.split('/');
-    matches!(
-        (
-            segments.next(),
-            segments.next(),
-            segments.next(),
-            segments.next(),
-            segments.next(),
-            segments.next(),
-            segments.next(),
-        ),
-        (
-            Some("api"),
-            Some("v1"),
-            Some("triggers"),
-            Some("public"),
-            Some(public_id),
-            None,
-            None,
-        ) | (
-            Some("api"),
-            Some("v1"),
-            Some("triggers"),
-            Some("public"),
-            Some(public_id),
-            Some("badge.svg"),
-            None,
-        ) if !public_id.is_empty()
-    )
 }
 
 #[cfg(test)]

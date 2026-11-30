@@ -18,7 +18,7 @@ const CATALOGUES: &[&str] = &[
     "trigger_definition_revisions",
 ];
 
-pub(super) fn validate(options: Options) -> Result<TransactionDrainQualification, Error> {
+pub(super) fn validate(options: Options<'_>) -> Result<TransactionDrainQualification, Error> {
     if options.transaction_drain_minimum_secs > MAX_DRAIN_SECONDS {
         return Err(invalid_drain(
             "CHRONO_ACCOUNT_ERASURE_TRANSACTION_DRAIN_SECONDS",
@@ -53,7 +53,7 @@ pub(super) async fn ready(
     db: &Database,
     targets: &[Target<'_>],
     cursor: &mut Cursor,
-    options: Options,
+    options: Options<'_>,
     batch: &mut Batch,
 ) -> Result<bool, Error> {
     let qualification = validate(options)?;

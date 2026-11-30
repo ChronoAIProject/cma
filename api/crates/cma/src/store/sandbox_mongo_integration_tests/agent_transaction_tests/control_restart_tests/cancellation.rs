@@ -15,7 +15,8 @@ pub(super) async fn exercise_dispatched_teardown(
     now: SystemTime,
 ) {
     use layer2_core::sandbox::store::{
-        AgentRestartTeardownPublication, AgentWorkPublicationLineage, AgentWorkPublicationParents,
+        AgentRestartTeardownProof, AgentRestartTeardownPublication, AgentWorkPublicationLineage,
+        AgentWorkPublicationParents,
     };
     let stop = AgentStopRequest {
         target: AgentControlTarget::from(&armed.claimed),
@@ -73,7 +74,7 @@ pub(super) async fn exercise_dispatched_teardown(
     let publication = AgentRestartTeardownPublication {
         claimed: claimed.clone(),
         teardown,
-        acknowledgement,
+        proof: AgentRestartTeardownProof::RuntimeFence(Box::new(acknowledgement)),
         parents: AgentWorkPublicationParents {
             sandbox_revision: sandbox.revision,
             workspace_revision: workspace.revision,
@@ -83,7 +84,9 @@ pub(super) async fn exercise_dispatched_teardown(
         published_at: armed.dispatched_at,
     };
     let mut incorrect = publication.clone();
-    incorrect.acknowledgement.predecessor.runtime.boot_id = "b".repeat(32);
+    if let AgentRestartTeardownProof::RuntimeFence(fence) = &mut incorrect.proof {
+        fence.predecessor.runtime.boot_id = "b".repeat(32);
+    }
     assert_eq!(
         store.publish_agent_restart_teardown(incorrect).await,
         Err(SandboxStoreError::Conflict)
@@ -259,6 +262,27 @@ async fn exercise_cancellation(segmented: bool, delete: bool) {
 }
 
 pub(super) async fn adopt(client: &Client, name: &str, store: &MongoSandboxStore, agent: &Agent) {
+    adopt_with_entry(
+        client,
+        name,
+        store,
+        agent,
+        AgentLogKind::WorkStepCompleted {
+            step: AgentWorkStep::None,
+        },
+        layer2_core::now_rfc3339(),
+    )
+    .await;
+}
+
+pub(super) async fn adopt_with_entry(
+    client: &Client,
+    name: &str,
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    kind: AgentLogKind,
+    appended_at: String,
+) {
     use crate::store::agent_log::log_document;
     for (seq, kind) in [
         (
@@ -323,15 +347,12 @@ pub(super) async fn adopt(client: &Client, name: &str, store: &MongoSandboxStore
         commit_transaction(&mut session).await,
         CommitOutcome::Committed
     ));
-    let kind = AgentLogKind::WorkStepCompleted {
-        step: AgentWorkStep::None,
-    };
     store
         .append_agent_log_keyed(
             &agent.id,
             &AgentLogPublicationIdentity {
                 key: "restart-cancellation-adoption".into(),
-                appended_at: layer2_core::now_rfc3339(),
+                appended_at,
                 fingerprint: publication::request_digest(&kind)
                     .unwrap()
                     .bytes

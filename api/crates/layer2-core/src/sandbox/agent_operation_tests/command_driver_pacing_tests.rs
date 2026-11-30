@@ -67,7 +67,7 @@ async fn worker_dispatched_cooldown_and_head_fallback_preserve_full_reconciliati
                 &agent.id,
                 3,
                 &mut AgentMessageAssembly::default(),
-                ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+                &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
                 crate::now_rfc3339(),
             )
             .await

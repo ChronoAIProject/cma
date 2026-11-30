@@ -26,6 +26,9 @@ impl Supervisor {
             RequestFrame::WriteAgentFile(r) => {
                 Some((&r.sandbox_id, r.runtime_generation, &r.boot_id))
             }
+            RequestFrame::RenameAgentFile(r) => {
+                Some((&r.sandbox_id, r.runtime_generation, &r.boot_id))
+            }
             RequestFrame::DeleteAgentFile(r) => {
                 Some((&r.sandbox_id, r.runtime_generation, &r.boot_id))
             }
@@ -82,6 +85,9 @@ impl Supervisor {
             }
             RequestFrame::WriteAgentFile(request) => Ok(ResponseFrame::WriteAgentFile(
                 crate::agent_filesystem::write(&self.config, request)?,
+            )),
+            RequestFrame::RenameAgentFile(request) => Ok(ResponseFrame::RenameAgentFile(
+                crate::agent_filesystem::rename_file(&self.config, request)?,
             )),
             RequestFrame::DeleteAgentFile(request) => Ok(ResponseFrame::DeleteAgentFile(
                 crate::agent_filesystem::delete(&self.config, request)?,
@@ -182,6 +188,7 @@ impl Supervisor {
             )),
             RequestFrame::ProveAgentProcessClosed(_)
             | RequestFrame::FenceAgentRestart(_)
+            | RequestFrame::CloseConfirmedAgentOpen(_)
             | RequestFrame::WorkspaceRemovalSupport(_)
             | RequestFrame::ReconcileWorkspaceRemoval(_)
             | RequestFrame::RuntimeStatus(_)

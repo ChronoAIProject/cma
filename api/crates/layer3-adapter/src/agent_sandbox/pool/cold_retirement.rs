@@ -1,11 +1,10 @@
 //! Cold definitions can retire only while they have no target or dependants.
 use super::{
-    api_error, management, rejected, retirement, target_fence, AgentSandboxPools,
-    ColdPoolMutationGuard, NativePoolBinding, NativePoolRetirement, Result,
+    cold_mutation, management, rejected, retirement, target_fence, AgentSandboxPools,
+    ColdPoolMutationGuard, ColdPoolOperation, NativePoolBinding, NativePoolRetirement, Result,
 };
-use kube::api::{DynamicObject, Patch, PatchParams};
+use kube::api::DynamicObject;
 use kube::ResourceExt;
-use serde_json::json;
 use std::collections::BTreeMap;
 
 pub(super) const RETIRING: &str = "cma/native-cold-pool-retiring";
@@ -107,7 +106,9 @@ impl AgentSandboxPools {
             return Ok(false);
         }
         if pool.annotations().contains_key(RETIRING) {
-            return Ok(marked(&pool)? && self.close_admission(binding).await?);
+            return Ok(marked(&pool)?
+                && guard.marker_confirmed(binding).await?
+                && self.close_admission(binding).await?);
         }
         retirement::admitting(&pool)?;
         if pool.metadata.deletion_timestamp.is_some() {
@@ -120,15 +121,18 @@ impl AgentSandboxPools {
         if !self.close_admission(binding).await? || !guard.allows(binding).await? {
             return Ok(false);
         }
-        let patch = json!({"metadata": {
-            "uid": binding.uid,
-            "resourceVersion": version,
-            "annotations": {RETIRING: "true"}
-        }});
-        let result = self
-            .pools
-            .patch(&binding.name, &PatchParams::default(), &Patch::Merge(patch))
-            .await;
+        if !cold_mutation::send(
+            &self.pools,
+            guard,
+            binding,
+            ColdPoolOperation::MarkerPatch,
+            &self.config.namespace,
+            &version,
+        )
+        .await?
+        {
+            return Ok(false);
+        }
         let (_, current) = self.retirement_definitions(binding).await?;
         if let Some(current) = current {
             if check_candidate(binding, &current, created_before)?.is_some() {
@@ -138,7 +142,6 @@ impl AgentSandboxPools {
                 return marked(&current);
             }
         }
-        result.map_err(api_error)?;
         Err(rejected("cold pool retirement marker was not retained"))
     }
 
@@ -147,7 +150,7 @@ impl AgentSandboxPools {
         binding: &NativePoolBinding,
         guard: &dyn ColdPoolMutationGuard,
     ) -> Result<NativePoolRetirement> {
-        if !self.retirement_admitted(binding).await? {
+        if !self.retirement_admitted(binding).await? || !guard.marker_confirmed(binding).await? {
             return Ok(NativePoolRetirement::PendingDrain);
         }
         self.retire_definitions(binding, &[], Some(guard), |binding, pool| {

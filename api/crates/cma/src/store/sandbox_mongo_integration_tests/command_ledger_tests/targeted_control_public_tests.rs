@@ -59,21 +59,14 @@ impl AgentCommandAdmissionAuthority for Authority {
 async fn public_control_admits_and_recovers_after_execution_observed() {
     let (client, name) = database("targeted_public_execution_observed").await;
     let (store, agent, _, source) = composed(&name, &client).await;
-    let parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
-    let workspace = ready_workspace(&parent, agent.workspace_id.as_str(), "project");
-    let (mut worktree, _) = worktree_and_agent(&parent.id);
-    worktree.id = agent.worktree_id.clone();
-    worktree.workspace_id = workspace.id.clone();
-    worktree.agent_id = Some(agent.id.clone());
-    store.create_workspace(workspace).await.unwrap();
-    store.create_worktree(worktree).await.unwrap();
     let store = Arc::new(store);
+    let (service, context) = public_service(&store, &agent).await;
     DurableAgentUpdateRecorder::new(store.clone())
         .record_update(
             &agent.id,
             1,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(ContentChunk::new(
+            &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(ContentChunk::new(
                 ContentBlock::from("working"),
             ))),
             layer2_core::now_rfc3339(),
@@ -84,27 +77,6 @@ async fn public_control_admits_and_recovers_after_execution_observed() {
         .reconcile_command(&source.receipt.envelope.command_id)
         .await
         .unwrap();
-    let context = CallerContext {
-        credential_source: CredentialSource::Retained,
-        caller: Caller::new(
-            agent.owner.clone(),
-            Authorization::new([Capability::UseOwnSandboxes]),
-        ),
-        credential: CredentialContext {
-            issuer: "https://identity.test".into(),
-            subject: agent.owner.clone(),
-            credential_id: "fixture".into(),
-        },
-        actor: ResourceActor::Human {
-            subject: agent.owner.clone(),
-        },
-        memberships: vec![],
-    };
-    let access = Arc::new(ResourceAccessService::new(
-        store.clone(),
-        Arc::new(Authority),
-    ));
-    let service = AgentCommandService::new(store.clone(), access, Arc::new(Authority));
     let observed = service
         .observe_response_controls(
             &context,
@@ -160,5 +132,43 @@ async fn public_control_admits_and_recovers_after_execution_observed() {
     client.database(&name).drop().await.unwrap();
 }
 
+async fn public_service(
+    store: &Arc<MongoSandboxStore>,
+    agent: &Agent,
+) -> (Arc<AgentCommandService>, CallerContext) {
+    let parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+    let workspace = ready_workspace(&parent, agent.workspace_id.as_str(), "project");
+    let (mut worktree, _) = worktree_and_agent(&parent.id);
+    worktree.id = agent.worktree_id.clone();
+    worktree.workspace_id = workspace.id.clone();
+    worktree.agent_id = Some(agent.id.clone());
+    store.create_workspace(workspace).await.unwrap();
+    store.create_worktree(worktree).await.unwrap();
+    let context = CallerContext {
+        credential_source: CredentialSource::Retained,
+        caller: Caller::new(
+            agent.owner.clone(),
+            Authorization::new([Capability::UseOwnSandboxes]),
+        ),
+        credential: CredentialContext {
+            issuer: "https://identity.test".into(),
+            subject: agent.owner.clone(),
+            credential_id: "fixture".into(),
+        },
+        actor: ResourceActor::Human {
+            subject: agent.owner.clone(),
+        },
+        memberships: vec![],
+    };
+    let access = Arc::new(ResourceAccessService::new(
+        store.clone(),
+        Arc::new(Authority),
+    ));
+    let service = AgentCommandService::new(store.clone(), access, Arc::new(Authority));
+    (service, context)
+}
+
+#[path = "targeted_cancel_output_tests.rs"]
+mod cancel_output;
 #[path = "onboarding_first_message_tests.rs"]
 mod onboarding_first_message;

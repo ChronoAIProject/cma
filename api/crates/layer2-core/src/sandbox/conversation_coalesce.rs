@@ -56,36 +56,44 @@ impl AgentMessageAssembly {
         self.output_state.as_ref()?.buffer.as_ref()?.sources.last()
     }
 
+    #[cfg(test)]
+    pub(crate) fn quiet_buffer(&self) -> &QuietOutputBuffer {
+        self.output_state.as_ref().unwrap().buffer.as_ref().unwrap()
+    }
+
     pub(super) fn retain_quiet(
         &mut self,
-        previous: &Self,
+        previous: &mut Self,
         source: &RuntimeOutputSource,
         generation: u64,
         policy: AgentOutputCoalescePolicy,
     ) -> bool {
         let now = Instant::now();
-        let committed_at = previous
-            .output_state
-            .as_ref()
-            .and_then(|state| state.committed_at);
-        let mut buffer = previous
-            .output_state
-            .as_ref()
-            .and_then(|state| state.buffer.clone())
-            .unwrap_or_else(|| QuietOutputBuffer {
-                sources: Vec::new(),
-                generation,
-                // An idle gap does not reset the time since the last durable cursor.
-                deadline: committed_at.unwrap_or(now) + policy.max_age,
-            });
-        buffer.sources.push(source.clone());
-        if buffer.sources.len() >= policy.max_frames || now >= buffer.deadline {
+        let state = previous.output_state.as_deref();
+        let committed_at = state.and_then(|state| state.committed_at);
+        let buffer = state.and_then(|state| state.buffer.as_ref());
+        // An idle gap does not reset the time since the last durable cursor.
+        let deadline = buffer.map_or_else(
+            || committed_at.unwrap_or(now) + policy.max_age,
+            |buffer| buffer.deadline,
+        );
+        let frames = buffer.map_or(0, |buffer| buffer.sources.len());
+        if frames >= policy.max_frames - 1 || now >= deadline {
             return false;
         }
-        self.output_state = Some(Box::new(OutputState {
-            buffer: Some(buffer),
-            committed_at,
-        }));
+        let mut state = previous.output_state.take().unwrap_or_else(|| {
+            Box::new(OutputState {
+                buffer: None,
+                committed_at,
+            })
+        });
+        let buffer = state.buffer.get_or_insert_with(|| QuietOutputBuffer {
+            sources: Vec::new(),
+            generation,
+            deadline,
+        });
+        buffer.sources.push(source.clone());
+        self.output_state = Some(state);
         true
     }
 
@@ -108,11 +116,10 @@ impl RecordInput<'_> {
     ) -> (
         Option<&RuntimeOutputSource>,
         Option<&layer3_adapter::ConversationUpdate>,
-        bool,
     ) {
         match self {
             Self::Update(update, _) => super::output::update_parts(update),
-            Self::Flush(source) => (Some(source), None, false),
+            Self::Flush(source) => (Some(source), None),
         }
     }
     pub fn coalesce(&self) -> bool {
@@ -173,7 +180,7 @@ pub(super) fn replay_state(
 
 pub(super) fn accepted(
     mut recovered: AgentMessageAssembly,
-    previous: &AgentMessageAssembly,
+    previous: &mut AgentMessageAssembly,
     committed: Option<&RuntimeOutputSource>,
     enabled: bool,
 ) -> AgentMessageAssembly {
@@ -183,7 +190,7 @@ pub(super) fn accepted(
             position.stream_id == last.stream_id && position.cursor < last.cursor
         })
     }) {
-        recovered.output_state = previous.output_state.clone();
+        recovered.output_state = previous.output_state.take();
     } else {
         recovered.output_state = enabled.then(|| {
             Box::new(OutputState {
@@ -194,3 +201,7 @@ pub(super) fn accepted(
     }
     recovered
 }
+
+#[cfg(test)]
+#[path = "conversation_coalesce_tests.rs"]
+mod tests;

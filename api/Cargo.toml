@@ -7,6 +7,7 @@ members = [
     "crates/layer4-runtime",
     "crates/cma",
     "crates/cma-am-auth",
+    "crates/cma-runtime-policy",
     "crates/cma-am-mongo-primitives",
     "crates/cma-am-reporting",
     "crates/cma-qualification",
@@ -24,6 +25,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
+license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
@@ -154,6 +156,7 @@ uuid = { version = "1", features = ["v4", "v5", "serde"] }
 vt100 = "0.15"
 zeroize = "1.9.0"
 
+cma-runtime-policy = { path = "crates/cma-runtime-policy" }
 layer2-core = { path = "crates/layer2-core" }
 layer3-adapter = { path = "crates/layer3-adapter" }
 layer1-public = { path = "crates/layer1-public" }

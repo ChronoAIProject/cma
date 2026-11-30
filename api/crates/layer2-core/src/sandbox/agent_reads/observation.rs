@@ -7,7 +7,7 @@ impl AgentReadService {
         &self,
         authorization: &AgentEventStreamAuthorization,
         id: &crate::ids::AgentResponseId,
-    ) -> Result<Arc<super::super::agent_io::AdmittedAgentCommand>, AgentReadError> {
+    ) -> Result<Arc<super::super::agent_observation::ObservedCommand>, AgentReadError> {
         if authorization.observing.is_none() {
             return Err(AgentReadError::NotFound);
         }

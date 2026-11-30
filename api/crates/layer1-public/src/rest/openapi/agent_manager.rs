@@ -93,6 +93,7 @@ const OPERATIONS: &[(&str, &[&str])] = &[
     ("/api/v1/agents/{id}/reply-preview", &["get"]),
     ("/api/v1/agent-share-links/{share_id}/redeem", &["post"]),
     ("/api/v1/agents/{id}/files", &["post", "delete"]),
+    ("/api/v1/agents/{id}/files/rename", &["post"]),
     ("/api/v1/agents/{id}/files/tree", &["get"]),
     ("/api/v1/agents/{id}/files/content", &["get"]),
     ("/api/v1/agents/{id}/files/download", &["get"]),
@@ -153,6 +154,7 @@ const OPERATIONS: &[(&str, &[&str])] = &[
         &["post"],
     ),
     ("/api/v2/agents/{agent_id}/queued-inputs", &["get"]),
+    ("/api/v2/agents/{agent_id}/command-reviews", &["get"]),
     (
         "/api/v2/agents/{agent_id}/responses/{response_id}/queued-input",
         &["post"],

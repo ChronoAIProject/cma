@@ -81,8 +81,8 @@ describe('warm pool runtime sections', () => {
     );
     expect(oldStandard.getByText('cma-runtime · 1.2.3')).toBeVisible();
     expect(oldDesktop.getByText('cma-runtime-omarchy · 2.3.3')).toBeVisible();
-    expect(oldStandard.queryByRole('button', { name: 'Update target' })).toBeNull();
-    expect(oldDesktop.queryByRole('button', { name: 'Update target' })).toBeNull();
+    expect(oldStandard.queryByRole('button', { name: /^Update target/ })).toBeNull();
+    expect(oldDesktop.queryByRole('button', { name: /^Update target/ })).toBeNull();
   });
 
   it('keeps default readiness unknown on an older response with a matching configuration', async () => {
@@ -191,6 +191,7 @@ describe('warm pool runtime sections', () => {
       ...warmPool,
       target_replicas: 0,
       ready_replicas: 0,
+      provider_target_replicas: 0,
       status: 'disabled' as const,
       observed: true,
       error: null,
@@ -230,18 +231,18 @@ describe('warm pool runtime sections', () => {
     const desktopSection = screen.getByRole('region', { name: 'Shared desktop runtime' });
 
     expect(
-      screen.getByRole('table', { name: 'Standard runtime previous pools' }),
+      screen.getByRole('table', { name: 'Standard runtime retained previous templates' }),
     ).not.toBeVisible();
     expect(
-      screen.getByRole('table', { name: 'Shared desktop runtime previous pools' }),
+      screen.getByRole('table', { name: 'Shared desktop runtime retained previous templates' }),
     ).not.toBeVisible();
 
-    await user.click(within(standardSection).getByText('Previous runtime pools (1)'));
-    await user.click(within(desktopSection).getByText('Previous runtime pools (1)'));
+    await user.click(within(standardSection).getByText('Retained previous templates (1)'));
+    await user.click(within(desktopSection).getByText('Retained previous templates (1)'));
 
     for (const name of [
-      'Standard runtime previous pools',
-      'Shared desktop runtime previous pools',
+      'Standard runtime retained previous templates',
+      'Shared desktop runtime retained previous templates',
     ]) {
       expect(screen.getAllByRole('region', { name })).toHaveLength(1);
       expect(screen.getByRole('region', { name })).toBeVisible();

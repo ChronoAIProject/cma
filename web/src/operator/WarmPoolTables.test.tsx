@@ -36,8 +36,8 @@ describe('warm pool tables', () => {
       'active',
     );
     expect(cell(row, 'Provider target')).toHaveTextContent('2');
-    expect(within(cell(row, 'Target')).getByLabelText('Ready Sandbox target')).toHaveValue(3);
-    expect(within(row).getByRole('button', { name: 'Disable pool' })).toBeEnabled();
+    expect(within(cell(row, 'Target')).getByLabelText(/^Ready Sandbox target/)).toHaveValue(3);
+    expect(within(row).getByRole('button', { name: /^Disable pool/ })).toBeEnabled();
     // A settled, observed pool has nothing to say beneath its row.
     expect(table.querySelector('.table__note')).toBeNull();
     expect(screen.getAllByText(/Set a target to 0 to disable spare capacity/)).toHaveLength(1);

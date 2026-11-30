@@ -88,6 +88,17 @@ async fn failure_pacing_does_not_starve_first_work_or_expired_fallback() {
         .unwrap()
         .unwrap();
     assert_eq!(claimed.work.attempts, 0);
+    // PublishConnection caps the fresh claim at 150 seconds. Reclaim it
+    // at expiry so only the paced Agent can become due at second 750.
+    assert_eq!(
+        store.due_agent_work(&stamp(601), 1).await.unwrap(),
+        vec![fresh.id.clone()]
+    );
+    store
+        .claim_agent_work(&fresh.id, "fallback-worker", stamp(601), stamp(1201))
+        .await
+        .unwrap()
+        .unwrap();
     assert!(store
         .due_agent_work(&stamp(749), 1)
         .await

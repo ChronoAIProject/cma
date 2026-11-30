@@ -5,7 +5,7 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder};
 
-mod recorder;
+pub(super) mod recorder;
 mod transport;
 use transport::Policy::{self, Coordinated, Legacy, Shared};
 
@@ -86,7 +86,7 @@ async fn fixture_with_settings(
             &agent.id,
             1,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::Said(layer3_adapter::SessionUpdate::AgentMessageChunk(
+            &ConversationUpdate::Said(layer3_adapter::SessionUpdate::AgentMessageChunk(
                 layer3_adapter::ContentChunk::new("saved prefix".into()),
             )),
             rfc3339_at(h.now),
@@ -406,7 +406,7 @@ async fn recovery_retry_accepts_only_output_progress_of_the_original_claim() {
                 &original.id,
                 1,
                 &mut AgentMessageAssembly::default(),
-                ConversationUpdate::TurnEndedForPrompt {
+                &ConversationUpdate::TurnEndedForPrompt {
                     prompt_id: layer3_adapter::PromptIdentity::new(
                         original.conversation.conversation_id.as_ref().unwrap(),
                         1,

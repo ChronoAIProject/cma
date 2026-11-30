@@ -2,6 +2,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use crate::sandbox::agent_worker::{CapacityRecoveryReconnect, ReconnectAction};
+use layer2_core::sandbox::agent_capacity_recovery::ports::RecoveryError;
 use layer2_core::sandbox::store::{
     AgentConnectionRecoveryCause, AgentConnectionRecoveryOutcome, AgentConnectionRecoveryRequest,
     AgentLifecycleStore, SandboxStoreError,
@@ -35,7 +36,7 @@ pub(crate) trait LiveAgentConnectionLossHandler: Send + Sync {
     ) {
     }
 
-    async fn publication_lost(&self, attachment: LiveAgentAttachmentIdentity) {
+    async fn publication_lost(&self, attachment: LiveAgentAttachmentIdentity, _next_fence: u64) {
         self.connection_lost(attachment).await;
     }
 }
@@ -65,11 +66,11 @@ impl DurableAgentConnectionLossHandler {
 #[async_trait::async_trait]
 impl LiveAgentConnectionLossHandler for DurableAgentConnectionLossHandler {
     async fn connection_lost(&self, attachment: LiveAgentAttachmentIdentity) {
-        self.recover(attachment, false).await;
+        self.recover(attachment, None).await;
     }
 
-    async fn publication_lost(&self, attachment: LiveAgentAttachmentIdentity) {
-        self.recover(attachment, true).await;
+    async fn publication_lost(&self, attachment: LiveAgentAttachmentIdentity, next_fence: u64) {
+        self.recover(attachment, Some(next_fence)).await;
     }
 
     async fn missing_attachment(&self, target: &AgentRuntimeTarget, registry: &LiveAgentRegistry) {
@@ -80,7 +81,7 @@ impl LiveAgentConnectionLossHandler for DurableAgentConnectionLossHandler {
 }
 
 impl DurableAgentConnectionLossHandler {
-    async fn recover(&self, attachment: LiveAgentAttachmentIdentity, publication_only: bool) {
+    async fn recover(&self, attachment: LiveAgentAttachmentIdentity, next_fence: Option<u64>) {
         loop {
             let current = match self.store.get_agent(&attachment.agent_id).await {
                 Ok(Some(agent)) => agent,
@@ -106,20 +107,45 @@ impl DurableAgentConnectionLossHandler {
             if current.conversation.conversation_id.as_deref() != Some(&attachment.conversation_id)
                 || current.conversation.runtime_generation != Some(attachment.runtime_generation)
                 || current.work.next_fence <= attachment.authority_fence
-                // A newer lifecycle claim owns recovery once publication has
-                // completed. Never let its predecessor reschedule that route.
-                || (publication_only
-                    && attachment.authority_fence.checked_add(1)
-                        != Some(current.work.next_fence))
+                // A newer lifecycle claim owns recovery once the previously
+                // held work completes.
+                || next_fence.is_some_and(|expected| current.work.next_fence != expected)
             {
                 return;
             }
             if let Some(recovery) = self.capacity_restart.get() {
                 match recovery.route(&attachment.agent_id).await {
-                    Ok(ReconnectAction::Ordinary) => {}
+                    Ok(ReconnectAction::Ordinary { expected_revision })
+                        if expected_revision == current.revision => {}
+                    Ok(ReconnectAction::Ordinary { .. }) => {
+                        tokio::task::yield_now().await;
+                        continue;
+                    }
                     // Failed/unknown attachment outcomes remain durable and
                     // are retried by the restart sweep. Never reopen or replay.
-                    Ok(ReconnectAction::Recovered | ReconnectAction::Deferred) | Err(_) => return,
+                    Ok(ReconnectAction::Recovered | ReconnectAction::Deferred) => return,
+                    Err(RecoveryError::InvalidEvidence) => {
+                        tracing::error!(
+                            agent_id = %attachment.agent_id,
+                            "agent connection recovery refused invalid capacity recovery evidence"
+                        );
+                        return;
+                    }
+                    Err(RecoveryError::Unavailable) => {
+                        tracing::warn!(
+                            agent_id = %attachment.agent_id,
+                            "agent connection recovery capacity check unavailable"
+                        );
+                        return;
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            agent_id = %attachment.agent_id,
+                            %error,
+                            "agent connection recovery deferred by capacity recovery"
+                        );
+                        return;
+                    }
                 }
             }
             let request = AgentConnectionRecoveryRequest {

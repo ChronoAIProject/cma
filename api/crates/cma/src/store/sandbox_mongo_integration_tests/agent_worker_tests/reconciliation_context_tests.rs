@@ -46,7 +46,7 @@ impl layer2_core::sandbox::AgentUpdateRecorder for IdleRecorder {
         _id: &AgentId,
         _generation: u64,
         _assembly: &mut layer2_core::sandbox::AgentMessageAssembly,
-        _update: layer3_adapter::ConversationUpdate,
+        _update: &layer3_adapter::ConversationUpdate,
         _at: String,
     ) -> Result<
         layer2_core::sandbox::AgentUpdateOutcome,

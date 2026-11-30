@@ -45,7 +45,7 @@ async fn shared_release_fence_catches_up_before_releasing_a_stale_live_batch() {
                 &id,
                 1,
                 &mut AgentMessageAssembly::default(),
-                AgentRuntimeUpdate::Said(
+                &AgentRuntimeUpdate::Said(
                     serde_json::from_value(serde_json::json!({
                         "sessionUpdate": "agent_message_chunk", "messageId": "shared-live",
                         "content": {"type": "text", "text": text}

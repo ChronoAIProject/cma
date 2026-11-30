@@ -4,8 +4,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { AddressedChannel } from './AddressedChannel';
 import { ChannelNodeTests } from './ChannelNodeTests';
 import type { Channel } from './ChannelEditor';
-// Load the real delivery map graph so node clicks follow the live workspace path.
-import './DeliveryFlowCanvas';
+
+// Render the real graph without React's deferred Suspense reveal in jsdom.
+vi.mock('./DeliveryFlow', async () => ({
+  DeliveryFlow: (await import('./DeliveryFlowCanvas')).DeliveryFlowCanvas,
+}));
 
 afterEach(() => {
   vi.useRealTimers();

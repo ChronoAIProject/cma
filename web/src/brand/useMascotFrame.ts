@@ -67,7 +67,9 @@ export function useMascotFrame(
     if (love && (!celebrate || !visible())) return;
 
     const cycle = frameDurations.reduce((total, duration) => total + duration, 0);
-    const limit = Math.min(4000, cycle * (love || action === 'failed' ? 1 : 2));
+    if (cycle <= 0) return;
+    const oneShot = love || action === 'failed';
+    const limit = oneShot ? Math.min(4000, cycle) : Number.POSITIVE_INFINITY;
     let elapsed = 0;
     let started: number | undefined;
     let timer: number | undefined;
@@ -78,19 +80,20 @@ export function useMascotFrame(
       const now = performance.now();
       const time = elapsed + (started === undefined ? 0 : now - started);
       if (!visible() || time >= limit) {
-        elapsed = love ? limit : time;
+        elapsed = oneShot ? (love ? limit : time) : time % cycle;
         started = undefined;
         setSample({ run });
         return;
       }
       started ??= now;
+      const offset = time % cycle;
       let boundary = 0;
       const frame = frameDurations.findIndex((duration) => {
         boundary += duration;
-        return time % cycle < boundary;
+        return offset < boundary;
       });
       setSample({ run, frame });
-      timer = window.setTimeout(sync, Math.ceil(Math.min(limit - time, boundary - (time % cycle))));
+      timer = window.setTimeout(sync, Math.ceil(Math.min(limit - time, boundary - offset)));
     };
     update.current = sync;
     preference.addEventListener('change', sync);
