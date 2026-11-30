@@ -13,31 +13,6 @@ pub(crate) fn for_tag(tag: &str) -> Option<WireOperation> {
         "cache_skill_archive" => WireOperation::CacheSkillArchive,
         "runtime_status" => WireOperation::RuntimeStatus,
         "tool_proxy_status" => WireOperation::ToolProxyStatus,
-        "workspace_removal_support" => WireOperation::WorkspaceRemovalSupport,
-        "reconcile_workspace_removal" => WireOperation::ReconcileWorkspaceRemoval,
-        "install" => WireOperation::Install,
-        "bootstrap_restore" => WireOperation::BootstrapRestore,
-        "prepare_workspace" => WireOperation::PrepareWorkspace,
-        "recover_workspace_prepare" => WireOperation::RecoverWorkspacePrepare,
-        "workspace_setup" => WireOperation::WorkspaceSetup,
-        "remove_workspace" => WireOperation::RemoveWorkspace,
-        "prepare_agent_resources" => WireOperation::PrepareAgentResources,
-        "add_worktree" => WireOperation::AddWorktree,
-        "remove_worktree" => WireOperation::RemoveWorktree,
-        "materialize_agent_home" => WireOperation::MaterializeAgentHome,
-        "install_agent_skill" => WireOperation::InstallAgentSkill,
-        "remove_agent_home" => WireOperation::RemoveAgentHome,
-        "open_agent" => WireOperation::OpenAgent,
-        "close_agent" => WireOperation::CloseAgent,
-        "prove_agent_process_closed" => WireOperation::ProveAgentProcessClosed,
-        "fence_agent_restart" => WireOperation::FenceAgentRestart,
-        "close_confirmed_agent_open" => WireOperation::CloseConfirmedAgentOpen,
-        "capture_agent" => WireOperation::CaptureAgent,
-        "checkpoint" => WireOperation::Checkpoint,
-        "checkpoint_for_teardown" => WireOperation::CheckpointForTeardown,
-        "resume_checkpoint_writers" => WireOperation::ResumeCheckpointWriters,
-        "restore" => WireOperation::Restore,
-        "credential" | "credential_for_receiver" => WireOperation::Credential,
         "resources" => WireOperation::Resources,
         _ => return None,
     })
@@ -45,50 +20,119 @@ pub(crate) fn for_tag(tag: &str) -> Option<WireOperation> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use layer3_adapter::wire::RequestFrame;
-    use serde::de::{value::MapDeserializer, Error};
-    use serde::Deserialize;
+    use axum::{
+        body::{to_bytes, Body},
+        http::{Request, StatusCode},
+        middleware,
+    };
+    use tower::ServiceExt;
 
-    #[derive(Debug)]
-    struct Tags(Option<&'static [&'static str]>);
+    use crate::{
+        config::RuntimeConfig, control_auth, link, supervisor::Supervisor,
+        writer_fence::SupervisorBoundary,
+    };
 
-    impl std::fmt::Display for Tags {
-        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("collect the shared request tags")
+    #[tokio::test]
+    async fn v4_legacy_mutation_tags_are_refused_without_effects() {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("cma-retired-control-{}", uuid::Uuid::new_v4()));
+        let config = RuntimeConfig::for_test(root.join("home"));
+        let supervisor = Supervisor::new(config, SupervisorBoundary::default()).unwrap();
+        let token = "1".repeat(64);
+        let app = link::router(supervisor.clone()).layer(middleware::from_fn_with_state(
+            control_auth::ControlAuth::from_token(token.clone()).unwrap(),
+            control_auth::authenticate,
+        ));
+        for (tag, body) in [
+            (
+                "install",
+                serde_json::json!({"t":"install","operation_id":"retired","commands":[]}),
+            ),
+            (
+                "checkpoint",
+                serde_json::json!({"t":"checkpoint","epoch":1,"exclusions":[]}),
+            ),
+            (
+                "credential",
+                serde_json::json!({"t":"credential","operation_id":"retired","value":"fixture"}),
+            ),
+        ] {
+            assert_unknown(&app, &token, tag, body).await;
         }
+        for tag in [
+            "credential_for_receiver",
+            "bootstrap_restore",
+            "prepare_workspace",
+            "recover_workspace_prepare",
+            "workspace_setup",
+            "workspace_removal_support",
+            "reconcile_workspace_removal",
+            "remove_workspace",
+            "prepare_agent_resources",
+            "add_worktree",
+            "remove_worktree",
+            "materialize_agent_home",
+            "install_agent_skill",
+            "remove_agent_home",
+            "open_agent",
+            "close_agent",
+            "close_confirmed_agent_open",
+            "prove_agent_process_closed",
+            "fence_agent_restart",
+            "capture_agent",
+            "checkpoint_for_teardown",
+            "resume_checkpoint_writers",
+            "restore",
+        ] {
+            assert_unknown(&app, &token, tag, serde_json::json!({"t":tag})).await;
+        }
+        for (method, path) in [
+            ("GET", "/runtime/checkpoints/test"),
+            ("PUT", "/runtime/checkpoints/test"),
+            ("POST", "/runtime/agents/agent-1/manager-ownership/legacy"),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(path)
+                        .header("x-cma-runtime-token", &token)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{method} {path}");
+        }
+        assert_eq!(
+            supervisor.phase().await,
+            crate::supervisor::Phase::Provisioned
+        );
+        assert!(!root.join("home/project").exists());
+        assert!(!root.join("home.checkpoints").exists());
+        drop(app);
+        drop(supervisor);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
-    impl std::error::Error for Tags {}
-
-    impl Error for Tags {
-        fn custom<T: std::fmt::Display>(_message: T) -> Self {
-            Self(None)
-        }
-
-        fn unknown_variant(_variant: &str, expected: &'static [&'static str]) -> Self {
-            Self(Some(expected))
-        }
-    }
-
-    #[test]
-    fn every_shared_request_tag_has_the_exact_http_operation() {
-        // Ask the shared deserializer for its actual variants, so a new frame
-        // cannot silently bypass this guard by being omitted from a test list.
-        let unknown = MapDeserializer::<_, Tags>::new([("t", "unknown_control_tag")].into_iter());
-        let tags = RequestFrame::deserialize(unknown).unwrap_err().0.unwrap();
-        assert!(!tags.is_empty());
-        for tag in tags {
-            let operation = match *tag {
-                "credential_for_receiver" => WireOperation::Credential,
-                tag => serde_json::from_value::<WireOperation>(tag.into()).unwrap(),
-            };
-            assert_eq!(
-                for_tag(tag),
-                Some(operation),
-                "unrecognized shared tag {tag}"
-            );
-        }
-        assert_eq!(for_tag("unknown_control_tag"), None);
+    async fn assert_unknown(app: &axum::Router, token: &str, tag: &str, body: serde_json::Value) {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/runtime/control")
+                    .header("x-cma-runtime-token", token)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{tag}");
+        let bytes = to_bytes(response.into_body(), 65_536).await.unwrap();
+        let reply: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(reply["code"], "unknown_frame", "{tag}");
     }
 }
