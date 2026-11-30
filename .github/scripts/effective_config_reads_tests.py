@@ -198,8 +198,8 @@ class GateTests(unittest.TestCase):
 
     def test_macro_read_called_by_the_production_token_provider_is_rejected(self):
         source = (SOURCE_ROOT / PROBE).read_text()
-        original = "std::env::var(&self.0)"
-        self.assertEqual(source.count(original), 1)
+        signature = "async fn token(&self) -> Result<ProducerToken, ProducerTokenError> {"
+        self.assertEqual(source.count(signature), 1)
         macro = """
         macro_rules! probe_input {
             () => {{
@@ -211,7 +211,7 @@ class GateTests(unittest.TestCase):
         """
         start = source.index("\nuse ") + 1
         mutated = (source[:start] + macro + source[start:]).replace(
-            original, '{ let _ = probe_input!(); ' + original + ' }',
+            signature, signature + "\n        let _ = probe_input!();",
         )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
