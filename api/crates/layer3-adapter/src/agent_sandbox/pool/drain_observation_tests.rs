@@ -175,12 +175,14 @@ async fn zero_spares_confirms_legacy_home_but_defers_partial_absence() {
             .request_spare_drain(binding, std::slice::from_ref(&home), &[])
     };
     assert_eq!(observe().await.unwrap(), NativePoolDrainStatus::Confirmed);
-    fixture.state.lock().unwrap().rows.remove(VOLUME);
+    let volume = fixture.state.lock().unwrap().rows.remove(VOLUME).unwrap();
     assert_eq!(observe().await.unwrap(), NativePoolDrainStatus::Pending);
-    let mut state = fixture.state.lock().unwrap();
-    state.rows.get_mut(MEMBER).unwrap()["metadata"]["labels"]
-        ["agents.x-k8s.io/warm-pool-sandbox"] = json!(binding.name);
-    drop(state);
+    {
+        let mut state = fixture.state.lock().unwrap();
+        state.rows.insert(VOLUME.into(), volume);
+        state.rows.get_mut(MEMBER).unwrap()["metadata"]["labels"]
+            ["agents.x-k8s.io/warm-pool-sandbox"] = json!(binding.name);
+    }
     assert_eq!(
         observe().await.unwrap_err(),
         AdapterError::NativePoolDrainAttachedMember,
