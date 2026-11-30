@@ -29,6 +29,49 @@ pub(in crate::store) async fn apply(
         .map(|(command, _)| command)
 }
 
+/// Fold the existing command ledger against the terminal event just published in this transaction.
+pub(in crate::store) async fn settle_interrupted_first_message(
+    store: &MongoSandboxStore,
+    current: &layer2_core::sandbox::Agent,
+    logs: &[layer2_core::sandbox::AgentLogEntry],
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    use layer2_core::sandbox::{AgentLogKind, FirstMessageDelivery};
+    let Some(first) = &current.conversation.first_message else {
+        return Ok(());
+    };
+    let Some(binding) = first.common_binding.as_ref() else {
+        return Ok(());
+    };
+    if first.is_terminal()
+        || !logs.iter().any(|entry| {
+            matches!(
+                entry.kind,
+                AgentLogKind::FirstMessageChanged {
+                    state: FirstMessageDelivery::Failed,
+                    ..
+                }
+            )
+        })
+    {
+        return Ok(());
+    }
+    let (command, _) =
+        apply_observed(store, &binding.receipt().envelope.command_id, session).await?;
+    binding.require_command(&command)?;
+    if !command.status.is_terminal()
+        || command
+            .work
+            .dispatch
+            .as_ref()
+            .map(|dispatch| dispatch.turn_sequence)
+            != first.turn_sequence
+    {
+        return Err(CommandLedgerError::Conflict.into());
+    }
+    Ok(())
+}
+
 pub(super) async fn apply_observed(
     store: &MongoSandboxStore,
     id: &AgentCommandId,

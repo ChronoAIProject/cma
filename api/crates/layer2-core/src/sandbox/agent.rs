@@ -150,6 +150,47 @@ impl Agent {
         self.conversation.interrupt_active_turn()
     }
 
+    /// Settle the first-message record only when it belongs to the closed turn.
+    pub fn settle_interrupted_first_message(
+        &mut self,
+        turn_sequence: u64,
+        at: &str,
+    ) -> Result<Option<super::AgentLogKind>, SandboxModelError> {
+        let Some(first) = self
+            .conversation
+            .first_message
+            .as_mut()
+            .filter(|first| !first.is_terminal() && first.turn_sequence == Some(turn_sequence))
+        else {
+            return Ok(None);
+        };
+        first.fail(super::FirstMessageFailure::new(
+            "owner_stopped",
+            "the owner stopped the Agent before the first message completed",
+            false,
+            at,
+        )?)?;
+        Ok(Some(super::AgentLogKind::FirstMessageChanged {
+            state: first.state,
+            recovery_generation: first.recovery_generation,
+        }))
+    }
+
+    /// Derive the exact output for the protected owner Stop publication.
+    pub fn settle_owner_stop(
+        &mut self,
+        at: &str,
+    ) -> Result<Vec<super::AgentLogKind>, SandboxModelError> {
+        let Some(interrupted @ super::AgentLogKind::TurnInterrupted { turn_sequence }) =
+            self.settle_owner_stop_turn()
+        else {
+            return Ok(Vec::new());
+        };
+        let mut logs = vec![interrupted];
+        logs.extend(self.settle_interrupted_first_message(turn_sequence, at)?);
+        Ok(logs)
+    }
+
     pub fn validate_for_admission(&self, worktree: &Worktree) -> Result<(), SandboxModelError> {
         self.validate_lineage(worktree)?;
         if self.work.step == AgentWorkStep::WaitForWorkspace

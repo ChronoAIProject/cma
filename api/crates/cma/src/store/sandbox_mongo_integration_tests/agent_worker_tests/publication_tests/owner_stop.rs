@@ -4,7 +4,7 @@ use super::*;
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owner_stop_settlement_fences_parents_and_retains_partial_output() {
     for segmented in [false, true] {
-        check_owner_stop_fences(false, segmented, false, false).await;
+        check_owner_stop_fences(false, segmented, false, false, false).await;
     }
 }
 
@@ -12,7 +12,7 @@ async fn owner_stop_settlement_fences_parents_and_retains_partial_output() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owner_stop_settlement_refuses_expired_lease_without_takeover() {
     for segmented in [false, true] {
-        check_owner_stop_fences(true, segmented, false, false).await;
+        check_owner_stop_fences(true, segmented, false, false, false).await;
     }
 }
 
@@ -20,7 +20,7 @@ async fn owner_stop_settlement_refuses_expired_lease_without_takeover() {
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn owner_stop_settlement_reconciles_a_lost_acknowledgement() {
     for segmented in [false, true] {
-        check_owner_stop_fences(false, segmented, true, false).await;
+        check_owner_stop_fences(false, segmented, true, false, false).await;
     }
 }
 
@@ -28,11 +28,25 @@ async fn owner_stop_settlement_reconciles_a_lost_acknowledgement() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owner_stop_finalizes_a_published_text_prefix_once() {
     for segmented in [false, true] {
-        check_owner_stop_fences(false, segmented, false, true).await;
+        check_owner_stop_fences(false, segmented, false, true, false).await;
     }
 }
 
-async fn check_owner_stop_fences(expire: bool, segmented: bool, lost_ack: bool, incremental: bool) {
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn owner_stop_first_message_settles_atomically() {
+    for segmented in [false, true] {
+        check_owner_stop_fences(false, segmented, false, false, true).await;
+    }
+}
+
+async fn check_owner_stop_fences(
+    expire: bool,
+    segmented: bool,
+    lost_ack: bool,
+    incremental: bool,
+    bootstrap: bool,
+) {
     use crate::store::budget_test_fixture::OwnerStopBudgetFixture;
     use layer2_core::sandbox::store::{
         AgentLogPublicationIdentity, AgentWorkPublication, AgentWorkPublicationLineage,
@@ -86,7 +100,18 @@ async fn check_owner_stop_fences(expire: bool, segmented: bool, lost_ack: bool, 
             content: "owner prompt".into(),
         },
     ];
-    if !incremental {
+    if bootstrap {
+        use layer2_core::sandbox::{FirstMessageDelivery, FirstMessagePurpose, FirstMessageRecord};
+        let mut first = FirstMessageRecord::new(&agent.creation_key, "owner prompt", NOW).unwrap();
+        first.purpose = Some(FirstMessagePurpose::Setup);
+        first.fence_dispatch_for(3, 3, 1, NOW.into()).unwrap();
+        first.mark_write_confirmed(NOW.into()).unwrap();
+        agent.conversation.first_message = Some(first);
+        history.push(AgentLogKind::FirstMessageChanged {
+            state: FirstMessageDelivery::WriteConfirmed,
+            recovery_generation: 0,
+        });
+    } else if !incremental {
         history.push(AgentLogKind::AgentMessage {
             content: "partial response".into(),
         });
@@ -211,7 +236,10 @@ async fn check_owner_stop_fences(expire: bool, segmented: bool, lost_ack: bool, 
     assert!(store.has_owner_stop_receipt(&claimed).await.unwrap());
 
     let mut stopped = claimed.clone();
-    let interrupted = stopped.settle_owner_stop_turn().unwrap();
+    let mut terminal_logs = stopped.settle_owner_stop(&claimed_at).unwrap();
+    terminal_logs.push(AgentLogKind::Stopped {
+        reason: "owner".into(),
+    });
     stopped
         .work
         .advance("worker", fence, AgentWorkStep::None, claimed_at.clone())
@@ -223,7 +251,7 @@ async fn check_owner_stop_fences(expire: bool, segmented: bool, lost_ack: bool, 
             Some(AgentStopReason::Owner),
         )
         .unwrap();
-    stopped.conversation.last_seq += 2;
+    stopped.conversation.last_seq += terminal_logs.len() as u64;
     let proposal = AgentWorkMutation {
         expected_agent_revision: claimed.revision,
         holder: "worker".into(),
@@ -236,12 +264,7 @@ async fn check_owner_stop_fences(expire: bool, segmented: bool, lost_ack: bool, 
             from: AgentStatus::Working,
             to: AgentStatus::Stopped,
         }),
-        agent_logs: vec![
-            interrupted,
-            AgentLogKind::Stopped {
-                reason: "owner".into(),
-            },
-        ],
+        agent_logs: terminal_logs,
     };
     let sandbox = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let workspace = store
@@ -328,7 +351,20 @@ async fn check_owner_stop_fences(expire: bool, segmented: bool, lost_ack: bool, 
     if incremental {
         stopped.conversation.last_seq += 1;
     }
-    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(stopped));
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap(),
+        Some(stopped.clone())
+    );
+    if bootstrap {
+        use layer2_core::sandbox::FirstMessageDelivery;
+        let first = stopped.conversation.first_message.as_ref().unwrap();
+        assert_eq!(first.state, FirstMessageDelivery::Failed);
+        assert_eq!(first.turn_sequence, Some(3));
+        assert_eq!(first.write_confirmed_at.as_deref(), Some(NOW));
+        assert!(stopped
+            .plan_owner_restart(&worktree, layer2_core::now_rfc3339())
+            .is_ok());
+    }
     let actual: Vec<_> = store
         .agent_log(&agent.id, 0, 20)
         .await
@@ -344,12 +380,16 @@ async fn check_owner_stop_fences(expire: bool, segmented: bool, lost_ack: bool, 
             content: "partial response".into(),
         });
     }
-    terminal.extend([
-        AgentLogKind::TurnInterrupted { turn_sequence: 3 },
-        AgentLogKind::Stopped {
-            reason: "owner".into(),
-        },
-    ]);
+    terminal.push(AgentLogKind::TurnInterrupted { turn_sequence: 3 });
+    if bootstrap {
+        terminal.push(AgentLogKind::FirstMessageChanged {
+            state: layer2_core::sandbox::FirstMessageDelivery::Failed,
+            recovery_generation: 0,
+        });
+    }
+    terminal.push(AgentLogKind::Stopped {
+        reason: "owner".into(),
+    });
     assert_eq!(&actual[history.len()..], terminal);
     client.database(&name).drop().await.unwrap();
 }

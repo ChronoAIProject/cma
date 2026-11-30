@@ -10,6 +10,7 @@ use layer3_adapter::{
 use std::time::{Duration, SystemTime};
 
 mod cancellation;
+mod first_message_stop;
 mod publication_tests;
 
 #[tokio::test]

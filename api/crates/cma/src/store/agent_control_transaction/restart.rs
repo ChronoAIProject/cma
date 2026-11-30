@@ -8,6 +8,7 @@ use crate::store::{
     },
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
+        capture,
         publication::{self, PublicationIdentity},
         transaction_scope::TransactionScope,
         writer_commit::{AggregateUpdate, PublicationInput},
@@ -115,8 +116,9 @@ async fn apply(
             AgentControlStoreError::RestartEvidenceRequired,
         ));
     }
-    let (mut next, acceptance, interruption) =
-        plan(&current, request).map_err(ApplyError::Domain)?;
+    let first_message_turn = restart_first_message_turn(store, &current, &mut scope).await?;
+    let (mut next, acceptance, events) =
+        plan(&current, request, first_message_turn).map_err(ApplyError::Domain)?;
     // New command reservations update the Agent in the same transaction as the
     // lane order. The Agent CAS forces either admission to retry on overlap.
     let command_order = scope
@@ -160,23 +162,26 @@ async fn apply(
         }));
     }
     let row = &current.row;
-    let mut logs = interruption
-        .into_iter()
-        .map(|kind| AgentLogEntry {
+    let interrupted = matches!(events.first(), Some(AgentLogKind::TurnInterrupted { .. }));
+    let mut logs = (current.agent.conversation.last_seq..next.conversation.last_seq)
+        .zip(events)
+        .map(|(prior, kind)| AgentLogEntry {
             agent_id: next.id.clone(),
-            seq: next.conversation.last_seq,
+            seq: prior + 1,
             appended_at: acceptance.accepted_at.clone(),
             kind,
         })
         .collect();
-    crate::store::agent_conversation_store::checkpoint::finish_published_text(
-        row,
-        &current.agent,
-        &mut next,
-        &mut logs,
-    )
-    .map_err(store_error)
-    .map_err(ApplyError::Domain)?;
+    if interrupted {
+        crate::store::agent_conversation_store::checkpoint::finish_published_text(
+            row,
+            &current.agent,
+            &mut next,
+            &mut logs,
+        )
+        .map_err(store_error)
+        .map_err(ApplyError::Domain)?;
+    }
     let revision = signed(current.agent.revision, "Agent revision")
         .map_err(AgentControlStoreError::Corrupt)
         .map_err(ApplyError::Domain)?;
@@ -249,6 +254,21 @@ async fn apply(
         AggregateUpdate { filter, fields },
     )
     .await?;
+    if first_message_turn.is_some() {
+        crate::store::agent_commands::reconcile::settle_interrupted_first_message(
+            store,
+            &current.agent,
+            &logs,
+            session,
+        )
+        .await
+        .map_err(|error| match error {
+            crate::store::agent_commands::ApplyError::Driver(error) => ApplyError::Driver(error),
+            crate::store::agent_commands::ApplyError::Domain(_) => {
+                ApplyError::Domain(AgentControlStoreError::RestartTurnUnsettled)
+            }
+        })?;
+    }
     // Keep the existing parent write-conflict fence shared with Agent creation.
     fence_restart_lineage(store, &current, &acceptance.operation_id, session).await?;
     let removed = store
@@ -275,10 +295,52 @@ async fn apply(
     Ok((acceptance, publication, true))
 }
 
+async fn restart_first_message_turn(
+    store: &MongoSandboxStore,
+    current: &ControlSnapshot,
+    scope: &mut TransactionScope<'_>,
+) -> Result<Option<u64>, ApplyError> {
+    let agent = &current.agent;
+    let Some(turn) = agent.owner_restart_first_message_turn() else {
+        return Ok(None);
+    };
+    let unsettled = || ApplyError::Domain(AgentControlStoreError::RestartTurnUnsettled);
+    if !has_owner_stop_receipt(&current.row, agent) {
+        return Err(unsettled());
+    }
+    if agent.conversation.active_turn == Some(turn) {
+        return Ok(Some(turn));
+    }
+    let head = agent.conversation.last_seq;
+    let interruption = head
+        .checked_sub(1)
+        .filter(|seq| *seq > turn)
+        .ok_or_else(unsettled)?;
+    let source = capture::capture_transaction(store, agent, scope)
+        .await
+        .map_err(log_error)?;
+    let events = capture::points_transaction(store, &source, &[turn, interruption, head], scope)
+        .await
+        .map_err(log_error)?;
+    let [started, ended, stopped] = events.as_slice() else {
+        return Err(unsettled());
+    };
+    if !matches!(started.kind, AgentLogKind::TurnStarted { turn_sequence, .. } if turn_sequence == turn)
+        || !matches!(ended.kind, AgentLogKind::TurnInterrupted { turn_sequence } if turn_sequence == turn)
+        || !matches!(&stopped.kind, AgentLogKind::Stopped { reason } if reason == "owner")
+        || agent.stopped_at.as_deref() != Some(stopped.appended_at.as_str())
+        || ended.appended_at != stopped.appended_at
+    {
+        return Err(unsettled());
+    }
+    Ok(Some(turn))
+}
+
 fn plan(
     current: &ControlSnapshot,
     request: &AgentRestartRequest,
-) -> Result<(Agent, AgentRestartAcceptance, Option<AgentLogKind>), AgentControlStoreError> {
+    first_message_turn: Option<u64>,
+) -> Result<(Agent, AgentRestartAcceptance, Vec<AgentLogKind>), AgentControlStoreError> {
     let source = request
         .observed_process
         .as_ref()
@@ -342,15 +404,27 @@ fn plan(
     if has_stopped_turn && !has_owner_stop_receipt(&current.row, agent) {
         return Err(AgentControlStoreError::RestartTurnUnsettled);
     }
-    let (next, interruption) = agent
-        .plan_owner_restart(&current.worktree, request.requested_at.clone())
-        .map_err(|_| {
-            if has_stopped_turn {
-                AgentControlStoreError::RestartTurnUnsettled
-            } else {
-                AgentControlStoreError::Conflict
-            }
-        })?;
+    let (next, events) = match first_message_turn {
+        Some(turn) => agent
+            .plan_owner_restart_after_interruption(
+                &current.worktree,
+                request.requested_at.clone(),
+                turn,
+            )
+            .map_err(|_| AgentControlStoreError::RestartTurnUnsettled)?,
+        None => {
+            let (next, interruption) = agent
+                .plan_owner_restart(&current.worktree, request.requested_at.clone())
+                .map_err(|_| {
+                    if has_stopped_turn {
+                        AgentControlStoreError::RestartTurnUnsettled
+                    } else {
+                        AgentControlStoreError::Conflict
+                    }
+                })?;
+            (next, interruption.into_iter().collect())
+        }
+    };
     let acceptance = AgentRestartAcceptance {
         operation_id: receipts::operation_id(&request.claim),
         agent_id: agent.id.clone(),
@@ -363,7 +437,7 @@ fn plan(
             .ok_or(AgentControlStoreError::Conflict)?
             .to_owned(),
     };
-    Ok((next, acceptance, interruption))
+    Ok((next, acceptance, events))
 }
 
 fn validate_replay(

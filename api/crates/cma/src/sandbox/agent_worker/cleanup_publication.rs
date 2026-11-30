@@ -66,19 +66,24 @@ impl AgentWorker {
             .get_worktree(&agent.worktree_id)
             .await?
             .ok_or(SandboxStoreError::NotFound)?;
-        let settlement = if worktree.status == WorktreeStatus::Ready {
-            self.prove_owner_stop(&agent).await.and_then(|parents| {
-                let mut settled = agent.clone();
-                let event = settled.settle_owner_stop_turn()?;
-                Some((parents, settled.conversation, event))
-            })
+        let parents = if worktree.status == WorktreeStatus::Ready {
+            self.prove_owner_stop(&agent).await
         } else {
             None
         };
-        let stamp = if settlement.is_some() {
+        let stamp = if parents.is_some() {
             rfc3339_at(now + started.elapsed())
         } else {
             rfc3339_at(now)
+        };
+        let settlement = if let Some(parents) = parents {
+            let mut settled = agent.clone();
+            let logs = settled
+                .settle_owner_stop(&stamp)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            (!logs.is_empty()).then_some((parents, settled.conversation, logs))
+        } else {
+            None
         };
         let versioned = match worktree.status {
             WorktreeStatus::Creating => {
@@ -130,12 +135,13 @@ impl AgentWorker {
             }],
         };
         let store = &self.dependencies.store;
-        if let Some((parents, mut conversation, event)) = settlement {
+        if let Some((parents, mut conversation, mut logs)) = settlement {
             let mut settled = mutation.clone();
             conversation.last_seq = settled.agent.conversation.last_seq;
             settled.agent.conversation = conversation;
-            bump_log_sequence(&mut settled.agent, 1)?;
-            settled.agent_logs.insert(0, event);
+            bump_log_sequence(&mut settled.agent, logs.len())?;
+            logs.append(&mut settled.agent_logs);
+            settled.agent_logs = logs;
             match store.try_publish_agent_work(settled, parents).await {
                 Ok(AgentWorkPublication::Published) => return Ok(()),
                 Ok(AgentWorkPublication::KnownAborted) => return Err(SandboxStoreError::Conflict),
