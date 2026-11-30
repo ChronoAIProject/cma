@@ -1,5 +1,6 @@
 //! Exercise lease reuse through real Kubernetes HTTP and conversation streams.
 use super::*;
+use crate::hosted::{HostedControlTransport, HostedMutation, HostedMutationReceipt};
 use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
 
 fn authority() -> Arc<TestAuthority> {
@@ -58,6 +59,13 @@ async fn exchange_with_held_receiver(
     Ok(())
 }
 
+fn open_mutation() -> HostedMutation {
+    let (mut request, _) = super::super::super::super::open::open_fixture();
+    request.request.resources.agent_id = AgentSlot::new("agent-a");
+    request.provenance.as_mut().unwrap().runtime.sandbox_id = "sandbox-one".into();
+    HostedMutation::OpenComplete(request)
+}
+
 #[tokio::test]
 async fn native_open_uses_one_receiver_negotiation_and_one_effect() {
     for mode in [
@@ -65,34 +73,30 @@ async fn native_open_uses_one_receiver_negotiation_and_one_effect() {
         NativeRuntimeTransport::KubernetesPortforward,
     ] {
         let fixture = setup(mode).await;
-        let endpoint = fixture.endpoint().await;
         let authority = authority();
-        let (receipt, socket, lease) = scope(authority.clone(), async {
-            let lease = fixture.transport.receiver_lease(&endpoint).await?.unwrap();
-            let (receipt, socket) = fixture
-                .transport
-                .open_and_connect(
-                    &handle(),
-                    &endpoint,
-                    &launch(),
-                    Some(&lease),
-                    &mut crate::hosted::startup_timing::StartupTiming::new(),
-                    RuntimeWorkloadClass::Ordinary,
-                )
-                .await?;
-            Ok::<_, AdapterError>((receipt, socket, lease))
-        })
+        let mutation = open_mutation();
+        let receipt = scope(
+            authority.clone(),
+            fixture.transport.exchange_mutation(&handle(), &mutation),
+        )
         .await
         .unwrap();
-        assert_eq!(receipt.authority_fence, launch().authority_fence);
-        assert_eq!(receipt.receipt.operation_id, launch().request.operation_id);
+        let HostedMutationReceipt::OpenComplete(receipt) = receipt else {
+            panic!("expected a fenced open receipt");
+        };
+        let (fence, operation_id, _) = mutation.authority();
+        assert_eq!(receipt.authority_fence, fence);
+        assert_eq!(receipt.receipt.rt_op_id, operation_id);
+        assert_eq!(
+            receipt.receipt.resources.agent_id,
+            AgentSlot::new("agent-a")
+        );
         assert_eq!(authority.renewals.load(Ordering::SeqCst), 1);
         assert_eq!(
             fixture.state.ownership_confirmations.load(Ordering::SeqCst),
             1
         );
         assert_eq!(control_requests(&fixture), 1);
-        drop((socket, lease));
         fixture.transport.retire(&handle()).await.unwrap();
         fixture.drained().await;
     }
@@ -314,28 +318,24 @@ async fn held_control_still_renews_and_refuses_reply_after_revocation() {
 }
 
 #[tokio::test]
-async fn reused_receiver_lost_reply_and_wrong_fence_never_replay_or_connect() {
+async fn native_open_lost_reply_and_wrong_fence_never_replay_or_connect() {
     for fault in [1, 7] {
         let fixture = setup(NativeRuntimeTransport::KubernetesExec).await;
-        let endpoint = fixture.endpoint().await;
-        let authority = authority();
-        let result = scope(authority, async {
-            let lease = fixture.transport.receiver_lease(&endpoint).await?.unwrap();
-            fixture.state.fault.store(fault, Ordering::SeqCst);
-            fixture
-                .transport
-                .open_and_connect(
-                    &handle(),
-                    &endpoint,
-                    &launch(),
-                    Some(&lease),
-                    &mut crate::hosted::startup_timing::StartupTiming::new(),
-                    RuntimeWorkloadClass::Ordinary,
-                )
+        fixture.state.hold_response.store(true, Ordering::SeqCst);
+        let transport = fixture.transport.clone();
+        let opening = tokio::spawn(scope(authority(), async move {
+            transport
+                .exchange_mutation(&handle(), &open_mutation())
                 .await
-        })
-        .await;
-        assert!(result.is_err());
+        }));
+        wait_for_control(&fixture).await;
+        fixture.state.fault.store(fault, Ordering::SeqCst);
+        fixture.state.hold_response.store(false, Ordering::SeqCst);
+        let error = opening.await.unwrap().unwrap_err();
+        assert!(matches!(
+            (fault, error),
+            (1, AdapterError::Unavailable(_)) | (7, AdapterError::Rejected(_))
+        ));
         assert_eq!(control_requests(&fixture), 1);
         assert!(fixture
             .state
@@ -359,17 +359,8 @@ async fn cancelling_open_drops_its_only_renewal_and_never_replays() {
         let authority = authority.clone();
         async move {
             scope(authority, async {
-                let endpoint = transport.endpoint(&handle()).await?;
-                let lease = transport.receiver_lease(&endpoint).await?.unwrap();
                 transport
-                    .open_and_connect(
-                        &handle(),
-                        &endpoint,
-                        &launch(),
-                        Some(&lease),
-                        &mut crate::hosted::startup_timing::StartupTiming::new(),
-                        RuntimeWorkloadClass::Ordinary,
-                    )
+                    .exchange_mutation(&handle(), &open_mutation())
                     .await
             })
             .await
