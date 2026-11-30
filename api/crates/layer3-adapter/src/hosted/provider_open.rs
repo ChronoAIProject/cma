@@ -395,20 +395,32 @@ pub(super) async fn serve_retained_open(
 ) {
     use futures_util::{SinkExt as _, StreamExt as _};
     use serde_json::json;
-    use tokio_tungstenite::tungstenite::{handshake::server::{Request, Response}, Message};
+    use tokio_tungstenite::tungstenite::{
+        handshake::server::{Request, Response},
+        Message,
+    };
 
     let (stream, _) = listener.accept().await.unwrap();
-    let mut socket = tokio_tungstenite::accept_hdr_async(stream, |request: &Request, response: Response| {
-        assert_eq!(request.uri().path(), "/runtime/agents/agent-1/conversation");
-        assert_eq!(request.uri().query(), Some("outputAck=1"));
-        assert_eq!(request.headers()["x-cma-runtime-token"], token);
-        Ok(response)
-    }).await.unwrap();
+    let mut socket =
+        tokio_tungstenite::accept_hdr_async(stream, |request: &Request, response: Response| {
+            assert_eq!(request.uri().path(), "/runtime/agents/agent-1/conversation");
+            assert_eq!(request.uri().query(), Some("outputAck=1"));
+            assert_eq!(request.headers()["x-cma-runtime-token"], token);
+            Ok(response)
+        })
+        .await
+        .unwrap();
     let stream_id = uuid::Uuid::from_u128(1);
-    socket.send(Message::Text(json!({
-        "t": "ready", "wireVersion": 1, "lanes": ["ctl", "conv"], "agentId": "agent-1",
-        "outputAcknowledgement": { "version": 1, "streamId": stream_id },
-    }).to_string())).await.unwrap();
+    socket
+        .send(Message::Text(
+            json!({
+                "t": "ready", "wireVersion": 1, "lanes": ["ctl", "conv"], "agentId": "agent-1",
+                "outputAcknowledgement": { "version": 1, "streamId": stream_id },
+            })
+            .to_string(),
+        ))
+        .await
+        .unwrap();
     let frame = |cursor: u64, value: serde_json::Value| {
         let mut bytes = vec![0x04];
         bytes.extend_from_slice(stream_id.as_bytes());
@@ -424,20 +436,35 @@ pub(super) async fn serve_retained_open(
         let call: serde_json::Value = serde_json::from_slice(&bytes[1..]).unwrap();
         assert_eq!(call["method"], method);
         if method == "session/load" {
-            assert_eq!(call["params"]["sessionId"].as_str(), Some(receipt.conversation_id.0.as_ref()));
+            assert_eq!(
+                call["params"]["sessionId"].as_str(),
+                Some(receipt.conversation_id.0.as_ref())
+            );
             assert_eq!(call["params"]["cwd"], receipt.resources.worktree_path);
         }
-        socket.send(frame(cursor, json!({"jsonrpc": "2.0", "id": call["id"], "result": {}}))).await.unwrap();
+        socket
+            .send(frame(
+                cursor,
+                json!({"jsonrpc": "2.0", "id": call["id"], "result": {}}),
+            ))
+            .await
+            .unwrap();
     }
-    socket.send(frame(3, json!({
-        "jsonrpc": "2.0", "method": "session/update", "params": {
-            "sessionId": receipt.conversation_id,
-            "update": {
-                "sessionUpdate": "agent_message_chunk",
-                "content": { "type": "text", "text": "retained" }
-            }
-        }
-    }))).await.unwrap();
+    socket
+        .send(frame(
+            3,
+            json!({
+                "jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": receipt.conversation_id,
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": { "type": "text", "text": "retained" }
+                    }
+                }
+            }),
+        ))
+        .await
+        .unwrap();
     for cursor in 1u64..=3 {
         let Message::Binary(ack) = socket.next().await.unwrap().unwrap() else {
             panic!("expected output acknowledgement");
