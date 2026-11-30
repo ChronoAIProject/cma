@@ -96,11 +96,30 @@ pub(crate) fn admission_writer_committed(
     if families.is_empty() {
         return;
     }
+    let setup_command_hash = (writer == "onboarding_setup")
+        .then(|| {
+            entries.iter().find_map(|entry| match &entry.kind {
+                AgentLogKind::TurnStarted {
+                    turn_sequence,
+                    origin_key: Some(origin),
+                    ..
+                } if Some(*turn_sequence) == agent.conversation.active_turn => {
+                    origin.strip_prefix("command:")
+                }
+                _ => None,
+            })
+        })
+        .flatten()
+        .map(|command| format!("{:x}", Sha256::digest(command)));
     tracing::info!(
         target: "cma::agent_manager::writer_publication",
         agent_hash = %format_args!("{:x}", Sha256::digest(agent.id.as_str())),
         previous_agent_revision = previous_revision,
         committed_agent_revision = agent.revision,
+        first_log_seq = ?entries.first().map(|entry| entry.seq),
+        committed_last_seq = agent.conversation.last_seq,
+        active_turn = ?agent.conversation.active_turn,
+        ?setup_command_hash,
         writer,
         ?families,
         confirmation,
@@ -126,6 +145,7 @@ fn admission_write_family(kind: &AgentLogKind, idle: bool) -> Option<&'static st
             ..
         } => Some("settings"),
         AgentLogKind::FirstMessageChanged { .. } => Some("first_message"),
+        AgentLogKind::TurnStarted { .. } => Some("turn_started"),
         AgentLogKind::WorkStepCompleted {
             step:
                 step @ (AgentWorkStep::PublishReady
