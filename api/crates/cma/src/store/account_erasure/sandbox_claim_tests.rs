@@ -55,7 +55,7 @@ async fn log(db: &Database, suffix: &str) -> String {
     put(
         db,
         "agents",
-        doc! {"_id": &agent_id, "sandbox_id": &sandbox_id, "owner": "owner"},
+        doc! {"_id": &agent_id, "sandbox_id": &sandbox_id, "owner": "owner", "creation_key": suffix},
     )
     .await;
     put(db, "agent_log", doc! {"_id": suffix, "agent_id": &agent_id}).await;
