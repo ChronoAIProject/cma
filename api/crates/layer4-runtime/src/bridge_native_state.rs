@@ -101,7 +101,7 @@ impl Bridge {
                 (Some(id), None) => Ok(id.clone()),
                 (Some(id), Some(value)) if value.as_str() == Some(id.0.as_ref()) => Ok(id.clone()),
                 (None, Some(Value::String(id))) if valid_conversation_id(id) => {
-                    Ok(ConversationId(id.as_str().into()))
+                    Ok(ConversationId::new(id.as_str()))
                 }
                 _ => Err(invalid_startup(
                     "native startup returned a different or missing conversation",

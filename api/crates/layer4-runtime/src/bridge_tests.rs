@@ -6,6 +6,31 @@ use layer3_adapter::RuntimeHandle;
 
 use super::*;
 
+#[cfg(unix)]
+struct TestDirectory(std::path::PathBuf);
+
+#[cfg(unix)]
+impl TestDirectory {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("cma-bridge-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+#[cfg(unix)]
+impl Drop for TestDirectory {
+    fn drop(&mut self) {
+        if self.0.exists() {
+            std::fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+}
+
 fn launch() -> AgentLaunch {
     AgentLaunch {
         operation_id: "agent:test-agent:open:v1".into(),
@@ -86,7 +111,7 @@ while IFS= read -r line; do
 done
 "#
     .into();
-    let retained = ConversationId("retained".into());
+    let retained = ConversationId::new("retained");
     for (mode, result, succeeds) in [
         ("new", "null", true),
         ("load", "{}", true),
@@ -134,7 +159,7 @@ done
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn bridge_places_the_child_before_exec_and_refuses_a_failed_placement() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = TestDirectory::new();
     let placement = directory.path().join("placement");
     let mut launch = launch();
     launch.cwd = directory.path().to_str().unwrap().into();

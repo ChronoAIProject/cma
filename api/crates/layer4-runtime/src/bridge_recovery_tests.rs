@@ -31,7 +31,7 @@ while IFS= read -r line; do
 done
 "#
     .into();
-    let conversation = ConversationId("conversation".into());
+    let conversation = ConversationId::new("conversation");
     let prompt = layer3_adapter::PromptIdentity::new("conversation", 3, 7);
     let prefix =
         r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"conversation"}}"#;
@@ -63,7 +63,7 @@ done
         },
         conversation_id: conversation.clone(),
     };
-    let directory = tempfile::tempdir().unwrap();
+    let directory = TestDirectory::new();
     let owners = ManagerOwnership::new(directory.path().to_path_buf());
     let attach = |epoch| {
         let owners = &owners;
@@ -138,7 +138,7 @@ done
         ),
         (
             launch.operation_id.as_str(),
-            ConversationId("another conversation".into()),
+            ConversationId::new("another conversation"),
             stream,
             &successor,
         ),
