@@ -90,7 +90,7 @@ fn open_mutation(
 }
 
 #[tokio::test]
-async fn indexed_same_runtime_restart_recovers_an_interrupted_stop_for_the_exact_process() {
+async fn indexed_stop_recovers_in_current_boot_and_refuses_stale_boot_replay() {
     use restart_teardown::{open_agent, restart_agent, restarted, stop_agent, stopped};
 
     let fixture = RuntimeFixture::new();
@@ -108,13 +108,6 @@ async fn indexed_same_runtime_restart_recovers_an_interrupted_stop_for_the_exact
     );
     let bridge = supervisor.bridge(SLOT).await.unwrap();
     assert!(!bridge.is_ended());
-    bridge.terminate().await.unwrap();
-    drop(supervisor);
-
-    let supervisor = fixture.start().await;
-    let wrong_boot = restart_agent(&supervisor, 3, 3, 12, &opened, &base).await;
-    assert_eq!(wrong_boot.1["code"], "runtime_mutation_runtime_changed");
-    assert!(supervisor.bridge(SLOT).await.is_none());
 
     let request = layer3_adapter::wire::v4::StopAgentPayload {
         rt_op_id: id(13),
@@ -134,7 +127,9 @@ async fn indexed_same_runtime_restart_recovers_an_interrupted_stop_for_the_exact
                 originating_fence: 4,
                 fingerprint: Sha256::digest(serde_json::to_vec(&request).unwrap()).into(),
                 descendants: Descendants::Preserve,
-                lifetime: MutationLifetime::Home,
+                lifetime: MutationLifetime::Runtime {
+                    boot_id: supervisor.boot_id().into(),
+                },
                 historical_workspace: Some(PROJECT.into()),
                 historical_worktree: None,
             },
@@ -146,11 +141,19 @@ async fn indexed_same_runtime_restart_recovers_an_interrupted_stop_for_the_exact
         ledger.begin_mutation(&permit).await.unwrap().unwrap(),
         MutationEntry::New
     ));
+    let result = stopped(stop_agent(&supervisor, 4, 4, 13).await);
+    assert_eq!(stopped(stop_agent(&supervisor, 4, 4, 13).await), result);
+    assert!(bridge.is_ended());
+    assert!(supervisor.bridge(SLOT).await.is_none());
     drop(supervisor);
 
     let supervisor = fixture.start().await;
-    let result = stopped(stop_agent(&supervisor, 4, 4, 13).await);
-    assert_eq!(stopped(stop_agent(&supervisor, 4, 4, 13).await), result);
+    let wrong_boot = restart_agent(&supervisor, 4, 3, 12, &opened, &base).await;
+    assert_eq!(wrong_boot.1["code"], "runtime_mutation_runtime_changed");
+    let old_stop = stop_agent(&supervisor, 4, 4, 13).await;
+    assert_eq!(old_stop.1["code"], "runtime_mutation_runtime_changed");
+    let fresh_stop = stopped(stop_agent(&supervisor, 5, 5, 14).await);
+    assert_eq!(fresh_stop.authority_fence, 5);
     assert!(supervisor.bridge(SLOT).await.is_none());
     assert!(fixture
         .config

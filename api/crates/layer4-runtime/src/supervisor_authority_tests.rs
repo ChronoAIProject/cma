@@ -100,7 +100,7 @@ fn remove() -> RemoveWorkspacePayload {
     }
 }
 
-fn child(originating_fence: u64) -> Mutation {
+fn child(supervisor: &Supervisor, originating_fence: u64) -> Mutation {
     Mutation {
         scope: MutationScope::AgentSlot {
             workspace: WORKSPACE.into(),
@@ -111,7 +111,9 @@ fn child(originating_fence: u64) -> Mutation {
         originating_fence,
         fingerprint: Sha256::digest(b"start agent home, worktree and process").into(),
         descendants: Descendants::Preserve,
-        lifetime: MutationLifetime::Home,
+        lifetime: MutationLifetime::Runtime {
+            boot_id: supervisor.boot_id().into(),
+        },
         historical_workspace: Some(PROJECT.into()),
         historical_worktree: Some(SLOT.into()),
     }
@@ -146,7 +148,7 @@ async fn assert_child_refused(supervisor: &Supervisor) {
     for fence in [19, 20] {
         assert_eq!(
             ledger
-                .admit_mutation(fence, child(fence))
+                .admit_mutation(fence, child(supervisor, fence))
                 .await
                 .unwrap_err()
                 .code,
@@ -182,7 +184,11 @@ async fn newer_cleanup_supersedes_a_started_create_before_restart_recovery() {
     let supervisor = fixture.provision().await;
     let _: InitializeWorkspaceResponse = receipt(initialize_workspace(&supervisor, 1, 1).await);
     let ledger = supervisor.mutations.mutation_ledger().unwrap();
-    let permit = ledger.admit_mutation(19, child(19)).await.unwrap().unwrap();
+    let permit = ledger
+        .admit_mutation(19, child(&supervisor, 19))
+        .await
+        .unwrap()
+        .unwrap();
     assert!(matches!(
         ledger.begin_mutation(&permit).await.unwrap().unwrap(),
         MutationEntry::New
@@ -206,7 +212,7 @@ async fn newer_cleanup_supersedes_a_started_create_before_restart_recovery() {
             .mutations
             .mutation_ledger()
             .unwrap()
-            .admit_mutation(19, child(19))
+            .admit_mutation(19, child(&supervisor, 19))
             .await
             .unwrap_err()
             .code,
