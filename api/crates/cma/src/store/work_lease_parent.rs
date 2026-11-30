@@ -1,7 +1,9 @@
 //! Workspace renewal retains the parent boundary of its original acquisition.
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use layer2_core::sandbox::store::{SandboxStoreError, WorkLeaseGrant, WORK_RENEW_SECONDS};
+use layer2_core::sandbox::store::{
+    SandboxStoreError, WorkAuthority, WorkLeaseGrant, WORK_RENEW_SECONDS,
+};
 use layer2_core::sandbox::{SandboxStatus, Workspace, WorkspaceWorkStep};
 use mongodb::{bson::doc, options::ReadConcern};
 use std::time::Duration;
@@ -12,7 +14,9 @@ use super::sandbox_mongo::{
     DOCUMENT_SCHEMA_VERSION,
 };
 use super::sandboxes::read_sandbox;
-use super::work_publication::{retry_workspace_write, workspace_deadline, FenceError};
+use super::work_publication::{
+    renewal_parent_is_covered, retry_workspace_write, workspace_deadline, FenceError,
+};
 
 pub(super) async fn grant(
     store: &MongoSandboxStore,
@@ -44,10 +48,19 @@ async fn grant_once(
     short: bool,
     observe_unknown: bool,
 ) -> Result<Option<WorkLeaseGrant>, FenceError> {
+    let reuse_parent_fence = short && renewal_parent_is_covered(store, claimed)?;
     let mut session = store.client.start_session().await?;
-    start_transaction(&mut session).await?;
+    start_transaction(&mut session).await.map_err(|error| {
+        // The shared opener carries a definite authority refusal as a custom error.
+        match error.get_custom::<SandboxStoreError>().cloned() {
+            Some(refusal) => FenceError::Domain(refusal),
+            None => FenceError::Driver(error),
+        }
+    })?;
     let outcome = async {
-        if !fence_parent_transaction(store, claimed, &mut session).await? {
+        if reuse_parent_fence {
+            WorkAuthority::current()?;
+        } else if !fence_parent_transaction(store, claimed, &mut session).await? {
             return Ok(None);
         }
         let identity = super::work_claim_authority::workspace_claim(claimed)?;

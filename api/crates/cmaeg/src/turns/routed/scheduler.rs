@@ -6,9 +6,8 @@ pub use cmaeg_engine::{Disposition, ScheduleConfig, ScheduleReport};
 use cmaeg_execution::turns::routed_scheduler::stopped;
 use futures_util::future::BoxFuture;
 use std::sync::Arc;
-#[cfg(test)]
 use std::time::Duration;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Notify};
 
 /// Executors must use the persisted target and fenced journal before effects.
 /// Returning Retry never authorizes another provider POST or platform send.
@@ -19,6 +18,9 @@ pub trait TargetExecutor: Send + Sync {
 pub trait RecoverySource: Send + Sync {
     fn start_measurement(&self) -> Option<crate::telemetry::provider_start::Measurement> {
         None
+    }
+    fn has_pending_repair(&self) -> bool {
+        false
     }
     fn page<'a>(&'a self, after: Option<&'a str>)
         -> BoxFuture<'a, Result<RecoveryPage, ScanError>>;
@@ -71,6 +73,7 @@ fn application_drain_fits_the_routed_scheduler_bound() {
 #[derive(Clone)]
 pub struct ScheduleHandle {
     sender: mpsc::Sender<WorkItem>,
+    wake: Arc<Notify>,
 }
 impl ScheduleHandle {
     /// Closed on shutdown or loss of recovery; fresh admissions must pause.
@@ -94,6 +97,9 @@ impl ScheduleHandle {
                 complete = false;
             }
         }
+        if !complete {
+            self.wake.notify_one();
+        }
         complete
     }
 }
@@ -101,6 +107,9 @@ impl ScheduleHandle {
 pub struct Scheduler {
     source: Arc<dyn RecoverySource>,
     scheduler: cmaeg_execution::turns::routed_scheduler::Scheduler<WorkItem>,
+    idle_sweep_max: Duration,
+    handle_wake: Arc<Notify>,
+    external_wake: Option<Arc<Notify>>,
 }
 
 impl Scheduler {
@@ -122,7 +131,30 @@ impl Scheduler {
         });
         let (scheduler, sender) =
             cmaeg_execution::turns::routed_scheduler::Scheduler::new(execute, config)?;
-        Ok((Self { source, scheduler }, ScheduleHandle { sender }))
+        let handle_wake = Arc::new(Notify::new());
+        Ok((
+            Self {
+                source,
+                scheduler,
+                idle_sweep_max: config.sweep_delay,
+                handle_wake: Arc::clone(&handle_wake),
+                external_wake: None,
+            },
+            ScheduleHandle {
+                sender,
+                wake: handle_wake,
+            },
+        ))
+    }
+
+    pub fn with_idle_sweep_max(mut self, max: Duration) -> Self {
+        self.idle_sweep_max = max;
+        self
+    }
+
+    pub fn with_wake(mut self, wake: Arc<Notify>) -> Self {
+        self.external_wake = Some(wake);
+        self
     }
 
     pub fn with_failure_reporter(mut self, report: Arc<dyn Fn() + Send + Sync>) -> Self {
@@ -131,12 +163,38 @@ impl Scheduler {
     }
 
     pub async fn run(self, stop: watch::Receiver<bool>) -> ScheduleReport {
-        let Self { source, scheduler } = self;
+        let Self {
+            source,
+            scheduler,
+            idle_sweep_max,
+            handle_wake,
+            external_wake,
+        } = self;
         scheduler
             .run(stop, move |sender, config, stop| {
-                scan(source, sender, config, stop)
+                scan(
+                    source,
+                    sender,
+                    config,
+                    stop,
+                    idle_sweep_max,
+                    handle_wake,
+                    external_wake,
+                )
             })
             .await
+    }
+}
+
+async fn wait_wake(handle_wake: &Notify, external_wake: Option<&Notify>) {
+    match external_wake {
+        Some(external) => {
+            tokio::select! {
+                _ = handle_wake.notified() => {}
+                _ = external.notified() => {}
+            }
+        }
+        None => handle_wake.notified().await,
     }
 }
 
@@ -145,14 +203,20 @@ async fn scan(
     sender: mpsc::Sender<WorkItem>,
     config: ScheduleConfig,
     mut stop: watch::Receiver<bool>,
+    idle_sweep_max: Duration,
+    handle_wake: Arc<Notify>,
+    external_wake: Option<Arc<Notify>>,
 ) {
     let mut cursor = None;
     let mut logs = LogLimit::default();
+    let idle_max = idle_sweep_max.max(config.sweep_delay);
+    let mut idle_delay = config.sweep_delay;
     loop {
         if *stop.borrow() {
             return;
         }
         let page = tokio::select! {
+            biased;
             _ = stopped(&mut stop) => return,
             page = source.page(cursor.as_deref()) => page,
         };
@@ -165,6 +229,7 @@ async fn scan(
                             .report(&mut logs);
                     }
                 }
+                let has_work = !page.plans.is_empty() || !page.issues.is_empty();
                 for plan in page.plans {
                     for target in plan.targets {
                         let work = WorkItem {
@@ -172,6 +237,7 @@ async fn scan(
                             target_id: target.id,
                         };
                         tokio::select! {
+                            biased;
                             _ = stopped(&mut stop) => return,
                             sent = sender.send(work) => if sent.is_err() { return; },
                         }
@@ -179,9 +245,15 @@ async fn scan(
                 }
                 cursor = page.next_cursor;
                 if cursor.is_some() {
+                    idle_delay = config.sweep_delay;
                     config.page_delay
-                } else {
+                } else if has_work || source.has_pending_repair() {
+                    idle_delay = config.sweep_delay;
                     config.sweep_delay
+                } else {
+                    let current = idle_delay;
+                    idle_delay = idle_delay.saturating_mul(2).min(idle_max);
+                    current
                 }
             }
             Err(error) => {
@@ -189,11 +261,16 @@ async fn scan(
                 // guarantee inserts behind a prior cursor are discovered later.
                 logs.prune();
                 error.report_scan(&mut logs);
+                idle_delay = config.sweep_delay;
                 config.sweep_delay
             }
         };
         tokio::select! {
+            biased;
             _ = stopped(&mut stop) => return,
+            _ = wait_wake(&handle_wake, external_wake.as_deref()) => {
+                idle_delay = config.sweep_delay;
+            }
             _ = tokio::time::sleep(delay) => {}
         }
     }

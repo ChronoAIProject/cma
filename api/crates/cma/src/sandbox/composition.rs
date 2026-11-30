@@ -72,6 +72,7 @@ pub(crate) struct SandboxLifecycleConfig {
     pub managed_documents_enabled: bool,
     pub event_driven_reconciliation: bool,
     pub pace_idle_agent_reconciliation: bool,
+    pub pace_idle_agent_discovery: bool,
     pub resume_agent_reconciliation: bool,
     pub stale_turn_reconciliation: bool,
     pub stale_turn_terminal: bool,
@@ -383,6 +384,7 @@ impl SandboxLifecycleComposition {
                 .with_ownership_acquired_wake(ownership_acquired)
                 .with_resumable_reconciliation(config.resume_agent_reconciliation)
                 .with_idle_reconciliation_pacing(config.pace_idle_agent_reconciliation)
+                .with_idle_discovery_pacing(config.pace_idle_agent_discovery)
                 .with_event_driven_reconciliation(
                     Arc::clone(&dependencies.store.agent_parent_ready),
                     config.event_driven_reconciliation,

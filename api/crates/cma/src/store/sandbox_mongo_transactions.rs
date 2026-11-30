@@ -1,5 +1,5 @@
 //! Agent Manager transaction isolation, publication fencing and terminal commands.
-use crate::store::member_write_diagnostics::CommandTiming;
+use crate::store::member_write_diagnostics::{driver_code, CommandTiming};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::transaction_terminal::KillOnDrop;
 use cma_am_mongo_primitives::transactions::{
@@ -51,11 +51,28 @@ impl CommitOperation for GuardedCommit<'_> {
 }
 
 pub(crate) async fn start_transaction(session: &mut ClientSession) -> Result<(), Error> {
+    start_transaction_with_phase(session)
+        .await
+        .map_err(|failure| failure.error)
+}
+
+pub(in crate::store) struct TransactionStartError {
+    pub(in crate::store) phase: &'static str,
+    pub(in crate::store) error: Error,
+}
+
+pub(in crate::store) async fn start_transaction_with_phase(
+    session: &mut ClientSession,
+) -> Result<(), TransactionStartError> {
     session
         .start_transaction()
         .read_concern(ReadConcern::snapshot())
         .write_concern(WriteConcern::majority())
-        .await?;
+        .await
+        .map_err(|error| TransactionStartError {
+            phase: "transaction_start",
+            error,
+        })?;
     // Read before the work-publication fence's Sandbox or Workspace write.
     let mut timing = CommandTiming::start("transaction_snapshot", Some(session.id()));
     let barrier = crate::store::contention::transaction_phase(
@@ -81,15 +98,29 @@ pub(crate) async fn start_transaction(session: &mut ClientSession) -> Result<(),
             .await
         };
         if let Err(abort) = aborted {
-            tracing::warn!(error = %abort, "ordinary work transaction abort was not acknowledged");
+            tracing::warn!(
+                phase = "snapshot_barrier",
+                driver_code = driver_code(&abort),
+                "ordinary work transaction abort was not acknowledged"
+            );
         }
-        return Err(error);
+        return Err(TransactionStartError {
+            phase: "snapshot_barrier",
+            error,
+        });
     }
     if let Err(error) = crate::store::work_publication::fence_current(session).await {
         if let Err(abort) = session.abort_guarded().await {
-            tracing::warn!(error = %abort, "ordinary work transaction abort was not acknowledged");
+            tracing::warn!(
+                phase = "work_fence",
+                driver_code = driver_code(&abort),
+                "ordinary work transaction abort was not acknowledged"
+            );
         }
-        return Err(error);
+        return Err(TransactionStartError {
+            phase: "work_fence",
+            error,
+        });
     }
     Ok(())
 }

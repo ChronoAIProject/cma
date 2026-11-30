@@ -253,6 +253,13 @@ pub(crate) async fn discover<T, E>(
         .unwrap_or(Err(timeout_error))
 }
 
+pub(crate) fn idle_discovery_ticker() -> tokio::time::Interval {
+    let period = std::time::Duration::from_secs(5);
+    let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    ticker
+}
+
 /// `run` must contain only cancellation-safe scheduling awaits. All effectful
 /// operations must be owned children in `owned`; they are never dropped on a
 /// loop restart. Current callers select on timers, notifications and JoinSets.

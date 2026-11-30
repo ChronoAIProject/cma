@@ -1,8 +1,10 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { ApiError } from '@cma/client';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail, SandboxRuntimeUpdate } from '../api/types';
 import { agentClient } from '../test/agent';
-import { sandboxFixture } from '../test/hierarchy';
+import { parkedRuntimeResultFixture, sandboxFixture } from '../test/hierarchy';
 import { SandboxPage } from './SandboxPage';
 
 vi.mock('../connections/ConnectionWizard', () => ({ ConnectionWizard: () => null }));
@@ -129,6 +131,82 @@ it('allows retry of the retained failed target while the Sandbox remains rotatin
   });
   expect(screen.getByText('Updating your runtime')).toBeVisible();
   expect(screen.getByRole('link', { name: 'Agent one', hidden: true })).toBe(agent);
+});
+
+it('keeps a parked conversation paused through a refused retry and shows the owner request ID', async () => {
+  const parked = parkedRuntimeResultFixture();
+  const parkedUpdate: SandboxRuntimeUpdate = {
+    ...update,
+    targetVersion: update.currentVersion!,
+    state: 'failed',
+    startedAt: parked.lifecycle!.operation!.startedAt,
+    failure: { code: 'terminal_validation', message: 'Retry the runtime update to continue.' },
+  };
+  const sandbox = { ...parked, owner: 'owner', runtimeUpdate: parkedUpdate };
+  const receipt = {
+    revision: sandbox.revision + 1,
+    runtimeUpdate: { ...parkedUpdate, state: 'updating' as const, canUpdate: false },
+  };
+  let refuse!: (error: ApiError) => void;
+  const updateSandboxRuntime = vi
+    .fn<NonNullable<CmaWebClient['updateSandboxRuntime']>>()
+    .mockResolvedValue(receipt)
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          refuse = reject;
+        }),
+    );
+  render(
+    <SandboxPage
+      client={agentClient({ readSandbox: async () => sandbox, updateSandboxRuntime })}
+      sandboxId="sbx_1"
+      revision={0}
+      permissions={permissions}
+      busy={false}
+      viewerId="owner"
+      onAction={vi.fn()}
+      onNavigate={vi.fn()}
+    />,
+  );
+  const runtime = within(await screen.findByRole('region', { name: 'Runtime' }));
+  expect(runtime.getByRole('status')).toHaveTextContent('Runtime update paused');
+  expect(
+    runtime.getByText(
+      'The update stopped while reopening your conversation. Your home and conversation history are retained. New turns are paused.',
+    ),
+  ).toBeVisible();
+  expect(runtime.queryByText(parkedUpdate.failure!.message)).not.toBeInTheDocument();
+  fireEvent.click(runtime.getByRole('button', { name: 'Retry runtime update' }));
+  expect(runtime.getByRole('status')).toHaveTextContent('Runtime update paused');
+  expect(runtime.getByRole('button', { name: 'Requesting update…' })).toBeDisabled();
+  await act(async () =>
+    refuse(new ApiError(409, 'Conflict', 'runtime_update_not_available', 'request-recovery')),
+  );
+  expect(runtime.getByRole('status')).toHaveTextContent('Runtime update paused');
+  expect(runtime.getByRole('alert')).toHaveTextContent(
+    'Recovery could not start. Contact your deployment operator if retry keeps failing.',
+  );
+  expect(runtime.getByText('request-recovery')).not.toBeVisible();
+  fireEvent.click(runtime.getByText('Technical details', { selector: 'summary' }));
+  expect(runtime.getByText('request-recovery')).toBeVisible();
+  expect(runtime.getByText('Current runtime').nextElementSibling).toHaveTextContent(
+    update.currentVersion!,
+  );
+  expect(runtime.getByText('Latest runtime').nextElementSibling).toHaveTextContent(
+    update.latestVersion,
+  );
+
+  await act(async () =>
+    fireEvent.click(runtime.getByRole('button', { name: 'Retry runtime update' })),
+  );
+  expect(updateSandboxRuntime).toHaveBeenCalledTimes(2);
+  const [first, second] = updateSandboxRuntime.mock.calls;
+  expect(first?.slice(0, 2)).toEqual(['sbx_1', parkedUpdate.targetVersion]);
+  expect(second?.slice(0, 2)).toEqual(first?.slice(0, 2));
+  expect(second?.[2].idempotencyKey).not.toEqual(first?.[2].idempotencyKey);
+  expect(runtime.getByRole('status')).toHaveTextContent('Updating your runtime');
+  expect(runtime.queryByText('request-recovery')).not.toBeInTheDocument();
 });
 
 const currentRuntime: SandboxRuntimeUpdate = {

@@ -24,10 +24,18 @@ const consumerIdRegex = new RegExp(`^${consumerIdPattern}$`);
 export const consumerIdErrorMessage =
   'Use "default" or "csm_" followed by 12 lowercase hex characters.';
 export const unknownTargetErrorMessage = 'Choose a consumer attached to this channel.';
+export const pendingTargetErrorMessage =
+  'Wait until this consumer finishes setup before routing events to it.';
 export const duplicateTargetErrorMessage = 'Each target consumer can only be listed once.';
 export const emptyTargetsErrorMessage = 'Select at least 1 target consumer.';
 export const maxTargetsOverflowMessage = (max: number) =>
   `Select at most ${max} target ${max === 1 ? 'consumer' : 'consumers'} (channel maximum is ${max}).`;
+
+export interface ConsumerTargetsValidation {
+  readonly error?: string;
+  readonly itemErrors: readonly (string | undefined)[];
+  readonly hasErrors: boolean;
+}
 
 export interface ChannelConsumerOption {
   readonly id: string;
@@ -123,11 +131,48 @@ export function effectiveMaxTargets(routing: Fields): number {
   return raw === undefined ? defaultMaxTargets : maxAllowedTargets;
 }
 
+export function validateConsumerTargets(
+  rawTargets: unknown,
+  routing: Fields,
+  { requireReady = false }: { requireReady?: boolean } = {},
+): ConsumerTargetsValidation {
+  const consumers = channelConsumers(routing);
+  const known = new Set(consumers.map((consumer) => consumer.id));
+  const pending = new Set(
+    consumers.filter((consumer) => consumer.pending).map((consumer) => consumer.id),
+  );
+  const maxTargets = effectiveMaxTargets(routing);
+  const targets = Array.isArray(rawTargets) ? rawTargets : [];
+  const error =
+    targets.length === 0
+      ? emptyTargetsErrorMessage
+      : targets.length > maxTargets
+        ? maxTargetsOverflowMessage(maxTargets)
+        : undefined;
+
+  const seen = new Set<string>();
+  const itemErrors = targets.map((item) => {
+    const syntaxError = consumerIdError(item);
+    if (syntaxError) return syntaxError;
+    const targetId = item as string;
+    if (!known.has(targetId)) return unknownTargetErrorMessage;
+    if (requireReady && pending.has(targetId)) return pendingTargetErrorMessage;
+    if (seen.has(targetId)) return duplicateTargetErrorMessage;
+    seen.add(targetId);
+    return undefined;
+  });
+
+  const hasErrors = Boolean(error) || itemErrors.some(Boolean);
+  return { error, itemErrors, hasErrors };
+}
+
+export function defaultTargetsValidation(routing: Fields): ConsumerTargetsValidation {
+  return validateConsumerTargets(routing.default_targets, routing, { requireReady: true });
+}
+
 export function routingRulesValidation(routing: Fields): RoutingRulesValidation {
   const rules = records(routing.rules);
   const rulesError = rules.length > maxRoutingRules ? maxRoutingRulesErrorMessage : undefined;
-  const known = new Set(channelConsumers(routing).map((consumer) => consumer.id));
-  const maxTargets = effectiveMaxTargets(routing);
 
   const idCounts = new Map<string, number>();
   for (const rule of rules) {
@@ -159,26 +204,15 @@ export function routingRulesValidation(routing: Fields): RoutingRulesValidation 
           ? maxKindsErrorMessage
           : undefined;
 
-    const rawTargets = Array.isArray(rule.targets) ? rule.targets : [];
-    const targets =
-      rawTargets.length === 0
-        ? emptyTargetsErrorMessage
-        : rawTargets.length > maxTargets
-          ? maxTargetsOverflowMessage(maxTargets)
-          : undefined;
+    const targetValidation = validateConsumerTargets(rule.targets, routing);
 
-    const seenTargets = new Set<string>();
-    const targetItems = rawTargets.map((item) => {
-      const syntaxError = consumerIdError(item);
-      if (syntaxError) return syntaxError;
-      const targetId = item as string;
-      if (!known.has(targetId)) return unknownTargetErrorMessage;
-      if (seenTargets.has(targetId)) return duplicateTargetErrorMessage;
-      seenTargets.add(targetId);
-      return undefined;
-    });
-
-    return { id, kinds, invalidKinds, targets, targetItems };
+    return {
+      id,
+      kinds,
+      invalidKinds,
+      targets: targetValidation.error,
+      targetItems: targetValidation.itemErrors,
+    };
   });
 
   const hasErrors =
@@ -192,4 +226,8 @@ export function routingRulesValidation(routing: Fields): RoutingRulesValidation 
 
 export function hasInvalidRoutingRules(routing: Fields): boolean {
   return routingRulesValidation(routing).hasErrors;
+}
+
+export function hasInvalidRouting(routing: Fields): boolean {
+  return defaultTargetsValidation(routing).hasErrors || routingRulesValidation(routing).hasErrors;
 }

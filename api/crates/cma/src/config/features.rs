@@ -46,6 +46,10 @@ impl FeatureFlags {
             session_guidance_v8: flag(lookup, "CHRONO_AGENT_SESSION_GUIDANCE_V8_ENABLED")?,
             am_startup_health_serving: flag(lookup, "CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED")?,
             am_empty_warm_pool_startup: flag(lookup, "CHRONO_AM_EMPTY_WARM_POOL_STARTUP_ENABLED")?,
+            fixed_pin_cold_pool_discovery: flag(
+                lookup,
+                "CHRONO_FIXED_PIN_COLD_POOL_DISCOVERY_ENABLED",
+            )?,
             pending_home_reconciliation: flag(
                 lookup,
                 "CHRONO_PENDING_HOME_RECONCILIATION_ENABLED",
@@ -92,6 +96,10 @@ impl FeatureFlags {
             retirement_reauthorization: flag(lookup, gates::RETIREMENT_REAUTHORIZATION)?,
             workspace_prepare_observations: flag(lookup, gates::WORKSPACE_PREPARE_OBSERVATIONS)?,
             workspace_authority_retry: flag(lookup, "CHRONO_WORKSPACE_AUTHORITY_RETRY_ENABLED")?,
+            workspace_renewal_fence_reuse: flag(
+                lookup,
+                "CHRONO_WORKSPACE_RENEWAL_FENCE_REUSE_ENABLED",
+            )?,
             reviewed_sandbox_retirement_enabled: flag(
                 lookup,
                 "CHRONO_REVIEWED_SANDBOX_RETIREMENT_ENABLED",
@@ -220,6 +228,7 @@ impl FeatureFlags {
                 lookup,
                 "CHRONO_AGENT_RECONCILIATION_IDLE_PACING_ENABLED",
             )?,
+            pace_idle_agent_discovery: flag(lookup, "CHRONO_AGENT_DISCOVERY_IDLE_PACING_ENABLED")?,
             resume_agent_reconciliation: flag(
                 lookup,
                 "CHRONO_AGENT_RECONCILIATION_RESUME_ENABLED",

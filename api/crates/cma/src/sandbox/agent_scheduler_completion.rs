@@ -70,6 +70,7 @@ impl ScheduledWork {
                 self.reconciliation_pending = !complete;
             }
             Ok((_, Ok(TaskOutput::Due(ids)))) => {
+                self.discovery_empty = ids.is_empty();
                 self.enqueued_at = Instant::now();
                 self.queued_discovery_id = metadata.as_ref().map(|task| task.attempt.id());
                 self.queued = ids

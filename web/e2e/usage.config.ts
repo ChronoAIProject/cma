@@ -18,6 +18,7 @@ export default defineConfig({
     'usage-date-range.check.ts',
     'usage-redesign.check.ts',
     'usage-narrow.check.ts',
+    'usage-history.check.ts',
     'usage-coverage.check.ts',
     'usage-evidence.check.ts',
     'usage-backoff.check.ts',

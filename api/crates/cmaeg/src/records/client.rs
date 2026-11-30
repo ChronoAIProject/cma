@@ -32,6 +32,12 @@ pub struct RecordHead {
     pub version: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DiscoveryHead {
+    pub head: RecordHead,
+    pub is_replica: bool,
+}
+
 /// A versioned authority row that must be written with a guarded interaction
 /// root. This is crate-private because only routed admission may use it.
 #[derive(Clone, Debug)]
@@ -110,6 +116,8 @@ pub struct RecordClient {
     whatsapp_reaction_fixture: bool,
     #[cfg(test)]
     media_continuations_fixture: bool,
+    #[cfg(test)]
+    replica_discovery_ids: Arc<std::collections::BTreeSet<String>>,
 }
 
 impl RecordClient {
@@ -158,7 +166,18 @@ impl RecordClient {
             whatsapp_reaction_fixture: false,
             #[cfg(test)]
             media_continuations_fixture: false,
+            #[cfg(test)]
+            replica_discovery_ids: Arc::new(std::collections::BTreeSet::new()),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_replica_discovery_ids(
+        mut self,
+        ids: impl IntoIterator<Item = String>,
+    ) -> Self {
+        self.replica_discovery_ids = Arc::new(ids.into_iter().collect());
+        self
     }
 
     pub fn with_channel_mutation_custody(mut self, enabled: bool) -> Self {

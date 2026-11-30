@@ -7,9 +7,7 @@ use layer3_adapter::wire::{
 };
 use layer3_adapter::{AgentLaunch, ConversationChannel, ConversationUpdate, RuntimeHandle};
 
-pub(in crate::warm_pools::tests) struct PoolBackend<P = Provider>(
-    pub(in crate::warm_pools::tests) P,
-);
+pub(in crate::warm_pools) struct PoolBackend<P>(pub(in crate::warm_pools) P);
 
 #[async_trait]
 impl<P: NativePoolControl + 'static> HostedBackend for PoolBackend<P> {
