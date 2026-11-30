@@ -77,7 +77,9 @@ pub use provenance::{
     AgentProvenanceBackfillStore, AgentProvenanceSnapshot, AgentProvenanceStore,
     ProvenanceBackfillOutcome, ProvenanceBackfillProgress,
 };
-pub use provenance_inventory::AgentProvenanceInventoryStore;
+pub use provenance_inventory::{
+    AgentProvenanceInventoryStore, AgentProvenanceOmission, PersonalAgentProvenanceScan,
+};
 mod agent_admission;
 pub use agent_admission::{
     AgentAdmission, AgentAdmissionResult, AgentAdmissionStore, AgentCreation,
