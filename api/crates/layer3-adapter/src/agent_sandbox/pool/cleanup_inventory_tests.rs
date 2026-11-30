@@ -291,3 +291,96 @@ async fn cleanup_waits_for_a_late_pool_pod_without_a_sandbox_owner_reference() {
         fixture.state.lock().unwrap().rows.remove(&path);
     }
 }
+
+#[tokio::test]
+async fn cleanup_keeps_the_pvc_while_claim_or_pool_evidence_is_unresolved() {
+    let fixture = Fixture::new().await;
+    let claim = super::home_tests::assigned(&fixture).await;
+    let plan = fixture
+        .client
+        .plan_cleanup(&NativePoolCleanup {
+            request: claim.request.clone(),
+            claim: Some(claim.clone()),
+            members: vec![],
+        })
+        .await
+        .unwrap();
+    let pod_name = "unrecorded-claim-pod";
+    let pod_path = format!("{PODS}/{pod_name}");
+    for (name, uid) in [
+        ("unexpected-claim-name", claim.uid.as_str()),
+        (claim.name.as_str(), "replacement-claim-uid"),
+    ] {
+        let mut pod = orphan(pod_name, "unrecorded-uid", json!({}));
+        pod["metadata"]["ownerReferences"] = json!([{
+            "apiVersion":API_VERSION,"kind":"SandboxClaim","name":name,"uid":uid,"controller":true
+        }]);
+        fixture
+            .state
+            .lock()
+            .unwrap()
+            .rows
+            .insert(pod_path.clone(), pod);
+        assert!(matches!(
+            fixture.client.cleanup(&plan).await,
+            Err(crate::AdapterError::Unavailable(message)) if message == "native member Pods remain present"
+        ));
+        assert!(fixture
+            .state
+            .lock()
+            .unwrap()
+            .rows
+            .contains_key(super::home_tests::VOLUME));
+    }
+    // A lost Claim create receipt still leaves its deterministic name.
+    let unrecorded = NativePoolCleanup {
+        request: claim.request.clone(),
+        claim: None,
+        members: vec![],
+    };
+    assert!(fixture
+        .client
+        .cleanup_pods_absent(&unrecorded)
+        .await
+        .is_err());
+    fixture.state.lock().unwrap().rows.remove(&pod_path);
+
+    let foreign_member = format!("{}-spare", model::pool_name(FOREIGN_CONFIG));
+    let foreign_path = format!("{PODS}/{foreign_member}");
+    let mut foreign = orphan(
+        &foreign_member,
+        "foreign-uid",
+        json!({
+            OWNER_LABEL:"other-control-plane","cma/pool-config":FOREIGN_CONFIG
+        }),
+    );
+    foreign["metadata"]["annotations"] = json!({"fixture/pool-uid":claim.request.pool.uid});
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .rows
+        .insert(foreign_path.clone(), foreign);
+    assert!(matches!(
+        fixture.client.cleanup(&plan).await,
+        Err(crate::AdapterError::Unavailable(message)) if message == "native Pod parent finality remains uncertain"
+    ));
+    assert!(fixture
+        .state
+        .lock()
+        .unwrap()
+        .rows
+        .contains_key(super::home_tests::VOLUME));
+
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .rows
+        .get_mut(&foreign_path)
+        .unwrap()["metadata"]["annotations"] = json!({});
+    fixture.client.cleanup(&plan).await.unwrap();
+    let state = fixture.state.lock().unwrap();
+    assert!(!state.rows.contains_key(super::home_tests::VOLUME));
+    assert!(state.rows.contains_key(&foreign_path));
+}

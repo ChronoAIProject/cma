@@ -197,16 +197,21 @@ impl AgentSandboxPools {
             let pod_name = pod.name_any();
             let pod_claim_uid = pod.labels().get(CLAIM_UID_LABEL).map(String::as_str);
             let tracking = pod.labels().get(pods::TRACKING_LABEL);
+            let pod_owners = owners(&pod);
             if member_names.contains(pod_name.as_str())
                 || tracking.is_some_and(|label| tracking_hashes.contains(label))
                 || claim_uid.is_some_and(|uid| pod_claim_uid == Some(uid))
-                || owners(&pod)
-                    .iter()
-                    .any(|owner| original.members.iter().any(|m| m.uid == owner.uid))
+                || pod_owners.iter().any(|owner| {
+                    claim_uid == Some(owner.uid.as_str())
+                        || (owner.kind == "SandboxClaim" && owner.name == claim_name)
+                        || original
+                            .members
+                            .iter()
+                            .any(|member| member.uid == owner.uid)
+                })
             {
                 return Err(unavailable("native member Pods remain present"));
             }
-            let pod_owners = owners(&pod);
             // A late member may lose its Sandbox owner reference before its
             // identity reaches the cleanup plan. Pool evidence still blocks.
             if !pod_owners.iter().any(is_sandbox_owner) && associated(&pod, &original.request.pool)
@@ -248,7 +253,7 @@ impl AgentSandboxPools {
                     continue;
                 }
 
-                if owners(&pod).len() != 1
+                if pod_owners.len() != 1
                     || owner.controller != Some(true)
                     || !dns_label(&owner.uid)
                     || tracking.map_or(pod_name != owner.name, |label| {
@@ -293,7 +298,8 @@ fn foreign_orphan(pod: &DynamicObject, member_name: &str, pool: &NativePoolBindi
         return true;
     }
     // Warm members keep their generated pool-based names after adoption.
-    // Require the Pod template's config label to corroborate that name.
+    // Require the Pod template's config label to corroborate that name,
+    // and preserve finality when other metadata points to the retiring pool.
     labels
         .get("cma/pool-config")
         .filter(|hash| hash.len() == 52 && lower_hex(hash))
@@ -305,6 +311,7 @@ fn foreign_orphan(pod: &DynamicObject, member_name: &str, pool: &NativePoolBindi
                     .and_then(|suffix| suffix.strip_prefix('-'))
                     .is_some_and(dns_label)
         })
+        && !associated(pod, pool)
 }
 
 fn lower_hex(value: &str) -> bool {
