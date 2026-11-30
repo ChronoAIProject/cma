@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axum::{
-    body::{to_bytes, Body},
+    body::{to_bytes, Body, Bytes},
     http::{Request, StatusCode},
     Router,
 };
@@ -22,7 +22,7 @@ use crate::store::{MongoAgentLifecycleStore, MongoProfileStore};
 
 const OPAQUE_KEY: &str = "cma1.retry-17";
 
-async fn submit(app: &Router, key: &str, expected: StatusCode) -> Value {
+async fn submit_response(app: &Router, key: &str) -> (StatusCode, Bytes) {
     let response = app
         .clone()
         .oneshot(
@@ -36,6 +36,11 @@ async fn submit(app: &Router, key: &str, expected: StatusCode) -> Value {
         .unwrap();
     let status = response.status();
     let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    (status, body)
+}
+
+async fn submit(app: &Router, key: &str, expected: StatusCode) -> Value {
+    let (status, body) = submit_response(app, key).await;
     assert_eq!(status, expected, "{}", String::from_utf8_lossy(&body));
     serde_json::from_slice(&body).unwrap()
 }
@@ -191,10 +196,13 @@ async fn predecessor_opaque_key_recovers_and_replays_with_lookup_off() {
         .unwrap();
     assert_eq!(completed.status, "succeeded");
     assert_eq!(completed.agent_id.as_deref(), Some(agent_id.as_str()));
-    assert_eq!(
-        submit(&app, OPAQUE_KEY, StatusCode::ACCEPTED).await,
-        receipt
-    );
+    let terminal = submit_response(&app, OPAQUE_KEY).await;
+    assert!(terminal.0.is_success());
+    assert_ne!(terminal.0, StatusCode::ACCEPTED);
+    let terminal_body: Value = serde_json::from_slice(&terminal.1).unwrap();
+    assert_eq!(terminal_body["id"], id);
+    assert_ne!(terminal_body, receipt);
+    assert_eq!(submit_response(&app, OPAQUE_KEY).await, terminal);
     service
         .drain_handle()
         .drain(Duration::from_secs(5))
