@@ -447,6 +447,20 @@ pub(super) fn resume_conversion(config: &RuntimeConfig, target: &Descriptor) -> 
         super::tests::checkpoint(root, "conversion-target")?;
     }
     if !committed {
+        verify_paths(source_path, target_path)?;
+        if io::exists(&temporary)? {
+            let previous = io::read(&temporary)?;
+            if previous != target_bytes {
+                if !target_bytes.starts_with(&previous) {
+                    return Err(hold_at("conversion.manifest_identity"));
+                }
+                // The sealed source and target independently authorize restoring
+                // an interrupted write of these exact manifest bytes.
+                crate::fs_durability::remove_file(&temporary).map_err(|error| {
+                    hold_io("conversion.manifest_temp", "remove_partial_manifest", error)
+                })?;
+            }
+        }
         if !io::exists(&temporary)? {
             io::create(&temporary, &target_bytes)?;
         }

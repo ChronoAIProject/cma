@@ -372,6 +372,11 @@ async fn v4_ring_migration_keeps_authority_after_interrupted_conversion() {
             &original_database
         };
         assert_eq!(std::fs::read(recoverable).unwrap(), source_bytes, "{step}");
+        if step == "conversion-temporary" {
+            let temporary = root.join(".mutation-ledger-ring.current.tmp");
+            let bytes = std::fs::read(&temporary).unwrap();
+            std::fs::write(&temporary, &bytes[..bytes.len() / 2]).unwrap();
+        }
 
         let ledger = fixture.open().await.unwrap().unwrap();
         assert_eq!(ledger.store_id().await.unwrap(), store_id, "{step}");
