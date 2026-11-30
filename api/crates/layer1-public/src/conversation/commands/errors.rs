@@ -36,12 +36,12 @@ pub(super) fn observation_timeout() -> Response {
 }
 
 pub(crate) fn admission_failure(error: CommandAdmissionError) -> Response {
-    admission_failure_for_command(error, None)
+    admission_failure_for_command(error, false)
 }
 
 pub(super) fn admission_failure_for_command(
     error: CommandAdmissionError,
-    command: Option<&AgentCommand>,
+    is_message: bool,
 ) -> Response {
     match error {
         CommandAdmissionError::Ledger(CommandLedgerError::SessionCapacityUnavailable) => InstanceProblem::SessionCapacityUnavailable.into_response(),
@@ -54,7 +54,7 @@ pub(super) fn admission_failure_for_command(
         CommandAdmissionError::Authority(CommandAuthorizationError::RenewalRequired) => failure(
             StatusCode::UNAUTHORIZED, "session_renewal_required", "Refresh your sign-in, then retry with the same idempotency key."),
         CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict) => failure(
-            if matches!(command, Some(AgentCommand::Message { .. })) {
+            if is_message {
                 StatusCode::UNPROCESSABLE_ENTITY
             } else {
                 StatusCode::CONFLICT
@@ -85,7 +85,7 @@ async fn reused_message_and_control_keys_keep_their_typed_projections() {
     ] {
         let response = admission_failure_for_command(
             CommandLedgerError::IdempotencyConflict.into(),
-            Some(&command),
+            matches!(command, AgentCommand::Message { .. }),
         );
         assert_eq!(response.status(), status);
         let bytes = axum::body::to_bytes(response.into_body(), 4096)
