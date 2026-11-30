@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import { Button } from '../ui/Button';
 import type { ConnectionTarget } from './client';
 import {
@@ -40,6 +40,14 @@ function ConnectionCard({
 }: Props) {
   const heading = useId();
   const { report, refresh } = useGithubConnectionReport(owner, target);
+  const refreshButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = refreshButton.current;
+    // Removing the rows during a refresh can clamp the dialog's scroll position.
+    if (button?.matches(':focus')) {
+      button.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [report]);
   const rows = report.kind === 'available' ? report.rows : [];
   const reference = (id: string) => {
     const row = rows.find((connection) => connection.id === id);
@@ -107,8 +115,10 @@ function ConnectionCard({
         </p>
       ) : null}
       <Button
+        ref={refreshButton}
         size="sm"
         variant="outline"
+        placement="github-connection-card__refresh"
         disabled={selection?.disabled}
         aria-disabled={report.kind === 'loading' || undefined}
         onClick={() => {

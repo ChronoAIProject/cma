@@ -42,6 +42,10 @@
   font-weight: 600;
 }
 
+.github-connection-card__refresh {
+  scroll-margin: 0.5rem;
+}
+
 .github-connection-card__continue {
   max-width: 100%;
   height: auto;

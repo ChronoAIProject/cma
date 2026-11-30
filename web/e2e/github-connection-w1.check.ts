@@ -37,6 +37,9 @@ function githubInventory() {
 operationsAccessibilityTest(
   'GitHub connection selection and approval',
   async ({ page, baseURL }, info) => {
+    if (page.viewportSize()?.width === 390) {
+      await page.setViewportSize({ width: 390, height: 844 });
+    }
     const boundary = new LocalStartup();
     await boundary.route(page, baseURL!);
     const id = 'github-access-browser';
@@ -74,8 +77,13 @@ operationsAccessibilityTest(
       return route.fulfill({ json: appliedRequest });
     });
     const reads: unknown[] = [];
-    await page.route('**/auth/connections/repository-access', (route) => {
+    let releaseRefresh = () => {};
+    const refreshResponse = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    await page.route('**/auth/connections/repository-access', async (route) => {
       reads.push(route.request().postDataJSON());
+      if (reads.length === 2) await refreshResponse;
       return route.fulfill({ json: githubInventory() });
     });
     await page.goto(`/agents/${request.agent_id}`);
@@ -98,11 +106,35 @@ operationsAccessibilityTest(
     await expect(repository).toBeChecked();
     await expect(card.getByText('Selected for approval')).toBeVisible();
     await expect(approve).toBeEnabled();
-    await card.scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath('github-selected.png') });
     const refresh = card.getByRole('button', { name: 'Refresh GitHub connections' });
-    await refresh.click();
+    // Tab through the exact grant and inventory management links to the action.
+    for (let link = 0; link < 3; link++) await page.keyboard.press('Tab');
     await expect(refresh).toBeFocused();
+    await expect(refresh).toBeInViewport({ ratio: 1 });
+    try {
+      await page.keyboard.press('Enter');
+      await expect(card.getByText('Checking GitHub connections…')).toBeVisible();
+    } finally {
+      releaseRefresh();
+    }
+    await expect(repository).toBeVisible();
+    await expect(refresh).toBeFocused();
+    await expect(refresh).toBeInViewport({ ratio: 1 });
+    if (page.viewportSize()?.width === 390) {
+      const dialogBounds = await dialog.boundingBox();
+      const buttonBounds = await refresh.boundingBox();
+      expect(dialogBounds).not.toBeNull();
+      expect(buttonBounds).not.toBeNull();
+      if (!dialogBounds || !buttonBounds) throw new Error('Expected the dialog and refresh button');
+      // Include the shared 4px focus ring in the dialog's visible area.
+      expect(buttonBounds.y - 4).toBeGreaterThanOrEqual(dialogBounds.y);
+      expect(buttonBounds.y + buttonBounds.height + 4).toBeLessThanOrEqual(
+        dialogBounds.y + dialogBounds.height,
+      );
+    }
+    await expect(refresh).toHaveCSS('box-shadow', /0px 0px 0px 4px/);
+    await page.screenshot({ path: info.outputPath('github-refresh-focus.png') });
     await expect(repository).not.toBeChecked();
     await expect(approve).toBeDisabled();
     expect(decisions).toEqual([]);
