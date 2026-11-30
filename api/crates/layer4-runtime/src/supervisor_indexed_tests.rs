@@ -85,6 +85,7 @@ fn open_mutation(
             boot_id: supervisor.boot_id().into(),
         },
         historical_workspace: Some(PROJECT.into()),
+        historical_worktree: Some(SLOT.into()),
     }
 }
 
@@ -135,6 +136,7 @@ async fn indexed_same_runtime_restart_recovers_an_interrupted_stop_for_the_exact
                 descendants: Descendants::Preserve,
                 lifetime: MutationLifetime::Home,
                 historical_workspace: Some(PROJECT.into()),
+                historical_worktree: None,
             },
         )
         .await
@@ -242,6 +244,7 @@ async fn indexed_preparation_admits_after_1024_unresolved_operations() {
             boot_id: supervisor.boot_id().into(),
         },
         historical_workspace: Some("project".into()),
+        historical_worktree: Some("agent-1".into()),
     };
     for rank in 1..=1024 {
         let permit = ledger_ref

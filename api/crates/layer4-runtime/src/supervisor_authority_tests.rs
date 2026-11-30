@@ -115,6 +115,7 @@ fn child(originating_fence: u64) -> Mutation {
         descendants: Descendants::Preserve,
         lifetime: MutationLifetime::Home,
         historical_workspace: Some(PROJECT.into()),
+        historical_worktree: Some(SLOT.into()),
     }
 }
 

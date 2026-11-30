@@ -98,6 +98,7 @@ fn purge() -> (PurgeAgentSlotPayload, Mutation) {
         descendants: Descendants::Preserve,
         lifetime: MutationLifetime::Home,
         historical_workspace: None,
+        historical_worktree: None,
     };
     (request, mutation)
 }
