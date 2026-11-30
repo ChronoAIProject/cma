@@ -35,7 +35,7 @@ mod browser;
 mod execute;
 #[path = "supervisor_guards.rs"]
 mod guards;
-pub(crate) use guards::MutationEffect;
+pub(crate) use guards::MutationExecutor;
 #[path = "supervisor_mutations.rs"]
 mod mutations;
 #[path = "supervisor_recovery.rs"]

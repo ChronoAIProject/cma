@@ -253,6 +253,19 @@ fn runtime_failure(error: RuntimeError) -> Response {
     protocol_failure(status, error.code, error.detail, error.retryable)
 }
 
+fn respond<R: Serialize, T: Serialize>(
+    result: crate::mutation_ledger::Fenced<R>,
+    wrap: impl FnOnce(R) -> T,
+) -> Response {
+    match result {
+        Ok(Ok(receipt)) => Json(wrap(receipt)).into_response(),
+        Ok(Err(refusal @ layer3_adapter::wire::v4::MutationRefusal::StaleFence { .. })) => {
+            (StatusCode::CONFLICT, Json(refusal)).into_response()
+        }
+        Err(error) => runtime_failure(error),
+    }
+}
+
 #[cfg(test)]
 #[path = "link_tests.rs"]
 mod tests;

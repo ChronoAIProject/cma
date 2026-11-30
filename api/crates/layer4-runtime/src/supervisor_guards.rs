@@ -140,6 +140,8 @@ impl Supervisor {
 }
 
 pub(crate) type MutationEffect<'a, R> = Pin<Box<dyn Future<Output = Fenced<R>> + Send + 'a>>;
+pub(crate) type MutationExecutor<P, R> =
+    for<'a> fn(&'a Supervisor, &'a MutationPermit, bool, P) -> MutationEffect<'a, R>;
 
 impl Supervisor {
     pub(crate) fn verify_mutation_runtime(&self, runtime: &RuntimeIdentity) -> Result<()> {
@@ -173,29 +175,49 @@ impl Supervisor {
         mutation: Mutation,
         payload: P,
         session: Option<&OwnerSession>,
-        effect: for<'a> fn(&'a Supervisor, &'a MutationPermit, bool, P) -> MutationEffect<'a, R>,
+        effect: MutationExecutor<P, R>,
     ) -> Fenced<R>
     where
         P: Send,
         R: DeserializeOwned + Serialize + Send,
     {
         // Keep concurrent requests from driving a Started effect twice.
-        let _owner = match session {
+        let owner = match session {
             Some(session) => Some(session.permit().await?),
             None => None,
         };
         let _operation = self.operation_gate.lock().await;
-        if let Some(permit) = &_owner {
-            if permit
-                .deadline()
-                .is_some_and(|deadline| deadline <= tokio::time::Instant::now())
-            {
-                return Err(RuntimeError::rejected(
-                    "manager_ownership_stale",
-                    "transport ownership expired while waiting for dispatch",
-                ));
-            }
+        if owner
+            .as_ref()
+            .and_then(|permit| permit.deadline())
+            .is_some_and(|deadline| deadline <= tokio::time::Instant::now())
+        {
+            return Err(RuntimeError::rejected(
+                "manager_ownership_stale",
+                "transport ownership expired while waiting for dispatch",
+            ));
         }
+        let result = self
+            .dispatch_admitted(fence, mutation, payload, effect)
+            .await;
+        drop(_operation);
+        drop(owner);
+        if let Some(session) = session {
+            session.permit().await?;
+        }
+        result
+    }
+
+    async fn dispatch_admitted<P, R>(
+        &self,
+        fence: u64,
+        mutation: Mutation,
+        payload: P,
+        effect: MutationExecutor<P, R>,
+    ) -> Fenced<R>
+    where
+        R: DeserializeOwned + Serialize,
+    {
         self.mutations.require_serving().await?;
         let _writer = self.removal_writer_guard()?;
         let ledger = self.mutations.mutation_ledger()?;
@@ -267,4 +289,98 @@ fn invalid_receipt() -> RuntimeError {
         "runtime_mutation_receipt_invalid",
         "the runtime could not encode or decode its mutation receipt",
     )
+}
+
+#[cfg(test)]
+mod mutation_tests {
+    use super::*;
+    use crate::mutation_ledger::{Descendants, MutationLifetime, MutationScope};
+    use crate::supervisor::indexed_tests::fixture::retained_config;
+    use crate::writer_fence::SupervisorBoundary;
+    use layer3_adapter::owner_protocol::{
+        OwnerConfirmation, TransportOwner, OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
+
+    async fn confirmed_owner(supervisor: &Supervisor, epoch: u64) -> OwnerSession {
+        let owner = TransportOwner {
+            protocol: OWNER_PROTOCOL_VERSION,
+            epoch,
+            instance_id: format!("instance-{epoch}"),
+            agent_id: "agent".into(),
+        };
+        let registry = &supervisor.manager_ownership;
+        let challenge = registry.challenge(owner.clone()).await.unwrap();
+        registry
+            .confirm(OwnerConfirmation {
+                owner: owner.clone(),
+                nonce: challenge.nonce,
+            })
+            .await
+            .unwrap();
+        registry.session("agent", Some(owner)).await.unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn expired_receiver_cannot_acknowledge_a_completed_effect() {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("cma-expired-receiver-{}", uuid::Uuid::new_v4()));
+        let supervisor = Supervisor::start(retained_config(&root), SupervisorBoundary::default())
+            .await
+            .unwrap();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let effect: MutationExecutor<Arc<AtomicUsize>, serde_json::Value> =
+            |_supervisor, _permit, started, attempts| {
+                Box::pin(async move {
+                    assert!(!started);
+                    let sequence = attempts.fetch_add(1, Ordering::Relaxed) + 1;
+                    tokio::time::advance(Duration::from_millis(RECEIVER_LEASE_MS)).await;
+                    Ok(Ok(serde_json::json!({"effect_sequence": sequence})))
+                })
+            };
+        let mutation = Mutation {
+            scope: MutationScope::AgentSlot {
+                workspace: "workspace".into(),
+                slot: "agent".into(),
+            },
+            action: "fixture_effect",
+            rt_op_id: "1".repeat(64),
+            originating_fence: 1,
+            fingerprint: [1; 32],
+            descendants: Descendants::Preserve,
+            lifetime: MutationLifetime::Home,
+            historical_workspace: Some("project".into()),
+            historical_worktree: Some("agent".into()),
+        };
+
+        let original = confirmed_owner(&supervisor, 1).await;
+        let expired = supervisor
+            .dispatch_mutation(
+                1,
+                mutation.clone(),
+                attempts.clone(),
+                Some(&original),
+                effect,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(expired.code, "manager_ownership_stale");
+
+        let current = confirmed_owner(&supervisor, 2).await;
+        let receipt = supervisor
+            .dispatch_mutation(2, mutation, attempts.clone(), Some(&current), effect)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt, serde_json::json!({"effect_sequence": 1}));
+        assert_eq!(attempts.load(Ordering::Relaxed), 1);
+        drop(supervisor);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
