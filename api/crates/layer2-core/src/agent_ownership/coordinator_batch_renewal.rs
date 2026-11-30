@@ -353,10 +353,11 @@ impl OwnershipCoordinator {
             })?;
             let mut expected = claim.lease.clone();
             expected.lease_until_ms = renewed.lease.lease_until_ms;
+            let latest_expiry = claim.lease.deadline_at_ms.max(claim.lease.lease_until_ms);
             if renewed.status != claim.status
                 || expected != renewed.lease
                 || expected.lease_until_ms < claim.lease.lease_until_ms
-                || expected.lease_until_ms > claim.lease.deadline_at_ms
+                || expected.lease_until_ms > latest_expiry
                 || accepted.insert(key, renewed).is_some()
             {
                 return Err(OwnershipError::Invalid(
