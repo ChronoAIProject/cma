@@ -169,9 +169,27 @@ pub(super) async fn publish_agents(
                     ))
                 })?;
                 let batch = materialize_logs(change, &request.observed_at)?;
+                let settlement = restart::prepare_retired_runtime_with_session(
+                    store,
+                    sandbox,
+                    &current,
+                    change,
+                    request,
+                    &mut filter,
+                    session,
+                )
+                .await?;
+                let (next_agent, extra_fields, unset) = match settlement {
+                    Some(settlement) => (
+                        settlement.agent,
+                        Some(settlement.fields),
+                        Some(settlement.unset),
+                    ),
+                    None => (change.agent.clone(), None, None),
+                };
 
                 let mut fields =
-                    agent_replacement_fields(&change.agent).map_err(ApplyError::Domain)?;
+                    agent_replacement_fields(&next_agent).map_err(ApplyError::Domain)?;
                 let semantic = complete.semantic().cloned().ok_or(ApplyError::Domain(
                     SandboxStoreError::Corrupt(
                         "runtime reconciliation scan did not produce semantic checkpoint".into(),
@@ -181,9 +199,9 @@ pub(super) async fn publish_agents(
                     &current,
                     &complete,
                     &batch,
-                    change.agent.revision,
+                    next_agent.revision,
                     semantic
-                        .after_append(&batch, &change.agent)
+                        .after_append(&batch, &next_agent)
                         .map_err(ApplyError::Domain)?,
                     AppendCapacity::StopOrFailure,
                 )
@@ -201,24 +219,16 @@ pub(super) async fn publish_agents(
                 fields.insert(
                     "last_seq",
                     signed(
-                        change.agent.conversation.last_seq,
+                        next_agent.conversation.last_seq,
                         "runtime-loss Agent log sequence",
                     )
                     .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
                 );
-                agents.push(change.agent.clone());
+                if let Some(extra_fields) = extra_fields {
+                    fields.extend(extra_fields);
+                }
+                agents.push(next_agent);
                 logs.extend(batch);
-                let unset = restart::restrict_to_retired_runtime_with_session(
-                    store,
-                    sandbox,
-                    &current,
-                    change,
-                    request,
-                    &mut filter,
-                    &mut fields,
-                    session,
-                )
-                .await?;
                 let mut update = doc! { "$set": fields };
                 if let Some(unset) = unset {
                     update.insert("$unset", unset);
