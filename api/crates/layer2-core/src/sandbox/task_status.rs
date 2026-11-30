@@ -22,12 +22,6 @@ impl AgentTaskStatus {
         if matches!(self, Self::Failed | Self::Stopped) {
             return self;
         }
-        if let Some(operation) = &sandbox.lifecycle.operation {
-            return match operation {
-                super::SandboxLifecycleOperation::Pause { .. } => Self::Paused,
-                _ => Self::Starting,
-            };
-        }
         match sandbox.status {
             super::SandboxStatus::Active | super::SandboxStatus::CredentialRotating => self,
             super::SandboxStatus::Paused | super::SandboxStatus::Pausing => Self::Paused,

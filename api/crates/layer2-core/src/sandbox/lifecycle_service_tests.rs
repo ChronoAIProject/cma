@@ -54,6 +54,12 @@ async fn owner_pause_and_revive_expose_typed_idempotent_outcomes() {
             ..
         })
     ));
+    let replay = service.revive(&owner, &paused.id).await.unwrap();
+    assert_eq!(
+        replay.disposition,
+        SandboxLifecycleCommandDisposition::AlreadyScheduled
+    );
+    assert_eq!(replay.sandbox, revived.sandbox);
 }
 
 #[tokio::test]
