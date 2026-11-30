@@ -3,6 +3,7 @@ import type { SandboxUsageEvent } from '@cma/client';
 import { setupUsageRedesign } from './redesign-usage.fixture';
 
 const sandboxId = 'sbx-redesign-0';
+const longSandboxName = 'ResearchWorkspaceForQuarterlyPlanningAndCapacityValidation2026';
 const allocation = { running: true, cpu_millis: 2000, memory_mib: 4096, disk_gib: 20 };
 const interval: SandboxUsageEvent = {
   transaction_id: 'cma-usage:example:1',
@@ -26,6 +27,19 @@ const interval: SandboxUsageEvent = {
 };
 
 async function expectDetailFits(dialog: Locator, detail: Locator) {
+  const title = detail.getByRole('heading', { name: longSandboxName, exact: true });
+  await expect(title).toBeVisible();
+  const { textWidth, headingWidth } = await title.evaluate((heading) => {
+    const titleText = document.createRange();
+    titleText.selectNodeContents(heading);
+    return {
+      textWidth: titleText.getBoundingClientRect().width,
+      headingWidth: heading.getBoundingClientRect().width,
+    };
+  });
+  expect
+    .soft(textWidth, 'the entire Sandbox title fits within the heading')
+    .toBeLessThanOrEqual(headingWidth + 1);
   await expect
     .soft(dialog.locator('.modal__body'))
     .toHaveJSProperty(
@@ -53,7 +67,10 @@ for (const width of [390, 1600]) {
     }, info) => {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-      const { boundary } = await setupUsageRedesign(page, baseURL!, { theme });
+      const { boundary, metrics } = await setupUsageRedesign(page, baseURL!, { theme });
+      metrics.presentationRows = metrics.presentationRows!.map((row) =>
+        row.sandbox_id === sandboxId ? { ...row, name: longSandboxName } : row,
+      );
       let response: 'empty' | 'unavailable' | 'timeout' | 'populated' = 'empty';
       let releaseRequest!: () => void;
       const pending = new Promise<void>((resolve) => {
@@ -74,7 +91,7 @@ for (const width of [390, 1600]) {
       await page.goto('/usage');
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
       const dialog = page.getByRole('dialog', { name: 'Your usage' });
-      await dialog.getByRole('button', { name: 'Example environment', exact: true }).click();
+      await dialog.getByRole('button', { name: longSandboxName, exact: true }).click();
       const detail = dialog.getByRole('region', { name: 'Sandbox usage details' });
       const toggle = detail.getByRole('button', { name: 'Lifecycle history' });
       const history = detail.getByRole('region', { name: 'Sandbox usage history' });

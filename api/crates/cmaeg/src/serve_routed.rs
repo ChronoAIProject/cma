@@ -196,9 +196,11 @@ pub(crate) async fn compose(
     } else {
         tools
     });
-    let executor: Arc<dyn crate::turns::routed::scheduler::TargetExecutor> = Arc::new(
-        RoutedTargetExecutor::new(port, delivery, deps.tracker, &config.delivery),
-    );
+    let mut executor = RoutedTargetExecutor::new(port, delivery, deps.tracker, &config.delivery);
+    if deps.partitions.is_none() && config.routing.legacy_recovery_pacing_enabled {
+        executor = executor.with_legacy_recovery_pacing();
+    }
+    let executor: Arc<dyn crate::turns::routed::scheduler::TargetExecutor> = Arc::new(executor);
     let (recovery, executor, replica_routes) = if deps.partitions.is_some() {
         let effects = match media_effects {
             Some(media) => tool_replies.replica_effect_executor_with_media(media),

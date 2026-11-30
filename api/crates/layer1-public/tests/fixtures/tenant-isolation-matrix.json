@@ -137,6 +137,7 @@
   {"operation":"POST /api/v1/agents/{id}/answers/{answer_id}/deliverables/{delivery_id}/confirmation","positive":"task-delivery-confirmation-owner","negative":"task-delivery-confirmation-foreign","proof":"contract"},
   {"operation":"POST /api/v1/agents/{id}/deliverable-references","positive":"deliverables-owner-describe-document","negative":"deliverables-revoked-describe-document","proof":"contract"},
   {"operation":"POST /api/v1/agents/{id}/files","positive":"filesystem-create-success","negative":"filesystem-write-foreign","proof":"contract"},
+  {"operation":"POST /api/v1/agents/{id}/files/rename","positive":"filesystem-rename-success","negative":"filesystem-rename-foreign","proof":"contract"},
   {"operation":"POST /api/v1/agents/{id}/input","positive":"agent-runtime-input","negative":"agent-input-unavailable-denied","proof":"probe"},
   {"operation":"POST /api/v1/agents/{id}/interrupt","positive":"agent-runtime-interrupt","negative":"agent-interrupt-no-turn-denied","proof":"probe"},
   {"operation":"POST /api/v1/agents/{id}/recover-worktree","positive":"agent-worktree-recovery-accepted","negative":"agent-worktree-recovery-foreign","proof":"contract"},

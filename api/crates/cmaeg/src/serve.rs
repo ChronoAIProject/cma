@@ -18,7 +18,6 @@ pub(crate) async fn serve(
     native_media: bool,
     relay_text_edits: bool,
     lark_cards: bool,
-    lark_forms: bool,
     whatsapp_templates: bool,
     whatsapp_interactions: bool,
     consumer_interactions: bool,
@@ -35,7 +34,6 @@ pub(crate) async fn serve(
     let (records, creator_auth, browser) =
         crate::serve_storage::compose(&config, service_auth.clone()).await?;
     let console_sessions = console::prepare_sessions(&config.console, &records).await?;
-    // Install before constructing instrumented pools and queues.
     let metrics = telemetry::install()?;
     let providers = Arc::new(
         providers::ProviderClient::from_config(&config)?
@@ -56,6 +54,7 @@ pub(crate) async fn serve(
         observers.index.clone(),
     );
     crate::channels::profile_revision::configure(&config, &mut state)?;
+    state.channel_update_receipts_enabled = crate::config::channel_update_receipts_enabled()?;
     activity::configure(&config, &mut state, &mut observers).await?;
     let telegram = Arc::new(telegram::TelegramClient::production(
         config.delivery.reply_timeout,
@@ -78,7 +77,7 @@ pub(crate) async fn serve(
         (*state.records).clone(),
         state.master_keys.clone(),
     ));
-    let _probes = state.readiness.start_probes(records, replicas.enabled);
+    let _probes = state.readiness.start_probes(records);
     let tracker = turns::TurnTracker::new(state.readiness.clone());
     let drain_control = crate::replicas::drain::Control::new(
         state.master_keys.clone(),
@@ -174,7 +173,7 @@ pub(crate) async fn serve(
         .with_native_discord_effects(true)
         .with_native_discord_media_effects(true)
         .with_lark_cards(lark_cards)
-        .with_lark_forms(lark_forms)
+        .with_lark_forms(true)
         .with_whatsapp_templates(whatsapp_templates)
         .with_whatsapp_interactions(whatsapp_interactions)
         .with_discord_interactions(true)
@@ -229,7 +228,7 @@ pub(crate) async fn serve(
             },
         ),
     );
-    let lark_effects = source_settings::lark_effects(&config, native_lark_controls)?;
+    let lark_effects = source_settings::lark_effects(native_lark_controls)?;
     let ingress = ingress::IngressState::new(
         state.resolver.clone(),
         state.master_keys.clone(),
@@ -254,10 +253,7 @@ pub(crate) async fn serve(
     .with_activity_observer(observers.activity.clone());
     let tools_state = tools::ToolsState {
         native_typing,
-        native_lark_conversation_history: source_settings::lark_history(
-            config.native_lark_conversation_history_enabled,
-            config.native_lark_mixed_history_enabled,
-        )?,
+        native_lark_conversation_history: source_settings::lark_history()?,
         discord_conversation_history: Some(source_settings::discord_history()?),
         telegram_topics: source_settings::telegram_topics(&state, telegram.clone()),
         discord_threads: state
@@ -285,7 +281,7 @@ pub(crate) async fn serve(
         ))),
         native_whatsapp_forms: Some(whatsapp_forms.clone()),
         native_lark_effects: Some(lark_effects),
-        lark_effects_issuance_enabled: config.lark_message_effects_writes_enabled,
+        lark_effects_issuance_enabled: true,
         lark_effects: Some(Arc::new(
             tools::message_effects::lark_transport::LarkEffectsClient::new(
                 &config.management.nyxid_base_url,
@@ -307,13 +303,11 @@ pub(crate) async fn serve(
         consumer_interactions_enabled: consumer_interactions,
         native_media_enabled: native_media,
         native_lark_outbound_media_enabled: config.native_lark_outbound_media_enabled,
-        native_lark_sticker_replies_enabled: config.native_lark_sticker_replies_enabled,
+        native_lark_sticker_replies_enabled: true,
         native_lark_thread_start_enabled: native_lark_thread_start,
-        native_lark_media_controls_enabled: config.native_lark_media_controls_enabled
-            && native_lark_controls,
-        native_lark_multi_image_controls_enabled: config.native_lark_multi_image_controls_enabled,
-        native_lark_media_card_replacements_enabled: config
-            .native_lark_media_card_replacements_enabled,
+        native_lark_media_controls_enabled: native_lark_controls,
+        native_lark_multi_image_controls_enabled: true,
+        native_lark_media_card_replacements_enabled: true,
         native_media_presentations_enabled: config.native_media_presentations_enabled,
         native_discord_voice_enabled: config.native_discord_voice_enabled,
         native_telegram_structured_replies_enabled: config

@@ -224,3 +224,5 @@ async fn cold_retirement_checks_both_lanes_and_observes_target_adoption() {
     );
     db.drop().await.unwrap();
 }
+#[path = "journal_tests.rs"]
+mod journal;

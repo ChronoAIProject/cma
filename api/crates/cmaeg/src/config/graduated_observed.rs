@@ -1,5 +1,6 @@
 use super::{
-    depends_on, names, ConfigError, CMAEG_NATIVE_DISCORD_ENABLED, CMAEG_ROUTED_RECOVERY_ENABLED,
+    depends_on, names, prerequisites, probe, ConfigError, CMAEG_NATIVE_DISCORD_ENABLED,
+    CMAEG_ROUTED_RECOVERY_ENABLED, STAGING, STAGING_SECRETS,
 };
 use std::collections::BTreeMap;
 
@@ -28,6 +29,41 @@ pub(super) const RETIRED_DISCORD_SWITCHES: &[&str] = &[
     "CMAEG_NATIVE_DISCORD_WRITES_ENABLED",
 ];
 
+#[test]
+fn retired_lark_rollout_settings_are_ignored_at_startup() {
+    let retired = [
+        "CMAEG_LARK_FORMS_ENABLED",
+        "CMAEG_LARK_MESSAGE_EFFECTS_WRITES_ENABLED",
+        "CMAEG_LARK_RESOURCE_WRITES_ENABLED",
+        "CMAEG_NATIVE_LARK_CONTROLS_ENABLED",
+        "CMAEG_NATIVE_LARK_CONVERSATION_HISTORY_ENABLED",
+        "CMAEG_NATIVE_LARK_FORMS_ENABLED",
+        "CMAEG_NATIVE_LARK_INTAKE_ENABLED",
+        "CMAEG_NATIVE_LARK_MEDIA_CARD_REPLACEMENTS_ENABLED",
+        "CMAEG_NATIVE_LARK_MEDIA_CONTROLS_ENABLED",
+        "CMAEG_NATIVE_LARK_MEDIA_ENABLED",
+        "CMAEG_NATIVE_LARK_MESSAGE_EFFECTS_ENABLED",
+        "CMAEG_NATIVE_LARK_MIXED_HISTORY_ENABLED",
+        "CMAEG_NATIVE_LARK_MULTI_IMAGE_CONTROLS_ENABLED",
+        "CMAEG_NATIVE_LARK_RECEIVED_REACTIONS_ENABLED",
+        "CMAEG_NATIVE_LARK_STICKER_REPLIES_ENABLED",
+        "CMAEG_NATIVE_LARK_STICKERS_ENABLED",
+    ];
+    for key in retired {
+        assert!(prerequisites(key).is_none(), "{key}");
+    }
+    for value in ["false", "invalid"] {
+        let overrides: Vec<_> = retired.iter().map(|&key| (key, value)).collect();
+        probe(
+            "retired Lark settings",
+            STAGING,
+            STAGING_SECRETS,
+            &overrides,
+            "on",
+        );
+    }
+}
+
 /// Every graduated gate as the started service reads it.
 fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
     use crate::config as c;
@@ -42,16 +78,10 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
     c::whatsapp_interactions_from_env().map_err(error)?;
     c::whatsapp_templates_from_env().map_err(error)?;
     c::telegram_message_effects_from_env().map_err(error)?;
-    let mut observed = BTreeMap::from([
-        (
-            "CMAEG_LARK_FORMS_ENABLED",
-            c::lark_forms_from_env().map_err(error)?,
-        ),
-        (
-            "CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED",
-            c::telegram_media_effects_from_env().map_err(error)?,
-        ),
-    ]);
+    let mut observed = BTreeMap::from([(
+        "CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED",
+        c::telegram_media_effects_from_env().map_err(error)?,
+    )]);
     let config = c::Config::from_env().map_err(error)?;
     // `serve` and storage composition read these before any network call.
     let replicas = crate::replicas::config::Config::from_env()?;
@@ -105,14 +135,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             config.dynamic_sources_writes_enabled,
         ),
         (
-            "CMAEG_NATIVE_LARK_CONVERSATION_HISTORY_ENABLED",
-            config.native_lark_conversation_history_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_LARK_MIXED_HISTORY_ENABLED",
-            config.native_lark_mixed_history_enabled,
-        ),
-        (
             "CMAEG_NATIVE_TELEGRAM_TOPIC_LIFECYCLE_ENABLED",
             config.native_telegram_topic_lifecycle_enabled,
         ),
@@ -131,18 +153,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
         (
             "CMAEG_NATIVE_LARK_WRITES_ENABLED",
             config.native_lark_writes_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_LARK_INTAKE_ENABLED",
-            config.native_lark_intake_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_LARK_MEDIA_ENABLED",
-            config.native_lark_media_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_LARK_STICKERS_ENABLED",
-            config.native_lark_stickers_enabled,
         ),
         (
             "CMAEG_NATIVE_WHATSAPP_GROUPS_WRITES_ENABLED",
@@ -169,22 +179,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             config.native_telegram_media_edits_enabled,
         ),
         (
-            "CMAEG_NATIVE_LARK_CONTROLS_ENABLED",
-            config.native_lark_controls_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_LARK_FORMS_ENABLED",
-            config.native_lark_forms_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_LARK_MESSAGE_EFFECTS_ENABLED",
-            config.native_lark_message_effects_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_LARK_RECEIVED_REACTIONS_ENABLED",
-            config.native_lark_received_reactions_enabled,
-        ),
-        (
             "CMAEG_NATIVE_WHATSAPP_MESSAGE_EVENTS_ENABLED",
             config.native_whatsapp_message_events_enabled,
         ),
@@ -206,10 +200,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             config.native_lark_thread_start_enabled,
         ),
         (
-            "CMAEG_NATIVE_LARK_MEDIA_CONTROLS_ENABLED",
-            config.native_lark_media_controls_enabled,
-        ),
-        (
             "CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED",
             config.native_media_presentations_enabled,
         ),
@@ -226,20 +216,8 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             config.native_telegram_albums_enabled,
         ),
         (
-            "CMAEG_NATIVE_LARK_MULTI_IMAGE_CONTROLS_ENABLED",
-            config.native_lark_multi_image_controls_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_LARK_MEDIA_CARD_REPLACEMENTS_ENABLED",
-            config.native_lark_media_card_replacements_enabled,
-        ),
-        (
             "CMAEG_NATIVE_LARK_OUTBOUND_MEDIA_ENABLED",
             config.native_lark_outbound_media_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_LARK_STICKER_REPLIES_ENABLED",
-            config.native_lark_sticker_replies_enabled,
         ),
         (
             "CMAEG_NATIVE_WHATSAPP_OUTBOUND_MEDIA_ENABLED",
@@ -272,14 +250,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
         (
             "CMAEG_RELAY_RAW_VERIFICATION_WRITES_ENABLED",
             config.relay_raw_verification_writes_enabled,
-        ),
-        (
-            "CMAEG_LARK_MESSAGE_EFFECTS_WRITES_ENABLED",
-            config.lark_message_effects_writes_enabled,
-        ),
-        (
-            "CMAEG_LARK_RESOURCE_WRITES_ENABLED",
-            config.lark_resource_writes_enabled,
         ),
         (
             "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED",

@@ -55,7 +55,7 @@ fn depends_on(name: &str, off: &str) -> bool {
 
 #[test]
 fn every_graduated_gate_is_on_when_unset_and_off_when_explicitly_false() {
-    assert_eq!(GRADUATED.len(), 61);
+    assert_eq!(GRADUATED.len(), 45);
     for name in names() {
         assert!(read(name, &[]).unwrap(), "{name} unset");
         assert!(read(name, &[(name, "true")]).unwrap(), "{name}=true");
@@ -267,7 +267,6 @@ const PRODUCTION: &[(&str, &str)] = &[
         "CMAEG_STT_URL",
         "https://nyx-api.chrono-ai.fun/api/v1/proxy/s/llm-openai/audio/transcriptions",
     ),
-    ("CMAEG_TELEGRAM_EFFECTS_ENABLED", "false"),
     ("CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED", "true"),
     ("CMAEG_TOOLS_NYXID_SLUG", "cmaeg"),
     ("CMAEG_TURN_TIMEOUT_MS", "600000"),

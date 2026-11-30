@@ -160,7 +160,6 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let native_media = config::nyxid_native_media_from_env()?;
     let relay_text_edits = config::relay_text_edits_from_env()?;
     let lark_cards = config::lark_cards_from_env()?;
-    let lark_forms = config::lark_forms_from_env()?;
     let consumer_interactions = config::consumer_interactions_from_env()?;
     let whatsapp_interactions = config::whatsapp_interactions_from_env()?;
     let whatsapp_templates = config::whatsapp_templates_from_env()?;
@@ -174,7 +173,6 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         native_media,
         relay_text_edits,
         lark_cards,
-        lark_forms,
         whatsapp_templates,
         whatsapp_interactions,
         consumer_interactions,

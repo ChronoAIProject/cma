@@ -17,6 +17,8 @@ use std::{
 
 mod cli;
 mod evidence;
+mod evidence_timing;
+pub(in crate::store) use evidence_timing::{measure as measure_evidence_read, EvidenceRead};
 mod report;
 #[cfg(test)]
 mod tests;
@@ -44,6 +46,24 @@ pub(in crate::store) async fn observe(
             .map_err(|_| "database")?;
         observe_snapshot(store, selection, observed, &database, &identity, timing).await
     })
+    .await
+}
+
+#[cfg(test)]
+pub(in crate::store) async fn read_fixture_snapshot(
+    store: &MongoSandboxStore,
+    selection: &Selection,
+    observed: u64,
+    session: &mut ClientSession,
+) -> Result<Report> {
+    read(
+        store,
+        selection,
+        selection.bounds(observed)?,
+        observed,
+        session,
+        &mut SampleTiming::new(),
+    )
     .await
 }
 

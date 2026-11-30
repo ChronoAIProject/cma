@@ -3,6 +3,7 @@ use super::{
     AgentSandboxPools, NativePoolBinding, NativePoolClaim, NativePoolClaimRequest,
     NativePoolCleanup, NativePoolConfiguration, NativePoolSpec, NativePoolStatus, Result,
 };
+use super::{ColdPoolMutation, ColdPoolOperation, ColdPoolResponse};
 use crate::HomeVolumeAttachment;
 
 /// Durable allocation evidence for a fenced spare drain.
@@ -32,6 +33,27 @@ pub enum NativePoolRetirement {
 #[async_trait::async_trait]
 pub trait ColdPoolMutationGuard: Send + Sync {
     async fn allows(&self, binding: &NativePoolBinding) -> Result<bool>;
+
+    async fn authorize(&self, binding: &NativePoolBinding, _: &ColdPoolMutation) -> Result<bool> {
+        self.allows(binding).await
+    }
+
+    async fn observe(
+        &self,
+        _: &NativePoolBinding,
+        _: &ColdPoolMutation,
+        response: ColdPoolResponse,
+    ) -> Result<bool> {
+        Ok((200..300).contains(&response.status))
+    }
+
+    async fn marker_confirmed(&self, _: &NativePoolBinding) -> Result<bool> {
+        Ok(true)
+    }
+
+    async fn confirm_absence(&self, _: &NativePoolBinding, _: ColdPoolOperation) -> Result<bool> {
+        Ok(true)
+    }
 }
 
 /// Native pool effects exposed to durable control-plane workers and operators.
