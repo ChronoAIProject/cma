@@ -13,7 +13,7 @@ pub(crate) struct OperatorResize {
 }
 
 impl PoolTarget {
-    fn operator_resize_applies(&self, binding: &NativePoolBinding) -> bool {
+    pub(super) fn operator_resize_applies(&self, binding: &NativePoolBinding) -> bool {
         self.applied_revision < self.revision
             && self.operator_resize.as_ref().is_some_and(|resize| {
                 resize.revision == self.revision

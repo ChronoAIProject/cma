@@ -275,13 +275,12 @@ fn retirement_target(pool: &DynamicObject) -> Result<bool> {
 }
 
 fn verify_definition(actual: &DynamicObject, desired: &DynamicObject, uid: &str) -> Result<()> {
+    if actual.uid().as_deref() != Some(uid) {
+        return Err(crate::AdapterError::NativePoolBindingUidMismatch);
+    }
     let mut observed = actual.clone();
     observed.metadata.deletion_timestamp = None;
-    model::verify(&observed, desired)?;
-    if actual.uid().as_deref() != Some(uid) {
-        return Err(rejected("native retirement definition UID changed"));
-    }
-    Ok(())
+    model::verify(&observed, desired)
 }
 
 async fn mutation_allowed(

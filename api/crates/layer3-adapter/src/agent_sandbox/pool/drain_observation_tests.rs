@@ -121,8 +121,8 @@ async fn changed_pool_resource_version_defers_zero_spare_confirmation() {
     zero(&fixture, &binding);
     let path = format!("{}/sandboxwarmpools/{}", prefix(), binding.name);
     let gate = fixture.gate(
-        format!("GET {path}"),
-        Some(format!("GET {}/sandboxclaims", prefix())),
+        format!("GET {}/sandboxclaims", prefix()),
+        Some(format!("GET {path}")),
     );
     let observe = fixture.client.request_spare_drain(&binding, &[], &[]);
     let update = async {
@@ -138,5 +138,33 @@ async fn changed_pool_resource_version_defers_zero_spare_confirmation() {
     .await
     .unwrap();
     assert_eq!(result.unwrap(), NativePoolDrainStatus::Pending);
+    no_writes(&fixture);
+}
+
+#[tokio::test]
+async fn zero_spares_confirms_legacy_home_but_defers_partial_absence() {
+    let fixture = Fixture::new().await;
+    let claim = assigned_spec(&fixture, &spec()).await;
+    let home = adopted(&fixture, &claim).await;
+    assert!(!home.request.policy.is_native_vct());
+    let binding = &claim.request.pool;
+    fixture.client.begin_retirement(binding).await.unwrap();
+    zero(&fixture, binding);
+    let observe = || {
+        fixture
+            .client
+            .request_spare_drain(binding, std::slice::from_ref(&home), &[])
+    };
+    assert_eq!(observe().await.unwrap(), NativePoolDrainStatus::Confirmed);
+    fixture.state.lock().unwrap().rows.remove(VOLUME);
+    assert_eq!(observe().await.unwrap(), NativePoolDrainStatus::Pending);
+    let mut state = fixture.state.lock().unwrap();
+    state.rows.get_mut(MEMBER).unwrap()["metadata"]["labels"]
+        ["agents.x-k8s.io/warm-pool-sandbox"] = json!(binding.name);
+    drop(state);
+    assert_eq!(
+        observe().await.unwrap_err(),
+        AdapterError::NativePoolDrainAttachedMember,
+    );
     no_writes(&fixture);
 }

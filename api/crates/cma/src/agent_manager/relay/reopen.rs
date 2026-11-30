@@ -269,6 +269,7 @@ fn terminal(error: &layer3_adapter::AdapterError) -> bool {
         | NativePoolTargetWatermarkDrift
         | NativePoolTargetSuperseded
         | NativePoolDrainUnrecordedClaim
+        | NativePoolDrainAttachedMember
         | NativePoolConfigurationDrift
         | DesktopFailed => true,
         PromptNotWritten(_)

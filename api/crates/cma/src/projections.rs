@@ -303,6 +303,7 @@ impl AgentHistoryExporter for AdapterAgentHistoryExporter {
                     | AdapterError::NativePoolTargetWatermarkDrift
                     | AdapterError::NativePoolTargetSuperseded
                     | AdapterError::NativePoolDrainUnrecordedClaim
+                    | AdapterError::NativePoolDrainAttachedMember
                     | AdapterError::NativePoolConfigurationDrift
                     | AdapterError::DesktopFailed
                     | AdapterError::AccessRevoked
@@ -374,6 +375,7 @@ fn resource_failure(sandbox_id: &str, error: AdapterError) -> SandboxResourceRea
         | AdapterError::NativePoolTargetWatermarkDrift
         | AdapterError::NativePoolTargetSuperseded
         | AdapterError::NativePoolDrainUnrecordedClaim
+        | AdapterError::NativePoolDrainAttachedMember
         | AdapterError::NativePoolConfigurationDrift
         | AdapterError::DesktopFailed
         | AdapterError::AccessRevoked

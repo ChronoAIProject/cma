@@ -49,6 +49,7 @@ pub(in crate::sandbox::worker) fn adapter_failure(error: AdapterError) -> Worker
         | AdapterError::NativePoolTargetWatermarkDrift
         | AdapterError::NativePoolTargetSuperseded
         | AdapterError::NativePoolDrainUnrecordedClaim
+        | AdapterError::NativePoolDrainAttachedMember
         | AdapterError::NativePoolConfigurationDrift
         | AdapterError::DesktopFailed
         | AdapterError::SkillUpgradeRefused(_)

@@ -112,6 +112,7 @@ fn category(error: &AdapterError) -> &'static str {
         AdapterError::NativePoolBindingUidMismatch => "native_pool_binding_uid_mismatch",
         AdapterError::NativePoolTargetWatermarkDrift => "target_watermark_drift",
         AdapterError::NativePoolTargetSuperseded => "target_superseded",
+        AdapterError::NativePoolDrainAttachedMember => "spare_drain_attached_member",
         AdapterError::NativePoolDrainUnrecordedClaim => "spare_drain_unrecorded_claim",
         AdapterError::NativePoolConfigurationDrift => "native_pool_configuration_drift",
         AdapterError::NativePoolDefinitionAbsent { .. } => "native_pool_definition_absent",

@@ -63,7 +63,13 @@ pub(super) fn prove_detached_from_pool(
     let name = member.name_any();
     let pool_hash = super::super::pods::name_hash(&binding.name);
     if member.metadata.deletion_timestamp.is_some()
-        || member.labels().contains_key(POOL_LABEL)
+        || assignment_names(claim).any(|assigned| assigned != name)
+    {
+        return Err(rejected(
+            "native drain retained Sandbox is terminating or its assignment changed",
+        ));
+    }
+    if member.labels().contains_key(POOL_LABEL)
         || member
             .labels()
             .values()
@@ -73,11 +79,8 @@ pub(super) fn prove_detached_from_pool(
                 || owner.name == binding.name
                 || owner.kind == "SandboxWarmPool"
         })
-        || assignment_names(claim).any(|assigned| assigned != name)
     {
-        return Err(rejected(
-            "native drain retained Sandbox is still attached to warm pool",
-        ));
+        return Err(crate::AdapterError::NativePoolDrainAttachedMember);
     }
     Ok(())
 }
@@ -118,9 +121,7 @@ pub(super) fn prove_unclaimed_spare(
             .pointer("/spec/podTemplate/metadata/labels/agents.x-k8s.io~1claim-uid")
             .is_some()
     {
-        return Err(rejected(
-            "native drain found a claimed or unrecorded Sandbox attached to the pool",
-        ));
+        return Err(crate::AdapterError::NativePoolDrainAttachedMember);
     }
     let uid = member
         .uid()

@@ -365,7 +365,7 @@ async fn pool_drift_observation_preserves_uid_retirement_and_healthy_plan_author
             .client
             .observe_planned_pool(&plan_first, &resize, true)
             .await,
-        Err(crate::AdapterError::Rejected(_))
+        Err(crate::AdapterError::NativePoolTargetSuperseded)
     ));
     fixture.edit("sandboxwarmpools", &first.name, |row| {
         row["metadata"]["annotations"]

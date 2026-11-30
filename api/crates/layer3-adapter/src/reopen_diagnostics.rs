@@ -132,6 +132,7 @@ pub fn error_kind(error: &AdapterError) -> &'static str {
         NativePoolBindingUidMismatch => "native_pool_binding_uid_mismatch",
         NativePoolTargetWatermarkDrift => "target_watermark_drift",
         NativePoolTargetSuperseded => "target_superseded",
+        NativePoolDrainAttachedMember => "spare_drain_attached_member",
         NativePoolDrainUnrecordedClaim => "spare_drain_unrecorded_claim",
         NativePoolConfigurationDrift => "native_pool_configuration_drift",
         NativePoolDefinitionAbsent { .. } => "native_pool_definition_absent",

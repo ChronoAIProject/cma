@@ -48,6 +48,8 @@ pub enum AdapterError {
     NativePoolTargetSuperseded,
     #[error("native spare drain found an unrecorded or ambiguous Claim")]
     NativePoolDrainUnrecordedClaim,
+    #[error("native spare drain found a retained or unproven Sandbox attached to the pool")]
+    NativePoolDrainAttachedMember,
     #[error("recorded native definitions absent (pool={pool}, template={template})")]
     NativePoolDefinitionAbsent { pool: bool, template: bool },
     /// Current authority no longer permits the operation.
@@ -113,6 +115,7 @@ impl AdapterError {
             Self::NativePoolTargetWatermarkDrift => Self::NativePoolTargetWatermarkDrift,
             Self::NativePoolTargetSuperseded => Self::NativePoolTargetSuperseded,
             Self::NativePoolDrainUnrecordedClaim => Self::NativePoolDrainUnrecordedClaim,
+            Self::NativePoolDrainAttachedMember => Self::NativePoolDrainAttachedMember,
             absent @ Self::NativePoolDefinitionAbsent { .. } => absent,
             Self::AccessRevoked => Self::AccessRevoked,
             refusal @ Self::SkillUpgradeRefused(_) => refusal,

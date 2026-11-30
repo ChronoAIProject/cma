@@ -85,6 +85,7 @@ pub(super) fn provider_error(
         NativePoolTargetSuperseded => ("target_superseded", Some("The provider retained a different or newer target. Refresh the pool before retrying.")),
         NativePoolConfigurationDrift => ("configuration_drift", Some("The provider configuration differs from the recorded plan. Restore the original pool and template policy before retrying.")),
         NativePoolDefinitionAbsent { .. } => ("definition_absent", Some("An original pool definition is missing. Check the pool and template before making further capacity changes.")),
+        NativePoolDrainAttachedMember => ("spare_drain_attached_member", Some("A Sandbox still has a pool attachment that cannot be drained safely. Check its original member and Claim identities.")),
         NativePoolDrainUnrecordedClaim => ("spare_drain_unrecorded_claim", Some("An unrecorded or ambiguous Claim may still consume this pool. Check its original allocation and provider references.")),
         AdmittedSandboxSpecDrift => ("admitted_spec_drift", None),
         Unavailable(_) => ("unavailable", None),
