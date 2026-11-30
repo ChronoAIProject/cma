@@ -264,7 +264,7 @@ pub(super) async fn exercise_replay_race() {
 
 #[cfg(test)]
 pub(super) async fn exercise_revive_release() {
-    use super::binding::{CommandReviveOperation, ReviveSettlement};
+    use super::binding::{fixture_sandbox_fields, CommandReviveOperation, ReviveSettlement};
     use crate::store::sandbox_maintenance::mongo_integration_tests::{
         active_sandbox, database, insert_agent, ready_agent,
     };
@@ -294,8 +294,16 @@ pub(super) async fn exercise_revive_release() {
                 .unwrap(),
         ));
     }
-    let lease = ActiveOpLease::successor(
+    let pause = ActiveOpLease::successor(
         None,
+        "previous-pause".into(),
+        MajorOpKind::PauseSandbox,
+        "fixture-member".into(),
+        0,
+    )
+    .unwrap();
+    let lease = ActiveOpLease::successor(
+        Some(&pause),
         "revive-receipt".into(),
         MajorOpKind::ReviveSandbox,
         "fixture-member".into(),
@@ -308,7 +316,20 @@ pub(super) async fn exercise_revive_release() {
         op_fence,
     };
     let mut reviving = parent.clone();
-    reviving.status = layer2_core::sandbox::SandboxStatus::Reviving;
+    use layer2_core::sandbox::{SandboxReviveCause, SandboxWorkState, SandboxWorkStep};
+    reviving.status = layer2_core::sandbox::SandboxStatus::Paused;
+    reviving.runtime = None;
+    reviving.work = SandboxWorkState::new(SandboxWorkStep::None, parent.updated_at.clone());
+    reviving.lifecycle.home = Some(Box::new(
+        crate::store::sandbox_unpublished_recovery::mongo_integration_tests::home(&parent.id),
+    ));
+    reviving
+        .begin_revive(SandboxReviveCause::AgentMessage, parent.updated_at.clone())
+        .unwrap();
+    let mut pausing = parent.clone();
+    pausing
+        .begin_pause(parent.updated_at.clone(), None)
+        .unwrap();
     let mut tx = client.start_session().await.unwrap();
     start_transaction(&mut tx).await.unwrap();
     assert_eq!(
@@ -316,11 +337,25 @@ pub(super) async fn exercise_revive_release() {
             &store.sandboxes,
             &mut tx,
             parent.id.as_str(),
+            mongodb::bson::serialize_to_document(&pause).unwrap(),
+            doc! {"$set": fixture_sandbox_fields(&pausing)},
+        )
+        .await
+        .unwrap(),
+        PreemptionOutcome::Applied {
+            fence: pause.op_fence
+        },
+    );
+    let mut wake = request(&agent, &pausing, "wake-after-pause");
+    wake.queue_capacity = 8;
+    let wake_command = record(super::reserve::apply(&store, &wake, &mut tx).await.unwrap());
+    assert_eq!(
+        preempt_with_fence(
+            &store.sandboxes,
+            &mut tx,
+            parent.id.as_str(),
             mongodb::bson::serialize_to_document(&lease).unwrap(),
-            doc! {"$set": {
-                "status": SandboxStatus::Reviving.as_str(),
-                "record.status": SandboxStatus::Reviving.as_str(),
-            }},
+            doc! {"$set": fixture_sandbox_fields(&reviving)},
         )
         .await
         .unwrap(),
@@ -334,10 +369,20 @@ pub(super) async fn exercise_revive_release() {
                 &mut tx,
                 operation(&lease.op_id, lease.op_fence),
                 command.clone(),
+                None,
             )
             .await
             .unwrap();
     }
+    store
+        .park_for_revive(
+            &mut tx,
+            operation(&lease.op_id, lease.op_fence),
+            wake_command.clone(),
+            Some(operation(&pause.op_id, pause.op_fence)),
+        )
+        .await
+        .unwrap();
     assert!(matches!(
         commit_transaction(&mut tx).await,
         CommitOutcome::Committed
@@ -351,7 +396,7 @@ pub(super) async fn exercise_revive_release() {
             .count_documents(doc! {"status": super::records::ADMITTED})
             .await
             .unwrap(),
-        3,
+        4,
     );
 
     start_transaction(&mut tx).await.unwrap();
@@ -379,10 +424,7 @@ pub(super) async fn exercise_revive_release() {
             parent.id.as_str(),
             successor.op_fence,
             SandboxStatus::Reviving.as_str(),
-            doc! {"$set": {
-                "status": SandboxStatus::Active.as_str(),
-                "record.status": SandboxStatus::Active.as_str(),
-            }},
+            doc! {"$set": fixture_sandbox_fields(&parent)},
         )
         .await
         .unwrap(),
@@ -405,7 +447,7 @@ pub(super) async fn exercise_revive_release() {
             Err(ApplyError::Domain(CommandLedgerError::StaleClaim)),
         ));
     }
-    for expected in [3, 0] {
+    for expected in [4, 0] {
         assert_eq!(
             store
                 .settle_revive(
@@ -439,5 +481,12 @@ pub(super) async fn exercise_revive_release() {
     assert_eq!(released.receipt, joined.receipt);
     assert_eq!(released.revision, joined.revision + 1);
     assert_eq!(released.status, AgentResponseStatus::Queued);
+    let woke = store
+        .get_command(&wake_command.receipt.envelope.command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(woke.receipt, wake_command.receipt);
+    assert_eq!(woke.revision, wake_command.revision + 2);
     client.database(&name).drop().await.unwrap();
 }

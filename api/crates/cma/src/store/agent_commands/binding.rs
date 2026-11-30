@@ -51,8 +51,15 @@ pub(super) async fn admission_document(
     } else if matches!(
         record.receipt.envelope.command,
         AgentCommand::Message { .. }
-    ) && parent.get_str("status").ok() == Some(SandboxStatus::Reviving.as_str())
-    {
+    ) {
+        let (status, field) = match parent
+            .get_str("status")
+            .map_err(|_| CommandLedgerError::Corrupt)?
+        {
+            "reviving" => (SandboxStatus::Reviving, "revive_operation"),
+            "pausing" => (SandboxStatus::Pausing, "wake_after_pause"),
+            _ => return Ok(document),
+        };
         let lease: ActiveOpLease = mongodb::bson::deserialize_from_document(
             parent
                 .get_document("op_lease")
@@ -71,11 +78,9 @@ pub(super) async fn admission_document(
             op_id: &lease.op_id,
             op_fence: lease.op_fence,
         };
-        let evidence = operation
-            .evidence(store, SandboxStatus::Reviving, tx)
-            .await?;
+        let evidence = operation.evidence(store, status, tx).await?;
         records::set_status(&mut document, records::ADMITTED)?;
-        document.insert("revive_operation", evidence);
+        document.insert(field, evidence);
     }
     Ok(document)
 }
@@ -132,8 +137,12 @@ impl CommandReviveOperation<'_> {
         }
         let op_fence =
             signed(self.op_fence, "revive fence").map_err(|_| CommandLedgerError::Corrupt)?;
-        let op_kind =
-            record_bson(&MajorOpKind::ReviveSandbox).map_err(|_| CommandLedgerError::Corrupt)?;
+        let kind = if status == SandboxStatus::Pausing {
+            MajorOpKind::PauseSandbox
+        } else {
+            MajorOpKind::ReviveSandbox
+        };
+        let op_kind = record_bson(&kind).map_err(|_| CommandLedgerError::Corrupt)?;
         let operation = store
             .sandboxes
             .find_one(doc! {
@@ -174,26 +183,49 @@ impl MongoSandboxStore {
         tx: &mut ClientSession,
         op: CommandReviveOperation<'_>,
         mut command: AdmittedAgentCommand,
+        paused_after: Option<CommandReviveOperation<'_>>,
     ) -> Result<AdmittedAgentCommand, ApplyError> {
         if command.status != AgentResponseStatus::Queued || command.work != Default::default() {
             return Err(CommandLedgerError::Conflict.into());
         }
         let evidence = op.evidence(self, SandboxStatus::Reviving, tx).await?;
         revive_agent_status(self, &op, &command.receipt.envelope.agent_id, tx).await?;
+        let mut prior = doc! {"status": "queued"};
+        if let Some(pause) = paused_after {
+            let fence = signed(pause.op_fence, "pause admission fence")
+                .map_err(|_| CommandLedgerError::Corrupt)?;
+            if pause.sandbox_id != op.sandbox_id
+                || pause.op_id == op.op_id
+                || evidence
+                    .get_i64("op_fence")
+                    .ok()
+                    .is_none_or(|revive| fence >= revive)
+            {
+                return Err(CommandLedgerError::StaleClaim.into());
+            }
+            prior = doc! {
+                "status": records::ADMITTED,
+                "wake_after_pause": {
+                    "sandbox_id": pause.sandbox_id.as_str(), "op_id": pause.op_id, "op_fence": fence,
+                },
+            };
+        }
+        prior.extend(doc! {
+            "_id": command.receipt.envelope.command_id.as_str(),
+            "revision": signed(command.revision, "command revision").map_err(|_| CommandLedgerError::Corrupt)?,
+            "revive_operation": {"$exists": false},
+        });
         let revision = command.revision;
         command.revision = revision.checked_add(1).ok_or(CommandLedgerError::Corrupt)?;
         let mut fields = records::document(&command)?;
         fields.remove("_id");
         records::set_status(&mut fields, records::ADMITTED)?;
         fields.insert("revive_operation", evidence);
-        let result = self.agent_commands.update_one(
-            doc! {
-                "_id": command.receipt.envelope.command_id.as_str(),
-                "revision": signed(revision, "command revision").map_err(|_| CommandLedgerError::Corrupt)?,
-                "status": "queued", "revive_operation": {"$exists": false},
-            },
-            doc! {"$set": fields},
-        ).session(tx).await?;
+        let result = self
+            .agent_commands
+            .update_one(prior, doc! {"$set": fields})
+            .session(tx)
+            .await?;
         if result.matched_count != 1 {
             return Err(CommandLedgerError::Conflict.into());
         }
@@ -438,4 +470,12 @@ pub(in crate::store) fn domain_error(error: CommandLedgerError) -> SandboxStoreE
         CommandLedgerError::Unavailable => SandboxStoreError::Unavailable(error.to_string()),
         _ => SandboxStoreError::Conflict,
     }
+}
+
+#[cfg(test)]
+pub(super) fn fixture_sandbox_fields(sandbox: &layer2_core::sandbox::Sandbox) -> Document {
+    sandbox.validate().unwrap();
+    let mut fields = crate::store::sandboxes::sandbox_document(sandbox, 1).unwrap();
+    fields.remove("_id");
+    fields
 }
