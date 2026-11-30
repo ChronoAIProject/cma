@@ -24,6 +24,22 @@ async function chooseRange(name: string) {
 }
 const submit = () => userEvent.click(screen.getByRole('button', { name: 'Apply usage filters' }));
 
+it('points to the searchable ID in the Sandbox row', () => {
+  render(
+    <MetricFilters
+      api={metricsClient(false)}
+      selection={defaultSelection}
+      admin={false}
+      active
+      onApply={vi.fn()}
+    />,
+  );
+  const search = screen.getByRole('searchbox', { name: 'Sandbox name or ID starts with' });
+  const hint = 'Copy the ID below the Sandbox name.';
+  expect(screen.getByText(hint)).toBeVisible();
+  expect(search).toHaveAccessibleDescription(hint);
+});
+
 describe.each(['owner', 'operations'] as const)('%s range validation', (surface) => {
   function setup(selection = defaultSelection) {
     const api = metricsClient(surface === 'operations');
