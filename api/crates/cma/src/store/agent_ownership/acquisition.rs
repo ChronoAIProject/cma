@@ -6,7 +6,7 @@ use crate::store::transaction_terminal::{
 };
 use crate::telemetry::work::lifecycle::{record_cas, CasOutcome, CasWorker};
 use layer2_core::{
-    agent_ownership::{AgentPlacementTarget, STORE_DEADLINE_MS},
+    agent_ownership::{AgentPlacementTarget, ParentPlacement, STORE_DEADLINE_MS},
     sandbox_shard_id,
 };
 use mongodb::options::ReturnDocument;
@@ -14,7 +14,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 enum Change<'a> {
-    Acquire(&'a AgentPlacementTarget, &'a str),
+    Acquire(&'a AgentPlacementTarget, &'a str, &'a dyn ParentPlacement),
     Renew(RenewalDiagnostic<'a>),
     Release(&'a OwnershipToken),
 }
@@ -67,9 +67,11 @@ impl MongoAgentOwnership {
         &self,
         target: &AgentPlacementTarget,
         instance: &str,
+        placement: &dyn ParentPlacement,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
         self.ensure_owner_row(&target.agent_id).await?;
-        self.change(Change::Acquire(target, instance)).await
+        self.change(Change::Acquire(target, instance, placement))
+            .await
     }
 
     async fn ensure_owner_row(&self, id: &AgentId) -> Result<(), OwnershipError> {
@@ -222,8 +224,9 @@ impl MongoAgentOwnership {
         change.phase("start_transaction");
         let result = match start_transaction(session).await {
             Ok(()) => match change {
-                Change::Acquire(target, instance) => {
-                    self.acquire_attempt(target, instance, session).await
+                Change::Acquire(target, instance, placement) => {
+                    self.acquire_attempt(target, instance, *placement, session)
+                        .await
                 }
                 Change::Renew(diagnostic) => self.renew_attempt(diagnostic, session).await,
                 Change::Release(token) => self.release_attempt(token, session).await,
@@ -265,6 +268,7 @@ impl MongoAgentOwnership {
         &self,
         target: &AgentPlacementTarget,
         instance: &str,
+        placement: &dyn ParentPlacement,
         session: &mut ClientSession,
     ) -> Result<Option<OwnershipLease>, AttemptError> {
         let id = &target.agent_id;
@@ -319,7 +323,8 @@ impl MongoAgentOwnership {
         }
         // Each retry selects from a fresh store sample after checking the incumbent.
         let membership = self.current_membership().await?;
-        if crate::agent_manager::shard_router::preferred_member(&target.sandbox_id, &membership)?
+        if placement
+            .preferred_member(&target.sandbox_id, &membership)?
             .is_none_or(|member| member.instance_id != instance)
         {
             return Ok(None);

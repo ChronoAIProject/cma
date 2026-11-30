@@ -37,20 +37,23 @@ impl DispatchRouting {
         let duration = Duration::from_secs(3_600);
         let mut local = member("fixture-member");
         local.expires_at_ms = duration.as_millis() as i64;
-        Self::standalone(
-            local.instance_id.clone(),
-            ConfirmedMembership {
-                sequence: 1,
-                routing_generation: 1,
-                membership: Membership {
-                    now_ms: 0,
-                    members: vec![local],
-                },
-                sample_started_at: now,
-                valid_until: now + duration,
-            },
-        )
-        .unwrap()
+        let (router, dispatch) = Self::standalone(local.instance_id.clone());
+        router
+            .replace_membership(
+                &MembershipUpdate::Confirmed(ConfirmedMembership {
+                    sequence: 1,
+                    routing_generation: 1,
+                    membership: Membership {
+                        now_ms: 0,
+                        members: vec![local],
+                    },
+                    sample_started_at: now,
+                    valid_until: now + duration,
+                }),
+                now,
+            )
+            .unwrap();
+        dispatch
     }
 }
 
@@ -62,23 +65,45 @@ fn standalone_dispatch_requires_an_explicit_confirmed_local_member() {
         vec![member("peer")],
         vec![member("local"), member("peer")],
     ] {
-        let MembershipUpdate::Confirmed(confirmed) = sample(now, 1, 1, members) else {
-            unreachable!();
-        };
+        let (router, dispatch) = DispatchRouting::standalone("local".into());
         assert!(matches!(
-            DispatchRouting::standalone("local".into(), confirmed),
+            router.replace_membership(&sample(now, 1, 1, members), now),
             Err(OwnershipError::Invalid(_))
         ));
+        assert!(dispatch.snapshot(now).is_none());
     }
-    let dispatch = DispatchRouting::fixture();
-    assert_eq!(
-        dispatch
-            .snapshot(Instant::now())
-            .unwrap()
-            .my_assigned_buckets()
-            .len(),
-        BUCKETS
-    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn standalone_scheduler_handles_see_reconfirmation_and_synchronous_drain() {
+    let (router, dispatch) = DispatchRouting::standalone("local".into());
+    let held = dispatch.clone();
+    assert!(held.snapshot(Instant::now()).is_none());
+    let started = Instant::now();
+    router
+        .replace_membership(&sample(started, 1, 1, vec![member("local")]), started)
+        .unwrap();
+    let initial = held.snapshot(started).unwrap();
+    assert_eq!(initial.my_assigned_buckets().len(), BUCKETS);
+
+    tokio::time::advance(Duration::from_secs(8)).await;
+    let renewed = Instant::now();
+    assert!(held.snapshot(renewed).is_none());
+    let change = router
+        .replace_membership(&sample(renewed, 2, 1, vec![member("local")]), renewed)
+        .unwrap();
+    assert!(change.wake_local_lanes);
+    let restored = held.snapshot(renewed).unwrap();
+    assert_eq!(restored.my_assigned_buckets().len(), BUCKETS);
+    assert_ne!(restored.placement_revision(), initial.placement_revision());
+
+    router.drain();
+    assert!(held.snapshot(renewed).is_none());
+    assert!(matches!(
+        router.replace_membership(&sample(renewed, 3, 2, vec![member("local")]), renewed),
+        Err(OwnershipError::Stale)
+    ));
+    assert!(dispatch.snapshot(renewed).is_none());
 }
 
 #[test]
@@ -373,24 +398,28 @@ mod mongo {
         let database = client.database(&name);
         database.create_collection("agents").await.unwrap();
         let store = MongoAgentOwnership::open(&client, &name).await.unwrap();
-        for id in ["a", "b"] {
-            store.register(member(id)).await.unwrap();
-        }
+        store.register(member("a")).await.unwrap();
+        let mut assigned = member("b");
+        assigned.max_owned_agents = 2;
+        store.register(assigned).await.unwrap();
         let parent = SandboxId("sbx-e2-rebalance-0731".into());
         let shard = sandbox_shard_id(parent.as_str());
         assert_eq!(shard, 4);
         let agents = database.collection::<Document>("agents");
-        for id in ["agt_e2_first", "agt_e2_second"] {
-            agents
-                .insert_one(doc! {
-                    "_id": id,
-                    "sandbox_id": parent.as_str(),
-                    "creation_key": id,
-                    "record": {"sandbox_id": parent.as_str()},
-                    "shard_id": i32::from(shard),
-                })
-                .await
-                .unwrap();
+        let mut incumbents = Vec::new();
+        for (id, bucket) in [
+            ("agt_e2_first", Bson::Int32(i32::from(shard))),
+            ("agt_e2_second", Bson::Int64(i64::from(shard))),
+            ("agt_e2_waiting", Bson::Int32(i32::from(shard))),
+        ] {
+            let lineage = doc! {
+                "sandbox_id": parent.as_str(),
+                "record": {"sandbox_id": parent.as_str()},
+                "shard_id": bucket,
+            };
+            let mut record = lineage.clone();
+            record.insert("_id", id);
+            agents.insert_one(record).await.unwrap();
             let target = AgentPlacementTarget {
                 agent_id: AgentId(id.into()),
                 sandbox_id: parent.clone(),
@@ -410,12 +439,17 @@ mod mongo {
                     Err(OwnershipError::Stale)
                 );
                 assert!(store.owner(&target.agent_id).await.unwrap().is_none());
-                agents.update_one(doc! {"_id": id}, doc! {"$set": {
-                    "sandbox_id": parent.as_str(), "record.sandbox_id": parent.as_str(),
-                    "shard_id": if id.ends_with("first") { Bson::Int32(i32::from(shard)) } else { Bson::Int64(i64::from(shard)) },
-                }}).await.unwrap();
+                agents
+                    .update_one(doc! {"_id": id}, doc! {"$set": &lineage})
+                    .await
+                    .unwrap();
             }
             assert!(store.acquire(&target, "a").await.unwrap().is_none());
+            if id == "agt_e2_waiting" {
+                assert!(store.acquire(&target, "b").await.unwrap().is_none());
+                assert!(store.owner(&target.agent_id).await.unwrap().is_none());
+                continue;
+            }
             let first = store.acquire(&target, "b").await.unwrap().unwrap();
             assert_eq!(first.token.instance_id, "b");
             let repeated = store.acquire(&target, "b").await.unwrap().unwrap();
@@ -433,7 +467,22 @@ mod mongo {
             let next = store.acquire(&target, "b").await.unwrap().unwrap();
             assert_eq!(next.token.epoch, first.token.epoch + 1);
             assert_eq!(next.token.instance_id, "b");
+            incumbents.push((target, next.token));
         }
+        for (target, token) in incumbents {
+            let at_capacity = store.acquire(&target, "b").await.unwrap().unwrap();
+            assert_eq!(at_capacity.token, token);
+        }
+        let mut counts: Vec<_> = store
+            .membership()
+            .await
+            .unwrap()
+            .members
+            .into_iter()
+            .map(|member| (member.instance_id, member.owned_agents))
+            .collect();
+        counts.sort_unstable();
+        assert_eq!(counts, [("a".into(), 0), ("b".into(), 2)]);
         database.drop().await.unwrap();
     }
 }

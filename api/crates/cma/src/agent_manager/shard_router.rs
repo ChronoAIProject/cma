@@ -26,10 +26,12 @@ struct Published {
     generation: u64,
     revision: u64,
     view: Option<Arc<ShardView>>,
+    draining: bool,
 }
 
 pub(crate) struct ShardRouter {
     local_instance_id: String,
+    standalone: bool,
     published: Mutex<Published>,
 }
 
@@ -63,6 +65,7 @@ impl ShardRouter {
     pub(crate) fn new(local_instance_id: String) -> Self {
         Self {
             local_instance_id,
+            standalone: false,
             published: Mutex::new(Published::default()),
         }
     }
@@ -82,6 +85,9 @@ impl ShardRouter {
             } => (*sequence, *routing_generation, None),
         };
         let mut published = self.published.lock().expect("shard publication lock");
+        if published.draining {
+            return Err(OwnershipError::Stale);
+        }
         if let Some(previous) = published.sequence {
             if sequence == previous && generation == published.generation {
                 return Ok(PlacementChange::default());
@@ -96,13 +102,10 @@ impl ShardRouter {
         let Some(sample) = sample else {
             return Ok(published.withdraw());
         };
-        match self.confirm(&mut published, sample, previous_generation, now) {
-            Ok(change) => Ok(change),
-            Err(error) => {
+        self.confirm(&mut published, sample, previous_generation, now)
+            .inspect_err(|_| {
                 published.withdraw();
-                Err(error)
-            }
-        }
+            })
     }
 
     fn confirm(
@@ -116,13 +119,23 @@ impl ShardRouter {
             return Err(OwnershipError::Stale);
         }
         let eligible = eligible_members(&sample.membership)?;
+        if self.standalone
+            && !matches!(eligible.as_slice(), [member] if member.instance_id == self.local_instance_id)
+        {
+            return Err(OwnershipError::Invalid(
+                "standalone requires a confirmed local singleton".into(),
+            ));
+        }
         let valid_until = local_deadline(sample, &eligible)?;
         if valid_until <= now {
             return Err(OwnershipError::Stale);
         }
 
         let members: Vec<_> = eligible.into_iter().cloned().collect();
-        let old = published.view.as_deref();
+        let old = published
+            .view
+            .as_deref()
+            .filter(|view| !self.standalone || now < view.valid_until);
         let same_members = old.is_some_and(|view| {
             view.members
                 .iter()
@@ -185,12 +198,17 @@ impl ShardRouter {
             .cloned()
     }
 
+    pub(crate) fn drain(&self) {
+        let mut published = self.published.lock().expect("shard publication lock");
+        published.draining = true;
+        published.withdraw();
+        metrics::gauge!("cma_shard_owned_buckets").set(0);
+    }
+
     pub(crate) fn is_local(&self, sandbox: &SandboxId, now: Instant) -> bool {
-        self.snapshot(now).is_some_and(|view| {
-            view.my_assigned_buckets()
-                .binary_search(&sandbox_shard_id(sandbox.as_str()))
-                .is_ok()
-        })
+        let bucket = sandbox_shard_id(sandbox.as_str());
+        self.snapshot(now)
+            .is_some_and(|view| view.assigned_buckets.binary_search(&bucket).is_ok())
     }
 
     pub(crate) async fn run_membership_updates(
@@ -237,13 +255,10 @@ impl ShardRouter {
             }
 
             let deadline = match update {
-                MembershipUpdate::Confirmed(sample) => {
-                    Some(current.map_or(sample.valid_until, |view| {
-                        view.valid_until().min(sample.valid_until)
-                    }))
-                }
+                MembershipUpdate::Confirmed(sample) => Some(sample.valid_until),
                 MembershipUpdate::Unavailable { .. } => None,
             };
+            let deadline = current.map(|view| view.valid_until()).or(deadline);
             tokio::select! {
                 changed = shutdown.changed() => {
                     if changed.is_err() || *shutdown.borrow() {
@@ -262,11 +277,7 @@ impl ShardRouter {
                 }
             }
         }
-        self.published
-            .lock()
-            .expect("shard publication lock")
-            .withdraw();
-        metrics::gauge!("cma_shard_owned_buckets").set(0);
+        self.drain();
     }
 }
 
@@ -288,22 +299,17 @@ impl DispatchRouting {
         }
     }
 
-    pub(crate) fn standalone(
-        local_instance_id: String,
-        confirmed: ConfirmedMembership,
-    ) -> Result<Self, OwnershipError> {
-        let eligible = eligible_members(&confirmed.membership)?;
-        if !matches!(eligible.as_slice(), [member] if member.instance_id == local_instance_id) {
-            return Err(OwnershipError::Invalid(
-                "standalone routing requires a confirmed local singleton".into(),
-            ));
-        }
-        let router = Arc::new(ShardRouter::new(local_instance_id));
-        router.replace_membership(&MembershipUpdate::Confirmed(confirmed), Instant::now())?;
-        Ok(Self {
+    /// The generation owner publishes confirmations and drains through the shared router.
+    pub(crate) fn standalone(local_instance_id: String) -> (Arc<ShardRouter>, Self) {
+        let router = Arc::new(ShardRouter {
+            standalone: true,
+            ..ShardRouter::new(local_instance_id)
+        });
+        let dispatch = Self {
             source: DispatchMembership::Standalone,
-            router,
-        })
+            router: router.clone(),
+        };
+        (router, dispatch)
     }
 
     pub(crate) fn snapshot(&self, now: Instant) -> Option<Arc<ShardView>> {
@@ -312,7 +318,7 @@ impl DispatchRouting {
                 coordinator,
                 updates,
             } => (coordinator, updates),
-            DispatchMembership::Standalone => return self.router.snapshot(now),
+            DispatchMembership::Standalone => return self.router.snapshot(now.max(Instant::now())),
         };
         let (generation, now) = dispatch_generation(updates, now, || coordinator.is_ready())?;
         // The composition subscriber publishes wakes. A dispatcher must
