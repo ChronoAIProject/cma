@@ -387,14 +387,41 @@ async fn historical_readback_refuses_unsettled_or_ambiguous_debt_without_replayi
         .database
         .collection::<Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS);
     let held = store.inspect(&request.sandbox_id).await.unwrap();
-    for status in [
+    let scalar_cases = [
         "guard_pending",
         "pending",
         "dead_letter",
         "unknown",
         "settled",
-    ] {
-        let debt = doc! {"_id": status, "sandbox_id": &request.sandbox_id, "status": status};
+    ]
+    .into_iter()
+    .map(|status| {
+        (
+            doc! {"_id":status, "sandbox_id":&request.sandbox_id, "status":status},
+            status == "settled",
+        )
+    });
+    let other_cases = [
+        (
+            doc! {"_id":"status-array","sandbox_id":&request.sandbox_id,"status":["pending","settled"]},
+            false,
+        ),
+        (
+            doc! {"_id":"parent-array","sandbox_id":["sbx_other"],"status":"pending"},
+            false,
+        ),
+        (
+            doc! {"_id":"settled-parent-array","sandbox_id":["sbx_other"],"status":"settled"},
+            false,
+        ),
+        (doc! {"_id":"missing-parent","status":"pending"}, false),
+        (
+            doc! {"_id":"unrelated","sandbox_id":"sbx_other","status":"pending"},
+            true,
+        ),
+    ];
+    for (debt, allow_readback) in scalar_cases.chain(other_cases) {
+        let id = debt.get_str("_id").unwrap();
         debts.insert_one(&debt).await.unwrap();
         let readback = super::super::export::read_census(
             &store,
@@ -405,34 +432,20 @@ async fn historical_readback_refuses_unsettled_or_ambiguous_debt_without_replayi
             &historical,
         )
         .await;
-        if status == "settled" {
+        if allow_readback {
             let (rows, external) = readback.unwrap();
             assert_eq!(rows, historical.database);
             assert_eq!(external, historical.external);
         } else {
-            assert!(readback.is_err());
+            assert!(readback.is_err(), "refuse debt case {id}");
         }
         assert_eq!(
-            debts.find_one(doc! {"_id": status}).await.unwrap(),
-            Some(debt)
+            debts.find_one(doc! {"_id":id}).await.unwrap(),
+            Some(debt.clone())
         );
         assert_eq!(store.inspect(&request.sandbox_id).await.unwrap(), held);
-        debts.delete_one(doc! {"_id":status}).await.unwrap();
+        debts.delete_one(doc! {"_id":id}).await.unwrap();
     }
-    debts
-        .insert_one(doc! {"_id": "ambiguous", "status": "pending"})
-        .await
-        .unwrap();
-    assert!(super::super::export::read_census(
-        &store,
-        &request,
-        &bytes,
-        &custody,
-        None,
-        &historical
-    )
-    .await
-    .is_err());
     assert_eq!(*custody.0.lock().unwrap(), before);
     store.database.drop().await.unwrap();
 }

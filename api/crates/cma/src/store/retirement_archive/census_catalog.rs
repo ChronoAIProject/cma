@@ -13,6 +13,7 @@ pub(super) enum Policy {
 }
 use crate::store::native_cold_pool_retirements::COLLECTION as COLD_POOL_RETIREMENTS;
 use cma_service_migrations::lifecycle_v2 as migration;
+use mongodb::bson::{doc, Document};
 use std::sync::LazyLock;
 use Policy::*;
 
@@ -25,14 +26,9 @@ pub(super) async fn require_settled_debt(
     sandbox: &str,
     session: &mut mongodb::ClientSession,
 ) -> super::Result<()> {
-    use mongodb::bson::{doc, Document};
-
     let unsettled = db
         .collection::<Document>(migration::OUTBOX_DEBTS)
-        .find_one(doc! {
-            "status": {"$ne": "settled"},
-            "$or": [{"sandbox_id": sandbox}, {"sandbox_id": {"$not": {"$type": "string"}}}, {"sandbox_id": ""}],
-        })
+        .find_one(blocking_debt(sandbox))
         .projection(doc! {"_id": 1})
         .max_time(std::time::Duration::from_secs(5))
         .session(session)
@@ -42,6 +38,22 @@ pub(super) async fn require_settled_debt(
         return Err(super::REFUSED);
     }
     Ok(())
+}
+
+fn blocking_debt(sandbox: &str) -> Document {
+    // Aggregation expressions check the BSON value itself. Query equality
+    // and query type checks can accept one element of a malformed array.
+    doc! {"$expr": {"$or": [
+        {"$ne": [{"$type": "$sandbox_id"}, "string"]},
+        {"$eq": ["$sandbox_id", ""]},
+        {"$and": [
+            {"$eq": ["$sandbox_id", {"$literal": sandbox}]},
+            {"$or": [
+                {"$ne": [{"$type": "$status"}, "string"]},
+                {"$ne": ["$status", "settled"]},
+            ]},
+        ]},
+    ]}}
 }
 
 // Deployment release and pool retirement authority is independent of any Sandbox. Keep it out
