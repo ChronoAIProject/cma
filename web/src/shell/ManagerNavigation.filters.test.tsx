@@ -242,3 +242,61 @@ it('discards a late shared inventory response from the previous viewer', async (
   expect(screen.queryByText('Previous viewer resource')).not.toBeInTheDocument();
   expect(screen.getByText(/No shared Sandboxes on this page/)).toBeVisible();
 });
+
+it.each(['{Enter}', ' '])(
+  'keeps keyboard focus inside the open Environments filter panel when Clear filters is activated with %j',
+  async (key) => {
+    const client = createClient({
+      baseUrl: 'https://fixture.invalid',
+      fetch: async () => Response.json({ items: [] }),
+    });
+    const user = userEvent.setup();
+    render(<ManagerNavigation {...props} client={client} />);
+    await environments(user);
+    await chooseOption(user, 'Navigation scope', 'Shared');
+    await chooseOption(user, 'Sandbox status filter', 'Paused');
+
+    const statusPicker = screen.getByRole('button', { name: 'Sandbox status filter' });
+    const clear = screen.getByRole('button', { name: 'Clear filters' });
+    expect(statusPicker).toHaveFocus();
+    await user.tab();
+    expect(clear).toHaveFocus();
+
+    await user.keyboard(key);
+
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Environments' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: 'Filter' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('group', { name: 'Navigation filters' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Navigation scope' })).toHaveTextContent('Personal');
+    expect(statusPicker).toHaveTextContent('All statuses');
+    expect(document.activeElement).not.toBe(document.body);
+    expect(statusPicker).toHaveFocus();
+  },
+);
+
+it('keeps keyboard focus on the Tasks status filter when Clear filters unmounts via Space', async () => {
+  const user = userEvent.setup();
+  render(<ManagerNavigation {...props} />);
+  await expandNavigationFilters(user);
+  await chooseOption(user, 'Agent status filter', 'Working');
+
+  const statusPicker = screen.getByRole('button', { name: 'Agent status filter' });
+  const clear = screen.getByRole('button', { name: 'Clear filters' });
+  expect(statusPicker).toHaveFocus();
+  await user.tab();
+  expect(clear).toHaveFocus();
+
+  await user.keyboard(' ');
+
+  expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Tasks' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: 'Filter' })).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('group', { name: 'Navigation filters' })).toBeVisible();
+  expect(statusPicker).toHaveTextContent('All statuses');
+  expect(document.activeElement).not.toBe(document.body);
+  expect(statusPicker).toHaveFocus();
+});

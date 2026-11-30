@@ -214,6 +214,7 @@ function SessionSettingsForm({
               <>
                 <PermissionChip
                   value={draft.permission_mode}
+                  appliedValue={locked ? undefined : saved.permission_mode}
                   disabled={locked}
                   onChange={(permission_mode) => change({ ...draft, permission_mode })}
                 />

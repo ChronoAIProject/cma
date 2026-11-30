@@ -1,4 +1,5 @@
 //! Agent Manager transaction isolation, publication fencing and terminal commands.
+use crate::store::member_write_diagnostics::CommandTiming;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::transaction_terminal::KillOnDrop;
 use cma_am_mongo_primitives::transactions::{
@@ -56,12 +57,16 @@ pub(crate) async fn start_transaction(session: &mut ClientSession) -> Result<(),
         .write_concern(WriteConcern::majority())
         .await?;
     // Read before the work-publication fence's Sandbox or Workspace write.
+    let mut timing = CommandTiming::start("transaction_snapshot", Some(session.id()));
     let barrier = crate::store::contention::transaction_phase(
         "transaction_barrier",
         "read",
         crate::store::transaction_barrier::open(session),
     )
     .await;
+    if let Some(timing) = &mut timing {
+        timing.finish(&barrier, None);
+    }
     if let Err(error) = barrier {
         // This was the first command. Server selection failed before it could
         // reach MongoDB, so there is no mutation to abort synchronously.

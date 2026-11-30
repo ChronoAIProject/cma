@@ -211,24 +211,24 @@ for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 1000 });
     await setup(page, baseURL!);
     await completeRequiredFields(page);
+    const serverUrl = 'https://tools.example.test';
+    const serverField = page.getByLabel('Server 1 URL', { exact: true });
     await page.getByText('Advanced Agent tools and environment', { exact: true }).click();
     await page.getByRole('button', { name: 'Add MCP server', exact: true }).click();
-    await page.getByLabel('Server 1 URL', { exact: true }).fill('http://tools.example.test');
+    await serverField.fill(serverUrl);
     await page.getByText('Advanced Agent tools and environment', { exact: true }).click();
     await page.route('**/api/event-gateway/v1/channels', (route) =>
       route.request().method() === 'POST'
         ? route.fulfill({
             status: 400,
-            json: { detail: '/profile/context/mcp_servers/0/url: must use https' },
+            json: { detail: '/profile/context/mcp_servers/0/url: host is not allowed' },
           })
         : route.fallback(),
     );
     await page.getByRole('button', { name: 'Create channel', exact: true }).click();
-    await expect(page.getByLabel('Server 1 URL', { exact: true })).toBeVisible();
-    await expect(page.getByLabel('Server 1 URL', { exact: true })).toBeFocused();
-    await expect(page.getByLabel('Server 1 URL', { exact: true })).toHaveValue(
-      'http://tools.example.test',
-    );
+    await expect(serverField).toBeVisible();
+    await expect(serverField).toBeFocused();
+    await expect(serverField).toHaveValue(serverUrl);
   });
 
   test(`LOCAL ${width}px unmapped refusals keep summary focus and preserve unrelated settings`, async ({

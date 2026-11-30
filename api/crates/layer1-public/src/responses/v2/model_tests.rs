@@ -106,6 +106,7 @@ fn snapshot(kinds: Vec<AgentLogKind>) -> AgentEventStreamSnapshot {
 
 fn reading(turn: Option<u64>) -> AgentResponseReading {
     AgentResponseReading {
+        output_binding: None,
         deferred_failure_detail: None,
         command: CommandStatusView {
             review_required: false,
@@ -294,6 +295,7 @@ fn deferred_source_attempt_stays_queued_only_with_exact_paired_no_write_proof() 
         }
         let bounded = project(
             AgentResponseReading {
+                output_binding: None,
                 deferred_failure_detail: value.deferred_failure_detail.clone(),
                 command: value.command.clone(),
                 metadata: value.metadata.clone(),

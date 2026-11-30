@@ -5,6 +5,7 @@ use layer3_adapter::{
 };
 use mongodb::{
     bson::{doc, Document},
+    error::Error as MongoError,
     ClientSession, Collection, Database,
 };
 
@@ -15,6 +16,7 @@ use super::{
 };
 
 const KIND: &str = "native_pool_admission";
+mod allocation_retry;
 
 pub(crate) struct MongoNativePoolAdmission {
     rows: Collection<Document>,
@@ -28,7 +30,31 @@ struct Intent {
     prefix: String,
 }
 
+impl Intent {
+    fn permit(&self) -> String {
+        format!("{}:{}", self.prefix, uuid::Uuid::new_v4().simple())
+    }
+}
+
+enum RegisterError {
+    Gate(MongoError),
+    Permit(MongoError),
+}
+
+impl RegisterError {
+    fn into_adapter(self) -> AdapterError {
+        match self {
+            Self::Gate(error) => gate_error(error),
+            Self::Permit(_) => unavailable(),
+        }
+    }
+}
+
 impl MongoNativePoolAdmission {
+    pub(crate) fn cold_pool_scope(&self) -> HomeVolumeScope {
+        self.scope.clone()
+    }
+
     pub(crate) fn for_sandbox_store(
         store: &super::MongoSandboxStore,
         authority: &str,
@@ -127,9 +153,12 @@ impl MongoNativePoolAdmission {
     }
 
     async fn reserve_intent(&self, intent: Intent) -> layer3_adapter::Result<String> {
-        let permit = format!("{}:{}", intent.prefix, uuid::Uuid::new_v4().simple());
+        let permit = intent.permit();
         let mut session = self.session().await?;
-        let outcome = self.register(&intent, &permit, &mut session).await;
+        let outcome = self
+            .register(&intent, &permit, &mut session)
+            .await
+            .map_err(RegisterError::into_adapter);
         finish(&mut session, outcome).await?;
         Ok(permit)
     }
@@ -139,7 +168,7 @@ impl MongoNativePoolAdmission {
         intent: &Intent,
         permit: &str,
         session: &mut ClientSession,
-    ) -> layer3_adapter::Result<()> {
+    ) -> Result<(), RegisterError> {
         // A close and a reservation must write the same document, including on
         // first insertion. A majority-committed intent is required before I/O.
         let mut gate = open_gate(&intent.gate);
@@ -150,7 +179,7 @@ impl MongoNativePoolAdmission {
         self.rows.update_one(gate, doc! {
             "$setOnInsert": {"document_schema_version":DOCUMENT_SCHEMA_VERSION,"state":"open"},
             "$inc":{"active":1_i64},
-        }).upsert(true).session(&mut *session).await.map_err(gate_error)?;
+        }).upsert(true).session(&mut *session).await.map_err(RegisterError::Gate)?;
         self.rows
             .insert_one(doc! {
                 "_id":permit, "document_schema_version":DOCUMENT_SCHEMA_VERSION,
@@ -158,7 +187,7 @@ impl MongoNativePoolAdmission {
             })
             .session(session)
             .await
-            .map_err(|_| unavailable())?;
+            .map_err(RegisterError::Permit)?;
         Ok(())
     }
 
@@ -239,7 +268,7 @@ impl NativePoolAdmissionFence for MongoNativePoolAdmission {
         &self,
         allocation: &NativePoolAllocation<'_>,
     ) -> layer3_adapter::Result<String> {
-        self.reserve_intent(self.intent(allocation)?).await
+        self.reserve_allocation(self.intent(allocation)?).await
     }
 
     async fn reserve_target(&self, config_sha256: &str) -> layer3_adapter::Result<String> {

@@ -1,3 +1,4 @@
+use super::super::admission::tests::Admission;
 use super::super::{
     fixture::{prefix, Fixture},
     tests::spec,
@@ -5,8 +6,27 @@ use super::super::{
 };
 use super::*;
 use serde_json::Value;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 
 const CUTOFF: i64 = 1_735_689_600;
+
+struct MutationSwitch(AtomicBool);
+
+#[async_trait::async_trait]
+impl ColdPoolMutationGuard for MutationSwitch {
+    async fn allows(&self, _: &NativePoolBinding) -> Result<bool> {
+        Ok(self.0.load(Ordering::SeqCst))
+    }
+}
+
+fn fenced(fixture: &Fixture) -> AgentSandboxPools {
+    let mut client = fixture.client.clone();
+    client.set_admission(Arc::new(Admission::default()));
+    client
+}
 
 async fn candidate(fixture: &Fixture) -> NativePoolBinding {
     let binding = fixture.client.configure(&spec(), 0).await.unwrap().binding;
@@ -42,9 +62,10 @@ fn deletes(fixture: &Fixture) -> Vec<(String, Value)> {
 async fn late_zero_replica_adoption_holds_both_definitions() {
     let fixture = Fixture::new().await;
     let binding = candidate(&fixture).await;
-    assert!(fixture
-        .client
-        .begin_cold_retirement(&binding, CUTOFF)
+    let client = fenced(&fixture);
+    let guard = MutationSwitch(AtomicBool::new(true));
+    assert!(client
+        .begin_cold_retirement(&binding, CUTOFF, &guard)
         .await
         .unwrap());
 
@@ -90,9 +111,8 @@ async fn late_zero_replica_adoption_holds_both_definitions() {
         Some(ColdPoolHold::Target)
     );
     assert_eq!(
-        fixture
-            .client
-            .retire_cold_pool_outcome(&binding)
+        client
+            .retire_cold_pool_outcome(&binding, &guard)
             .await
             .unwrap(),
         NativePoolRetirement::PendingDrain
@@ -104,6 +124,10 @@ async fn late_zero_replica_adoption_holds_both_definitions() {
 async fn deletion_resumes_at_the_original_template_after_a_restart() {
     let fixture = Fixture::new().await;
     let binding = candidate(&fixture).await;
+    let fence = Arc::new(Admission::default());
+    let mut client = fixture.client.clone();
+    client.set_admission(fence.clone());
+    let guard = MutationSwitch(AtomicBool::new(true));
     assert_eq!(
         fixture
             .client
@@ -112,9 +136,8 @@ async fn deletion_resumes_at_the_original_template_after_a_restart() {
             .unwrap(),
         None
     );
-    assert!(fixture
-        .client
-        .begin_cold_retirement(&binding, CUTOFF)
+    assert!(client
+        .begin_cold_retirement(&binding, CUTOFF, &guard)
         .await
         .unwrap());
     {
@@ -123,9 +146,8 @@ async fn deletion_resumes_at_the_original_template_after_a_restart() {
             .conflict
             .push(format!("DELETE {}", template_path(&binding)));
     }
-    assert!(fixture
-        .client
-        .retire_cold_pool_outcome(&binding)
+    assert!(client
+        .retire_cold_pool_outcome(&binding, &guard)
         .await
         .is_err());
     {
@@ -133,12 +155,16 @@ async fn deletion_resumes_at_the_original_template_after_a_restart() {
         assert!(!state.rows.contains_key(&pool_path(&binding)));
         assert!(state.rows.contains_key(&template_path(&binding)));
     }
-    let resumed = AgentSandboxPools::new(
+    let mut resumed = AgentSandboxPools::new(
         fixture.kubernetes.clone(),
         super::super::super::tests::config(),
     );
+    resumed.set_admission(fence);
     assert_eq!(
-        resumed.retire_cold_pool_outcome(&binding).await.unwrap(),
+        resumed
+            .retire_cold_pool_outcome(&binding, &guard)
+            .await
+            .unwrap(),
         NativePoolRetirement::Removed
     );
     let calls = deletes(&fixture);
@@ -156,7 +182,10 @@ async fn deletion_resumes_at_the_original_template_after_a_restart() {
             .is_some_and(|s| !s.is_empty()));
     }
     assert_eq!(
-        resumed.retire_cold_pool_outcome(&binding).await.unwrap(),
+        resumed
+            .retire_cold_pool_outcome(&binding, &guard)
+            .await
+            .unwrap(),
         NativePoolRetirement::Removed
     );
     assert_eq!(deletes(&fixture), calls);
@@ -166,9 +195,10 @@ async fn deletion_resumes_at_the_original_template_after_a_restart() {
 async fn replacement_and_retained_dependant_stop_definition_deletion() {
     let fixture = Fixture::new().await;
     let binding = candidate(&fixture).await;
-    assert!(fixture
-        .client
-        .begin_cold_retirement(&binding, CUTOFF)
+    let client = fenced(&fixture);
+    let guard = MutationSwitch(AtomicBool::new(true));
+    assert!(client
+        .begin_cold_retirement(&binding, CUTOFF, &guard)
         .await
         .unwrap());
     let home_path = "/api/v1/namespaces/cma-test/persistentvolumeclaims/home-retained";
@@ -182,9 +212,8 @@ async fn replacement_and_retained_dependant_stop_definition_deletion() {
         }),
     );
     assert_eq!(
-        fixture
-            .client
-            .retire_cold_pool_outcome(&binding)
+        client
+            .retire_cold_pool_outcome(&binding, &guard)
             .await
             .unwrap(),
         NativePoolRetirement::PendingDrain
@@ -194,10 +223,79 @@ async fn replacement_and_retained_dependant_stop_definition_deletion() {
         state.rows.remove(home_path);
         state.rows.get_mut(&pool_path(&binding)).unwrap()["metadata"]["uid"] = json!("new-uid");
     }
-    assert!(fixture
-        .client
-        .retire_cold_pool_outcome(&binding)
+    assert!(client
+        .retire_cold_pool_outcome(&binding, &guard)
         .await
         .is_err());
     assert!(deletes(&fixture).is_empty());
+}
+
+#[tokio::test]
+async fn switch_revocation_after_pool_delete_preserves_template() {
+    let fixture = Fixture::new().await;
+    let binding = candidate(&fixture).await;
+    let client = fenced(&fixture);
+    let guard = MutationSwitch(AtomicBool::new(true));
+
+    assert!(!fixture
+        .client
+        .begin_cold_retirement(&binding, CUTOFF, &guard)
+        .await
+        .unwrap());
+    assert_eq!(
+        fixture
+            .client
+            .retire_cold_pool_outcome(&binding, &guard)
+            .await
+            .unwrap(),
+        NativePoolRetirement::PendingDrain
+    );
+    assert!(deletes(&fixture).is_empty());
+    assert!(client
+        .begin_cold_retirement(&binding, CUTOFF, &guard)
+        .await
+        .unwrap());
+
+    let pause = fixture.gate(format!("DELETE {}", pool_path(&binding)), None);
+    let retire = client.retire_cold_pool_outcome(&binding, &guard);
+    let revoke = async {
+        pause.entered.notified().await;
+        assert!(!fixture
+            .state
+            .lock()
+            .unwrap()
+            .rows
+            .contains_key(&pool_path(&binding)));
+        guard.0.store(false, Ordering::SeqCst);
+        pause.release.notify_one();
+    };
+    let (outcome, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(retire, revoke)
+    })
+    .await
+    .unwrap();
+    assert_eq!(outcome.unwrap(), NativePoolRetirement::PendingDrain);
+    assert_eq!(
+        fixture.state.lock().unwrap().rows[&template_path(&binding)]["metadata"]["uid"],
+        binding.template_uid
+    );
+    let pool_deletes = deletes(&fixture);
+    assert_eq!(pool_deletes.len(), 1);
+    assert_eq!(pool_deletes[0].0, format!("DELETE {}", pool_path(&binding)));
+
+    guard.0.store(true, Ordering::SeqCst);
+    assert_eq!(
+        client
+            .retire_cold_pool_outcome(&binding, &guard)
+            .await
+            .unwrap(),
+        NativePoolRetirement::Removed
+    );
+    let calls = deletes(&fixture);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].0, format!("DELETE {}", template_path(&binding)));
+    assert_eq!(calls[1].1["preconditions"]["uid"], binding.template_uid);
+    assert!(calls[1].1["preconditions"]["resourceVersion"]
+        .as_str()
+        .is_some());
 }

@@ -1,7 +1,8 @@
 use super::super::{
-    fixture::Fixture,
+    fixture::{prefix, Fixture},
     selection_read_tests,
     tests::{request, spec},
+    NativePoolTarget,
 };
 use super::*;
 use std::sync::{
@@ -55,10 +56,11 @@ impl NativePoolAdmissionFence for Admission {
         Ok(())
     }
     async fn close_for_retirement(&self, _: &NativePoolBinding) -> Result<bool> {
-        unreachable!()
+        *self.blocked.lock().unwrap() = true;
+        Ok(true)
     }
     async fn retirement_closed(&self, _: &NativePoolBinding) -> Result<bool> {
-        unreachable!()
+        Ok(*self.blocked.lock().unwrap())
     }
 }
 
@@ -116,6 +118,133 @@ async fn native_pool_admission_retains_a_lost_claim_dispatch_after_readback() {
     let first = client.claim(&request).await.unwrap();
     assert_eq!(client.claim(&request).await.unwrap(), first);
     assert_eq!(*admission.completions.lock().unwrap(), [false, false]);
+}
+
+#[tokio::test]
+async fn claim_timeout_keeps_the_original_dispatch_permit() {
+    let fixture = Fixture::new().await;
+    let mut client = fixture.client.clone();
+    let binding = client.configure(&spec(), 0).await.unwrap().binding;
+    let request = request(binding);
+    let admission = Arc::new(Admission::default());
+    client.set_admission(admission.clone());
+    let write = format!("POST {}/sandboxclaims", prefix());
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .timeout_after_write
+        .push(write.clone());
+
+    let claim = client.claim(&request).await.unwrap();
+    assert_eq!(
+        fixture.row("sandboxclaims", &claim.name)["metadata"]["uid"],
+        claim.uid
+    );
+    assert_eq!(client.claim(&request).await.unwrap(), claim);
+    let state = fixture.state.lock().unwrap();
+    assert!(state.timeout_after_write.is_empty());
+    assert_eq!(
+        state
+            .calls
+            .iter()
+            .filter(|(call, _)| call == &write)
+            .count(),
+        1
+    );
+    assert_eq!(*admission.completions.lock().unwrap(), [false, false]);
+}
+
+#[tokio::test]
+async fn fenced_target_timeout_keeps_the_original_dispatch_permit() {
+    let fixture = Fixture::new().await;
+    let mut client = fixture.client.clone();
+    let binding = client.configure(&spec(), 0).await.unwrap().binding;
+    let admission = Arc::new(Admission::default());
+    client.set_admission(admission.clone());
+    let write = format!("PATCH {}/sandboxwarmpools/{}", prefix(), binding.name);
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .timeout_after_write
+        .push(write.clone());
+    let target = NativePoolTarget {
+        target_id: format!("wp_{}", "a".repeat(64)),
+        revision: 1,
+        replicas: 0,
+    };
+
+    let observed = client.resize_fenced(&binding, &target).await.unwrap();
+    assert_eq!(observed.desired_replicas, 0);
+    assert_eq!(
+        client.resize_fenced(&binding, &target).await.unwrap(),
+        observed
+    );
+    let state = fixture.state.lock().unwrap();
+    assert!(state.timeout_after_write.is_empty());
+    assert_eq!(
+        state
+            .calls
+            .iter()
+            .filter(|(call, _)| call == &write)
+            .count(),
+        1
+    );
+    assert!(admission.released().is_empty());
+}
+
+#[tokio::test]
+async fn configure_timeouts_keep_the_original_dispatch_permit_and_reads_recover() {
+    let fixture = Fixture::new().await;
+    let mut client = fixture.client.clone();
+    let admission = Arc::new(Admission::default());
+    client.set_admission(admission.clone());
+    let writes = [
+        format!("POST {}/sandboxtemplates", prefix()),
+        format!("POST {}/sandboxwarmpools", prefix()),
+    ];
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .timeout_after_write
+        .extend(writes.clone());
+
+    let status = client.configure(&spec(), 0).await.unwrap();
+    assert!(admission.released().is_empty());
+    let template_read = format!(
+        "{}/sandboxtemplates/{}",
+        prefix(),
+        status.binding.template_name
+    );
+    let (unavailable, response) = super::super::read_fixture::failure(503);
+    {
+        let mut state = fixture.state.lock().unwrap();
+        assert!(state.timeout_after_write.is_empty());
+        for write in writes {
+            assert_eq!(
+                state
+                    .calls
+                    .iter()
+                    .filter(|(call, _)| call == &write)
+                    .count(),
+                1
+            );
+        }
+        state.calls.clear();
+        state
+            .read_replies
+            .push_back((template_read.clone(), unavailable, response));
+    }
+    assert_eq!(client.inventory().await.unwrap(), [status]);
+    let read = format!("GET {template_read}");
+    let state = fixture.state.lock().unwrap();
+    assert!(state.read_replies.is_empty());
+    assert_eq!(
+        state.calls.iter().filter(|(call, _)| call == &read).count(),
+        2
+    );
 }
 
 #[tokio::test]

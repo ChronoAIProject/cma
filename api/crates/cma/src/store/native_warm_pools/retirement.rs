@@ -3,6 +3,7 @@ use super::*;
 use layer2_core::sandbox::{Sandbox, SandboxStatus, WarmSandbox, WarmSandboxState};
 use layer3_adapter::{agent_sandbox::NativePoolDrain, HomeVolumeAttachment};
 
+mod diagnostics;
 mod eligibility;
 pub(super) mod machine_selection;
 mod quarantine_scope;
@@ -243,6 +244,7 @@ async fn documents_ordered(
     Ok(rows)
 }
 
+#[cfg(test)]
 pub(super) async fn homes(
     store: &MongoNativeWarmPools,
     target: &PoolTarget,
@@ -308,6 +310,7 @@ pub(super) async fn scan_with_backfill_limit(
         return Ok(deferred(target, "lifecycle_admission", "A lifecycle operation still depends on this pool. Let the operation finish before retirement."));
     }
     let mut evidence = NativePoolDrain::default();
+    let mut definitions_removable = true;
     let mut quarantined = false;
     for document in documents(store, "sandboxes", retirement_sandbox_filter()).await? {
         if crate::store::sandbox_quarantine::contains(&document) {
@@ -325,30 +328,12 @@ pub(super) async fn scan_with_backfill_limit(
                 if !draining {
                     return Ok(deferred(target, "sandbox_in_use", "A Sandbox still depends on this pool. Keep the original definitions until the dependency clears."));
                 }
-                if let Some(home) = eligibility::settled_native_home(&sandbox, target)? {
-                    evidence.homes.push(home);
-                    continue;
+                definitions_removable = false;
+                if let Some(diag) =
+                    diagnostics::record_blocked_for_drain(&sandbox, target, &mut evidence)?
+                {
+                    return Ok(deferred_unsettled(target, diag));
                 }
-                let Some(native) = sandbox
-                    .lifecycle
-                    .home
-                    .as_ref()
-                    .and_then(|home| home.native_pool.as_ref())
-                else {
-                    return Ok(deferred(target, "sandbox_unsettled", "A Sandbox allocation is still unresolved. Check the saved allocation and wait for its Claim to settle."));
-                };
-                if target.binding.as_ref() != Some(&native.request.pool) {
-                    return Ok(deferred(target, "sandbox_unsettled", "A Sandbox allocation is still unresolved. Check the saved allocation and wait for its Claim to settle."));
-                }
-                let Some(claim) = native.claim.as_ref().filter(|claim| {
-                    !native.cleaned
-                        && native.cleanup.is_none()
-                        && claim.request == native.request
-                        && claim.sandbox_name.is_some()
-                }) else {
-                    return Ok(deferred(target, "sandbox_unsettled", "A Sandbox allocation is still unresolved. Check the saved allocation and wait for its Claim to settle."));
-                };
-                evidence.claims.push(claim.clone());
             }
             eligibility::Owned::Retained(home) => evidence.homes.push(*home),
             eligibility::Owned::Unrelated => (),
@@ -374,7 +359,10 @@ pub(super) async fn scan_with_backfill_limit(
         log_deferral(target, "quarantined_sandbox");
         return Ok(RetirementScan::QuarantinedSandbox);
     }
-    Ok(RetirementScan::Ready(evidence))
+    Ok(RetirementScan::Ready {
+        drain: evidence,
+        definitions_removable,
+    })
 }
 
 /// Retirement used to defer silently, leaving obsolete capacity running with
@@ -382,6 +370,17 @@ pub(super) async fn scan_with_backfill_limit(
 fn deferred(target: &PoolTarget, reason: &'static str, message: &'static str) -> RetirementScan {
     log_deferral(target, reason);
     RetirementScan::Blocked(PoolFailure::retirement(reason, message))
+}
+
+fn deferred_unsettled(
+    target: &PoolTarget,
+    diag: diagnostics::UnsettledSandboxDiagnostics,
+) -> RetirementScan {
+    diagnostics::log_unsettled_deferral(target, diag);
+    RetirementScan::Blocked(PoolFailure::retirement(
+        "sandbox_unsettled",
+        "A Sandbox allocation is still unresolved. Check the saved allocation and wait for its Claim to settle.",
+    ))
 }
 
 fn log_deferral(target: &PoolTarget, reason: &'static str) {
@@ -420,6 +419,18 @@ pub(super) fn tombstone(target: &PoolTarget) -> Document {
 /// retired Sandboxes accumulate. Quarantined, non-retired, or unreleased-home
 /// rows remain included for strict ownership and corruption checks.
 pub(super) fn retirement_sandbox_filter() -> Document {
+    let no_superseded = doc! {
+        "$or": [
+            { "record.lifecycle.superseded_homes": { "$exists": false } },
+            { "record.lifecycle.superseded_homes": { "$size": 0 } },
+        ]
+    };
+    let no_restore = doc! {
+        "$or": [
+            { "record.lifecycle.home_restore": { "$exists": false } },
+            { "record.lifecycle.home_restore": mongodb::bson::Bson::Null },
+        ]
+    };
     doc! {
         "$nor": [
             {
@@ -427,6 +438,7 @@ pub(super) fn retirement_sandbox_filter() -> Document {
                 "record.status": "retired",
                 crate::store::sandbox_quarantine::FIELD: {"$exists": false},
                 "record.lifecycle.home.released": true,
+                "$and": [no_superseded.clone(), no_restore.clone()],
             },
             {
                 "status": "retired",
@@ -436,6 +448,7 @@ pub(super) fn retirement_sandbox_filter() -> Document {
                 "record.runtime": mongodb::bson::Bson::Null,
                 "record.lifecycle.suspended_runtime": mongodb::bson::Bson::Null,
                 "record.lifecycle.runtime_update": mongodb::bson::Bson::Null,
+                "$and": [no_superseded, no_restore],
             },
         ]
     }
@@ -456,4 +469,8 @@ mod scan_filter_tests;
 #[cfg(test)]
 mod settlement_backfill_tests;
 #[cfg(test)]
+mod superseded_home_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unsettled_tests;

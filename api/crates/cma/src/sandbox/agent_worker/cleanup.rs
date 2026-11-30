@@ -5,9 +5,9 @@ use layer2_core::sandbox::store::{
     VersionedWorktree,
 };
 use layer2_core::sandbox::{
-    Agent, AgentLogKind, AgentStatus, AgentWorkStep, Sandbox, SandboxEventKind, WorktreeStatus,
+    Agent, AgentLogKind, AgentStatus, AgentWorkStep, SandboxEventKind, WorktreeStatus,
 };
-use layer3_adapter::{AgentCloseRequest, AgentHomeRemoveRequest, AgentSlot, WorktreeRef};
+use layer3_adapter::{AgentHomeRemoveRequest, AgentSlot, WorktreeRef};
 
 use super::startup_support::has_startup_evidence;
 use super::support::{
@@ -17,6 +17,9 @@ use super::AgentWorker;
 
 #[path = "cleanup_missing_runtime.rs"]
 mod missing_runtime;
+#[path = "cleanup_process.rs"]
+mod process;
+use process::{initial_open_debt, no_open_process};
 #[path = "cleanup_retired.rs"]
 mod retired;
 pub(super) use retired::CleanupPreflightError;
@@ -134,26 +137,30 @@ impl AgentWorker {
                             .await
                     }
                     Some(_) => return Err(SandboxStoreError::Conflict),
-                    // A receiver capture needs a conversation. Startup that
-                    // never attempted Open uses ordinary Stop publication.
-                    None if no_open_process(&agent) => {
-                        self.close_process_effect(&agent, fence, Some(sandbox), true)
-                            .await
-                    }
-                    None => {
-                        let (bound, mut pending) = delivery.bind(&sandbox, &agent).await?;
-                        let result = pending
-                            .scope(
-                                bound,
-                                self.close_process_effect(&agent, fence, Some(sandbox), false),
-                            )
-                            .await;
-                        if result.is_err() && pending.sealed() {
-                            // Preserve the recorded attempt for the current parent to consume.
-                            return Ok(());
+                    None => match initial_open_debt(&agent) {
+                        Some(debt) => {
+                            self.close_initial_open_debt(&agent, fence, sandbox, debt)
+                                .await
                         }
-                        result
-                    }
+                        None if no_open_process(&agent) => {
+                            self.close_process_effect(&agent, fence, Some(sandbox), true)
+                                .await
+                        }
+                        None => {
+                            let (bound, mut pending) = delivery.bind(&sandbox, &agent).await?;
+                            let result = pending
+                                .scope(
+                                    bound,
+                                    self.close_process_effect(&agent, fence, Some(sandbox), false),
+                                )
+                                .await;
+                            if result.is_err() && pending.sealed() {
+                                // Preserve the recorded attempt for the current parent to consume.
+                                return Ok(());
+                            }
+                            result
+                        }
+                    },
                 }
             } else {
                 self.close_process_effect(&agent, fence, Some(sandbox), true)
@@ -187,52 +194,6 @@ impl AgentWorker {
                     .await
             }
         }
-    }
-
-    async fn close_process_effect(
-        &self,
-        agent: &Agent,
-        fence: u64,
-        parent: Option<Sandbox>,
-        report_legacy: bool,
-    ) -> Result<Option<AgentCloseRequest>, WorkerFailure> {
-        let context = self.context_with_parent(agent, parent).await?;
-        if no_open_process(agent) {
-            return Ok(None);
-        }
-        let request = agent
-            .close_process_request()
-            .map_err(|_| invalid_cleanup_failure())?;
-        let close = self
-            .dependencies
-            .adapter
-            .close_agent(&context.runtime, fence, &request);
-        if !report_legacy {
-            return close.await.map(|()| Some(request)).map_err(cleanup_failure);
-        }
-        let (closed, failure) = layer3_adapter::receiver_failure::observe(close).await;
-        if let (Some(store), Some(receiver), Some(binding)) = (
-            &self.config.retirement_reporter,
-            failure.and_then(|f| f.into_receiver()),
-            &context.sandbox.runtime,
-        ) {
-            if receiver.owner.agent_id == agent.id.as_str()
-                && context.sandbox.status == layer2_core::sandbox::SandboxStatus::Retiring
-                && context.sandbox.work.step == layer2_core::sandbox::SandboxWorkStep::StopAgents
-            {
-                let observation = crate::store::native_retirement_action::RetirementObservation {
-                    owner: context.sandbox.owner.clone(),
-                    binding: binding.clone(),
-                    receiver,
-                };
-                if let Err(error) = store.note(&context.sandbox, &observation).await {
-                    tracing::debug!(sandbox_id = %context.sandbox.id,
-                        retryable = matches!(error, SandboxStoreError::Unavailable(_)),
-                        "retirement receiver observation was not recorded");
-                }
-            }
-        }
-        closed.map(|()| Some(request)).map_err(cleanup_failure)
     }
 
     pub(super) async fn ensure_process_closed(
@@ -480,13 +441,6 @@ impl AgentWorker {
         self.handle_failure(agent, invalid_cleanup_failure(), now)
             .await
     }
-}
-
-fn no_open_process(agent: &Agent) -> bool {
-    agent.work.warm_conversation_id.is_none()
-        && agent.conversation.conversation_id.is_none()
-        && agent.conversation.runtime_generation.is_none()
-        && !has_startup_evidence(agent, AgentWorkStep::OpenConversation)
 }
 
 fn invalid_cleanup_failure() -> WorkerFailure {

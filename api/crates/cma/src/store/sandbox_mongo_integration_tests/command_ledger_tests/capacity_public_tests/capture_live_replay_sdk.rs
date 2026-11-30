@@ -1,23 +1,56 @@
 use super::*;
 use axum::response::Response;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::{ChildStdout, Command};
+use tokio::process::{Child, ChildStdout, Command};
+
+struct ReplayProgressDirectory(PathBuf);
+
+impl ReplayProgressDirectory {
+    fn new() -> Self {
+        let path =
+            std::env::temp_dir().join(format!("cma-web-sdk-replay-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for ReplayProgressDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 #[tokio::test]
 #[ignore = "requires a disposable Mongo replica set and the installed Web dependencies"]
 async fn web_sdk_reconnects_after_cursor_one_during_live_mongo_writes() {
     for writer_on in [true, false] {
-        tokio::time::timeout(Duration::from_secs(40), exercise(writer_on))
-            .await
-            .unwrap_or_else(|_| {
-                panic!("Web SDK replay timed out with incremental text {writer_on}")
-            });
+        let directory = ReplayProgressDirectory::new();
+        let progress_path = directory.0.join("progress.json");
+        let mut sdk = None;
+        if tokio::time::timeout(
+            Duration::from_secs(40),
+            exercise(writer_on, &progress_path, &mut sdk),
+        )
+        .await
+        .is_err()
+        {
+            if let Some(mut child) = sdk.take() {
+                match tokio::time::timeout(Duration::from_secs(2), child.kill()).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => eprintln!("Could not terminate Web SDK child: {error}"),
+                    Err(_) => eprintln!("Timed out reaping Web SDK child"),
+                }
+            }
+            let progress = std::fs::read_to_string(&progress_path)
+                .unwrap_or_else(|error| format!("progress unavailable ({})", error.kind()));
+            panic!("Web SDK replay timed out with incremental text {writer_on}: {progress}");
+        }
     }
 }
 
-async fn exercise(writer_on: bool) {
+async fn exercise(writer_on: bool, progress_path: &Path, sdk: &mut Option<Child>) {
     let fixture = ReplayFixture::open(true, true).await;
     let (admitted, command) = oneshot::channel();
     let admitted = Arc::new(Mutex::new(Some(admitted)));
@@ -79,16 +112,18 @@ async fn exercise(writer_on: bool) {
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async { axum::serve(listener, app).await.unwrap() });
     let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../web");
-    let mut sdk = Command::new("node")
+    let child = Command::new("node")
         .current_dir(web)
         .arg("scripts/responses-mongo-replay.mjs")
         .arg(endpoint)
         .arg(fixture.agent.id.as_str())
         .arg(writer_on.to_string())
+        .arg(progress_path)
         .stdout(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .unwrap();
+    let sdk = sdk.insert(child);
     let mut observations = BufReader::new(sdk.stdout.take().unwrap()).lines();
     let (command_id, dispatched) = command.await.unwrap();
     let writer = fixture.dispatch(&command_id).await;

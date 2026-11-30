@@ -200,6 +200,31 @@ pub trait AgentLogStore: Send + Sync {
         Ok(None)
     }
 
+    /// Complete command-bound reads require one snapshot for the prefix and
+    /// its dispatch proof. A paged compatibility read cannot supply it.
+    async fn agent_bound_log_prefix(
+        &self,
+        agent: &Agent,
+        binding: &crate::sandbox::agent_io::CommandOutputBinding,
+    ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+        let entries = self
+            .agent_log_prefix_with_tail(agent)
+            .await?
+            .ok_or_else(|| {
+                SandboxStoreError::Unavailable("bound log capture is unavailable".into())
+            })?;
+        let point = |sequence: u64| {
+            usize::try_from(sequence.checked_sub(1)?)
+                .ok()
+                .and_then(|i| entries.get(i))
+        };
+        binding.verify(
+            point(binding.operation_sequence),
+            point(binding.turn_sequence),
+        )?;
+        Ok(entries)
+    }
+
     /// Read the exact prefix needed for a captured Agent projection.
     async fn agent_log_prefix(
         &self,

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { capabilitiesFrom, createNyxidAuthProvider, handleFor, legalTermsFrom } from './nyxid';
+import { SignOutConfirmationRequired } from './types';
 import { SIGN_OUT_NOTICE_KEY } from './signOutNotice';
 
 /**
@@ -317,7 +318,12 @@ describe('silent sign-in', () => {
     const complete = await provider.signOut();
     expect(fetch).toHaveBeenCalledWith(
       '/auth/logout',
-      expect.objectContaining({ mode: 'same-origin', redirect: 'manual' }),
+      expect.objectContaining({
+        method: 'POST',
+        headers: { 'X-CMA-Logout': '1' },
+        mode: 'same-origin',
+        redirect: 'manual',
+      }),
     );
     expect(localStorage.getItem(SIGN_OUT_NOTICE_KEY)).toBeNull();
     expect(assign).not.toHaveBeenCalled();
@@ -328,13 +334,25 @@ describe('silent sign-in', () => {
     expect(provider.signInSilently?.()).toBe(false);
   });
 
-  it('keeps a failed logout local', async () => {
+  it.each([200, 403, 405, 503])(
+    'keeps HTTP %s logout local without a fallback request',
+    async (status) => {
+      const { assign } = stubLocation('/agent-manager');
+      const provider = await anonymous();
+      stubFetch(() => jsonResponse(status, {}));
+      await expect(provider.signOut()).rejects.toThrow('Sign-out did not complete');
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(localStorage.getItem(SIGN_OUT_NOTICE_KEY)).toBeNull();
+      expect(assign).not.toHaveBeenCalled();
+    },
+  );
+
+  it('requires a separate user action before following an old GET-only server', async () => {
     const { assign } = stubLocation('/agent-manager');
     const provider = await anonymous();
-    stubFetch(() => jsonResponse(503, {}));
-    await expect(provider.signOut()).rejects.toThrow('Sign-out did not complete');
+    stubFetch(() => new Response('', { status: 405, headers: { Allow: 'GET, HEAD' } }));
+    await expect(provider.signOut()).rejects.toBeInstanceOf(SignOutConfirmationRequired);
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(localStorage.getItem(SIGN_OUT_NOTICE_KEY)).toBeNull();
     expect(assign).not.toHaveBeenCalled();
   });
 

@@ -17,6 +17,7 @@ pub(super) struct State {
     pub rows: BTreeMap<String, Value>,
     pub calls: Vec<(String, Value)>,
     pub lose: Vec<String>,
+    pub timeout_after_write: Vec<String>,
     pub conflict: Vec<String>,
     pub precondition_failed: Vec<String>,
     pub list_replies: VecDeque<(u16, Value)>,
@@ -168,10 +169,8 @@ impl Fixture {
                 }
             }
         });
-        let kubernetes = kube::Client::try_from(kube::Config::new(
-            format!("http://{address}").parse().unwrap(),
-        ))
-        .unwrap();
+        let config = kube::Config::new(format!("http://{address}").parse().unwrap());
+        let kubernetes = super::super::connection::standard_client(config).unwrap();
         let client = AgentSandboxPools::new(kubernetes.clone(), super::super::tests::config());
         Self {
             client,
@@ -475,7 +474,7 @@ pub(super) fn respond(
         }
         _ => panic!("unexpected fixture HTTP method"),
     };
-    (status, result, lost.is_some())
+    super::read_fixture::after_write_reply(&mut state, &call, (status, result), lost.is_some())
 }
 
 fn merge(actual: &mut Value, patch: &Value) {

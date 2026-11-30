@@ -27,6 +27,8 @@ pub enum SandboxStoreError {
     SequenceConflict,
     #[error("Agent output capture advanced")]
     CaptureAdvanced,
+    #[error("captured output does not match the command dispatch")]
+    CommandOutputMismatch,
     #[error("agent log capacity exceeded")]
     AgentLogCapacityExceeded,
     #[error("sandbox limit reached: {live} of {limit}")]

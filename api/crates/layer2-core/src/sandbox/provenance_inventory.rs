@@ -3,8 +3,8 @@
 use std::{sync::Arc, time::Duration};
 
 use super::store::{
-    AgentChannelUsageSnapshot, AgentProvenanceInventoryStore, Page, PageRequest, SandboxStoreError,
-    MAX_PAGE_SIZE,
+    AgentChannelUsageSnapshot, AgentProvenanceInventoryStore, Page, PageRequest,
+    PersonalAgentProvenanceScan, SandboxStoreError, MAX_PAGE_SIZE,
 };
 use super::{AgentCreationCategory, AgentListQuery, AgentStatus};
 use crate::resource_access::{
@@ -15,7 +15,9 @@ use crate::{AgentId, Caller, Capability, SubjectId};
 use futures_util::{stream, StreamExt, TryStreamExt};
 
 mod authority;
+mod pagination;
 use authority::{authorize_candidates, InventoryAuthority};
+use pagination::{consumed_cursor, filtered_page};
 
 const READ_CAPABILITY: ResourceCapability = ResourceCapability::ViewDetails;
 
@@ -165,25 +167,36 @@ impl AgentProvenanceInventoryService {
             page.cursor.clone(),
         )
         .map_err(|_| ResourceAccessStoreError::Invalid)?;
-        let snapshots = match &authority.scope {
-            Some(scope) => {
+        let captured = match &authority.scope {
+            Some(crate::resource_access::ResourceOwner::Person { subject }) => {
                 self.store
-                    .scan_agent_provenance_inventory(scope, &query.agents, &scan)
+                    .scan_personal_agent_provenance_inventory(subject, &query.agents, &scan)
                     .await
             }
-            None => {
-                self.store
-                    .scan_shared_agent_provenance_inventory(
-                        &authority.caller.subject,
-                        &authority.organization_ids(),
-                        &query.agents,
-                        &scan,
-                    )
-                    .await
-            }
+            Some(scope) => self
+                .store
+                .scan_agent_provenance_inventory(scope, &query.agents, &scan)
+                .await
+                .map(|complete| PersonalAgentProvenanceScan {
+                    complete,
+                    omitted: Vec::new(),
+                }),
+            None => self
+                .store
+                .scan_shared_agent_provenance_inventory(
+                    &authority.caller.subject,
+                    &authority.organization_ids(),
+                    &query.agents,
+                    &scan,
+                )
+                .await
+                .map(|complete| PersonalAgentProvenanceScan {
+                    complete,
+                    omitted: Vec::new(),
+                }),
         };
         if parents_batched {
-            if snapshots.is_err() {
+            if captured.is_err() {
                 self.access
                     .personal_agent_fences(&[], &parent_decisions)
                     .await?;
@@ -192,10 +205,12 @@ impl AgentProvenanceInventoryService {
             self.finish_parents(&parent_decisions).await?;
         }
         authority.require_membership(&self.access)?;
-        let snapshots = snapshots.map_err(store_error)?;
-        if snapshots.len() > usize::from(scan.limit) + 1 {
-            return Err(ResourceAccessStoreError::Corrupt.into());
-        }
+        let captured = captured.map_err(store_error)?;
+        let continuation = consumed_cursor(&authority, &query.agents, &scan, &captured)?;
+        let PersonalAgentProvenanceScan {
+            complete: snapshots,
+            omitted,
+        } = captured;
         let authorized = match authorize_candidates(&authority, &query.agents, &scan, &snapshots) {
             Ok(authorized) => authorized,
             Err(error) => {
@@ -305,7 +320,13 @@ impl AgentProvenanceInventoryService {
                 channel_usage,
             });
         }
-        Ok(filtered_page(rows, query, &scan, page.limit))
+        if !omitted.is_empty() {
+            self.store
+                .revalidate_personal_agent_provenance_omissions(&omitted, scan.limit)
+                .await?;
+            tracing::debug!(target: "cma.agent_inventory", count = omitted.len(), "Agent provenance omitted missing Sandboxes");
+        }
+        Ok(filtered_page(rows, query, continuation, page.limit))
     }
 
     async fn finish_agent(
@@ -376,48 +397,6 @@ fn validate(
         return Err(ResourceAccessStoreError::Invalid.into());
     }
     Ok(())
-}
-
-fn filtered_page(
-    mut rows: Vec<AgentProvenanceInventoryRow>,
-    query: &AgentProvenanceInventoryQuery,
-    scan: &PageRequest,
-    limit: u16,
-) -> Page<AgentProvenanceInventoryRow> {
-    let has_more = rows.len() > usize::from(scan.limit);
-    if has_more {
-        rows.pop();
-    }
-    let scanned = rows.last().map(|row| row.agent_id.to_string());
-    let mut matches: Vec<_> = rows
-        .into_iter()
-        .filter(|row| {
-            query
-                .task_status
-                .is_none_or(|status| row.task_status == status)
-                && query
-                    .creation_origin
-                    .is_none_or(|category| row.creation_origin == category)
-                && query
-                    .channel_active
-                    .is_none_or(|active| row.channel_usage.active == active)
-                && query
-                    .channel_history
-                    .is_none_or(|history| row.channel_usage.has_history == history)
-        })
-        .collect();
-    let next = if matches.len() > usize::from(limit) {
-        matches.truncate(usize::from(limit));
-        matches.last().map(|row| row.agent_id.to_string())
-    } else if has_more {
-        scanned
-    } else {
-        None
-    };
-    Page {
-        items: matches,
-        next,
-    }
 }
 
 fn navigation_title(agent: &super::Agent) -> Option<String> {

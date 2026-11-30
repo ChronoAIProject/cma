@@ -45,6 +45,9 @@ impl AuthState {
             return Ok(None);
         }
         let Some(mut state) = self.browser_subject(&login, state).await? else {
+            if !self.browser_login_is_current(&id, &login.subject).await? {
+                return Ok(None);
+            }
             return Ok(Some(RequestAuth {
                 binding: None,
                 credential_source: layer2_core::resource_access::CredentialSource::Retained,
@@ -207,12 +210,7 @@ impl AuthState {
                     Ok(None)
                 };
             }
-        } else if !self
-            .store
-            .browser_login(id)
-            .await?
-            .is_some_and(|current| live_login_matches(&current, id, &login.subject))
-        {
+        } else if !self.browser_login_is_current(id, &login.subject).await? {
             return Ok(None);
         }
         if let Some(receipt) = &receipt {
@@ -220,9 +218,25 @@ impl AuthState {
         }
         Ok(resolved.map(|request| (request, receipt)))
     }
+
+    async fn browser_login_is_current(
+        &self,
+        id: &SecretDigest,
+        subject: &SubjectId,
+    ) -> Result<bool, StoreError> {
+        Ok(self
+            .store
+            .browser_login(id)
+            .await?
+            .is_some_and(|current| live_login_matches(&current, id, subject)))
+    }
 }
 
-fn live_login_matches(login: &BrowserLogin, id: &SecretDigest, subject: &SubjectId) -> bool {
+pub(super) fn live_login_matches(
+    login: &BrowserLogin,
+    id: &SecretDigest,
+    subject: &SubjectId,
+) -> bool {
     &login.id == id && &login.subject == subject && login.expires_at > SystemTime::now()
 }
 

@@ -59,4 +59,9 @@ export function validateHmacCredentials(draft: Fields, values: Fields, create: b
     const message = hmacReferenceMessage(object(source.auth).key_id, values, create);
     if (message) throw new Error(`/sources/${index}/auth/key_id: ${message}`);
   }
+  for (const [index, sink] of records(object(draft.reply).sinks).entries()) {
+    if (sink.type !== 'result_webhook') continue;
+    const message = hmacReferenceMessage(sink.hmac_key_id, values, create);
+    if (message) throw new Error(`/reply/sinks/${index}/hmac_key_id: ${message}`);
+  }
 }
