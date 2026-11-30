@@ -13,6 +13,7 @@ use axum::{
 };
 use layer2_core::sandbox::{
     Sandbox, SandboxRuntimeImageOrigin, SandboxRuntimeUpdateError, SandboxRuntimeUpdateService,
+    SandboxStatus,
 };
 use layer2_core::{Capability, SandboxId};
 use serde::{Deserialize, Serialize};
@@ -114,6 +115,9 @@ impl SandboxRuntimeUpdateView {
         let pending = request.filter(|request| request.completed_at.is_none());
         let state = match pending {
             Some(request) if request.failure.is_some() => SandboxRuntimeUpdateStatus::Failed,
+            Some(_) if sandbox.status == SandboxStatus::Reviving => {
+                SandboxRuntimeUpdateStatus::Queued
+            }
             Some(request) if request.started_at.is_some() => SandboxRuntimeUpdateStatus::Updating,
             Some(_) => SandboxRuntimeUpdateStatus::Queued,
             None if update_available => SandboxRuntimeUpdateStatus::Available,
@@ -129,7 +133,9 @@ impl SandboxRuntimeUpdateView {
             Some("Runtime updates for this retained startup policy require a deployment operator grant.".into())
         } else if pending.is_some_and(|request| request.failure.is_none()) {
             Some(
-                if state == SandboxRuntimeUpdateStatus::Queued {
+                if sandbox.status == SandboxStatus::Reviving {
+                    "Resuming the retained runtime on its original image before updating."
+                } else if state == SandboxRuntimeUpdateStatus::Queued {
                     "Waiting for all active turns and queued messages to finish."
                 } else {
                     "Updating runtime software while keeping the same home and conversations."
