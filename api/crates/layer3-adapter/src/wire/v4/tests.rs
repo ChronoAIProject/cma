@@ -227,6 +227,44 @@ fn fast_prepare_and_restart_use_the_same_envelope() {
 }
 
 #[test]
+fn boxed_prepare_agent_resources_preserves_wire_bytes() {
+    let request: PrepareAgentResourcesRequest = serde_json::from_value(json!({
+        "authority_fence": FENCE,
+        "request": {
+            "rt_op_id": OP, "credential": credential(), "resources": resources(),
+            "conversation_id": "conversation-1", "launch": launch()
+        },
+        "provenance": {
+            "originating_fence": 4,
+            "runtime": {
+                "sandbox_id": "sandbox-1", "generation": 3,
+                "home_identity": "a".repeat(43), "boot_id": "b".repeat(32)
+            },
+            "workspace_id": "workspace-1"
+        }
+    }))
+    .unwrap();
+
+    #[derive(Serialize)]
+    struct UnboxedPrepare<'a> {
+        t: &'static str,
+        d: &'a PrepareAgentResourcesRequest,
+    }
+
+    let original = serde_json::to_vec(&UnboxedPrepare {
+        t: "prepare_agent_resources_v4",
+        d: &request,
+    })
+    .unwrap();
+    let decoded: ControlRequest = serde_json::from_slice(&original).unwrap();
+    assert_eq!(
+        decoded,
+        ControlRequest::PrepareAgentResources(Box::new(request))
+    );
+    assert_eq!(serde_json::to_vec(&decoded).unwrap(), original);
+}
+
+#[test]
 fn stale_fence_is_a_typed_conflict() {
     let refusal = json!({"code": "stale_fence", "current_fence": FENCE});
     assert_shape::<MutationRefusal>(refusal.clone());
@@ -237,4 +275,51 @@ fn stale_fence_is_a_typed_conflict() {
         }
     );
     assert!(serde_json::from_value::<MutationRefusal>(json!({"code": "stale_fence"})).is_err());
+}
+
+#[test]
+fn stop_names_the_exact_receiver_and_preserves_its_origin_on_takeover() {
+    let request = ControlRequest::StopAgent(FencedRequest::new_v4(
+        9,
+        StopAgentPayload {
+            rt_op_id: OP.into(),
+            slot: AgentSlot::new("agent-1"),
+        },
+        MutationProvenance {
+            originating_fence: 4,
+            runtime: RuntimeIdentity {
+                sandbox_id: "sandbox-1".into(),
+                generation: 3,
+                home_identity: "a".repeat(43),
+                boot_id: "b".repeat(32),
+            },
+            workspace_id: Some("workspace-1".into()),
+        },
+    ));
+    let encoded = json!({
+        "t": "stop_agent",
+        "d": {
+            "authority_fence": 9,
+            "request": { "rt_op_id": OP, "slot": "agent-1" },
+            "provenance": {
+                "originating_fence": 4,
+                "runtime": {
+                    "sandbox_id": "sandbox-1",
+                    "generation": 3,
+                    "home_identity": "a".repeat(43),
+                    "boot_id": "b".repeat(32)
+                },
+                "workspace_id": "workspace-1"
+            }
+        }
+    });
+    assert_eq!(serde_json::to_value(request).unwrap(), encoded);
+    assert_shape::<ControlRequest>(encoded);
+    assert_shape::<ControlResponse>(json!({
+        "t": "stop_agent",
+        "d": {
+            "authority_fence": 9,
+            "receipt": { "rt_op_id": OP, "slot": "agent-1", "live_processes": 0 }
+        }
+    }));
 }
