@@ -57,6 +57,10 @@ async fn check_owner_interruption(historical: bool, prior: PriorOutcome) {
     );
     let accepted = matches!(prior, InProgress | Cancelled | RuntimeLost);
     let f = Fixture::new(FirstMessagePurpose::Setup, false, runtime_lost).await;
+    crate::store::migrations::agent_log_source_keys::prepare_for_test(
+        &f.client.database(&f.database),
+    )
+    .await;
     let opened_at = layer2_core::now_rfc3339();
     let opened = AgentLogKind::ConversationOpened {
         conversation_id: f.agent.conversation.conversation_id.clone().unwrap(),

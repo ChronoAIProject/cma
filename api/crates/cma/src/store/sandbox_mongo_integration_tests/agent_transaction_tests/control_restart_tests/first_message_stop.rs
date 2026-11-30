@@ -107,7 +107,10 @@ async fn check_repair(segmented: bool, stale: bool) {
         .agents
         .update_one(
             doc! {"_id": stopped.id.as_str()},
-            doc! {"$unset": {crate::store::agent_log_integrity::INTEGRITY_FIELD: ""}},
+            doc! {
+                "$set": {"last_seq": i64::try_from(stopped.conversation.last_seq).unwrap()},
+                "$unset": {crate::store::agent_log_integrity::INTEGRITY_FIELD: ""},
+            },
         )
         .await
         .unwrap();
@@ -117,6 +120,8 @@ async fn check_repair(segmented: bool, stale: bool) {
         cancellation::adopt_with_entry(&client, &name, &store, &stopped, stop, MINUTE.into()).await;
         stopped = store.get_agent(&stopped.id).await.unwrap().unwrap();
     } else {
+        crate::store::migrations::agent_log_source_keys::prepare_for_test(&client.database(&name))
+            .await;
         for (seq, kind) in [
             (
                 1,
