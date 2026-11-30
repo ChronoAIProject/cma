@@ -28,7 +28,7 @@ jobs:
             image: cma-runtime-omarchy
             desktop: 1
     env:
-      REVISION: e6898bf30b8706da0bd625bc8e512fdb093cca67
+      REVISION: 90491b7430b2962b79f6f01a91b4c74cf545a7f5
       CD_COMPONENT: ${{ matrix.component }}
       IMAGE: ${{ matrix.image }}
     steps:
