@@ -15,6 +15,9 @@ for (const width of [390, 1600]) {
         { seq: 3, appended_at: localTime, kind: { type: 'turn_completed', turn_sequence: 1 } },
       ];
       let vote: 'up' | null = null;
+      let holdSecondRead = false;
+      let secondReads = 0;
+      let releaseStaleRead: (() => void) | undefined;
       const writes: { session: string; vote: 'up' | null }[] = [];
       const contexts = await Promise.all(
         ['first', 'second'].map(() =>
@@ -35,14 +38,19 @@ for (const width of [390, 1600]) {
               theme,
             );
             await boundary.route(page, baseURL!);
-            await page.route('**/api/v1/agents/agt_contract/message-feedback?*', (route) =>
-              route.fulfill({
-                json: {
-                  items: vote === null ? [] : [{ message_id: 'event:2', vote }],
-                  next: null,
-                },
-              }),
-            );
+            await page.route('**/api/v1/agents/agt_contract/message-feedback?*', async (route) => {
+              const items = vote === null ? [] : [{ message_id: 'event:2', vote }];
+              if (session === 'second') {
+                secondReads += 1;
+                if (holdSecondRead) {
+                  holdSecondRead = false;
+                  await new Promise<void>((resolve) => {
+                    releaseStaleRead = resolve;
+                  });
+                }
+              }
+              await route.fulfill({ json: { items, next: null } });
+            });
             await page.route('**/api/v1/agents/agt_contract/messages/*/feedback', (route) => {
               const request = route.request();
               expect(request.method()).toBe('PUT');
@@ -65,13 +73,26 @@ for (const width of [390, 1600]) {
               helpful,
               // Drive the focus event explicitly since headless targets may all remain visible.
               focus: () => page.evaluate(() => window.dispatchEvent(new Event('focus'))),
+              returnToForeground: () =>
+                page.evaluate(() => {
+                  window.dispatchEvent(new Event('blur'));
+                  window.dispatchEvent(new Event('focus'));
+                }),
             };
           }),
         );
+        const initialReads = secondReads;
+        holdSecondRead = true;
+        await second!.focus();
+        await expect.poll(() => releaseStaleRead !== undefined).toBe(true);
+        await expect(second!.helpful).toBeDisabled();
         await first!.helpful.click();
         await expect(first!.helpful).toHaveAttribute('aria-pressed', 'true');
-        await second!.focus();
+        await second!.returnToForeground();
+        expect(secondReads).toBe(initialReads + 1);
+        releaseStaleRead!();
         await expect(second!.helpful).toHaveAttribute('aria-pressed', 'true');
+        expect(secondReads).toBe(initialReads + 2);
         await second!.helpful.click();
         await expect(second!.helpful).toHaveAttribute('aria-pressed', 'false');
         await first!.focus();
@@ -84,6 +105,7 @@ for (const width of [390, 1600]) {
         expect(boundary.unexpected).toEqual([]);
         expect(boundary.errors).toEqual([]);
       } finally {
+        releaseStaleRead?.();
         await Promise.all(contexts.map((context) => context.close()));
       }
     });

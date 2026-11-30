@@ -33,13 +33,15 @@ async fn atomic_markers_match_journal_and_lost_write_remains_held() {
     assert_eq!(writes.len(), 2);
     let markers = admission.markers.lock().unwrap();
     assert_eq!(markers.len(), 2);
-    assert_ne!(markers[0].0, markers[1].0);
-    for ((_, body), (marker, checkpoint)) in writes.into_iter().zip(markers.iter()) {
+    assert_ne!(markers[0].id, markers[1].id);
+    for ((_, body), marker) in writes.into_iter().zip(markers.iter()) {
         assert_eq!(
             body["metadata"]["annotations"][DISPATCH_MARKER_ANNOTATION],
-            *marker
+            marker.id
         );
-        assert!(!checkpoint.is_empty() && checkpoint != "0");
+        assert!(!marker.checkpoint.is_empty() && marker.checkpoint != "0");
+        assert!(marker.patch_identity.is_none());
+        assert!(marker.patch_spec.is_none());
     }
     assert!(admission.released().is_empty());
 }
@@ -68,13 +70,33 @@ async fn marked_patch_uses_the_exact_cas_checkpoint() {
     let rows = fixture.state.lock().unwrap();
     let (_, body) = rows.calls.iter().find(|(call, _)| *call == patch).unwrap();
     let markers = admission.markers.lock().unwrap();
-    let [(id, checkpoint)] = markers.as_slice() else {
+    let [marker] = markers.as_slice() else {
         panic!("expected exactly one stored dispatch marker");
     };
-    assert_eq!(body["metadata"]["resourceVersion"], *checkpoint);
+    assert_eq!(body["metadata"]["resourceVersion"], marker.checkpoint);
     assert_eq!(
         body["metadata"]["annotations"][DISPATCH_MARKER_ANNOTATION],
-        *id
+        marker.id
     );
+    let expected = marker.patch_identity.as_ref().unwrap();
+    assert_eq!(expected.name.as_deref(), Some(binding.name.as_str()));
+    assert_eq!(expected.namespace.as_deref(), Some("cma-test"));
+    assert_eq!(
+        expected
+            .labels
+            .as_ref()
+            .unwrap()
+            .get(crate::agent_sandbox::OWNER_LABEL),
+        Some(&fixture.client.config.deployment)
+    );
+    assert_eq!(
+        marker.patch_spec.as_ref().unwrap(),
+        &serde_json::json!({
+            "replicas":0,
+            "sandboxTemplateRef":{"name":binding.template_name},
+            "updateStrategy":{"type":"OnReplenish"},
+        })
+    );
+    assert!(body["metadata"].get("labels").is_none());
     assert!(admission.released().is_empty());
 }

@@ -182,9 +182,18 @@ export function useUsageRead<T>(
   scope: object,
 ) {
   const [revision, setRevision] = useState(0);
+  const [visibility, setVisibility] = useState({ active, generation: 0 });
+  const generation =
+    visibility.active === active
+      ? visibility.generation
+      : active
+        ? visibility.generation + 1
+        : visibility.generation;
+  if (visibility.active !== active) setVisibility({ active, generation });
   const [stored, setStored] = useState<{
     load: typeof load;
     revision: number;
+    generation: number;
     data?: T;
     error?: MetricsFailure;
   }>();
@@ -193,19 +202,22 @@ export function useUsageRead<T>(
     const controller = new AbortController();
     void retryUsageRead(scope, controller.signal, load).then(
       (data) => {
-        if (!controller.signal.aborted) setStored({ load, revision, data });
+        if (!controller.signal.aborted) setStored({ load, revision, generation, data });
       },
       (error: unknown) => {
-        if (!controller.signal.aborted) setStored({ load, revision, error: metricsFailure(error) });
+        if (!controller.signal.aborted)
+          setStored({ load, revision, generation, error: metricsFailure(error) });
       },
     );
     return () => controller.abort();
-  }, [load, active, revision, scope]);
+  }, [load, active, revision, generation, scope]);
   const result = stored?.load === load && stored.revision === revision ? stored : undefined;
+  const fresh = result?.generation === generation;
   return {
     data: result?.data,
-    error: result?.error,
+    error: fresh ? result?.error : undefined,
     loading: active && !result,
+    revalidating: active && result?.data !== undefined && !fresh,
     retry: () => setRevision((value) => value + 1),
   };
 }
