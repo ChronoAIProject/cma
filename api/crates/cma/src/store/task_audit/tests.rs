@@ -1,6 +1,53 @@
 use super::*;
 use report::Entry;
 
+#[tokio::test(start_paused = true)]
+async fn timeout_logs_completed_and_active_phase_timings() {
+    use std::sync::{Arc, Mutex};
+    use tracing::instrument::WithSubscriber as _;
+
+    #[derive(Clone, Default)]
+    struct Output(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Output {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let output = Output::default();
+    let writer = output.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .without_time()
+        .with_writer(move || writer.clone())
+        .finish();
+
+    let result = timing::sample(async |timing| {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        timing.enter(Phase::TerminalEvidence);
+        std::future::pending::<Result<()>>().await
+    })
+    .with_subscriber(subscriber)
+    .await;
+
+    assert_eq!(result, Err("timeout"));
+    let log: serde_json::Value = serde_json::from_slice(&output.0.lock().unwrap()).unwrap();
+    let fields = &log["fields"];
+    assert_eq!(fields["event"], "task_audit_sample_timing");
+    assert_eq!(fields["outcome"], "timeout");
+    assert_eq!(fields["last_phase"], "TerminalEvidence");
+    assert_eq!(fields["elapsed_ms"], 10_000);
+    assert_eq!(fields["index_check_ms"], 20);
+    assert_eq!(fields["terminal_evidence_ms"], 9_980);
+    assert!(fields["transaction_abort_ms"].is_null());
+}
+
 #[test]
 fn incomplete_evidence_is_partitioned_and_private_ids_never_enter_metrics() {
     let selection = Selection {
