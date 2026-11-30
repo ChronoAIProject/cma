@@ -60,6 +60,24 @@ async fn owner_pause_and_revive_expose_typed_idempotent_outcomes() {
         SandboxLifecycleCommandDisposition::AlreadyScheduled
     );
     assert_eq!(replay.sandbox, revived.sandbox);
+
+    let foreign = caller("foreign-owner", [Capability::UseOwnSandboxes]);
+    assert_eq!(
+        service.pause(&foreign, &active.id).await,
+        Err(SandboxLifecycleCommandError::NotFound)
+    );
+    assert_eq!(
+        service.revive(&foreign, &paused.id).await,
+        Err(SandboxLifecycleCommandError::NotFound)
+    );
+    assert_eq!(
+        store.get_sandbox(&active.id).await.unwrap(),
+        Some(scheduled.sandbox)
+    );
+    assert_eq!(
+        store.get_sandbox(&paused.id).await.unwrap(),
+        Some(revived.sandbox)
+    );
 }
 
 #[tokio::test]
