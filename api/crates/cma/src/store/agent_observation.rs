@@ -5,9 +5,9 @@ mod output_generation;
 use super::sandbox_mongo::MongoSandboxStore;
 use futures_util::TryStreamExt;
 use layer2_core::{
-    agent_ownership::{Member, Membership, OwnershipCoordinator},
+    agent_ownership::{Member, Membership, OwnershipCoordinator, PROTOCOL_VERSION},
     resource_access::ResourceAccessStore,
-    sandbox::{agent_observation::*, AgentReadError},
+    sandbox::{agent_observation::*, store::AgentStore, AgentReadError},
     AgentId,
 };
 use mongodb::{
@@ -122,14 +122,20 @@ impl MongoAgentObservation {
         let native = layer2_core::agent_ownership::bounded(self.coordinator.store.owner(id))
             .await
             .map_err(unavailable)?;
+        let parent = self
+            .source
+            .get_agent(id)
+            .await
+            .map_err(unavailable)?
+            .filter(|agent| agent.created_at == created_at)
+            .ok_or_else(|| unavailable("read custody incarnation changed"))?
+            .sandbox_id;
+        let preferred = crate::agent_manager::shard_router::preferred_member(&parent, &membership)
+            .map_err(unavailable)?;
         let selected = native
             .as_ref()
             .and_then(|owner| lease::serving_member(&owner.token.instance_id, &membership))
-            .or_else(|| {
-                layer2_core::agent_ownership::candidates(id, &membership, None)
-                    .ok()
-                    .and_then(|candidates| candidates.first().copied())
-            })
+            .or(preferred)
             .ok_or(ObservationDestinationError::MemberUnavailable)?;
         let row = self
             .acquire(id, created_at, &selected.instance_id, replace.as_ref())
@@ -200,16 +206,31 @@ impl MongoAgentObservation {
             return Err(unavailable("observation belongs to a peer"));
         }
         let started = Instant::now();
-        let round = uuid::Uuid::new_v4().to_string();
+        // Member incarnations are single-use. Allocate each refresh round under
+        // the same live incarnation that its per-Agent observation tokens name.
+        let round = self.members.find_one_and_update(
+            doc! {"_id": &self.coordinator.instance_id, "draining": false, "protocol": i64::from(PROTOCOL_VERSION),
+                "$expr": {"$gt": ["$expires_at", "$$NOW"]}},
+            doc! {"$inc": {"observation_refresh_round": 1_i64}},
+        )
+        .return_document(mongodb::options::ReturnDocument::After)
+        .await
+        .map_err(unavailable)?
+        .ok_or_else(|| unavailable("observation member has expired"))?
+        .get_i64("observation_refresh_round").map_err(unavailable)?;
+        let prior_round =
+            doc! {"$convert": {"input": "$round", "to": "long", "onError": 0, "onNull": 0}};
+        let round_text = round.to_string();
         let filters: Vec<_> = tokens.iter().map(lease::filter).collect::<Result<_, _>>()?;
         self.leases
             .update_many(
                 doc! {"$or": &filters, "$expr": {"$and": [
-                    {"$gt": ["$expires_at", "$$NOW"]}, {"$lte": ["$next_refresh_at", "$$NOW"]}
+                    {"$gt": ["$expires_at", "$$NOW"]}, {"$lte": ["$next_refresh_at", "$$NOW"]},
+                    {"$lt": [prior_round, round]}
                 ]}},
                 vec![doc! {"$set": {
                     "expires_at": {"$add": ["$$NOW", LEASE_MS]},
-                    "next_refresh_at": {"$add": ["$$NOW", 1000_i64]}, "round": &round,
+                    "next_refresh_at": {"$add": ["$$NOW", 1000_i64]}, "round": &round_text,
                 }}],
             )
             .await
@@ -233,7 +254,7 @@ impl MongoAgentObservation {
                 .map_err(unavailable)?
                 .timestamp_millis();
             let value = lease::read(&row)?;
-            let claimed = row.get_str("round").map_err(unavailable)? == round;
+            let claimed = row.get_str("round").map_err(unavailable)? == round_text;
             let id = value.token.agent_id.to_string();
             if retained.insert(id, (value, now, claimed)).is_some() {
                 return Err(unavailable("duplicate read custody"));

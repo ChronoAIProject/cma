@@ -9,8 +9,10 @@ use tokio::time::MissedTickBehavior;
 use super::capacity_scheduler::CapacityRecoverySweep;
 use super::worker::SandboxWorker;
 use super::workspace_worker::WorkspaceWorker;
+use crate::agent_manager::shard_router::DispatchRouting;
 
-const DEFAULT_SWEEP_INTERVAL: Duration = Duration::from_secs(1);
+const DEFAULT_SWEEP_INTERVAL: Duration = Duration::from_secs(3);
+const SUPERVISION_INTERVAL: Duration = Duration::from_secs(1);
 const SANDBOX_CONCURRENT_SWEEPS: usize = 4;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(25);
 
@@ -27,6 +29,11 @@ trait SandboxSweep: Send + Sync {
     async fn run_due(&self, now: SystemTime) -> Result<usize, SandboxStoreError>;
 }
 
+struct RoutedSweep<W> {
+    worker: Arc<W>,
+    routing: DispatchRouting,
+}
+
 #[async_trait::async_trait]
 impl SandboxSweep for CapacityRecoverySweep {
     async fn run_due(&self, now: SystemTime) -> Result<usize, SandboxStoreError> {
@@ -41,18 +48,18 @@ impl SandboxSweep for CapacityRecoverySweep {
 }
 
 #[async_trait::async_trait]
-impl SandboxSweep for SandboxWorker {
+impl SandboxSweep for RoutedSweep<SandboxWorker> {
     async fn run_due(&self, now: SystemTime) -> Result<usize, SandboxStoreError> {
         let _priority = crate::background::shared().foreground();
-        SandboxWorker::run_due(self, now).await
+        self.worker.run_due_in(now, &self.routing).await
     }
 }
 
 #[async_trait::async_trait]
-impl SandboxSweep for WorkspaceWorker {
+impl SandboxSweep for RoutedSweep<WorkspaceWorker> {
     async fn run_due(&self, now: SystemTime) -> Result<usize, SandboxStoreError> {
         let _priority = crate::background::shared().foreground();
-        WorkspaceWorker::run_due(self, now).await
+        self.worker.run_due_in(now, &self.routing).await
     }
 }
 
@@ -82,18 +89,18 @@ impl SandboxScheduler {
         }
     }
 
-    pub(crate) fn new(worker: Arc<SandboxWorker>) -> Self {
+    pub(crate) fn new(worker: Arc<SandboxWorker>, routing: DispatchRouting) -> Self {
         Self {
-            worker,
+            worker: Arc::new(RoutedSweep { worker, routing }),
             sweep_interval: DEFAULT_SWEEP_INTERVAL,
             concurrent_sweeps: SANDBOX_CONCURRENT_SWEEPS,
             admitted: Arc::new(Notify::new()),
         }
     }
 
-    pub(crate) fn for_workspaces(worker: Arc<WorkspaceWorker>) -> Self {
+    pub(crate) fn for_workspaces(worker: Arc<WorkspaceWorker>, routing: DispatchRouting) -> Self {
         Self {
-            worker,
+            worker: Arc::new(RoutedSweep { worker, routing }),
             sweep_interval: DEFAULT_SWEEP_INTERVAL,
             concurrent_sweeps: 1,
             admitted: Arc::new(Notify::new()),
@@ -141,7 +148,7 @@ impl SandboxScheduler {
                 Box::pin(async move {
                     let name = activity.snapshot().worker;
                     let telemetry = crate::telemetry::worker::Worker::start(name);
-                    let poll_interval = scheduler.sweep_interval.min(Duration::from_secs(1));
+                    let poll_interval = scheduler.sweep_interval.min(SUPERVISION_INTERVAL);
                     let mut activity_tick = tokio::time::interval(poll_interval);
                     activity_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
                     let mut ticker = tokio::time::interval(scheduler.sweep_interval);

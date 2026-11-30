@@ -1,19 +1,19 @@
 //! Publish a router and take request custody under the same process-drain latch.
 use crate::{
-    agent_manager::{relay::Relay, AgentManager, DrainCause},
+    agent_manager::{relay::Relay, shard_router::ShardRouter, AgentManager, DrainCause},
     startup::admission::unavailable,
 };
 use axum::{
     body::{Body, Bytes},
     extract::{Request, State},
-    http::Method,
+    http::{Method, StatusCode},
     response::Response,
     Router,
 };
 use http_body::{Frame, SizeHint};
 use std::{
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::{atomic::AtomicBool, Arc, Mutex},
     task::{Context, Poll},
     time::Duration,
 };
@@ -27,7 +27,6 @@ mod inventory;
 #[cfg(test)]
 mod inventory_tests;
 
-// Leave time for the response to reach a client with a two-second fault budget.
 const HEADER_BUDGET: Duration = Duration::from_millis(1500);
 const BOUNDED_REQUESTS: usize = 64;
 const GENERATION_REQUESTS: u32 = 65_536;
@@ -59,6 +58,13 @@ pub(super) struct Generation {
     relay: Option<Arc<Relay>>,
     requests: Arc<Semaphore>,
     dependency: Option<super::Dependency>,
+    execution: Option<Execution>,
+    ready_observed: AtomicBool,
+}
+
+struct Execution {
+    startup: (u64, std::time::Instant),
+    shard_router: Arc<ShardRouter>,
 }
 
 impl Gate {
@@ -78,7 +84,7 @@ impl Gate {
 
     pub(super) fn publish(&self, generation: Arc<Generation>) -> bool {
         let mut state = self.state.lock().unwrap();
-        if !matches!(*state, Service::Waiting) {
+        if !matches!(*state, Service::Waiting) || !generation.available() {
             return false;
         }
         *state = Service::Serving(generation);
@@ -87,7 +93,8 @@ impl Gate {
 
     pub(super) fn withdraw(&self) {
         let mut state = self.state.lock().unwrap();
-        if matches!(*state, Service::Serving(_)) {
+        if let Service::Serving(generation) = &*state {
+            generation.drain_placement();
             *state = Service::Waiting;
         }
     }
@@ -100,7 +107,13 @@ impl Gate {
         let mut state = self.state.lock().unwrap();
         if !matches!(*state, Service::Draining(_)) {
             let relay = match &*state {
-                Service::Serving(generation) => generation.relay.clone(),
+                Service::Serving(generation) => {
+                    generation.drain_placement();
+                    if let Some(manager) = &generation.manager {
+                        manager.stop_admission();
+                    }
+                    generation.relay.clone()
+                }
                 _ => None,
             };
             *state = Service::Draining(relay);
@@ -189,15 +202,36 @@ impl Generation {
             relay,
             requests: Arc::new(Semaphore::new(GENERATION_REQUESTS as usize)),
             dependency,
+            execution: None,
+            ready_observed: AtomicBool::new(false),
         })
+    }
+
+    pub(super) fn with_execution(
+        mut self: Arc<Self>,
+        startup: (u64, std::time::Instant),
+        shard_router: Arc<ShardRouter>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("unpublished generation")
+            .execution = Some(Execution {
+            startup,
+            shard_router,
+        });
+        self
+    }
+
+    pub(super) fn drain_placement(&self) {
+        if let Some(execution) = &self.execution {
+            execution.shard_router.drain();
+        }
     }
 
     pub(super) async fn join(&self, until: Instant) -> Result<(), String> {
         if let Some(relay) = &self.relay {
             relay.drain_generation_tasks(until).await?;
         }
-        // The supervisor has withdrawn the generation. Admission cannot take
-        // any new permits while this waits for requests and response streams.
+        // Withdrawal keeps admission closed while existing streams finish.
         let _all = tokio::time::timeout_at(until, self.requests.acquire_many(GENERATION_REQUESTS))
             .await
             .map_err(|_| "Generation requests did not quiesce")?;
@@ -227,6 +261,30 @@ async fn dispatch(State(gate): State<Gate>, request: Request) -> Response {
             return gate.refuse(&request, reason);
         }
     };
+    if matches!(*request.method(), Method::GET | Method::HEAD)
+        && matches!(request.uri().path(), "/ready" | "/readyz")
+    {
+        let response = dispatch_admitted(generation.clone(), request, permit).await;
+        let state = gate.state.lock().unwrap();
+        return match &*state {
+            Service::Serving(current)
+                if Arc::ptr_eq(current, &generation) && current.available() =>
+            {
+                if response.status() == StatusCode::OK {
+                    super::first_ready(
+                        generation
+                            .execution
+                            .as_ref()
+                            .map(|execution| execution.startup),
+                        &generation.ready_observed,
+                    );
+                }
+                response
+            }
+            Service::Draining(_) => unavailable("draining"),
+            _ => unavailable("store"),
+        };
+    }
     if generation.dependency.is_none() || !(inventory_route.is_some() || covered(&request)) {
         return dispatch_admitted(generation, request, permit).await;
     }
@@ -244,9 +302,7 @@ async fn dispatch(State(gate): State<Gate>, request: Request) -> Response {
         }
         return unavailable("capacity");
     };
-    // The response budget is independent of completion of an admitted call.
-    // Keep its capacity and generation custody through a client disconnect or
-    // deadline so an in-progress create can settle under its original key.
+    // Retain generation custody through a disconnect so durable writes can settle.
     let inventory_generation = inventory_route.map(|route| (route, generation.clone()));
     let mut request = tokio::spawn(async move {
         let _slot = slot;
@@ -439,28 +495,5 @@ mod tests {
             .join(Instant::now() + Duration::from_millis(10))
             .await
             .unwrap();
-    }
-
-    #[tokio::test]
-    async fn quarantine_router_keeps_its_own_discovery_and_readiness_responses() {
-        let gate = Gate::new();
-        let app = gate.router();
-        let generation = Generation::new(
-            Router::new()
-                .route("/api/v1/conformance", get(|| async { "discovery" }))
-                .route("/ready", get(|| async { StatusCode::SERVICE_UNAVAILABLE })),
-            None,
-            None,
-            None,
-        );
-        assert!(gate.publish(generation));
-        assert_eq!(
-            request(&app, "/api/v1/conformance").await.status(),
-            StatusCode::OK
-        );
-        assert_eq!(
-            request(&app, "/ready").await.status(),
-            StatusCode::SERVICE_UNAVAILABLE
-        );
     }
 }
