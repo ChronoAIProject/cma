@@ -13,6 +13,7 @@ mod activity_tests;
 #[cfg(test)]
 pub(crate) mod binding_tests;
 mod bindings;
+mod cancel;
 mod control_receipt;
 pub(crate) mod controls;
 mod conversation;
@@ -195,6 +196,12 @@ pub fn router(state: ResponsesV2State) -> Router {
         )
         .route("/api/v2/responses/{response_id}", get(routes::retrieve))
         .route(
+            "/api/v2/responses/{response_id}/cancel",
+            post(cancel::refuse).layer(axum::middleware::map_response(
+                crate::conversation::commands::no_store_receipt,
+            )),
+        )
+        .route(
             "/api/v2/responses/{response_id}/retained-output",
             get(routes::retained_output::read),
         )
@@ -241,6 +248,7 @@ pub(super) fn document() -> utoipa::openapi::OpenApi {
             routes::create_alias,
             input_receipt::lookup,
             routes::retrieve,
+            cancel::refuse,
             routes::output::output_page,
             routes::retained_output::read,
             routes::replay,
