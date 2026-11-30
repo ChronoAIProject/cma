@@ -1,3 +1,6 @@
+#[path = "agent_initial_open_close.rs"]
+mod initial_open_close;
+
 use super::AgentWorkStep;
 use serde::{Deserialize, Serialize};
 
