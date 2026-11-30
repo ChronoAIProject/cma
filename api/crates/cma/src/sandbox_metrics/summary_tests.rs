@@ -76,6 +76,7 @@ fn inventory(id: &str, owner: &str, running: bool, disk_gib: u32) -> Inventory {
             totals: UsageTotals::default(),
         },
         sandbox: None,
+        sandbox_quarantined: false,
         agent_count: 1,
     }
 }
