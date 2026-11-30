@@ -54,7 +54,14 @@ pub(super) fn authorize_public<'a>(
             super::http::unavailable_with(diagnostic, Refusal::AuthorizationUnavailable)
         })?;
         let input = input.ok_or_else(|| StatusCode::UNAUTHORIZED.into_response())?;
-        access.authorize(input).await.map_err(refusal)
+        access.authorize(input).await.map_err(|error| {
+            if let (Some(diagnostic), PublicRefusal::Status(StatusCode::SERVICE_UNAVAILABLE)) =
+                (diagnostic, &error)
+            {
+                diagnostic.record_skills_authorization_unavailable();
+            }
+            refusal(error)
+        })
     }
 }
 
