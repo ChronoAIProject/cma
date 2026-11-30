@@ -2,6 +2,16 @@
   "version": 1,
   "openapi_operations": 341,
   "operations": {
+    "POST /auth/logout": {
+      "classification": "supplemental_auth",
+      "source": "api/crates/cma/src/auth/mod.rs# Public handler and typed error projection define the operation contract.",
+      "non_problem_statuses": {
+        "403": "api/crates/cma-am-auth/src/auth/session_routes.rs# The logout handler requires same-origin intent."
+      },
+      "required_problems": [
+        "store_failed"
+      ]
+    },
     "POST /api/v1/admin/sandboxes/{id}/runtime-migration": {
       "classification": "openapi",
       "source": "api/crates/layer1-public/src/rest/admin/runtime_migration.rs# Independent operator capabilities, strict identity guards and typed migration or observation outcomes define this route.",
@@ -975,13 +985,6 @@
       "non_problem_statuses": {
         "400": "api/crates/cma-am-auth/src/auth/flow.rs# Invalid return destinations use the redirect-flow error document without a code field."
       }
-    },
-    "GET /auth/logout": {
-      "classification": "supplemental_auth",
-      "source": "api/crates/cma/src/auth/mod.rs# Public handler and typed error projection define the operation contract.",
-      "required_problems": [
-        "store_failed"
-      ]
     },
     "GET /auth/session": {
       "classification": "supplemental_auth",

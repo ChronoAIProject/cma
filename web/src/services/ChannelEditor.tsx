@@ -11,7 +11,7 @@ import {
   type NewChannelDraft,
 } from './channelForm/newChannelDraft';
 import { validateConnectorFields } from './channelForm/connectorValidation';
-import { hasInvalidMcpServerUrl, validateMcpServerUrls } from './channelForm/mcpServerUrl';
+import { hasInvalidProfile, validateProfile } from './channelForm/profileIdentifiers';
 import { channelNameRequired } from './channelForm/ChannelPolicyFields';
 import { validateReplyFields } from './channelForm/replyValidation';
 import { revealInvalidField } from './channelForm/AdvancedFields';
@@ -155,7 +155,7 @@ export function ChannelEditor({
   const additional = section.kind === 'consumer' && section.id !== 'default';
   const { consumer: activeConsumer, path: activeConsumerPath } = selectedConsumer(routing, section);
   const editingProfile = create || (section.kind === 'consumer' && section.id === 'default');
-  const invalidMcpServers = editingProfile && hasInvalidMcpServerUrl(profile);
+  const invalidProfile = editingProfile && hasInvalidProfile(profile, create);
   const limitErrors = routingLimitErrors(routing);
   const invalidRouting =
     (section.kind === 'channel' &&
@@ -252,7 +252,7 @@ export function ChannelEditor({
         ? nodeCredentials(credentials, section, projected)
         : channelCredentials(credentials, projected, true);
       if (kind === 'channel') {
-        if (editingProfile) validateMcpServerUrls(projected);
+        if (editingProfile) validateProfile(projected, create);
         validateConnectorFields(projected);
         validateReplyFields(projected, baseline ? channelDraft(baseline) : undefined);
         validateRelayAuthoring(
@@ -389,7 +389,7 @@ export function ChannelEditor({
             <Button
               type="submit"
               variant="primary"
-              disabled={!writable || busy || checkingCustomSupport || invalidMcpServers}
+              disabled={!writable || busy || checkingCustomSupport || invalidProfile}
             >
               {checkingCustomSupport
                 ? discovery.status === 'loading'

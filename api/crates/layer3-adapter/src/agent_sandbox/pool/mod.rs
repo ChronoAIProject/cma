@@ -66,7 +66,7 @@ pub(crate) const NATIVE_HOME_REQUEST_LABEL: &str = "cma/home-request";
 pub(super) use model::contains as contains_spec;
 pub(super) use runtime::RUNTIME_REQUEST_ANNOTATION;
 
-const API_VERSION: &str = "extensions.agents.x-k8s.io/v1beta1";
+pub(super) const API_VERSION: &str = "extensions.agents.x-k8s.io/v1beta1";
 const DIGEST_ANNOTATION: &str = "cma/native-pool-config";
 const DEFINITION_ANNOTATION: &str = "cma/native-pool-definition";
 
