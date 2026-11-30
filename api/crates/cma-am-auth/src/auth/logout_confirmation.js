@@ -19,7 +19,12 @@ button.addEventListener('click', async () => {
     });
     if (response.type !== 'opaqueredirect') throw new Error('Sign-out was refused');
 
-    const session = await fetch('/auth/session', options);
+    const session = await fetch('/auth/session', {
+      ...options,
+      method: 'GET',
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
+    });
     if (session.status !== 401) throw new Error('Sign-out was not confirmed');
     const identity = await session.json();
     if (identity.authenticated !== false || identity.silent_sign_in === true) {
@@ -27,6 +32,10 @@ button.addEventListener('click', async () => {
     }
 
     const notice = crypto.randomUUID();
+    try {
+      // The Web shell consumes this before restoring any per-tab state.
+      sessionStorage.setItem('cma.auth.confirmed-sign-out', '1');
+    } catch {}
     try {
       sessionStorage.setItem('cma.auth.silent-attempt', '1');
     } catch {}

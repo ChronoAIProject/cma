@@ -276,28 +276,62 @@ test('LOCAL mixed Agent Manager replicas keep sign-out pending until the POST su
   }
 });
 
-test('LOCAL the sign-out confirmation page waits for a click and confirms removal', async ({
-  page,
-  baseURL,
-}) => {
-  const server = await logoutServer(baseURL!, 303, 200);
-  try {
-    await prepare(page, server.origin);
-    await page.goto(`${server.origin}/auth/logout`);
-    const confirm = page.getByRole('button', { name: 'Sign out', exact: true });
-    await expect(confirm).toBeVisible();
-    expect(server.signOutSequence()).toEqual([{ path: '/auth/logout', status: 200 }]);
-    await confirm.click();
-    await expect(page).toHaveURL(`${server.origin}/`);
-    expect(server.signOutSequence().slice(0, 3)).toEqual([
-      { path: '/auth/logout', status: 200 },
-      { path: '/auth/logout', status: 303 },
-      { path: '/auth/session', status: 401 },
-    ]);
-  } finally {
-    await server.close();
-  }
-});
+for (const confirmRemoval of [true, false]) {
+  test(`LOCAL standalone sign-out ${confirmRemoval ? 'clears' : 'retains'} per-tab recovery state`, async ({
+    page,
+    baseURL,
+  }) => {
+    const server = await logoutServer(baseURL!, 303, 200);
+    const retainedState = {
+      'cma:agent-transport:v1:identity': JSON.stringify({
+        user: 'local-owner',
+        epoch: 'test-epoch',
+      }),
+      'cma:event-gateway:new-channel:v1': JSON.stringify({
+        owner: 'local-owner',
+        fields: { name: 'Local draft', sources: [] },
+        open: true,
+      }),
+    };
+    const marker = 'cma.auth.confirmed-sign-out';
+    const keys = [...Object.keys(retainedState), marker];
+    const readTabState = () =>
+      page.evaluate((names) => names.map((name) => sessionStorage.getItem(name)), keys);
+    try {
+      await prepare(page, server.origin);
+      if (!confirmRemoval) {
+        await page.route(`${server.origin}/auth/session`, (route) =>
+          route.fulfill({ status: 503, json: { code: 'store_failed' } }),
+        );
+      }
+      await page.goto(`${server.origin}/auth/logout`);
+      await page.evaluate((entries) => {
+        for (const [key, value] of Object.entries(entries)) sessionStorage.setItem(key, value);
+      }, retainedState);
+      const confirm = page.getByRole('button', { name: 'Sign out', exact: true });
+      await expect(confirm).toBeVisible();
+      expect(server.signOutSequence()).toEqual([{ path: '/auth/logout', status: 200 }]);
+      expect(await readTabState()).toEqual([...Object.values(retainedState), null]);
+      await confirm.click();
+      if (confirmRemoval) {
+        await expect(page).toHaveURL(`${server.origin}/`);
+        await expect.poll(readTabState).toEqual([null, null, null]);
+        expect(server.signOutSequence().slice(0, 3)).toEqual([
+          { path: '/auth/logout', status: 200 },
+          { path: '/auth/logout', status: 303 },
+          { path: '/auth/session', status: 401 },
+        ]);
+      } else {
+        await expect(page.getByText('Sign-out did not complete. Try again.')).toBeVisible();
+        await expect(confirm).toBeEnabled();
+        expect(await readTabState()).toEqual([...Object.values(retainedState), null]);
+        expect(await page.evaluate((key) => localStorage.getItem(key), noticeKey)).toBeNull();
+      }
+    } finally {
+      await server.close();
+    }
+  });
+}
 
 for (const width of [390, 1600]) {
   for (const colorScheme of ['light', 'dark'] as const) {

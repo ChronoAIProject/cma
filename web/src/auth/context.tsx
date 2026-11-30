@@ -21,6 +21,7 @@ import { clearNewChannelDraft } from '../services/channelForm/newChannelDraft';
 import { retainPreparationDraftOwner } from '../preparation/preparationDraftIdentity';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
 import {
+  consumeConfirmedSignOut,
   isSignOutNotice,
   openSignOutChannel,
   readSignOutNotice,
@@ -114,6 +115,7 @@ export function AuthContextProvider({ provider, children }: AuthProviderProps) {
   const retry = useCallback(() => refreshRef.current(), []);
 
   useEffect(() => {
+    if (consumeConfirmedSignOut()) clearSignedOutTab();
     // Guards against a resolved promise landing after unmount, which React 19
     // StrictMode makes routine by running effects twice in development.
     let live = true;
