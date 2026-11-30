@@ -1,7 +1,8 @@
 use super::{
-    support::{bump_log_sequence, claimed_fence},
+    support::{adapter_failure, bump_log_sequence, claimed_fence, WorkerFailure},
     AgentWorker,
 };
+use crate::sandbox::agent_process_proof::{prove_closed, CloseProofError, CloseProofPurpose};
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{
     AgentWorkMutation, AgentWorkPublication, AgentWorkPublicationParents, SandboxStoreError,
@@ -14,35 +15,64 @@ use layer2_core::sandbox::{
 use std::time::SystemTime;
 
 impl AgentWorker {
-    async fn prove_owner_stop(&self, agent: &Agent) -> Option<AgentWorkPublicationParents> {
+    async fn prove_owner_stop(
+        &self,
+        agent: &Agent,
+    ) -> Result<Option<AgentWorkPublicationParents>, WorkerFailure> {
         if !self.config.owner_stop_settlement_enabled
             || agent.requested_stop_reason != Some(AgentStopReason::Owner)
             || agent.conversation.active_turn.is_none()
+            || !agent
+                .work
+                .receipts
+                .iter()
+                .any(|receipt| receipt.step == AgentWorkStep::CloseProcess)
         {
-            return None;
+            return Ok(None);
         }
-        if !self
-            .dependencies
-            .store
-            .has_owner_stop_receipt(agent)
-            .await
-            .ok()?
-        {
-            return None;
+        match self.dependencies.store.has_owner_stop_receipt(agent).await {
+            Ok(true) => {}
+            Ok(false) => return Ok(None),
+            Err(SandboxStoreError::Unavailable(detail)) => {
+                return Err(WorkerFailure::retryable("agent_store_unavailable", detail));
+            }
+            Err(SandboxStoreError::Conflict) => {
+                return Err(WorkerFailure::retryable(
+                    "agent_store_unavailable",
+                    "owner stop receipt observation conflicted",
+                ));
+            }
+            Err(_) => return Ok(None),
         }
-        let context = self.cleanup_context(agent).await.ok()?;
-        crate::sandbox::agent_process_proof::prove_closed(
+        let Some(context) = (match self.owner_stop_context(agent).await {
+            Ok(context) => context,
+            Err(failure) if failure.is_retryable() => return Err(failure),
+            Err(_) => return Ok(None),
+        }) else {
+            return Ok(None);
+        };
+        match prove_closed(
             self.dependencies.adapter.as_ref(),
             agent,
             &context.sandbox,
             &context.workspace,
             &context.worktree,
             &context.runtime,
-            crate::sandbox::agent_process_proof::CloseProofPurpose::SettleStop,
+            CloseProofPurpose::SettleStop,
         )
         .await
-        .ok()?;
-        Some(context.publication_parents())
+        {
+            Ok(_) => Ok(Some(context.publication_parents())),
+            Err(CloseProofError::Unproved) => Ok(None),
+            Err(CloseProofError::Adapter(error)) => {
+                let failure = adapter_failure(error);
+                if failure.is_retryable() {
+                    Err(failure)
+                } else {
+                    Ok(None)
+                }
+            }
+        }
     }
 
     pub(super) async fn publish_stopped(
@@ -67,11 +97,18 @@ impl AgentWorker {
             .await?
             .ok_or(SandboxStoreError::NotFound)?;
         let settlement = if worktree.status == WorktreeStatus::Ready {
-            self.prove_owner_stop(&agent).await.and_then(|parents| {
-                let mut settled = agent.clone();
-                let event = settled.settle_owner_stop_turn()?;
-                Some((parents, settled.conversation, event))
-            })
+            match self.prove_owner_stop(&agent).await {
+                Ok(parents) => parents.and_then(|parents| {
+                    let mut settled = agent.clone();
+                    let event = settled.settle_owner_stop_turn()?;
+                    Some((parents, settled.conversation, event))
+                }),
+                Err(failure) => {
+                    return self
+                        .handle_failure(agent, failure, now + started.elapsed())
+                        .await;
+                }
+            }
         } else {
             None
         };

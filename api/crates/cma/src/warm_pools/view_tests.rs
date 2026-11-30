@@ -149,6 +149,73 @@ fn desktop_retirement_reports_provider_target_until_drain_is_confirmed() {
 }
 
 #[test]
+fn absent_retiring_pool_shows_zero_only_with_clean_applied_revision_and_provider_proof() {
+    let mut retiring = target();
+    let provider = Provider {
+        calls: Arc::default(),
+        original: retiring.plan.clone(),
+        refuse_replaced_uid: AtomicBool::new(false),
+        retired: AtomicBool::new(false),
+    };
+    let binding = provider.binding();
+    retiring.binding = Some(binding.clone());
+    retiring.retiring = true;
+    retiring.target_replicas = 0;
+    retiring.applied_revision = retiring.revision;
+    let drained = retiring.view_with_retirement_absence(None, true, true);
+    assert_eq!(drained.status, "disabled");
+    assert_eq!(drained.retirement_status.as_deref(), Some("drained"));
+    assert_eq!(drained.provider_target_replicas, Some(0));
+    assert_eq!(drained.ready_replicas, Some(0));
+    assert!(drained.observed);
+
+    let mut replacement = NativePoolStatus {
+        binding,
+        desired_replicas: 0,
+        ready_replicas: 0,
+        observed: true,
+    };
+    replacement.binding.uid = "replacement".into();
+    for view in [
+        retiring.view(None, true),
+        retiring.view_with_retirement_absence(None, false, true),
+        retiring.view_with_retirement_absence(Some(&replacement), true, true),
+    ] {
+        assert_eq!(view.retirement_status.as_deref(), Some("pending"));
+        assert_eq!(view.provider_target_replicas, None);
+        assert_eq!(view.ready_replicas, None);
+        assert!(!view.observed);
+    }
+
+    retiring.reconciliation_failure =
+        Some(layer1_public::rest::admin::warm_pools::WarmPoolFailure {
+            phase: "retirement".into(),
+            reason: "provider_barrier".into(),
+            observed_at_ms: 1,
+            retry_after_ms: 15_001,
+        });
+    assert!(
+        !retiring
+            .view_with_retirement_absence(None, true, true)
+            .observed
+    );
+    retiring.reconciliation_failure = None;
+    retiring.error = Some("retirement will retry".into());
+    assert!(
+        !retiring
+            .view_with_retirement_absence(None, true, true)
+            .observed
+    );
+    retiring.error = None;
+    retiring.revision += 1;
+    assert!(
+        !retiring
+            .view_with_retirement_absence(None, true, true)
+            .observed
+    );
+}
+
+#[test]
 fn default_pool_authority_requires_exact_live_binding_and_excludes_duplicates() {
     let mut original = target();
     original.plan.spec.image = super::deployment_image(original.plan.spec.image.uri);
@@ -173,6 +240,7 @@ fn default_pool_authority_requires_exact_live_binding_and_excludes_duplicates() 
             targets,
             live,
             available,
+            &Default::default(),
             [Some(original.plan.config_sha256.as_str()), None],
         )
     };
@@ -252,6 +320,7 @@ fn native_default_pool_keeps_cold_template_authority_at_zero() {
         std::slice::from_ref(&original),
         &[live],
         true,
+        &Default::default(),
         [Some(original.plan.config_sha256.as_str()), None],
     );
     assert_eq!(inventory.claims, [Some(original.id.clone()), None]);

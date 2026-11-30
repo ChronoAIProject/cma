@@ -28,6 +28,8 @@ pub enum AdapterError {
     InputAuthorityUnavailable(String),
     #[error("runtime unavailable: {0}")]
     Unavailable(String),
+    #[error("the desktop is starting")]
+    DesktopStarting,
     #[error("the desktop has stopped recovering")]
     DesktopFailed,
     /// A create readiness observation; it does not prove runtime loss or permit replacement.
@@ -40,6 +42,8 @@ pub enum AdapterError {
     AdmittedSandboxSpecDrift,
     #[error("native pool or template differs from its recorded configuration")]
     NativePoolConfigurationDrift,
+    #[error("native pool binding UID changed")]
+    NativePoolBindingUidMismatch,
     #[error("recorded native definitions absent (pool={pool}, template={template})")]
     NativePoolDefinitionAbsent { pool: bool, template: bool },
     /// Current authority no longer permits the operation.
@@ -95,12 +99,13 @@ impl AdapterError {
                 context(Self::InputAuthorityUnavailable, message, detail)
             }
             Self::Unavailable(message) => context(Self::Unavailable, message, detail),
-            Self::DesktopFailed => Self::DesktopFailed,
+            desktop @ (Self::DesktopStarting | Self::DesktopFailed) => desktop,
             held @ Self::RuntimeStartupHold(_) => held,
             guarded @ Self::NativeClaimNotReady(_) => guarded,
             Self::Rejected(message) => context(Self::Rejected, message, detail),
             Self::AdmittedSandboxSpecDrift => Self::AdmittedSandboxSpecDrift,
             Self::NativePoolConfigurationDrift => Self::NativePoolConfigurationDrift,
+            Self::NativePoolBindingUidMismatch => Self::NativePoolBindingUidMismatch,
             absent @ Self::NativePoolDefinitionAbsent { .. } => absent,
             Self::AccessRevoked => Self::AccessRevoked,
             refusal @ Self::SkillUpgradeRefused(_) => refusal,
