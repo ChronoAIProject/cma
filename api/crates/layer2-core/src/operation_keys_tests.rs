@@ -1,0 +1,169 @@
+use super::*;
+
+#[test]
+fn ingress_scope_is_stable_and_scoped_to_all_three_fields() {
+    let key = DeterministicKeyTree::ingress_scope_key;
+    let expected = "de9897008e98dae0fec62c144a381efb49c8fddc8a7d867ce0c35223e495e209";
+    assert_eq!(key("owner-a", "create", "client:a"), expected);
+    assert_ne!(key("owner-b", "create", "client:a"), expected);
+    assert_ne!(key("owner-a", "update", "client:a"), expected);
+    assert_ne!(key("owner-a", "create", "client:b"), expected);
+}
+
+#[test]
+fn ingress_scope_preserves_boundaries_for_opaque_owners_and_routes() {
+    let key = DeterministicKeyTree::ingress_scope_key;
+    let owner_with_colon = key("owner:é", "create", "example");
+    let route_with_colon = key("owner", "é:create", "example");
+    let client_key_with_colon = key("owner", "é", "create:example");
+
+    assert_eq!(
+        owner_with_colon,
+        "1337761c11343bb3abd10eb205b06c5d0a1cab9aa62202f72a82be880b9dae88"
+    );
+    assert_eq!(
+        route_with_colon,
+        "437e46705d29fa6064095d1d8e80e43784790842db214a22020140c0bbb0bb28"
+    );
+    assert_eq!(
+        client_key_with_colon,
+        "9a9741ce0e55408a1eb1172683ab2b50e6ad9a60a2553ff45ca37b99a0d616bc"
+    );
+    assert_ne!(owner_with_colon, route_with_colon);
+    assert_ne!(owner_with_colon, client_key_with_colon);
+    assert_ne!(route_with_colon, client_key_with_colon);
+}
+
+#[test]
+fn effect_keys_are_stable_and_include_the_full_operation_identity() {
+    let tree = DeterministicKeyTree::new("sandbox-a", "operation-a", 7);
+    let credential_key = tree.credential_issuance_key();
+    let supervisor_key = tree.supervisor_operation_key("open");
+    assert_eq!(
+        credential_key.as_str(),
+        "e25340587c01612863e5c24a3e67d04ea65050f41123e29c0ffc98b0596a7058"
+    );
+    assert_eq!(
+        supervisor_key.to_string(),
+        "6d7d17718fba46828fa6d370f11819003c80c2270919b6913e576982029ab9eb"
+    );
+    assert_ne!(credential_key, tree.supervisor_operation_key("mint"));
+    assert_ne!(supervisor_key, tree.supervisor_operation_key("close"));
+
+    let recovered = DeterministicKeyTree::new("sandbox-a", "operation-a", 7);
+    assert_eq!(credential_key, recovered.credential_issuance_key());
+    assert_eq!(supervisor_key, recovered.supervisor_operation_key("open"));
+
+    for changed in [
+        DeterministicKeyTree::new("sandbox-b", "operation-a", 7),
+        DeterministicKeyTree::new("sandbox-a", "operation-b", 7),
+        DeterministicKeyTree::new("sandbox-a", "operation-a", 8),
+    ] {
+        assert_ne!(credential_key, changed.credential_issuance_key());
+        assert_ne!(supervisor_key, changed.supervisor_operation_key("open"));
+    }
+
+    assert_ne!(
+        DeterministicKeyTree::new("sandbox:a", "operation", 7).supervisor_operation_key("open"),
+        DeterministicKeyTree::new("sandbox", "a:operation", 7).supervisor_operation_key("open")
+    );
+}
+
+#[test]
+fn allocation_name_follows_the_sandbox() {
+    assert_eq!(
+        DeterministicKeyTree::runtime_allocation_name("sandbox-a"),
+        "sbx-sandbox-a"
+    );
+    assert_eq!(
+        DeterministicKeyTree::runtime_allocation_name("sandbox-b"),
+        "sbx-sandbox-b"
+    );
+}
+
+#[test]
+fn compensation_debt_keys_match_the_migration_contract() {
+    let tree = DeterministicKeyTree::new("sandbox-a", "operation-a", 7);
+    let recovered = DeterministicKeyTree::new("sandbox-a", "operation-b", 7);
+    for (kind, name, expected) in [
+        (
+            CompensationDebtKind::CredentialRevoke,
+            "credential_revoke",
+            "8e9fbd979a2f10250241ac1a4abe7eea1bd1b802537de361d7a4a3c4d157fac0",
+        ),
+        (
+            CompensationDebtKind::ChannelUnbind,
+            "channel_unbind",
+            "cbb4e814cfdead5b4c4d0339f7fe8fab9e6651e0d346a3c2c9d3dd8320e54550",
+        ),
+        (
+            CompensationDebtKind::HomeStorageRelease,
+            "home_storage_release",
+            "349bcb0677c87a5d366cb5f4911e73bbae46c5ba0afd39ca2ccccc84b40579ff",
+        ),
+    ] {
+        assert_eq!(kind.as_str(), name);
+        let wire = serde_json::to_string(&kind).unwrap();
+        assert_eq!(wire, format!("\"{name}\""));
+        assert_eq!(
+            serde_json::from_str::<CompensationDebtKind>(&wire).unwrap(),
+            kind
+        );
+
+        assert_eq!(tree.compensation_debt_key(kind), expected);
+        assert_eq!(recovered.compensation_debt_key(kind), expected);
+        for changed in [
+            DeterministicKeyTree::new("sandbox-b", "operation-a", 7),
+            DeterministicKeyTree::new("sandbox-a", "operation-a", 8),
+        ] {
+            assert_ne!(changed.compensation_debt_key(kind), expected);
+        }
+    }
+    assert!(serde_json::from_str::<CompensationDebtKind>(r#""unknown""#).is_err());
+}
+
+#[test]
+fn outbox_statuses_have_stable_wire_and_label_values() {
+    for (status, name) in [
+        (OutboxStatus::GuardPending, "guard_pending"),
+        (OutboxStatus::Pending, "pending"),
+        (OutboxStatus::Settled, "settled"),
+        (OutboxStatus::DeadLetter, "dead_letter"),
+    ] {
+        assert_eq!(status.as_str(), name);
+        let wire = serde_json::to_string(&status).unwrap();
+        assert_eq!(wire, format!("\"{name}\""));
+        assert_eq!(serde_json::from_str::<OutboxStatus>(&wire).unwrap(), status);
+    }
+    assert!(serde_json::from_str::<OutboxStatus>(r#""GuardPending""#).is_err());
+}
+
+#[test]
+fn ingress_digest_compares_canonical_payload_bytes() {
+    let payload = br#"{"enabled":true}"#;
+    let digest = ingress_payload_digest(payload);
+    assert_eq!(
+        digest,
+        "26b3426b2593763c96d0890b4a77a0bbf66d13fc512b0c6b138a23c290f30a2a"
+    );
+    assert_eq!(ingress_payload_digest(payload), digest);
+    assert_ne!(ingress_payload_digest(br#"{"enabled":false}"#), digest);
+    assert_eq!(
+        ingress_payload_digest(b""),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+}
+
+#[test]
+fn shard_buckets_match_ieee_crc32_of_utf8_bytes() {
+    assert_eq!(SHARD_BUCKET_COUNT, 1024);
+    for (sandbox_id, bucket) in [
+        ("", 0),
+        ("123456789", 294),
+        ("sandbox-a", 222),
+        ("sandbox-b", 356),
+        ("☃", 852),
+    ] {
+        assert_eq!(sandbox_shard_id(sandbox_id), bucket, "{sandbox_id:?}");
+    }
+}

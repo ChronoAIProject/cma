@@ -1,0 +1,187 @@
+//! Stable keys and shard assignments for durable operations.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+/// The number of durable shard buckets, independent of the worker count.
+pub const SHARD_BUCKET_COUNT: u16 = 1024;
+
+/// Assign a sandbox to a durable bucket using IEEE CRC-32 of its UTF-8 bytes.
+pub fn sandbox_shard_id(sandbox_id: &str) -> u16 {
+    (crc32fast::hash(sandbox_id.as_bytes()) % u32::from(SHARD_BUCKET_COUNT)) as u16
+}
+
+/// The persisted identity from which operation retries derive their keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeterministicKeyTree {
+    resource_id: String,
+    op_id: String,
+    op_fence: u64,
+}
+
+impl DeterministicKeyTree {
+    pub fn new(resource_id: impl Into<String>, op_id: impl Into<String>, op_fence: u64) -> Self {
+        Self {
+            resource_id: resource_id.into(),
+            op_id: op_id.into(),
+            op_fence,
+        }
+    }
+
+    /// Scope a client key to its owner and route.
+    ///
+    /// Colon-free owners and routes retain the v2 ingress digest. A colon in
+    /// either component uses a distinct prefix and length framing to preserve
+    /// field boundaries. The client key may contain colons in both forms.
+    pub fn ingress_scope_key(owner_id: &str, route: &str, client_key: &str) -> String {
+        if owner_id.contains(':') || route.contains(':') {
+            framed_sha256_hex(b"cma:v2:ing-framed:", &[owner_id, route, client_key])
+        } else {
+            sha256_hex(format!("cma:v2:ing:{owner_id}:{route}:{client_key}").as_bytes())
+        }
+    }
+
+    /// Tie issuance and its compensation to the same operation generation.
+    pub fn credential_issuance_key(&self) -> DerivedOpKey {
+        self.effect_key("credential", "mint")
+    }
+
+    /// Name the allocation by sandbox so successive operations find it.
+    pub fn runtime_allocation_name(sandbox_id: &str) -> String {
+        format!("sbx-{sandbox_id}")
+    }
+
+    /// Scope a supervisor action to the operation generation that admitted it.
+    pub fn supervisor_operation_key(&self, action: &str) -> DerivedOpKey {
+        self.effect_key("supervisor", action)
+    }
+
+    /// Deduplicate each kind of compensation for a resource generation.
+    pub fn compensation_debt_key(&self, kind: CompensationDebtKind) -> String {
+        sha256_hex(
+            format!(
+                "cma:v2:debt:{}:{}:{}",
+                self.resource_id,
+                kind.as_str(),
+                self.op_fence
+            )
+            .as_bytes(),
+        )
+    }
+
+    fn effect_key(&self, target: &str, action: &str) -> DerivedOpKey {
+        DerivedOpKey::from_parts(&[
+            &self.resource_id,
+            &self.op_id,
+            &self.op_fence.to_string(),
+            target,
+            action,
+        ])
+    }
+}
+
+/// A lowercase SHA-256 key derived from an admitted operation's identity.
+///
+/// ```compile_fail,E0423
+/// use layer2_core::operation_keys::DerivedOpKey;
+/// let _ = DerivedOpKey(String::from("arbitrary"));
+/// ```
+///
+/// ```compile_fail,E0624
+/// use layer2_core::operation_keys::DerivedOpKey;
+/// let _ = DerivedOpKey::from_parts(&["arbitrary"]);
+/// ```
+///
+/// ```compile_fail,E0277
+/// use layer2_core::operation_keys::DerivedOpKey;
+/// let _: DerivedOpKey = Default::default();
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DerivedOpKey(String);
+
+impl DerivedOpKey {
+    fn from_parts(parts: &[&str]) -> Self {
+        Self(framed_sha256_hex(b"cma:v2:op:", parts))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for DerivedOpKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A side effect that can be compensated independently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompensationDebtKind {
+    CredentialRevoke,
+    ChannelUnbind,
+    HomeStorageRelease,
+}
+
+impl CompensationDebtKind {
+    /// Stable value used in debt keys, stored records and metric labels.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::CredentialRevoke => "credential_revoke",
+            Self::ChannelUnbind => "channel_unbind",
+            Self::HomeStorageRelease => "home_storage_release",
+        }
+    }
+}
+
+/// The lifecycle of a durable compensation record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutboxStatus {
+    /// Protects a prospective effect until commit clears it or rollback activates it.
+    GuardPending,
+    Pending,
+    Settled,
+    DeadLetter,
+}
+
+impl OutboxStatus {
+    /// Stable value used in stored records and metric labels.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::GuardPending => "guard_pending",
+            Self::Pending => "pending",
+            Self::Settled => "settled",
+            Self::DeadLetter => "dead_letter",
+        }
+    }
+}
+
+/// Hash a validated, canonical payload for the ingress replay comparison.
+///
+/// The caller supplies the canonical bytes for its payload format so equivalent
+/// requests produce the same digest across retries.
+pub fn ingress_payload_digest(canonical_payload: &[u8]) -> String {
+    sha256_hex(canonical_payload)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn framed_sha256_hex(prefix: &[u8], parts: &[&str]) -> String {
+    let mut digest = Sha256::new();
+    digest.update(prefix);
+    for part in parts {
+        digest.update((part.len() as u64).to_be_bytes());
+        digest.update(part.as_bytes());
+    }
+    format!("{:x}", digest.finalize())
+}
+
+#[cfg(test)]
+#[path = "operation_keys_tests.rs"]
+mod tests;
