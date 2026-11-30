@@ -50,6 +50,9 @@ impl SandboxWorker {
                     .await;
             }
         }
+        let finality_binding = finalizer
+            .filter(|finalizer| finalizer.admission_enabled())
+            .and_then(|_| sandbox.runtime.clone());
         if let Some(failure) = self
             .remove_stopped_native_runtime(&mut sandbox, now)
             .await?
@@ -62,7 +65,13 @@ impl SandboxWorker {
                 tracing::debug!(%error, "retirement capture offer was not confirmed");
             }
         }
-        match self.request_agent_stop(&sandbox).await {
+        let stop = self.request_agent_stop(&sandbox).await;
+        if stop.is_err() {
+            // Early teardown only clears the local binding. Preserve the
+            // original identity until finality can settle pending child work.
+            sandbox.runtime = sandbox.runtime.or(finality_binding);
+        }
+        match stop {
             Ok(()) => {
                 self.advance(
                     sandbox,
