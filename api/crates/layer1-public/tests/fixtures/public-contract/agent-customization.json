@@ -23,11 +23,24 @@
               "label": "Provider model",
               "available": true
             }
-          ]
+          ],
+          "catalogue": {
+            "status": "fresh",
+            "fetched_at": "2026-01-01T00:00:00Z",
+            "age_seconds": 0,
+            "valid_for_seconds": 29,
+            "retryable": false
+          },
+          "runtime": {
+            "status": "supported"
+          }
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "model_catalogue_fetched_at": "/catalogue/fetched_at",
+        "model_catalogue_valid_for": "/catalogue/valid_for_seconds"
+      }
     },
     {
       "id": "agent-models-unsupported",
@@ -51,11 +64,24 @@
               "label": "Provider model",
               "available": false
             }
-          ]
+          ],
+          "catalogue": {
+            "status": "fresh",
+            "fetched_at": "2026-01-01T00:00:00Z",
+            "age_seconds": 0,
+            "valid_for_seconds": 29,
+            "retryable": false
+          },
+          "runtime": {
+            "status": "unsupported"
+          }
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "model_catalogue_fetched_at": "/catalogue/fetched_at",
+        "model_catalogue_valid_for": "/catalogue/valid_for_seconds"
+      }
     },
     {
       "id": "agent-models-stopped",
@@ -79,11 +105,24 @@
               "label": "Provider model",
               "available": false
             }
-          ]
+          ],
+          "catalogue": {
+            "status": "fresh",
+            "fetched_at": "2026-01-01T00:00:00Z",
+            "age_seconds": 0,
+            "valid_for_seconds": 29,
+            "retryable": false
+          },
+          "runtime": {
+            "status": "ineligible"
+          }
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "model_catalogue_fetched_at": "/catalogue/fetched_at",
+        "model_catalogue_valid_for": "/catalogue/valid_for_seconds"
+      }
     },
     {
       "id": "agent-models-checkpoint",
@@ -107,11 +146,24 @@
               "label": "Provider model",
               "available": false
             }
-          ]
+          ],
+          "catalogue": {
+            "status": "fresh",
+            "fetched_at": "2026-01-01T00:00:00Z",
+            "age_seconds": 0,
+            "valid_for_seconds": 29,
+            "retryable": false
+          },
+          "runtime": {
+            "status": "ineligible"
+          }
         },
         "bodyKind": "json"
       },
-      "captures": {}
+      "captures": {
+        "model_catalogue_fetched_at": "/catalogue/fetched_at",
+        "model_catalogue_valid_for": "/catalogue/valid_for_seconds"
+      }
     },
     {
       "id": "agent-models-anonymous",
@@ -470,14 +522,18 @@
       "response": {
         "status": 503,
         "headers": {
-          "content-type": "application/problem+json"
+          "content-type": "application/problem+json",
+          "cache-control": "no-store"
         },
         "body": {
           "type": "https://spec.chrono-ai.fun/cma/1.0/problems/instance-service-unavailable",
           "title": "instance service unavailable",
           "status": 503,
-          "detail": "An instance dependency could not complete this request.",
-          "code": "instance_service_unavailable"
+          "detail": "Model discovery could not verify the current catalogue.",
+          "code": "instance_service_unavailable",
+          "component": "catalogue",
+          "reason_code": "catalogue_unavailable",
+          "retryable": false
         },
         "bodyKind": "json"
       },
