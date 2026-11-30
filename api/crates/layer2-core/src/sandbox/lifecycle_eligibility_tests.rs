@@ -36,12 +36,10 @@ fn claim_capture(value: &mut Sandbox, at: &str) -> u64 {
 fn lifecycle_eligibility_matches_transition_guards_for_status_work_and_claims() {
     for status in [
         SandboxStatus::Provisioning,
-        SandboxStatus::Installing,
         SandboxStatus::Active,
         SandboxStatus::Pausing,
         SandboxStatus::Paused,
         SandboxStatus::Reviving,
-        SandboxStatus::CredentialRotating,
         SandboxStatus::Rotating,
         SandboxStatus::Failed,
         SandboxStatus::Retiring,

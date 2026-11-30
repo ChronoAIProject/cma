@@ -23,7 +23,7 @@ impl AgentTaskStatus {
             return self;
         }
         match sandbox.status {
-            super::SandboxStatus::Active | super::SandboxStatus::CredentialRotating => self,
+            super::SandboxStatus::Active => self,
             super::SandboxStatus::Paused | super::SandboxStatus::Pausing => Self::Paused,
             super::SandboxStatus::Failed => Self::Failed,
             super::SandboxStatus::Retiring | super::SandboxStatus::Retired => Self::Stopped,
