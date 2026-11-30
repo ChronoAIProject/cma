@@ -261,15 +261,15 @@ impl HostedBackend for RuntimeBackends {
             .provision_with_home(request, home)
             .await
     }
-    async fn probe_unreachable_receiver(
+    async fn probe_retirement_receiver(
         &self,
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &crate::HomeVolumeAttachment,
         owner: &crate::owner_protocol::TransportOwner,
-    ) -> Result<Option<crate::RetirementPod>> {
+    ) -> Result<crate::RetirementReceiverProbe> {
         self.retirement_backend(handle, home)?
-            .probe_unreachable_receiver(handle, request, home, owner)
+            .probe_retirement_receiver(handle, request, home, owner)
             .await
     }
     async fn challenge_retirement_receiver(

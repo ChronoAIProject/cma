@@ -284,6 +284,10 @@ impl Receiver {
         let recovery = recover_after.clone();
         let router = axum::Router::new()
             .route(
+                "/runtime/control",
+                axum::routing::post(|| async { axum::http::StatusCode::SERVICE_UNAVAILABLE }),
+            )
+            .route(
                 "/v1/sandboxes/{runtime}/endpoints/{port}",
                 axum::routing::get(move || {
                     let endpoint = endpoint.clone();

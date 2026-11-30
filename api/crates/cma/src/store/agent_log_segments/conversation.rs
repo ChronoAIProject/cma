@@ -151,6 +151,13 @@ async fn apply_segmented(
     .await?;
     let operation = identity(effective, capacity.is_some(), checkpoint)?;
     let mut fields = agent_replacement_fields(&effective.agent).map_err(ApplyError::Domain)?;
+    crate::store::cancel_output_revisions::record(
+        &row,
+        &current,
+        &effective.agent,
+        &effective.agent_logs,
+        &mut fields,
+    );
     if let Some(value) = exact_checkpoint {
         domain::checkpoint::set_field(&mut fields, value).map_err(ApplyError::Domain)?;
     } else {

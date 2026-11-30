@@ -6,11 +6,53 @@ use layer2_core::sandbox::store::{
     AgentControlStoreError, AgentControlTarget, AgentDeleteRequest, AgentStopRequest, PageRequest,
 };
 use layer2_core::sandbox::{
-    AgentStatus, AgentStopReason, AgentWorkStep, Workspace, WorkspaceStatus,
+    AgentStatus, AgentStopReason, AgentWorkStep, Sandbox, SandboxStatus, Workspace, WorkspaceStatus,
 };
 
 use super::support::WorkerFailure;
 use super::WorkspaceWorker;
+
+pub(super) fn removal_parent_blocker(
+    parent: &Sandbox,
+    workspace: &Workspace,
+) -> Option<WorkerFailure> {
+    let Ok(authorities) = layer2_core::sandbox::store::WorkAuthority::current() else {
+        return Some(WorkerFailure::retryable("Workspace work authority expired"));
+    };
+    if authorities
+        .iter()
+        .filter_map(|authority| authority.parent())
+        .any(|original| {
+            original.id == parent.id
+                && (original.owner != parent.owner
+                    || original.status != parent.status
+                    || original.runtime != parent.runtime
+                    || original.credential.key_generation != parent.credential.key_generation
+                    || original.lifecycle.runtime_generation_high_water
+                        != parent.lifecycle.runtime_generation_high_water
+                    || original.lifecycle.operation != parent.lifecycle.operation)
+        })
+    {
+        return Some(WorkerFailure::retryable(
+            "Workspace parent runtime authority changed",
+        ));
+    }
+    if parent.owner == workspace.owner
+        && parent.lifecycle.checkpoint_capture.is_none()
+        && !parent.retirement_archive_pending()
+    {
+        if parent.status == SandboxStatus::Paused {
+            return Some(WorkerFailure::terminal(
+                Workspace::REMOVAL_SANDBOX_PAUSED_CLASS,
+                Workspace::PAUSED_REMOVAL_RECOVERY,
+            ));
+        }
+        if parent.status == SandboxStatus::Pausing {
+            return Some(WorkerFailure::retryable("sandbox runtime is not ready"));
+        }
+    }
+    None
+}
 
 impl WorkspaceWorker {
     pub(super) async fn remove_child_agents(
