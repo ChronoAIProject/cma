@@ -202,11 +202,13 @@ mod tests {
     #[tokio::test]
     async fn rotation_replays_only_for_the_bound_receiver_and_credential_revision() {
         let (adapter, backend, handle, receiver) = lifecycle_tests::fixture().await;
+        backend.record_credential_requests();
         let bootstrap = lifecycle_tests::bootstrap_request(&receiver, "fixture-initial-credential");
         adapter
             .bootstrap_runtime(&handle, &bootstrap)
             .await
             .unwrap();
+        assert_eq!(backend.bootstrap_requests(), [(handle.clone(), bootstrap)]);
 
         let mut rotation = FencedRequest::new_v4(
             4,
@@ -225,6 +227,10 @@ mod tests {
             },
         );
         let applied = adapter.rotate_credential(&handle, &rotation).await.unwrap();
+        assert_eq!(
+            backend.rotate_credential_requests(),
+            [(handle.clone(), rotation.clone())]
+        );
         rotation.authority_fence = 5;
         let replay = adapter.rotate_credential(&handle, &rotation).await.unwrap();
         assert_eq!(replay.authority_fence, 5);

@@ -1,17 +1,50 @@
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 use sha2::{Digest, Sha256};
 
 use super::super::deployment::provider_request_identity;
 use super::{InMemoryHostedBackend, MemoryRuntime};
 use crate::provider::ProviderSandboxRequest;
-use crate::wire::v4::{PreparedAgentResources, PublishedWorkspace};
+use crate::wire::v4::{
+    BootstrapRuntimeRequest, PreparedAgentResources, PublishedWorkspace, RotateCredentialRequest,
+};
 use crate::wire::{ResponseFrame, WireFailure, WireOperation};
 use crate::{
     AdapterError, AgentHomePlan, AgentSlot, CommandReceipt, ConversationId, RuntimeHandle,
     RuntimeLifecycle, RuntimeObservation,
 };
 use serde::Serialize;
+
+#[derive(Default)]
+pub(super) struct CredentialRequests {
+    bootstrap: Mutex<Vec<(RuntimeHandle, BootstrapRuntimeRequest)>>,
+    rotations: Mutex<Vec<(RuntimeHandle, RotateCredentialRequest)>>,
+}
+
+impl CredentialRequests {
+    pub(super) fn record_bootstrap(
+        &self,
+        handle: &RuntimeHandle,
+        request: &BootstrapRuntimeRequest,
+    ) {
+        self.bootstrap
+            .lock()
+            .unwrap()
+            .push((handle.clone(), request.clone()));
+    }
+
+    pub(super) fn record_rotation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &RotateCredentialRequest,
+    ) {
+        self.rotations
+            .lock()
+            .unwrap()
+            .push((handle.clone(), request.clone()));
+    }
+}
 
 /// Observable in-memory state used by Layer 2 lifecycle tests.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +76,30 @@ impl MemoryRuntime {
 }
 
 impl InMemoryHostedBackend {
+    /// Record subsequent bootstrap and rotation requests for fixture assertions.
+    /// Request values contain credentials and should only be recorded in tests.
+    #[doc(hidden)]
+    pub fn record_credential_requests(&self) {
+        self.credential_requests
+            .get_or_init(CredentialRequests::default);
+    }
+
+    #[doc(hidden)]
+    pub fn bootstrap_requests(&self) -> Vec<(RuntimeHandle, BootstrapRuntimeRequest)> {
+        self.credential_requests
+            .get()
+            .map(|requests| requests.bootstrap.lock().unwrap().clone())
+            .unwrap_or_default()
+    }
+
+    #[doc(hidden)]
+    pub fn rotate_credential_requests(&self) -> Vec<(RuntimeHandle, RotateCredentialRequest)> {
+        self.credential_requests
+            .get()
+            .map(|requests| requests.rotations.lock().unwrap().clone())
+            .unwrap_or_default()
+    }
+
     pub(super) fn queued_failure(&self, operation: WireOperation) -> Option<WireFailure> {
         let mut failures = self.failures.lock().expect("in-memory failure queue lock");
         let index = failures
