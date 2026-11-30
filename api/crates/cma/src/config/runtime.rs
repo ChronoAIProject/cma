@@ -46,6 +46,7 @@ pub(crate) struct RuntimeConfig {
     pub agent_sandbox: Option<layer3_adapter::agent_sandbox::AgentSandboxConfig>,
     pub agent_sandbox_connection: Option<layer3_adapter::agent_sandbox::RemoteKubernetesConfig>,
     pub native_pool_audit_principal: Option<String>,
+    pub native_pool_dispatch_marker: bool,
     pub agent_sandbox_runtime_transport: layer3_adapter::hosted::NativeRuntimeTransport,
     pub legacy_receiver_image: Option<layer3_adapter::hosted::LegacyReceiverImage>,
     pub stale_turn_runtime_digest: Option<String>,
@@ -291,19 +292,8 @@ impl RuntimeConfig {
         }
 
         let legacy_receiver_image = super::agent_sandbox::legacy_receiver_image(lookup)?;
-        let native_pool_audit_principal = lookup("CHRONO_NATIVE_POOL_DISPATCH_AUDIT_PRINCIPAL")?;
-        if native_pool_audit_principal
-            .as_ref()
-            .is_some_and(|principal| {
-                agent_sandbox.is_none()
-                    || principal.is_empty()
-                    || principal.len() > 512
-                    || principal.trim() != principal
-                    || principal.chars().any(char::is_control)
-            })
-        {
-            return Err("CHRONO_NATIVE_POOL_DISPATCH_AUDIT_PRINCIPAL requires a native provider and a valid principal".into());
-        }
+        let (native_pool_audit_principal, native_pool_dispatch_marker) =
+            super::agent_sandbox::dispatch_recording(lookup, agent_sandbox.is_some())?;
         let stale_turn_runtime_digest = lookup("CHRONO_STALE_TURN_RUNTIME_DIGEST")?;
         if let Some(digest) = &stale_turn_runtime_digest {
             if !digest
@@ -352,6 +342,7 @@ impl RuntimeConfig {
             agent_sandbox,
             agent_sandbox_connection,
             native_pool_audit_principal,
+            native_pool_dispatch_marker,
             agent_sandbox_runtime_transport,
             legacy_receiver_image,
             stale_turn_runtime_digest,
