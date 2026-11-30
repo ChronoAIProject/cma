@@ -18,7 +18,7 @@ impl AgentUpdateRecorder for ContendedRecorder {
         _: &AgentId,
         _: u64,
         _: &mut AgentMessageAssembly,
-        _: ConversationUpdate,
+        _: &ConversationUpdate,
         _: String,
     ) -> Result<AgentUpdateOutcome, AgentConversationError> {
         panic!("reopen must retain lifecycle-fenced recording")
@@ -29,7 +29,7 @@ impl AgentUpdateRecorder for ContendedRecorder {
         _: &AgentId,
         _: &AgentReopenGuard,
         _: &mut AgentMessageAssembly,
-        _: ConversationUpdate,
+        _: &ConversationUpdate,
         _: String,
     ) -> Result<AgentUpdateOutcome, AgentConversationError> {
         let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);

@@ -210,7 +210,12 @@ impl Bridge {
             observation,
             _storage: storage,
         };
-        if self.ingress.is_none() {
+        if self.ingress.is_none()
+            && !self.bounded_raw_output
+            && state.json_pools.is_none()
+            && self.permission_state.is_none()
+            && !updates.bounded()
+        {
             state.last_received = Some(cursor);
         }
         if state.session.is_none() {
