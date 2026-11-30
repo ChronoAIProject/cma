@@ -271,23 +271,13 @@ pub(super) fn write_flag(name: &str) -> Result<bool, super::ConfigError> {
 }
 
 #[cfg(test)]
+#[path = "routing_external_outcome_tests.rs"]
+mod external_outcome_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn external_outcome_observation_is_opt_in() {
-        let key = "CMAEG_EXTERNAL_OUTCOME_OBSERVATION_ENABLED";
-        assert!(
-            !super::super::graduated::flag(key, &mut |_| Err(env::VarError::NotPresent)).unwrap()
-        );
-        assert!(super::super::graduated::flag(key, &mut |_| Ok("true".into())).unwrap());
-        let config = RoutingConfig {
-            external_outcome_observation_enabled: true,
-            ..Default::default()
-        };
-        assert!(config.validate().is_err());
-    }
 
     #[test]
     fn legacy_recovery_pacing_is_opt_in_and_requires_recovery() {
