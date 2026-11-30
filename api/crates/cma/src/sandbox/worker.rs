@@ -21,6 +21,10 @@ use layer2_core::sandbox::SandboxPolicy;
 mod authority;
 mod credential_rotation;
 mod execute;
+#[path = "execution.rs"]
+pub(crate) mod execution;
+#[path = "fenced_timeout.rs"]
+pub(crate) mod fenced_timeout;
 mod home;
 mod initial_runtime;
 mod install_failure;

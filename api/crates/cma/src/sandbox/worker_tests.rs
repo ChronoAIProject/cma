@@ -45,8 +45,6 @@ mod checkpoint_consistency_tests;
 mod checkpoint_lease_tests;
 mod checkpoint_maintenance_tests;
 mod execution_tests;
-#[path = "fenced_timeout.rs"]
-mod fenced_timeout;
 mod funding_tests;
 mod home_restore_reader_tests;
 mod home_tests;
@@ -122,7 +120,7 @@ impl SandboxPolicySource for MutablePolicy {
 mod credential_fixture;
 pub(crate) use credential_fixture::MemoryCredentials;
 use credential_fixture::*;
-mod harness;
+pub(super) mod harness;
 use harness::*;
 pub(crate) use harness::{AgentStopRecorder, WorkspaceRecorder};
 mod profile_fixtures;
