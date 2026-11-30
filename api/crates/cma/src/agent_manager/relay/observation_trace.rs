@@ -73,8 +73,14 @@ impl OpenTrace {
     }
 
     pub(super) fn from_request(relay: &Relay, request: &Request) -> Option<Self> {
-        if relay.observation_open_trace.get().is_none()
-            || !tracing::enabled!(target: "cma::agent_manager::observation_open", tracing::Level::DEBUG)
+        if !relay.observation_open_trace.get().is_some_and(|policy| {
+            policy.as_deref().is_none_or(|policy| {
+                crate::runtime_policy::enabled(
+                    policy,
+                    cma_runtime_policy::RuntimeSwitchKey::ObservationOpenTrace,
+                )
+            })
+        }) || !tracing::enabled!(target: "cma::agent_manager::observation_open", tracing::Level::DEBUG)
         {
             return None;
         }

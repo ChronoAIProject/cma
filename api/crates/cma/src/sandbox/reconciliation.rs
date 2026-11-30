@@ -129,6 +129,12 @@ impl SandboxReconciler {
         self
     }
 
+    pub(crate) fn with_runtime_policy(self, policy: Arc<cma_runtime_policy::SnapshotCell>) -> Self {
+        self.binding_holds.install_policy(policy);
+        self
+    }
+
+    #[cfg(test)]
     pub(crate) fn with_binding_hold_metrics(self, enabled: bool) -> Self {
         self.binding_holds.set_metrics(enabled);
         self

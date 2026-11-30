@@ -155,6 +155,7 @@ pub(super) fn authentication(
         proxy_audience: &config.nyxid_proxy_audience,
     }
     .build(stores.auth.clone(), users, activity, settings)?
+    .with_runtime_policy(config.runtime_policy())
     .with_binding_store(stores.sandbox_model.clone())
     .with_platform_spend(stores.sandbox_model.clone())
     .with_service_authorization(
@@ -173,6 +174,13 @@ pub(super) fn authentication(
             .as_ref()
             .map(|father| father.username.clone()),
     )?;
+    // This service identity is already assigned to the Gateway. The
+    // projection separately verifies its audience and narrow read grant.
+    let auth = runtime_switch_reader(
+        auth,
+        config.activity_gateway_audit_subject.as_ref(),
+        config.nyxid_oauth_api_resource.as_ref(),
+    );
     let auth = if config.features.retirement_reauthorization
         && auth.service_authorization_recovery_available()
     {
@@ -181,6 +189,19 @@ pub(super) fn authentication(
         auth
     };
     Ok(auth)
+}
+
+pub(super) fn runtime_switch_reader(
+    auth: Arc<crate::auth::AuthState>,
+    subject: Option<&layer2_core::SubjectId>,
+    audience: Option<&String>,
+) -> Arc<crate::auth::AuthState> {
+    match (subject, audience) {
+        (Some(subject), Some(audience)) => {
+            auth.with_runtime_switch_reader(subject.clone(), audience.clone())
+        }
+        _ => auth,
+    }
 }
 
 pub(super) fn account_authentication(
