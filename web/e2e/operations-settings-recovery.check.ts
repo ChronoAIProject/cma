@@ -1,4 +1,5 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { operationsAccessibilityTest as test } from './operations-a11y-matrix';
+import { expect, type Locator, type Page } from '@playwright/test';
 import type { PlatformSettings, StoredPlatformSettings } from '@cma/client';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
@@ -56,8 +57,6 @@ test('LOCAL #4950 Collection editors recover from empty and last-row removal sta
   await metrics.session(page, ADMIN_CAPABILITIES);
   const { writes } = await routeSettings(page, initialStoredSettings());
 
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/operations?tab=settings');
   await expect(page.getByRole('navigation', { name: 'Settings overview' })).toBeVisible();
 
@@ -166,8 +165,6 @@ test('LOCAL #4953 Scalar editors expose unique Cancel buttons in DOM and AXTree 
   };
   const { writes } = await routeSettings(page, initial);
 
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await page.goto('/operations?tab=settings');
   await expect(page.getByRole('navigation', { name: 'Settings overview' })).toBeVisible();
 
