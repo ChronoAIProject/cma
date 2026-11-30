@@ -113,7 +113,7 @@ export function MetricFilters({
           Sandbox name or ID starts with
         </label>
         <span className="usage-filter-label" id={searchHintId}>
-          Use the ID below the Sandbox name. Copy it to search by the full ID.
+          Copy the ID below the Sandbox name.
         </span>
         <Input
           id={searchId}

@@ -30,7 +30,11 @@ const cases = [
 ] as const;
 
 for (const theme of ['light', 'dark'] as const) {
-  for (const width of [390, 1600]) {
+  for (const [width, height] of [
+    [375, 812],
+    [390, 844],
+    [1600, 900],
+  ] as const) {
     test(`LOCAL matches the Sandbox name and searchable ID at ${width}px in ${theme}`, async ({
       page,
       baseURL,
@@ -43,7 +47,7 @@ for (const theme of ['light', 'dark'] as const) {
         if (!match) throw new Error('Unexpected Usage search query');
         return [...match.rows];
       };
-      await page.setViewportSize({ width, height: 900 });
+      await page.setViewportSize({ width, height });
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await page.addInitScript((value) => {
         localStorage.setItem('cma:appearance', value);
@@ -61,7 +65,7 @@ for (const theme of ['light', 'dark'] as const) {
       const usage = page.getByRole('dialog', { name: 'Your usage' });
       await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(theme === 'dark' ? 1 : 0);
       const search = usage.getByRole('searchbox', { name: 'Sandbox name or ID starts with' });
-      const hint = 'Use the ID below the Sandbox name. Copy it to search by the full ID.';
+      const hint = 'Copy the ID below the Sandbox name.';
       await expect(search).toHaveAccessibleDescription(hint);
       await expect(usage.getByText(hint)).toBeVisible();
       await search.scrollIntoViewIfNeeded();

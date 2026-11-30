@@ -35,7 +35,7 @@ it('points to the searchable ID in the Sandbox row', () => {
     />,
   );
   const search = screen.getByRole('searchbox', { name: 'Sandbox name or ID starts with' });
-  const hint = 'Use the ID below the Sandbox name. Copy it to search by the full ID.';
+  const hint = 'Copy the ID below the Sandbox name.';
   expect(screen.getByText(hint)).toBeVisible();
   expect(search).toHaveAccessibleDescription(hint);
 });
