@@ -494,3 +494,6 @@ pub(crate) mod startup_tests;
 
 #[path = "runtime_pointer_tests.rs"]
 pub(crate) mod runtime_pointer;
+
+#[path = "reconcile_tests.rs"]
+mod reconcile_tests;

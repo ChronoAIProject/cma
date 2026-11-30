@@ -55,7 +55,6 @@ export function WarmPools({ client }: { readonly client: OperatorClient }) {
               ? current.items.map((item) =>
                   item.id === pool.id
                     ? {
-                        ...item,
                         ...pool,
                         current_runtime: pool.current_runtime ?? item.current_runtime,
                       }

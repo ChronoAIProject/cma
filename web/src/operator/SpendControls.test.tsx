@@ -245,7 +245,7 @@ describe('admin spend controls', () => {
     const retentionInput = within(retentionCard).getByLabelText('Agent log retention (days)');
     fireEvent.change(retentionInput, { target: { value: '45' } });
 
-    await user.click(within(platformCard).getByRole('button', { name: 'Cancel' }));
+    await user.click(within(platformCard).getByRole('button', { name: 'Cancel Platform period' }));
     const editPlatform = within(platformCard).getByRole('button', {
       name: 'Edit Platform period',
     });
@@ -254,7 +254,7 @@ describe('admin spend controls', () => {
     expect(
       within(platformCard).queryByLabelText('Platform period cap (accounting units)'),
     ).not.toBeInTheDocument();
-    expect(within(platformCard).queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+    expect(within(platformCard).queryByRole('button', { name: /^Cancel/ })).not.toBeInTheDocument();
     expect(client.admin.replaceSettings).not.toHaveBeenCalled();
     expect(retentionInput).toHaveValue(45);
 
@@ -328,7 +328,7 @@ describe('admin spend controls', () => {
     const platformCard = await screen.findByRole('region', { name: 'Platform period' });
 
     await user.click(within(platformCard).getByRole('button', { name: 'Edit Platform period' }));
-    expect(within(platformCard).queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+    expect(within(platformCard).queryByRole('button', { name: /^Cancel/ })).not.toBeInTheDocument();
     const capInput = within(platformCard).getByLabelText('Platform period cap (accounting units)');
     expect(capInput).toHaveValue(String(budget.platform!.period_cap));
 
