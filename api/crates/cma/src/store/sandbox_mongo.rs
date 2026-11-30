@@ -23,7 +23,7 @@ mod transactions;
 pub(super) use transactions::commit_checkpoint;
 pub(super) use transactions::{
     abort_with_acknowledgment, commit_transaction_with_refusal, is_transient,
-    transient_retry_delay, PrecommitRefusal,
+    start_transaction_with_phase, transient_retry_delay, PrecommitRefusal,
 };
 pub(crate) use transactions::{
     commit_transaction, is_confirmed_body_retry, is_duplicate_key, start_transaction, CommitOutcome,
