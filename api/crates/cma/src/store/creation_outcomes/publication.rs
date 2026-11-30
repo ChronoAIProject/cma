@@ -1,8 +1,13 @@
 use super::*;
 use layer2_core::sandbox::{store::SandboxAdmission, SandboxOrigin};
 use mongodb::bson::Bson;
+use sha2::{Digest, Sha256};
 
 const LIFECYCLES: &str = super::super::agent_lifecycle_operations::COLLECTION;
+
+pub(super) fn operation_id_sha256(id: &str) -> String {
+    format!("{:x}", Sha256::digest(id.as_bytes()))
+}
 
 fn pending(owner: &str, fence: &CreationFence) -> Document {
     doc! {"_id": &fence.record_id, "document_schema_version": VERSION, "owner": owner,
@@ -258,12 +263,12 @@ async fn settle_operation(
         }
         match transaction::commit_transaction(&mut session).await {
             transaction::CommitOutcome::Committed => {
-                tracing::info!(creation_proof = %fence.record_id, reason = code.code(), "Sandbox lifecycle creation refusal committed");
+                tracing::info!(creation_proof = %fence.record_id, operation_id_sha256 = %operation_id_sha256(id), reason = code.code(), "Sandbox lifecycle creation refusal committed");
                 return Ok(true);
             }
             transaction::CommitOutcome::Retry(_) => continue,
             transaction::CommitOutcome::Unknown(error) => {
-                tracing::warn!(creation_proof = %fence.record_id, reason = code.code(), "Sandbox lifecycle creation refusal commit acknowledgement unavailable");
+                tracing::warn!(creation_proof = %fence.record_id, operation_id_sha256 = %operation_id_sha256(id), reason = code.code(), "Sandbox lifecycle creation refusal commit acknowledgement unavailable");
                 return Err(driver(error));
             }
             transaction::CommitOutcome::Failed(error) => return Err(driver(error)),

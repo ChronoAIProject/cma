@@ -66,7 +66,7 @@ impl CreationOutcomes {
             )
             .await?;
             if settled {
-                tracing::info!(creation_proof = %fence.record_id, "Recovered terminal Sandbox creation evidence");
+                tracing::info!(creation_proof = %fence.record_id, operation_id_sha256 = %publication::operation_id_sha256(operation), "Recovered terminal Sandbox creation evidence");
             }
         }
         if count < BATCH {
