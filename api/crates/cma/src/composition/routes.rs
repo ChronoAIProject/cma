@@ -169,8 +169,7 @@ pub(super) fn models(
         crate::agent_models::ChronoAgentModels::new(
             &config.runtime.platform_base_url,
             credentials,
-        )?
-        .with_cache(config.features.agent_model_discovery_cache),
+        )?,
         crate::agent_models::CachedModelSupport::wrap(
             adapter,
             config.features.agent_model_discovery_cache,
