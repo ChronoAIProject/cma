@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineConfig } from '@playwright/test';
-import { browserProjects } from './browser-projects';
+import { operationsReviewProjects } from './operations-review-projects';
 
 const preview = new URL(
   process.env.CMA_OPERATIONS_SETTINGS_RECOVERY_PREVIEW_URL ?? 'http://127.0.0.1:4699',
@@ -20,7 +20,7 @@ if (
   throw new Error('Operations settings recovery checks require a loopback preview port.');
 
 export default defineConfig({
-  projects: browserProjects(),
+  projects: operationsReviewProjects(),
   testDir: '.',
   testMatch: ['operations-settings-recovery.check.ts'],
   workers: 1,
