@@ -28,7 +28,12 @@ impl OwnershipCoordinator {
         episode: Option<super::super::heartbeat_retry::TransientEpisode>,
     ) -> Result<(), OwnershipError> {
         if self.contains_failures() {
-            if let Some(error) = authority.settlement_error() {
+            // Read the receiver outcome before rechecking retirement: a
+            // concurrent retirement can register a failure between the two.
+            if let Some(error) = authority
+                .settlement_error()
+                .filter(|_| !renewal_obsolete(authority))
+            {
                 return Err(error);
             }
         }

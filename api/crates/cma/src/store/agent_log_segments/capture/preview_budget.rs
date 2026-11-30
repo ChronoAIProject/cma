@@ -150,12 +150,26 @@ impl PreviewBudget {
         sort: Option<Document>,
         session: &mut ClientSession,
     ) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
+        self.raw_at_offset(source, filter, sort, 0, session).await
+    }
+
+    pub async fn raw_at_offset(
+        &mut self,
+        source: &Collection<Document>,
+        filter: Document,
+        sort: Option<Document>,
+        offset: u64,
+        session: &mut ClientSession,
+    ) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
         let source = source.clone_with_type::<RawDocumentBuf>();
         let mut read = crate::store::mongo_read_telemetry::Read::find(source.name());
         let mut find = source
             .find_one(filter)
             .projection(self.projection()?)
             .read_concern(ReadConcern::snapshot());
+        if offset != 0 {
+            find = find.skip(offset);
+        }
         if let Some(sort) = sort {
             find = find.sort(sort);
         }
