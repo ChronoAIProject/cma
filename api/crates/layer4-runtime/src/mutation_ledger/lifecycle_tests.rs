@@ -406,10 +406,13 @@ async fn v4_converted_worktree_binds_fence_and_tombstone_without_agent_home() {
 #[tokio::test]
 async fn historical_sample_opener_is_create_only() {
     let fixture = Fixture::new();
-    let ledger =
-        Ledger::create_historical_sample(fixture.database(), fixture.config.clone(), 32_768)
-            .await
-            .unwrap();
+    let (ledger, reopen) = Ledger::create_historical_sample_with_reopen(
+        fixture.database(),
+        fixture.config.clone(),
+        32_768,
+    )
+    .await
+    .unwrap();
     let store = ledger.store_id().await.unwrap();
     let (operation, receipt) = lifecycle(&fixture.config, "sample").swap_remove(5);
     ledger.admit(1, vec![operation.clone()]).await.unwrap();
@@ -424,6 +427,11 @@ async fn historical_sample_opener_is_create_only() {
         .unwrap()
         .rows
         .is_empty());
+    let busy = Ledger::reopen_historical_sample(&reopen)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(busy.code, "mutation_ledger_writer_held");
     ledger.close().await.unwrap();
 
     let database = fixture.database().join("ledger.sqlite3");
@@ -434,8 +442,55 @@ async fn historical_sample_opener_is_create_only() {
             .is_err()
     );
     assert_eq!(std::fs::read(database).unwrap(), before);
-    let retained = fixture.open_historical(false).await;
+    let retained = Ledger::reopen_historical_sample(&reopen).await.unwrap();
     assert_eq!(retained.store_id().await.unwrap(), store);
     assert!(retained.completed(operation).await.unwrap());
     retained.close().await.unwrap();
+    assert_eq!(std::fs::read(database).unwrap(), before);
+}
+
+#[tokio::test]
+async fn historical_sample_reopen_refuses_replaced_database_and_generation() {
+    let fixture = Fixture::new();
+    let (ledger, reopen) = Ledger::create_historical_sample_with_reopen(
+        fixture.database(),
+        fixture.config.clone(),
+        32_768,
+    )
+    .await
+    .unwrap();
+    ledger.close().await.unwrap();
+
+    let database = fixture.database().join("ledger.sqlite3");
+    let original = fixture.database().join("parked.sqlite3");
+    std::fs::rename(&database, &original).unwrap();
+    std::fs::copy(&original, &database).unwrap();
+    let unchanged = std::fs::read(&database).unwrap();
+    let refused = Ledger::reopen_historical_sample(&reopen)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(refused.code, "mutation_ledger_invalid");
+    assert_eq!(std::fs::read(&database).unwrap(), unchanged);
+    std::fs::rename(&original, &database).unwrap();
+
+    let mut higher = fixture.config.clone();
+    higher.generation += 1;
+    Ledger::open_historical_fixture(fixture.database(), higher.clone(), false, 32_768)
+        .await
+        .unwrap()
+        .close()
+        .await
+        .unwrap();
+    let refused = Ledger::reopen_historical_sample(&reopen)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(refused.code, "mutation_ledger_invalid");
+    Ledger::open_historical_fixture(fixture.database(), higher, false, 32_768)
+        .await
+        .unwrap()
+        .close()
+        .await
+        .unwrap();
 }
