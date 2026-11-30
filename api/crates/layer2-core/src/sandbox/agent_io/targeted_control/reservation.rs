@@ -45,6 +45,15 @@ impl TargetedControlReservation {
         &self,
         agent: &Agent,
         parent: &Sandbox,
+    ) -> Result<(), CommandLedgerError> {
+        self.validate_current_with_output_advance(agent, parent, false)
+    }
+
+    /// The caller must prove any output advance from the authorization snapshot.
+    pub fn validate_current_with_output_advance(
+        &self,
+        agent: &Agent,
+        parent: &Sandbox,
         observed_output_advanced: bool,
     ) -> Result<(), CommandLedgerError> {
         self.command.require_current_authority()?;

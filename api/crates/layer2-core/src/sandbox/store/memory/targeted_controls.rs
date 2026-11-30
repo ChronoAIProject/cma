@@ -64,7 +64,7 @@ fn execute(
         .sandboxes
         .get(&agent.sandbox_id)
         .ok_or(CommandLedgerError::NotFound)?;
-    request.validate_current(agent, parent, false)?;
+    request.validate_current(agent, parent)?;
     validate_command_reservation_policy(
         &request.command,
         parent,

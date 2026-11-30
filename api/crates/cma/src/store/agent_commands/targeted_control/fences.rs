@@ -51,7 +51,7 @@ pub(super) async fn current(
         .transpose()
         .map_err(|_| CommandLedgerError::Corrupt)?
         .ok_or(CommandLedgerError::NotFound)?;
-    request.validate_current(
+    request.validate_current_with_output_advance(
         &agent,
         &parent,
         output_floor.is_some_and(|floor| {
