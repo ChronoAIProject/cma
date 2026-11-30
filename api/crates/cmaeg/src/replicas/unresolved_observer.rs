@@ -56,6 +56,10 @@ impl RecoverySource for Observer {
         self.source.start_measurement()
     }
 
+    fn has_pending_repair(&self) -> bool {
+        self.source.has_pending_repair()
+    }
+
     fn page<'a>(
         &'a self,
         after: Option<&'a str>,
@@ -68,8 +72,11 @@ impl RecoverySource for Observer {
 mod tests {
     use super::*;
     use tokio::time::Instant;
-    struct Empty;
+    struct Empty(bool);
     impl RecoverySource for Empty {
+        fn has_pending_repair(&self) -> bool {
+            self.0
+        }
         fn page<'a>(
             &'a self,
             _: Option<&'a str>,
@@ -93,7 +100,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn page_latency_excludes_blocked_observation() {
         let observation = Arc::new(Blocked(tokio::sync::Notify::new()));
-        let observer = Observer::with_observation(Arc::new(Empty), observation.clone());
+        let observer = Observer::with_observation(Arc::new(Empty(false)), observation.clone());
         let start = Instant::now();
         assert!(
             tokio::time::timeout(Duration::from_millis(100), observer.page(None))
@@ -108,5 +115,13 @@ mod tests {
                 .await
                 .is_ok()
         );
+    }
+    #[tokio::test(start_paused = true)]
+    async fn observer_forwards_has_pending_repair() {
+        let observation = Arc::new(Blocked(tokio::sync::Notify::new()));
+        let idle = Observer::with_observation(Arc::new(Empty(false)), observation.clone());
+        assert!(!idle.has_pending_repair());
+        let pending = Observer::with_observation(Arc::new(Empty(true)), observation);
+        assert!(pending.has_pending_repair());
     }
 }

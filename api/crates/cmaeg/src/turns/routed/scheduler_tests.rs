@@ -382,6 +382,9 @@ async fn false_watch_updates_do_not_shutdown_and_broken_recovery_is_visible() {
     assert!(report.recovery_failed);
 }
 
+#[path = "scheduler_backoff_tests.rs"]
+mod backoff;
+
 #[test]
 fn scheduling_bounds_reject_unbounded_or_zero_capacity() {
     let (executor, _) = make_executor(0, false);
