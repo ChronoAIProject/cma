@@ -46,12 +46,14 @@ for (const width of [390, 1600]) {
             reply.getByRole('status').and(reply.getByText(notice, { exact: true })),
           ).toBeVisible();
           const content = reply.locator('.agent-content');
-          await expect(content.locator('pre code').first()).toHaveText(
-            'const label = "你好 λ";\nreturn label;',
-          );
-          await expect(content).toContainText('9. Review the result.');
+          const partial = content.locator('p');
+          await expect(partial).toHaveCount(1);
+          expect(await partial.textContent()).toBe(suffix);
+          await expect(partial).toHaveCSS('white-space', 'pre-wrap');
+          await expect(content.locator('pre, ol')).toHaveCount(0);
           const caret = content.locator('[data-streaming-caret]');
           await expect(caret).toBeVisible();
+          await expect(partial.locator('[data-streaming-caret]:last-child')).toHaveCount(1);
           await expect(caret).toHaveAttribute('aria-hidden', 'true');
           await expect(caret).toHaveCSS('animation-name', 'none');
           await reply.evaluate((element) => element.setAttribute('data-test-original-reply', ''));

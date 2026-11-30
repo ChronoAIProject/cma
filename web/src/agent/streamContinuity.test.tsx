@@ -68,7 +68,7 @@ function gap(): Extract<V2AgentStreamFrame, { type: 'cma.agent.live_gap' }> {
   };
 }
 
-it('renders a reconnect suffix with Markdown and a caret until the recorded reply arrives', () => {
+it('preserves the received suffix and caret until the recorded reply restores Markdown', () => {
   const reconnect = gap();
   const suffix = '    9. const λ = "你好";\n```\n[plain](https://example.test)';
   const code = '    8. const α = "start";\n    9. const λ = "你好";\n';
@@ -83,10 +83,11 @@ it('renders a reconnect suffix with Markdown and a caret until the recorded repl
   const view = render(<MessageStream conversation={current} onApproval={vi.fn()} />);
   const row = view.getByRole('article', { name: 'Chrono Agent' });
   expect(view.getByText('Partial reply · The beginning may be missing.')).toBeVisible();
-  expect(row.querySelector('.agent-content')?.textContent).toContain('const λ = "你好";');
-  expect(row.querySelector('.agent-content')?.textContent).toContain('[plain]');
-  expect(row.querySelector('.agent-content pre')).toBeInTheDocument();
-  expect(row.querySelector('[data-streaming-caret]')).not.toBeNull();
+  expect(row.querySelector('.agent-content')?.textContent).toBe(suffix);
+  expect(row.querySelector('.agent-content pre, .agent-content ol, .agent-content a')).toBeNull();
+  const caret = row.querySelector('.agent-content p')?.lastElementChild;
+  expect(caret).toHaveAttribute('data-streaming-caret');
+  expect(caret).toHaveAttribute('aria-hidden', 'true');
 
   current = foldV2Item(
     current,
