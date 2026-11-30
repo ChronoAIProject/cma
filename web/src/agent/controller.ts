@@ -74,11 +74,10 @@ export function useAgentController(
         ? state.v2 !== undefined
         : lineage !== undefined),
   );
-  const activeTurn =
-    state.status === 'ready' &&
-    state.detail.id === agentId &&
-    state.conversation.activeRunId !== undefined;
-  const responseTarget = activeTurn ? state.conversation.responseBinding : undefined;
+  const conversation =
+    state.status === 'ready' && state.detail.id === agentId ? state.conversation : undefined;
+  const activeTurn = conversation?.activeRunId !== undefined;
+  const responseTarget = activeTurn ? conversation?.responseBinding : undefined;
   const [pending, setPending] = useState<AgentCommand>();
   const [actionError, setActionError, recoverInputError] = useAgentActionError();
   const [streamError, setStreamError] = useState<string>();
@@ -442,9 +441,8 @@ export function useAgentController(
     state.status === 'ready' ? queueObservationRevision(state.conversation) : '',
     onIdentityChange,
     requestRevision,
-    state.status === 'ready' && state.detail.id === agentId
-      ? state.conversation.messages
-      : undefined,
+    conversation?.messages,
+    responseTarget,
   );
   const lifecycle = lifecycleCommands(client, command);
   return {
