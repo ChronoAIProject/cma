@@ -65,6 +65,7 @@ mod received_source;
 pub(crate) use received_source::retained_received_source;
 mod replay_frame;
 mod replay_projection;
+mod retained_recovery;
 pub mod scheduler;
 mod side_message_authority;
 pub(crate) use side_message_authority::SideMessageAuthority;

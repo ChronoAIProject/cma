@@ -2,6 +2,9 @@ use super::*;
 use crate::config::task_audit::Selection;
 use crate::store::task_audit;
 
+#[path = "task_audit_active_tail_tests.rs"]
+mod active_tail;
+
 async fn index(store: &MongoSandboxStore) {
     store
         .agent_commands

@@ -1,7 +1,7 @@
 //! Real worker/loss consumers after a current publication. Native is a counted
 //! no-input protocol stub, never a production activation qualification.
 use super::*;
-mod support;
+pub(super) mod support;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]

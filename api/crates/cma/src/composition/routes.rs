@@ -203,7 +203,8 @@ pub(super) fn agent_files(
             config.agent_manager_replicas.is_some(),
         )
         .with_background_environment(config.features.agent_environment_async)
-        .with_read_timings(config.features.agent_file_read_timings),
+        .with_read_timings(config.features.agent_file_read_timings)
+        .with_file_rename(config.features.agent_file_rename),
     ))
     .merge(layer1_public::rest::agent_artifacts_router(
         layer2_core::sandbox::agent_artifacts::AgentArtifactService::new(store, access),
