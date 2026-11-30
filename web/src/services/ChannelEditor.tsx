@@ -32,6 +32,7 @@ import {
   routingRequest,
   selectedConsumer,
 } from './channelForm/RoutingFields';
+import { hasInvalidRoutingRules } from './channelForm/routingValidation';
 import {
   channelDraft,
   channelCredentials,
@@ -157,7 +158,8 @@ export function ChannelEditor({
   const invalidMcpServers = editingProfile && hasInvalidMcpServerUrl(profile);
   const limitErrors = routingLimitErrors(routing);
   const invalidRouting =
-    (section.kind === 'channel' && Object.values(limitErrors).some(Boolean)) ||
+    (section.kind === 'channel' &&
+      (Object.values(limitErrors).some(Boolean) || hasInvalidRoutingRules(routing))) ||
     (section.kind === 'consumer' &&
       (!activeConsumer || Boolean(consumerNameError(activeConsumer.name))));
   async function send(request: Pending) {
