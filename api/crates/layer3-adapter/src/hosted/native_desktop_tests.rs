@@ -1,6 +1,8 @@
 use super::*;
-use crate::desktop_ownership::DesktopOwnedRuntime;
+use crate::desktop_ownership::{diagnostics, DesktopOwnedRuntime};
+use crate::hosted::startup_timing::tests::Capture;
 use crate::hosted::HostedControlTransport;
+use tracing::instrument::WithSubscriber;
 
 fn owner() -> crate::DesktopOwnership {
     crate::DesktopOwnership {
@@ -185,13 +187,24 @@ async fn missing_native_assignment_is_refused_before_challenge_io() {
         .bind_runtime(&handle(), "logical-sandbox")
         .await
         .unwrap();
-    assert!(
-        DesktopOwnedRuntime::challenge(&*fixture.transport, &handle())
-            .await
-            .is_err()
-    );
+    let capture = Capture::default();
+    let attempt = uuid::Uuid::new_v4();
+    let handle = handle();
+    let result = diagnostics::scope_receiver_challenge(
+        attempt,
+        DesktopOwnedRuntime::challenge(&*fixture.transport, &handle),
+    )
+    .with_subscriber(capture.subscriber())
+    .await;
+    assert!(result.is_err());
     assert_eq!(fixture.state.requests.lock().unwrap().len(), 0);
     assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 0);
+    let records = capture.records();
+    assert_eq!(records.len(), 1);
+    let event = &records[0];
+    assert_eq!(event.fields["attempt_id"], attempt.to_string());
+    assert_eq!(event.fields["post_state"], "not_started");
+    assert!(!event.fields.contains_key("runtime_http_status"));
 }
 
 pub(super) async fn pause_preparation(state: &Arc<State>) -> Option<Active> {
@@ -216,18 +229,68 @@ async fn native_desktop_challenge_propagates_only_exact_terminal_failure_header(
             .await
             .unwrap();
         fixture.state.fault.store(fault, Ordering::SeqCst);
-        let error = DesktopOwnedRuntime::challenge(&*fixture.transport, &handle())
-            .await
-            .err()
-            .expect("faulted challenge must fail");
+        let capture = Capture::default();
+        let attempt = uuid::Uuid::new_v4();
+        let handle = handle();
+        let error = diagnostics::scope_receiver_challenge(
+            attempt,
+            DesktopOwnedRuntime::challenge(&*fixture.transport, &handle),
+        )
+        .with_subscriber(capture.subscriber())
+        .await
+        .err()
+        .expect("faulted challenge must fail");
         if terminal {
             assert_eq!(error, AdapterError::DesktopFailed);
         } else {
             assert!(matches!(error, AdapterError::Unavailable(_)));
         }
-        fixture.transport.retire(&handle()).await.unwrap();
+        let records = capture.records();
+        assert_eq!(records.len(), 1);
+        let record = &records[0];
+        assert!(!record.contextual && !record.has_parent);
+        assert_eq!(record.fields["attempt_id"], attempt.to_string());
+        assert_eq!(record.fields["post_state"], "response_received");
+        assert!(record.fields["post_elapsed_ms"].parse::<f64>().unwrap() >= 0.0);
+        assert_eq!(
+            record.fields["runtime_http_status"],
+            if fault == 11 { "404" } else { "503" }
+        );
+        assert_eq!(
+            record.fields.get("desktop_state").map(String::as_str),
+            terminal.then_some("failed")
+        );
+        assert_eq!(
+            record.fields.get("retry_after_seconds").map(String::as_str),
+            (fault == 9).then_some("1")
+        );
+        fixture.transport.retire(&handle).await.unwrap();
         fixture.drained().await;
     }
+}
+
+#[tokio::test]
+async fn cancelled_challenge_post_reports_no_http_response() {
+    let capture = Capture::default();
+    let attempt = uuid::Uuid::new_v4();
+    async {
+        let pending = diagnostics::scope_receiver_challenge(attempt, async {
+            diagnostics::challenge_post_started();
+            std::future::pending::<()>().await;
+        });
+        let mut pending = Box::pin(pending);
+        assert!(futures_util::poll!(pending.as_mut()).is_pending());
+        drop(pending);
+    }
+    .with_subscriber(capture.subscriber())
+    .await;
+    let records = capture.records();
+    assert_eq!(records.len(), 1);
+    let fields = &records[0].fields;
+    assert_eq!(fields["attempt_id"], attempt.to_string());
+    assert_eq!(fields["post_state"], "no_http_response");
+    assert!(fields["post_elapsed_ms"].parse::<f64>().unwrap() >= 0.0);
+    assert!(!fields.contains_key("runtime_http_status"));
 }
 
 #[tokio::test]

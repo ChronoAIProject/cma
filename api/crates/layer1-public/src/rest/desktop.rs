@@ -18,6 +18,7 @@ use layer2_core::{
     sandbox::{DesktopConnection, DesktopError, DesktopFrame, DesktopService},
     AgentId, Caller,
 };
+use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
 use crate::desktop_telemetry::{CloseReason, Direction, RelayObservation};
@@ -111,7 +112,7 @@ async fn websocket(
     };
     let connection = match opened {
         Ok(connection) => connection,
-        Err(error) => return problem(error),
+        Err(error) => return websocket_problem(error, &headers),
     };
     let permit = crate::request_custody::retain();
     // Axum calls exactly one callback. Either path owns the connection until
@@ -296,6 +297,23 @@ fn frame_bytes(frame: &DesktopFrame) -> usize {
         DesktopFrame::Text(text) => text.len(),
         DesktopFrame::Close => 0,
     }
+}
+
+fn websocket_problem(error: DesktopError, headers: &HeaderMap) -> Response {
+    if let (DesktopError::RuntimeUnavailable | DesktopError::RuntimeFailed, Some(request_id)) =
+        (&error, super::request_id_from_headers(headers))
+    {
+        let context = layer2_core::diagnostic_context::DiagnosticContext::current();
+        tracing::info!(
+            target: "cma::desktop::connect",
+            parent: None,
+            request_hash = %context.request_hash,
+            request_sha256 = %format_args!("{:x}", Sha256::digest(request_id)),
+            public_http_status = 503,
+            "desktop WebSocket runtime unavailable"
+        );
+    }
+    problem(error)
 }
 
 fn problem(error: DesktopError) -> Response {
