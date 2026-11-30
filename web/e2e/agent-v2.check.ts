@@ -235,9 +235,7 @@ test('LOCAL: targeted control recovery retains its target and delivery leaves th
     await expect(
       page.getByRole('status').filter({ hasText: 'Your response action was delivered.' }),
     ).toHaveCount(0);
-    await expect(
-      page.getByRole('status').filter({ hasText: /^Waiting for a response$/ }),
-    ).toBeVisible();
+    await expect(page.locator('.thinking').getByRole('status')).toHaveText('Stopping…');
     expect(fixture.writes).toHaveLength(3);
     expect(fixture.writes[2]).toEqual(fixture.writes[0]);
     expect(fixture.writes[0]!.path).toBe('/api/v2/agents/agt_contract/responses/resp_1/controls');

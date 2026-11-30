@@ -52,3 +52,71 @@ it('withholds attribution without the activity capability and shows read-only pi
   expect(within(card).queryByRole('button')).toBeNull();
   expect(screen.queryByText(/Test administrator/)).toBeNull();
 });
+
+it('uses saved attribution for each edited setting and preserves earlier attribution', async () => {
+  const user = userEvent.setup();
+  const client = operatorClient();
+  const retentionChange = { ...change, revision: 5 };
+  const visitorChange = {
+    actor_reference: 'actor-second',
+    actor_name: 'Second administrator',
+    at: '2026-02-04T00:00:00Z',
+    revision: 6,
+  };
+  const retentionSettings = {
+    ...stored.settings,
+    retention: { ...stored.settings.retention, agent_log_days: 42 },
+  };
+  const visitorSettings = {
+    ...retentionSettings,
+    limits: { ...retentionSettings.limits, visitor_max_sandboxes: 2 },
+  };
+  client.admin.replaceSettings
+    .mockResolvedValueOnce({
+      settings: retentionSettings,
+      revision: 5,
+      setting_changes: { agent_log_retention: retentionChange },
+    })
+    .mockResolvedValueOnce({
+      settings: visitorSettings,
+      revision: 6,
+      setting_changes: { agent_log_retention: retentionChange, visitor_sandboxes: visitorChange },
+    });
+  render(<PlatformSettings client={client} canReadAudit />);
+
+  const retention = await screen.findByRole('region', { name: 'Agent log retention' });
+  const visitor = screen.getByRole('region', { name: 'Visitor Sandboxes' });
+  const idle = screen.getByRole('region', { name: 'Idle threshold' });
+  const save = screen.getByRole('button', { name: 'Save settings' });
+
+  await user.click(within(retention).getByRole('button', { name: 'Edit Agent log retention' }));
+  const days = within(retention).getByRole('spinbutton');
+  await user.clear(days);
+  await user.type(days, '42');
+  await user.click(save);
+
+  expect(await within(retention).findByText('42 days')).toBeVisible();
+  expect(within(retention).getByText(/Last changed by Test administrator/)).toBeVisible();
+  expect(retention.querySelector('time')).toHaveAttribute('datetime', retentionChange.at);
+  expect(within(visitor).getByText('Last change not recorded')).toBeVisible();
+
+  await user.click(within(visitor).getByRole('button', { name: 'Edit Visitor Sandboxes' }));
+  const limit = within(visitor).getByRole('spinbutton');
+  await user.clear(limit);
+  await user.type(limit, '2');
+  await user.click(save);
+
+  expect(await within(visitor).findByText(/Last changed by Second administrator/)).toBeVisible();
+  expect(visitor.querySelector('time')).toHaveAttribute('datetime', visitorChange.at);
+  expect(within(retention).getByText(/Last changed by Test administrator/)).toBeVisible();
+  expect(retention.querySelector('time')).toHaveAttribute('datetime', retentionChange.at);
+  expect(within(idle).getByText('Last change not recorded')).toBeVisible();
+  expect(client.admin.replaceSettings).toHaveBeenNthCalledWith(1, {
+    expected_revision: stored.revision,
+    settings: retentionSettings,
+  });
+  expect(client.admin.replaceSettings).toHaveBeenNthCalledWith(2, {
+    expected_revision: 5,
+    settings: visitorSettings,
+  });
+});

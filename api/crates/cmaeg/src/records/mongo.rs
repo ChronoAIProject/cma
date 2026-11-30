@@ -14,6 +14,8 @@ mod admission_index;
 mod create_fences;
 #[path = "mongo_guarded_admission.rs"]
 mod guarded_admission;
+#[path = "mongo_readiness.rs"]
+mod readiness;
 #[path = "mongo_replica_observation.rs"]
 mod replica_observation;
 #[path = "mongo_replica_retry.rs"]
@@ -23,6 +25,7 @@ mod replicas;
 #[path = "mongo_versions.rs"]
 mod versions;
 pub(crate) use create_fences::{CancelCreate, CreateConnectionClaim, CreateFenceIdentity};
+pub(crate) use readiness::check_readiness;
 #[path = "mongo_create_fences_floor.rs"]
 mod create_fences_floor;
 pub(crate) use create_fences_floor::inspect_migration as inspect_create_fence_floor_migration;
@@ -375,9 +378,12 @@ fn failure(_: mongodb::error::Error) -> RecordError {
 #[path = "mongo_schema.rs"]
 mod schema;
 pub use schema::{guard_migration_required, migrate, role, verify, verify_with_authority};
-pub(crate) use schema::{migration_predecessors, migration_validator};
+pub(crate) use schema::{migration_predecessors, migration_validator_for};
+
 #[path = "mongo_replica_schema.rs"]
 mod replica_schema;
+#[path = "mongo_sender_stop.rs"]
+pub mod sender_stop;
 pub use replica_schema::migrate as migrate_replicas;
 pub(crate) use replica_schema::verify as verify_replicas;
 

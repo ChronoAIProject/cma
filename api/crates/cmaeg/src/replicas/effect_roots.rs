@@ -36,6 +36,7 @@ impl Partitions {
         retained_until: i64,
         value: &impl Serialize,
     ) -> Result<u64, Error> {
+        self.membership.check_admission()?;
         self.store
             .write(
                 id,

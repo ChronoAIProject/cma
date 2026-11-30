@@ -145,3 +145,13 @@
 .message-attachments li > small {
   flex: none;
 }
+
+.message-attachments li > .button {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.message-attachments li > .button > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

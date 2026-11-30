@@ -139,6 +139,8 @@ FLAKY_STEPS = [
   {'name' => 'Merge-queue flaky retry policy', 'id' => 'flaky-retry', 'if' => FLAKY_POLICY_IF, 'working-directory' => '.',
    'env' => {'EVENT_NAME' => '${{ github.event_name }}', 'TRACK' => '${{ inputs.track }}', 'MONGO_SHARD' => '${{ matrix.shard }}'},
    'run' => 'python3 -B .github/scripts/mongo_flaky_retry.py policy'},
+  {'name' => "Install the Web SDK's locked dependencies", 'if' => "matrix.shard == 'isolated'",
+   'working-directory' => '.', 'run' => 'npm ci --prefix web --ignore-scripts --no-audit --no-fund'},
   {'name' => 'Disposable real Mongo persistence contracts', 'id' => 'contracts', 'timeout-minutes' => 75,
    'env' => {'MONGO_SHARD' => '${{ matrix.shard }}', 'CMA_MONGO_FLAKY_RETRIES' => '${{ steps.flaky-retry.outputs.retries }}',
              'CMA_MONGO_FLAKY_REPORT_DIR' => '${{ steps.flaky-retry.outputs.report-dir }}'},

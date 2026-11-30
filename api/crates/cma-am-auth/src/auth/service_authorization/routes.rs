@@ -120,12 +120,15 @@ async fn callback(
     }
     let key = browser_key(&headers)?;
     let id = SecretDigest::identify(ATTEMPT_DOMAIN, &callback.state);
-    let attempt = auth
-        .store
-        .take_login_attempt(&id, &key)
-        .await
-        .map_err(|_| RecoveryError::Unknown)?
-        .ok_or(RecoveryError::Changed)?;
+    let attempt = if auth.retirement_wake_enabled() && callback.code.is_some() {
+        auth.store
+            .take_service_authorization_with_retirement_wake(&id, &key)
+            .await
+    } else {
+        auth.store.take_login_attempt(&id, &key).await
+    }
+    .map_err(|_| RecoveryError::Unknown)?
+    .ok_or(RecoveryError::Changed)?;
     let intent = attempt
         .service_authorization
         .ok_or(RecoveryError::Changed)?;
@@ -144,6 +147,13 @@ async fn callback(
         None => Outcome::Unknown,
     };
     live_session(&auth, &key, &intent.subject).await?;
+    if matches!(outcome, Outcome::ConsentConfirmed) {
+        if let Err(error) = auth.wake_retirement(&intent.subject).await {
+            // The consumed attempt already committed a recovery wake. A
+            // lost acknowledgement here can only delay retirement dispatch.
+            tracing::warn!(%error, "Could not expedite the consented owner's retirement wake");
+        }
+    }
     Ok(outcome.page(&return_to))
 }
 

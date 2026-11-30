@@ -5,6 +5,8 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder as _};
 
 mod capacity_cleanup_tests;
+#[path = "lease_handoff_tests.rs"]
+mod lease_handoff_tests;
 
 #[tokio::test]
 async fn capacity_failure_refreshes_metadata_and_settles_the_same_claim() {

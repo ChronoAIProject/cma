@@ -20,6 +20,7 @@ const selections = [
   ['package(=cmaeg) and kind(lib) and test(~migrations::)', 'only', true],
   ['package(=cmaeg) and kind(lib) and test(~optional_forms_storage)', 'only', true],
   ['package(=cmaeg) and kind(lib) and test(~optional_media_continuation_storage)', 'only', true],
+  ['package(=cmaeg) and kind(lib) and test(=records::mongo::sender_stop::tests::sender_stop_reader_requires_versioned_catalog_and_exact_grants)', 'only', true],
   ['package(=cmaeg) and kind(lib) and test(~transaction_terminal::)', 'only', true],
   ['package(=cmaeg) and kind(lib) and test(~activity::history::mongo_tests::)', 'only', true],
   ['package(=cmaeg) and test(=worker_credentials::mongo::integration_tests::worker_history_cross_client_visibility_append_only_grants_and_cutover_barrier)', 'only', false],
@@ -133,6 +134,7 @@ for (const reuse of [false, true]) {
       const name = `cma-im-mongo-${'ab'.repeat(12)}`;
       assert.equal(created.args[created.args.indexOf('--name')+1], name);
       assert.equal(created.args[created.args.indexOf('--label')+1], `dev.chrono.cma.im-contract=${'ab'.repeat(12)}`);
+      assert.equal(created.args[created.args.indexOf('--ulimit')+1], 'nofile=64000:64000');
       assert.ok(created.args.includes('mongo:8.0.13@sha256:cf340b1e5283843c63eb12999922f20c463ae31285f746d30f05dcc21cd1d47c'));
       assert.match(created.args.at(-1), /--setParameter enableTestCommands=1$/);
       assert.deepEqual(calls.at(-1).args, ['rm', '--force', '--volumes', name]);

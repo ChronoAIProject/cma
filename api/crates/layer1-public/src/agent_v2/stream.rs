@@ -14,12 +14,15 @@ use axum::{
 use layer2_core::{
     agent_ownership::OwnershipToken,
     sandbox::{
+        agent_event_read_diagnostics as read_diagnostics,
         agent_io::{AgentEventKind, AgentMessageRole},
         AgentEventStreamAuthorization, AgentEventStreamHeader, AgentHeadSubscription,
         AgentLiveDelivery, AgentLiveInterruption, AgentLiveSubscription,
     },
+    terminal_observation::{self, Correlation, Outcome, WaitMode},
     AgentId,
 };
+use sha2::{Digest, Sha256};
 use std::{collections::VecDeque, convert::Infallible, time::Duration};
 #[cfg(test)]
 #[path = "stream_reattach_tests.rs"]
@@ -27,6 +30,8 @@ mod reattach_tests;
 #[cfg(test)]
 #[path = "telemetry_tests.rs"]
 mod telemetry_tests;
+#[path = "stream_terminal.rs"]
+mod terminal;
 #[cfg(test)]
 #[path = "stream_tests.rs"]
 mod tests;
@@ -112,6 +117,7 @@ async fn open(
         message_bindings,
         live_timestamps: projection::live_timestamps(&headers),
         tool_output: projection::tool_output(&headers),
+        tool_exit_codes: projection::tool_exit_codes(&headers),
         retained_output: projection::retained_output(&headers),
         external,
         pending: VecDeque::new(),
@@ -128,6 +134,8 @@ async fn open(
         initial_gap: follow,
         discarded_fragments: 0,
         live_batch_needs_validation: false,
+        wait_mode: WaitMode::Absent,
+        release_attempt: None,
         ended: false,
     };
     open.fill().await?;
@@ -139,6 +147,7 @@ pub(super) struct Frame {
     pub event: Event,
     pub live: bool,
     pub fragment: Option<AgentLiveDelivery>,
+    pub terminal: Option<(Correlation, Correlation)>,
 }
 pub(super) struct Following {
     pub state: AgentV2State,
@@ -153,6 +162,7 @@ pub(super) struct Following {
     message_bindings: bool,
     pub live_timestamps: bool,
     tool_output: bool,
+    tool_exit_codes: bool,
     retained_output: bool,
     external: super::external_approval::Preference,
     pub pending: VecDeque<Frame>,
@@ -170,6 +180,8 @@ pub(super) struct Following {
     pub(super) fallback_due: tokio::time::Instant,
     pub(super) needs_catchup: bool,
     release_failed: bool,
+    pub(super) wait_mode: WaitMode,
+    release_attempt: Option<uuid::Uuid>,
 }
 
 impl Following {
@@ -191,6 +203,7 @@ impl Following {
             &self.identity,
             self.tool_output,
             self.retained_output,
+            self.tool_exit_codes,
         )?;
         self.external.project(&mut items)?;
         self.header = window.header;
@@ -206,6 +219,19 @@ impl Following {
             }
             let id = item.cursor.clone();
             let sequence = item.sequence;
+            let terminal = terminal_observation::active().and_then(|_| {
+                let turn = match item.kind.as_ref()? {
+                    AgentEventKind::TurnCompleted { turn_sequence }
+                    | AgentEventKind::TurnFailed { turn_sequence, .. }
+                    | AgentEventKind::TurnCancelled { turn_sequence } => *turn_sequence,
+                    _ => return None,
+                };
+                let agent_id = self.header.id.as_str();
+                Some((
+                    Correlation::durable(agent_id, sequence),
+                    Correlation::turn(agent_id, turn),
+                ))
+            });
             let durable = DurableEvent {
                 agent_id: self.header.id.to_string(),
                 incarnation: self.identity.clone(),
@@ -219,6 +245,7 @@ impl Following {
                 event: Event::default().event("cma.agent.event").id(id).data(body),
                 live: false,
                 fragment: None,
+                terminal,
             });
             self.after = sequence;
         }
@@ -254,6 +281,7 @@ impl Following {
     }
 
     async fn release(&mut self, frame: &Frame) -> bool {
+        let started = frame.terminal.map(|_| tokio::time::Instant::now());
         if self.state.event_wake
             && self
                 .authorization
@@ -261,8 +289,17 @@ impl Following {
                 .is_some_and(|deadline| deadline <= tokio::time::Instant::now())
         {
             self.release_failed = true;
+            self.trace_release(frame, Outcome::IdentityChanged, started);
             return false;
         }
+        self.release_current(frame, started).await
+    }
+
+    async fn release_current(
+        &mut self,
+        frame: &Frame,
+        started: Option<tokio::time::Instant>,
+    ) -> bool {
         if frame.fragment.is_some() {
             if self
                 .state
@@ -308,14 +345,24 @@ impl Following {
             }
             true
         } else {
-            let allowed = self
+            use layer2_core::sandbox::AgentReadError;
+            let result = self
                 .state
                 .reads
                 .validate_event_stream(&self.authorization)
-                .await
-                .is_ok();
-            self.release_failed = !allowed;
-            allowed
+                .await;
+            let outcome = match &result {
+                Ok(()) => Outcome::Ok,
+                Err(AgentReadError::NotFound) => Outcome::TargetChanged,
+                Err(AgentReadError::Forbidden | AgentReadError::Access(_)) => {
+                    Outcome::IdentityChanged
+                }
+                Err(AgentReadError::Unavailable(_)) => Outcome::Unavailable,
+                Err(_) => Outcome::Aborted,
+            };
+            self.trace_release(frame, outcome, started);
+            self.release_failed = result.is_err();
+            result.is_ok()
         }
     }
 
@@ -376,15 +423,15 @@ fn response(open: Following) -> Response {
             if open.ended {
                 return None;
             }
-            let result = if let Some(interruption) = open.interruption.take() {
-                Box::pin(open.reattach(interruption)).await
+            let (result, failure) = if let Some(interruption) = open.interruption.take() {
+                (Box::pin(open.reattach(interruption)).await, None)
             } else if open.state.event_wake
                 && open.follow
                 && open.after == open.header.head
                 && !open.needs_catchup
             {
                 // Keep the nested replay future off the response poll stack.
-                Box::pin(open.wait_for_change()).await
+                read_diagnostics::observe("tail_wait", Box::pin(open.wait_for_change())).await
             } else {
                 if open.after == open.header.head && !open.needs_catchup {
                     let wake = tokio::time::Instant::now() + Duration::from_millis(100);
@@ -395,20 +442,32 @@ fn response(open: Following) -> Response {
                     tokio::time::sleep_until(wake).await;
                 }
                 let poll = Poll::new(Kind::AgentEventsV2);
-                let result = open.fill().await;
-                if result.is_ok() {
+                let outcome = read_diagnostics::observe("event_window", open.fill()).await;
+                if outcome.0.is_ok() {
                     poll.complete(!open.pending.is_empty());
                 }
-                result
+                outcome
             };
             if let Err(error) = result {
-                if open
+                let authorized = open
                     .state
                     .reads
                     .validate_event_stream(&open.authorization)
                     .await
-                    .is_err()
-                {
+                    .is_ok();
+                if let Some(failure) = failure {
+                    tracing::debug!(target: read_diagnostics::TARGET, parent: None,
+                        request_hash = %layer2_core::diagnostic_context::DiagnosticContext::current().request_hash,
+                        agent_sha256 = %format_args!("{:x}", Sha256::digest(open.header.id.as_str())),
+                        after_sequence = open.after,
+                        phase = failure.phase,
+                        cause = failure.cause,
+                        public_code = error.code(),
+                        error_frame_emitted = authorized,
+                        "Agent event stream read failed"
+                    );
+                }
+                if !authorized {
                     return None;
                 }
                 open.pending.clear();

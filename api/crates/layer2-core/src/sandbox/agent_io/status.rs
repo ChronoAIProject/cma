@@ -29,6 +29,8 @@ pub struct CommandStatusView {
     pub observed_cursor: Option<u64>,
     pub delivery: Option<AgentOperationDelivery>,
     pub failure: Option<CommandFailureCode>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub review_required: bool,
 }
 
 /// Authorized projection boundaries from the exact admitted command. The
@@ -77,6 +79,7 @@ impl CommandStatusView {
                         .map(|dispatch| dispatch.delivery)
                 }),
             failure: record.work.failure.as_ref().map(|failure| failure.code),
+            review_required: false,
         }
     }
 }
@@ -94,9 +97,13 @@ impl AgentCommandService {
         if &record.receipt.envelope.command_id != id {
             return Err(CommandLedgerError::Corrupt.into());
         }
-        self.authorized_record(context, credential, record)
-            .await
-            .map(|record| CommandStatusView::from_record(&record))
+        let (record, review_required) = self.authorized_record(context, credential, record).await?;
+        let personal_owner = matches!(&record.receipt.envelope.owner,
+            AgentOwner::Person { subject } if subject == &context.caller.subject);
+        Ok(CommandStatusView {
+            review_required: review_required && personal_owner,
+            ..CommandStatusView::from_record(&record)
+        })
     }
 
     pub async fn command_projection(
@@ -111,7 +118,7 @@ impl AgentCommandService {
         if &record.receipt.envelope.command_id != id {
             return Err(CommandLedgerError::Corrupt.into());
         }
-        let record = self.authorized_record(context, credential, record).await?;
+        let (record, _) = self.authorized_record(context, credential, record).await?;
         Ok(CommandProjectionView {
             status: CommandStatusView::from_record(&record),
             operation_sequence: record
@@ -134,9 +141,11 @@ impl AgentCommandService {
         if record.receipt.response_id.as_ref() != Some(id) {
             return Err(CommandLedgerError::Corrupt.into());
         }
-        self.authorized_record(context, credential, record)
-            .await
-            .map(|record| CommandStatusView::from_record(&record))
+        let (record, review_required) = self.authorized_record(context, credential, record).await?;
+        Ok(CommandStatusView {
+            review_required,
+            ..CommandStatusView::from_record(&record)
+        })
     }
 
     async fn authorized_record(
@@ -144,7 +153,7 @@ impl AgentCommandService {
         context: &CallerContext,
         credential: Option<&str>,
         original: AdmittedAgentCommand,
-    ) -> Result<AdmittedAgentCommand, CommandAdmissionError> {
+    ) -> Result<(AdmittedAgentCommand, bool), CommandAdmissionError> {
         original.validate()?;
         let target = ResourceTarget::Agent {
             agent_id: original.receipt.envelope.agent_id.clone(),
@@ -172,11 +181,11 @@ impl AgentCommandService {
                 &authorized,
                 capability,
                 self.store
-                    .get_command(&original.receipt.envelope.command_id),
+                    .get_command_for_read(&original.receipt.envelope.command_id),
             )
             .await;
         self.fence(&authorized, &target, capability).await?;
-        let current = result??.ok_or(CommandLedgerError::NotFound)?;
+        let (current, review_required) = result??.ok_or(CommandLedgerError::NotFound)?;
         current.validate()?;
         if current.receipt != original.receipt
             || current.key_sha256 != original.key_sha256
@@ -184,6 +193,6 @@ impl AgentCommandService {
         {
             return Err(CommandLedgerError::Corrupt.into());
         }
-        Ok(current)
+        Ok((current, review_required))
     }
 }

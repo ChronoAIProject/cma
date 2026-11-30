@@ -7,6 +7,7 @@ function reading(overview: Locator, label: string) {
 
 export function registerUsageRedesignCases() {
   registerUsageLayoutCases();
+  registerUsageSandboxScopeCases();
   for (const theme of ['dark', 'light']) {
     for (const width of [1440, 390]) {
       test(`LOCAL P5 Usage allocation explanation ${theme} ${width}`, async ({
@@ -155,6 +156,96 @@ export function registerUsageRedesignCases() {
     expect(boundary.writes).toEqual([]);
     expect(boundary.errors).toEqual([]);
   });
+}
+
+function registerUsageSandboxScopeCases() {
+  for (const theme of ['light', 'dark']) {
+    for (const width of [390, 1600]) {
+      test(`LOCAL Usage Sandbox scope fits at ${width}px in ${theme} mode`, async ({
+        page,
+        baseURL,
+      }, info) => {
+        const { boundary, metrics } = await setupUsageRedesign(page, baseURL!, { theme });
+        const name = 'Research Sandbox for weekly planning';
+        const sandbox = { ...metrics.presentationRows![0]!, name };
+        metrics.presentationRows = [sandbox];
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        await page.goto('/usage');
+        await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+        const dialog = page.getByRole('dialog', { name: 'Your usage' });
+        const filters = dialog.getByRole('form', { name: 'Usage filters' });
+        const scope = filters.getByRole('button', {
+          name: 'Sandbox: All my Sandboxes',
+          exact: true,
+        });
+        const apply = filters.getByRole('button', { name: 'Apply usage filters', exact: true });
+        const expectFullLabel = async (button: Locator, name: string) => {
+          const label = button.getByText(name, { exact: true });
+          await expect(label).toBeVisible();
+          const { available, required } = await label.evaluate((node) => ({
+            available: node.clientWidth,
+            required: node.scrollWidth,
+          }));
+          expect(required, `${name} must fit inside its control`).toBeLessThanOrEqual(available);
+        };
+        await expectFullLabel(scope, 'All my Sandboxes');
+        await expectFullLabel(apply, 'Apply filters');
+        await expect(scope).toHaveCSS('height', '44px');
+        await expect(apply).toHaveCSS('height', '44px');
+        const sandboxButton = (await scope.boundingBox())!;
+        const applyButton = (await apply.boundingBox())!;
+        if (width === 390) {
+          expect(applyButton.y).toBeGreaterThanOrEqual(sandboxButton.y + sandboxButton.height);
+        } else {
+          expect(applyButton.y).toBe(sandboxButton.y);
+          expect(applyButton.x).toBeGreaterThanOrEqual(sandboxButton.x + sandboxButton.width);
+        }
+        await filters.screenshot({
+          path: info.outputPath('default-scope.png'),
+          animations: 'disabled',
+        });
+
+        await filters.getByRole('searchbox', { name: 'Sandbox name or ID starts with' }).focus();
+        await page.keyboard.press('Tab');
+        await expect(scope).toBeFocused();
+        await page.keyboard.press('Enter');
+        const search = filters.getByRole('textbox', { name: 'Search sandbox choices' });
+        await expect(search).toBeVisible();
+        await search.press('Escape');
+        await expect(scope).toHaveAttribute('aria-expanded', 'false');
+        await expect(scope).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(apply).toBeFocused();
+
+        await scope.click();
+        await filters.getByRole('button', { name: 'Choose sandbox', exact: true }).click();
+        await page
+          .getByRole('menuitemradio', { name: `${name} (${sandbox.sandbox_id})`, exact: true })
+          .click();
+        const selected = filters.getByRole('button', { name: `Sandbox: ${name}`, exact: true });
+        await expect(selected.getByText(name, { exact: true })).toHaveAttribute('title', name);
+        await expectFullLabel(apply, 'Apply filters');
+        expect(
+          await dialog
+            .locator('.modal__body')
+            .evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
+        ).toBe(true);
+        await filters.screenshot({
+          path: info.outputPath('selected-scope.png'),
+          animations: 'disabled',
+        });
+        if (width === 390) await expectFullLabel(selected, name);
+        await apply.click();
+        await expect
+          .poll(() => metrics.creates.at(-1)?.input.filters?.sandbox_id)
+          .toBe(sandbox.sandbox_id);
+        expect(boundary.errors).toEqual([]);
+        expect(boundary.unexpected).toEqual([]);
+      });
+    }
+  }
 }
 
 function registerUsageLayoutCases() {

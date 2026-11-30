@@ -1,7 +1,7 @@
 //! Durable ports for the control plane that does not admit execution work.
 use super::*;
 use crate::config::BackendFreeConfig;
-use mongodb::Database;
+use mongodb::{bson::doc, Database};
 
 #[path = "account_inventory.rs"]
 mod inventory;

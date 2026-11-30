@@ -212,8 +212,15 @@ async fn semantic_stream(
         .unwrap()
         .command
         .receipt;
-    let response =
-        super::super::stream::open(state, authorization, receipt, None, None, false).await;
+    let response = super::super::stream::open(
+        state,
+        authorization,
+        receipt,
+        None,
+        None,
+        crate::responses::v2::read_cycle::ObservationFailures::new(None, false, None),
+    )
+    .await;
     (f, response)
 }
 

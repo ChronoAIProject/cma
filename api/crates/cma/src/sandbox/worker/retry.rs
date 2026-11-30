@@ -106,13 +106,56 @@ impl SandboxWorker {
         sandbox: &Sandbox,
         failure: &WorkerFailure,
     ) -> Option<&'static str> {
+        if !failure.native_claim_pending {
+            return None;
+        }
+        self.initial_native_retry_class(sandbox)
+    }
+
+    pub(super) fn initial_home_recheck_deadline(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Option<tokio::time::Instant>, layer2_core::sandbox::SandboxStoreError> {
+        use layer2_core::sandbox::store::{ClaimedWork, WorkAuthority};
+        if !self.config.native_home_readiness_recheck_enabled
+            || sandbox.runtime.is_some()
+            || self.initial_native_retry_class(sandbox).is_none()
+            || !sandbox.lifecycle.home.as_ref().is_some_and(|home| {
+                home.receipt.is_none()
+                    && home
+                        .native_pool
+                        .as_ref()
+                        .and_then(|native| native.claim.as_ref())
+                        .is_some_and(|claim| claim.sandbox_name.is_some())
+            })
+        {
+            return Ok(None);
+        }
+        let authorities = WorkAuthority::current()?;
+        let Some(lease) = &sandbox.work.lease else {
+            return Ok(None);
+        };
+        if !authorities.iter().any(|authority| {
+            matches!(authority.claimed(), ClaimedWork::Sandbox(claimed)
+                if claimed.id == sandbox.id && claimed.work.lease.as_ref()
+                    .is_some_and(|captured| captured.holder == lease.holder && captured.fence == lease.fence))
+        }) {
+            return Ok(None);
+        }
+        let deadlines = authorities
+            .iter()
+            .map(WorkAuthority::deadline)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(deadlines.into_iter().min())
+    }
+
+    fn initial_native_retry_class(&self, sandbox: &Sandbox) -> Option<&'static str> {
         use layer2_core::sandbox::{SandboxStatus, SandboxWorkStep};
         let home = sandbox.lifecycle.home.as_deref()?;
         let native = home.native_pool.as_deref()?;
         // Only expected initial readiness can spend this durable retry budget.
         // A transport outage or observed crash must retain the ordinary backoff.
         (self.config.native_create_retry_enabled
-            && failure.native_claim_pending
             && sandbox.status == SandboxStatus::Provisioning
             && sandbox.work.step == SandboxWorkStep::ProvisionRuntime
             && sandbox.work.attempts < 5
