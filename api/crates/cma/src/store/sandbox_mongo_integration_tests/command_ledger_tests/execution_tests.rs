@@ -38,6 +38,7 @@ mod bounded_audit_tests;
 mod bounded_compatibility_tests;
 mod bounded_dispatch_tests;
 mod bounded_fixtures;
+pub(super) use bounded_fixtures::prepare_history as prepare_log_fixture;
 mod bounded_message_tests;
 mod bounded_read_proof_tests;
 mod bounded_receipt_tests;
@@ -506,6 +507,7 @@ mod operation_lookup_tests;
 
 #[path = "runtime_loss_budget_tests.rs"]
 mod runtime_loss_budget;
+pub(super) use runtime_loss_budget::adopt as adopt_log_fixture;
 
 #[path = "budget_execution_tests.rs"]
 mod budget_execution;

@@ -200,6 +200,7 @@ impl Competition<'_> {
                         turn_sequence: agent.conversation.active_turn.unwrap(),
                     },
                     observed_agent_revision: agent.revision,
+                    allow_cancel_output_advance: false,
                     agent_created_at: agent.created_at.clone(),
                     retry_deadline: None,
                 })

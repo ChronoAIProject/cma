@@ -250,12 +250,16 @@ export function TriggerWizard({
   return (
     <section className="trigger-wizard" aria-labelledby="trigger-step-heading">
       <ol className="trigger-steps" aria-label="Publishing steps">
-        {STEP_NAMES.map((name, index) => (
-          <li key={name} aria-current={step === index ? 'step' : undefined}>
-            <span>{index + 1}</span>
-            {name}
-          </li>
-        ))}
+        {STEP_NAMES.map((name, index) => {
+          const current = step === index;
+          return (
+            <li key={name} aria-current={current ? 'step' : undefined}>
+              <span className="trigger-steps__number">{index + 1}</span>
+              {name}
+              {current ? <span className="sr-only"> (current step)</span> : null}
+            </li>
+          );
+        })}
       </ol>
       <h2 id="trigger-step-heading" ref={heading} tabIndex={-1}>
         {STEP_NAMES[step]}
