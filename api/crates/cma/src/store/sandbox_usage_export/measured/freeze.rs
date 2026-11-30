@@ -93,11 +93,6 @@ impl MeasuredInput {
             .filter(|revision| *revision <= i64::MAX as u64)
             .ok_or_else(corrupt)?;
         let event_key = DeterministicKeyTree::new(&self.stream.id, &fact_id, revision);
-        let opening_key = DeterministicKeyTree::new(
-            &self.stream.id,
-            &self.stream.source_epoch,
-            self.stream.capture_start,
-        );
         let manifest = Manifest {
             version: 1,
             retained_from: None,
@@ -117,7 +112,7 @@ impl MeasuredInput {
             bytes,
             result_digest,
             event_id: super::super::payload::billing_id(&event_key, "measured-event", ""),
-            opening_id: super::super::payload::billing_id(&opening_key, "measured-opening", ""),
+            opening_id: super::super::payload::billing_id(&event_key, "measured-opening", ""),
             fact_id,
         })
     }
