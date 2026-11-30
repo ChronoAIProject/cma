@@ -94,8 +94,7 @@ async fn unconfirmed_desktop_runtime_blocks_manual_update() {
     assert_eq!(sandbox, before);
 }
 
-#[tokio::test]
-async fn paused_runtime_advertises_only_an_exact_manual_target() {
+fn paused_runtime_sandbox() -> Sandbox {
     let mut sandbox = native_runtime_update_sandbox(
         stored_sandbox("sbx_paused", "owner", SandboxStatus::Active, 4),
         false,
@@ -115,6 +114,12 @@ async fn paused_runtime_advertises_only_an_exact_manual_target() {
     }
     assert_eq!(sandbox.status, SandboxStatus::Paused);
     sandbox.validate().unwrap();
+    sandbox
+}
+
+#[tokio::test]
+async fn paused_runtime_advertises_only_an_exact_manual_target() {
+    let sandbox = paused_runtime_sandbox();
     let current = sandbox
         .retained_runtime_binding()
         .unwrap()
@@ -137,4 +142,35 @@ async fn paused_runtime_advertises_only_an_exact_manual_target() {
     assert_eq!(view.latest_version, next);
     assert!(view.can_update);
     assert!(view.preserves_home);
+}
+
+#[test]
+fn reviving_runtime_projects_the_pinned_followup_after_release_drift() {
+    use layer2_core::sandbox::SandboxReviveCause;
+
+    let mut sandbox = paused_runtime_sandbox();
+    sandbox
+        .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into())
+        .unwrap();
+    assert_eq!(sandbox.status, SandboxStatus::Reviving);
+    assert!(sandbox.runtime_update_request().is_none());
+    let original = &sandbox.retained_runtime_binding().unwrap().runtime_version;
+    let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let newer = format!("registry.example/runtime@sha256:{}", "c".repeat(64));
+
+    for latest in [&target, &newer] {
+        let service = SandboxRuntimeUpdateService::new(
+            Arc::new(InMemorySandboxStore::default()),
+            latest.clone(),
+        );
+        let view = SandboxRuntimeUpdateView::project(&sandbox, &service, Some(&target));
+        assert_eq!(view.state, SandboxRuntimeUpdateStatus::Queued);
+        assert_eq!(view.current_version.as_deref(), Some(original.as_str()));
+        assert_eq!(view.target_version.as_deref(), Some(target.as_str()));
+        assert_eq!(&view.latest_version, latest);
+        assert!(view.preserves_home);
+        assert!(!view.can_update);
+        assert!(view.retry_target_version.is_none());
+        assert!(view.failure.is_none());
+    }
 }
