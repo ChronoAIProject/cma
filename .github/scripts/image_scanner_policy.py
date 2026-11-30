@@ -16,8 +16,8 @@ APPROVED_CLASSIFICATIONS: dict[str, tuple[str, str]] = {}
 # (content manifest SHA256, authentic SA-01 review SHA256). Remains disabled
 # until the exact catalog and resolver have received that independent verdict.
 APPROVED_CONTENT_POLICY = (
-    "aafd541c0243e1931a0d2387e4de12d71e1c265f6986c78362f3c246b430233a",
-    "6e6a175226dc22d5f681780e10a4b2b5bbc9aac163859d61a4af1fcf9bb6d818",
+    "a1f6fa40bef54662b6d5643608e42780bb860fed20f0e7eb1977a7d94fd8dd33",
+    "d85b11ab254cc55500a33b831693e549b726609df74464e055bd98372585342a",
 )
 PACKAGE_EVIDENCE = Path(".github/scripts/image-package-evidence.json")
 OMARCHY_PACKAGE_EVIDENCE = Path(".github/scripts/image-omarchy-package-evidence.json")

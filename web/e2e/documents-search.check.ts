@@ -2,9 +2,27 @@ import { test, expect, type Page } from '@playwright/test';
 import { LocalDocuments } from './documents.fixture';
 
 const scopes = [
-  { value: 'all', label: 'All', heading: 'Your library' },
-  { value: 'owned', label: 'Yours', heading: 'Your library' },
-  { value: 'shared', label: 'Shared with you', heading: 'Shared documents' },
+  {
+    value: 'all',
+    label: 'All',
+    heading: 'Your library',
+    emptyTitle: 'A place for your next idea',
+    emptyDescription: 'Create a document, or save something your Agent makes.',
+  },
+  {
+    value: 'owned',
+    label: 'Yours',
+    heading: 'Your library',
+    emptyTitle: 'A place for your next idea',
+    emptyDescription: 'Create a document, or save something your Agent makes.',
+  },
+  {
+    value: 'shared',
+    label: 'Shared with you',
+    heading: 'Shared documents',
+    emptyTitle: 'No documents have been shared with you yet',
+    emptyDescription: 'When another owner shares a document with your account, it appears here.',
+  },
 ] as const;
 const reads = (fixture: LocalDocuments) =>
   fixture.reads.filter((read) => read.path === '/api/v1/documents');
@@ -41,7 +59,10 @@ for (const populated of [false, true]) {
         await expect(page.getByText('No matching documents')).toHaveCount(0);
         if (populated)
           await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();
-        else await expect(page.getByText('A place for your next idea')).toBeVisible();
+        else {
+          await expect(page.getByText(scope.emptyTitle)).toBeVisible();
+          await expect(page.getByText(scope.emptyDescription)).toBeVisible();
+        }
       }
       await settled(page);
       expect(lastQuery(fixture).get('scope')).toBe(scope.value);
@@ -116,7 +137,9 @@ test('LOCAL blank-query errors remain errors and Retry recovers the current scop
   await expect(page.getByText('No matching documents')).toBeVisible();
   fixture.registryFailures = 1;
   await page.getByRole('searchbox').fill('   ');
-  await expect(page.getByRole('alert')).toContainText('Artifacts are unavailable');
+  await expect(page.getByRole('alert')).toContainText(
+    'Couldn’t load Artifacts. Check your connection and try again.',
+  );
   await expect(page.getByText('A place for your next idea')).toHaveCount(0);
   await expect(page.getByText('No matching documents')).toHaveCount(0);
   await page.getByRole('searchbox').fill('\u3000\u00a0');

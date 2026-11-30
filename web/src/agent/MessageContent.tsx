@@ -12,6 +12,7 @@ import {
 } from './mediaSources';
 import { CodeBlock, CodeStreamingContext } from './CodeBlock';
 import { remarkLinkSemicolon } from './remarkLinkSemicolon';
+import { streamingCaret } from './streamingCaret';
 import './MessageContent.css';
 
 const components: Components = {
@@ -93,6 +94,22 @@ export const MessageContent = memo(function MessageContent({
         {/* Default HTML handling preserves placeholders and markup as inert text. */}
         <Markdown
           remarkPlugins={[remarkGfm, remarkCjkFriendly, remarkLinkSemicolon]}
+          rehypePlugins={
+            streaming
+              ? [
+                  [
+                    streamingCaret,
+                    (href: string) => {
+                      const path = messageFilePath(href, access?.workingDirectory);
+                      const source = safeHttpUrl(href) ?? (access ? path : undefined);
+                      return (
+                        !inertResources && source !== undefined && Boolean(messageMediaType(source))
+                      );
+                    },
+                  ],
+                ]
+              : undefined
+          }
           components={inertResources ? inertComponents : components}
           urlTransform={(url) =>
             messageFilePath(url, access?.workingDirectory) === undefined

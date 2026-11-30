@@ -2,7 +2,7 @@ use super::*;
 #[path = "agent_completed_tools_tests.rs"]
 mod completed_tools;
 
-fn identity_terminal(agent: &crate::sandbox::Agent) -> ConversationUpdate {
+pub(super) fn identity_terminal(agent: &crate::sandbox::Agent) -> ConversationUpdate {
     ConversationUpdate::TurnEndedForPrompt {
         prompt_id: layer3_adapter::PromptIdentity::new(
             agent.conversation.conversation_id.as_deref().unwrap(),

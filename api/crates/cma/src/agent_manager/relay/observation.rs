@@ -251,25 +251,39 @@ pub(super) async fn route(relay: &Relay, request: Request, next: Next) -> Respon
     let Some(created) = authorized.incarnation() else {
         return trace::refuse(trace.as_ref(), Decision::IncarnationMissing, None, None);
     };
-    let destination = match tokio::time::timeout(
-        Duration::from_secs(5),
-        observation.store.destination(&id, created),
-    )
-    .await
-    {
+    let peer = request.headers().get(PROOF).cloned();
+    let resolve = async {
+        if peer.is_some() {
+            observation.store.peer_destination(&id, created).await
+        } else {
+            observation.store.destination(&id, created).await
+        }
+    };
+    let destination = match tokio::time::timeout(Duration::from_secs(5), resolve).await {
         Ok(Ok(value)) => value,
         _ if snapshot_fallback => {
             return http::retain(control::durable(next, request).await, permit);
         }
-        Ok(Err(_)) => {
-            return trace::refuse(trace.as_ref(), Decision::DestinationUnavailable, None, None);
+        Ok(Err(error)) => {
+            use crate::store::agent_observation::ObservationDestinationError;
+            let reason = match error {
+                ObservationDestinationError::MemberUnavailable => {
+                    Decision::ObservationMemberUnavailable
+                }
+                ObservationDestinationError::Dependency(_) => Decision::DestinationUnavailable,
+            };
+            return trace::refuse(trace.as_ref(), reason, None, None);
         }
         Err(_) => {
             return trace::refuse(trace.as_ref(), Decision::DestinationDeadline, None, None);
         }
     };
     let token = wire_token(&destination);
-    let peer = request.headers().get(PROOF).cloned();
+    if destination.reselected {
+        if let Some(trace) = trace.as_ref() {
+            trace.reselected(&token);
+        }
+    }
     if let Some(raw) = &peer {
         if request.headers().get_all(PROOF).iter().count() != 1 {
             return StatusCode::FORBIDDEN.into_response();

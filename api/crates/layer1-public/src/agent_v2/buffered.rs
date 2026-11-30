@@ -48,6 +48,7 @@ pub(super) async fn page(
         &identity,
         preferences.tool_output,
         preferences.retained_output,
+        preferences.tool_exit_codes,
     )?;
     external.project(&mut items)?;
     // A successful forward window is empty only at its frozen upper bound;
@@ -86,7 +87,7 @@ pub(super) async fn head(
     let identity = cursor::incarnation(&window.header);
     let active_turn = if window.header.active_turn.is_some() {
         Some(
-            projection::items(&window, &identity, false, false)?
+            projection::items(&window, &identity, false, false, false)?
                 .into_iter()
                 .next()
                 .ok_or(Error::History)?,

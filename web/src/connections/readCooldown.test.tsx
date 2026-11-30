@@ -94,7 +94,7 @@ it('does not retain cancellation or permanent access refusal as a retryable obse
   await expect(readWithConnectionCooldown(context, 'alice', signal(), read)).resolves.toBe(ready);
 });
 
-it('keeps the deadline when the opening view remounts or manually retries', async () => {
+it('keeps the deadline across remounts and allows a manual retry after it expires', async () => {
   const context = {};
   const check = vi
     .spyOn(connectionClient, 'check')
@@ -104,15 +104,46 @@ it('keeps the deadline when the opening view remounts or manually retries', asyn
     renderHook(() => useAgentConnectionReadiness('agt_1', 'alice', context, true));
   const first = mount();
   await waitFor(() => expect(first.result.current.error).toBeTruthy());
+  act(() => first.result.current.retry());
+  expect(first.result.current.retryScheduled).toBe(true);
   first.unmount();
   const next = mount();
   await waitFor(() => expect(next.result.current.error).toBeTruthy());
-  act(() => next.result.current.retry());
-  await waitFor(() => expect(next.result.current.error).toBeTruthy());
+  expect(next.result.current.retryScheduled).toBe(false);
   expect(check).toHaveBeenCalledOnce();
-  expect(next.result.current.verified).toBeUndefined();
   now = 45000;
   act(() => next.result.current.retry());
   await waitFor(() => expect(next.result.current.verified).toEqual(ready));
   expect(check).toHaveBeenCalledTimes(2);
+});
+
+it('runs a single requested retry at the original deadline', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const check = vi
+      .spyOn(connectionClient, 'check')
+      .mockRejectedValueOnce(new ConnectionFailure(429, 'rate_limited', 5000))
+      .mockResolvedValue(ready);
+    const context = {};
+    const view = renderHook(() => useAgentConnectionReadiness('agt_1', 'alice', context, true));
+    await act(async () => undefined);
+    expect(view.result.current.error).toBeTruthy();
+    await act(async () => {
+      view.result.current.retry();
+      view.result.current.retry();
+    });
+    expect(view.result.current.retryScheduled).toBe(true);
+    expect(check).toHaveBeenCalledOnce();
+    now = 4999;
+    await act(() => vi.advanceTimersByTimeAsync(4999));
+    expect(check).toHaveBeenCalledOnce();
+    now = 5000;
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(view.result.current.verified).toEqual(ready);
+    expect(view.result.current.retryScheduled).toBe(false);
+    view.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
 });

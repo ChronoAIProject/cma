@@ -2,10 +2,12 @@ use axum::Extension;
 use layer2_core::{sandbox::store::AgentStore, AgentId, RuntimeCapabilities, RuntimeCapability};
 
 use super::Scenario;
-use crate::responses::v2::controls::fixtures::{context, fixture};
+use crate::responses::v2::controls::fixtures::{context, fixture, fixture_with_receipt};
 
 pub(super) async fn scenario(name: &str) -> Option<Scenario> {
     let mode = name.strip_prefix("response_controls_v2_")?;
+    let receipt = mode.strip_prefix("receipt_");
+    let mode = receipt.unwrap_or(mode);
     assert!([
         "owner",
         "foreign",
@@ -15,8 +17,12 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         "stale"
     ]
     .contains(&mode));
-    let f = fixture(mode != "queued").await;
-    if mode == "owner" {
+    let f = if receipt.is_some() {
+        fixture_with_receipt().await
+    } else {
+        fixture(mode != "queued").await
+    };
+    if mode == "owner" && receipt.is_none() {
         crate::responses::v2::controls::fixtures::pending_approval(&f, "approval-contract").await;
     }
     if mode == "unsupported" || mode == "stale" {

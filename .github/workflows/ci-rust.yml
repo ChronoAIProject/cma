@@ -277,6 +277,10 @@ jobs:
           TRACK: "${{ inputs.track }}"
           MONGO_SHARD: "${{ matrix.shard }}"
         run: "python3 -B .github/scripts/mongo_flaky_retry.py policy"
+      - name: "Install the Web SDK's locked dependencies"
+        if: "matrix.shard == 'isolated'"
+        working-directory: "."
+        run: "npm ci --prefix web --ignore-scripts --no-audit --no-fund"
       - name: "Disposable real Mongo persistence contracts"
         id: "contracts"
         timeout-minutes: 75

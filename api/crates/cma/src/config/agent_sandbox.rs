@@ -60,6 +60,10 @@ pub(super) fn from_lookup(
         // pools reconstruct the old policy rather than inheriting this default.
         template_fs_group_change_policy: Some(NativeFsGroupChangePolicy::OnRootMismatch),
         native_claim_guard_enabled: claim_guard_from_lookup(lookup)?,
+        native_resume_placement_enabled: super::features::flag(
+            lookup,
+            "CHRONO_SANDBOX_NATIVE_RESUME_PLACEMENT_ENABLED",
+        )?,
         runtime_startup_breaker_enabled: startup_breaker_from_lookup(lookup)?,
         control_key,
     };

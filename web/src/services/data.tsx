@@ -75,7 +75,14 @@ export function PageStatus({
     <>
       {busy ? <SkeletonRows label="Loading" /> : null}
       {error ? (
-        <Alert tone="error" actions={<Button onClick={retry}>Try again</Button>}>
+        <Alert
+          tone="error"
+          actions={
+            <Button disabled={busy} onClick={retry}>
+              Try again
+            </Button>
+          }
+        >
           {error}
         </Alert>
       ) : null}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { AdminSandboxDetail, SandboxEvent } from '@cma/client';
 import { Button } from '../ui/Button';
 import { IconRefreshOutline16 } from '../ui/icons';
@@ -27,6 +27,7 @@ export function SandboxDetail({
   const [after, setAfter] = useState(0);
   const [alwaysOnBusy, setAlwaysOnBusy] = useState(false);
   const [alwaysOnError, setAlwaysOnError] = useState<string>();
+  const alwaysOnNoteId = useId();
   useEffect(() => {
     const controller = new AbortController();
     Promise.all([
@@ -44,6 +45,9 @@ export function SandboxDetail({
     return () => controller.abort();
   }, [client, id, after, reload]);
   const detail = state.detail;
+  const alwaysOnTerminal =
+    detail !== undefined &&
+    (detail.sandbox.status === 'retiring' || detail.sandbox.status === 'retired');
   return (
     <Modal open title="Sandbox details" description={detail?.sandbox.name} onClose={onClose}>
       <div className="operator-detail">
@@ -55,6 +59,7 @@ export function SandboxDetail({
           icon={<IconRefreshOutline16 />}
           onClick={() => {
             setState((previous) => ({ ...previous, loading: true, error: undefined }));
+            setAlwaysOnError(undefined);
             setReload((value) => value + 1);
           }}
         />
@@ -92,8 +97,10 @@ export function SandboxDetail({
                     <input
                       type="checkbox"
                       checked={detail.sandbox.profile.always_on === true}
-                      disabled={alwaysOnBusy || state.loading}
+                      disabled={alwaysOnBusy || state.loading || alwaysOnTerminal}
+                      aria-describedby={alwaysOnTerminal ? alwaysOnNoteId : undefined}
                       onChange={(event) => {
+                        if (alwaysOnTerminal) return;
                         const value = event.target.checked;
                         setAlwaysOnBusy(true);
                         setAlwaysOnError(undefined);
@@ -135,6 +142,13 @@ export function SandboxDetail({
                     />
                     Keep this Sandbox running when automatic pause is enabled
                   </label>
+                  {alwaysOnTerminal ? (
+                    <p id={alwaysOnNoteId} className="operator-notice">
+                      {detail.sandbox.status === 'retiring'
+                        ? 'Automatic pause no longer applies while this Sandbox is retiring.'
+                        : 'Automatic pause no longer applies to a retired Sandbox.'}
+                    </p>
+                  ) : null}
                   {alwaysOnError === undefined ? null : <p role="alert">{alwaysOnError}</p>}
                 </dd>
                 <dt>Created</dt>

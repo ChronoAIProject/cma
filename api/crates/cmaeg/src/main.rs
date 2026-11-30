@@ -128,6 +128,8 @@ fn main() {
         | "--print-media-continuations-migration-role"
         | "--migrate-whatsapp-forms"
         | "--print-whatsapp-forms-runtime-role"
+        | "--print-sender-stop-runtime-role"
+        | "--print-sender-stop-migration-role"
         | "--print-whatsapp-forms-migration-role")] => run_database_command(command),
         ["--import-legacy-records", path] => run_import(path),
         ["--attest-owner-key-cutover", release, "--all-writers-drained"] => {
@@ -334,6 +336,11 @@ fn run_database_command(command: &str) {
                 )
             } else if command.contains("whatsapp-forms") {
                 cmaeg::records::mongo::whatsapp_flows_role(
+                    &database,
+                    command.ends_with("migration-role"),
+                )
+            } else if command.contains("sender-stop") {
+                cmaeg::records::mongo::sender_stop::role(
                     &database,
                     command.ends_with("migration-role"),
                 )

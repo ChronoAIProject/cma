@@ -1,0 +1,42 @@
+import type { AgentStatus } from '../api/types';
+import { sandboxChildStatus } from '../sandbox/lifecycle';
+import type { SandboxStatusObservation } from '../sandbox/presentation';
+import { currentExternalApproval } from './externalApproval';
+import type { ConversationState } from './model';
+
+export type TurnAvailability = 'available' | 'unconfirmed' | 'covered';
+export type TurnStatus = 'activity' | 'unconfirmed' | 'stopping' | 'covered';
+
+export function turnStatus(
+  conversation: ConversationState,
+  availability: TurnAvailability = 'available',
+  stopping = false,
+): TurnStatus {
+  const runId = conversation.activeRunId;
+  if (runId === undefined || availability === 'covered' || conversation.turnOutcomes?.[runId])
+    return 'covered';
+  if (
+    currentExternalApproval(conversation) ||
+    conversation.recovery.some(
+      (notice) => notice.runId === runId && notice.clearsOn !== undefined,
+    ) ||
+    conversation.approvals.some(
+      (item) => item.source !== 'external' && item.runId === runId && item.decision === undefined,
+    )
+  )
+    return 'covered';
+  if (stopping && availability === 'available') return 'stopping';
+  return availability === 'unconfirmed' ? 'unconfirmed' : 'activity';
+}
+
+export function ownerTurnAvailability(
+  sandbox: SandboxStatusObservation,
+  status: AgentStatus,
+  alreadyExplained: boolean,
+  unconfirmed: boolean,
+): TurnAvailability {
+  const effective = sandboxChildStatus(sandbox, status);
+  if (alreadyExplained || !['ready', 'working', 'waiting_approval'].includes(effective))
+    return 'covered';
+  return unconfirmed || effective === 'waiting_approval' ? 'unconfirmed' : 'available';
+}

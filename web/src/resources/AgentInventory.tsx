@@ -9,6 +9,7 @@ import type {
 } from '@cma/client';
 import type { ResourceViewsClient } from './client';
 import { useAuthorizedRead } from './useAuthorizedRead';
+import { useAgentInventoryRefresh } from './AgentInventoryRefresh';
 import { creationLabels } from '../agent/provenance';
 import { statusLabel } from '../vocabulary/status';
 import { Button } from '../ui/Button';
@@ -105,6 +106,8 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
     [client, options, cursor],
   );
   const inventory = useAuthorizedRead(read);
+  const scope = scopeValue(organization, shared);
+  const refresh = useAgentInventoryRefresh(scope, inventory.reload);
   const readChoices = useMemo(
     () => async (signal: AbortSignal) => ({
       value: (await client.resourceAccess.organizations({ signal })).items,
@@ -135,7 +138,7 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
     client,
     'agent',
     page?.items.map((row) => row.agent_id) ?? [],
-    scopeValue(organization, shared),
+    scope,
   );
   return (
     <section className="agent-inventory" aria-labelledby="inventory-title">
@@ -152,12 +155,12 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
           title="Agents"
           headingId="inventory-title"
           description="Find an Agent by how it was created, what it is doing now, or whether it is linked to a chat channel."
-          actions={<Button onClick={inventory.reload}>Refresh</Button>}
+          actions={<Button onClick={refresh}>Refresh</Button>}
         />
         <div className="agent-inventory__filters">
           <Picker
             label="Resource scope"
-            value={scopeValue(organization, shared)}
+            value={scope}
             options={scopes}
             onChange={(value) => onNavigate(scopeRoute(value))}
           />
@@ -211,7 +214,7 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
         {inventory.state.status === 'error' ? (
           <div role="alert">
             <p>{inventory.state.message}</p>
-            <Button onClick={inventory.reload}>Try again</Button>
+            <Button onClick={refresh}>Try again</Button>
           </div>
         ) : null}
         {page === undefined ? null : (
@@ -223,42 +226,53 @@ function Inventory({ client, organization, shared, onNavigate }: Props) {
                   : 'No matches on this page. Continue to check the next page.'}
               </p>
             ) : (
-              <ul className="agent-inventory__rows" aria-label="Agents in this scope">
-                {page.items.map((row) => {
-                  const route: AppRoute = { kind: 'agent', agentId: row.agent_id };
-                  return (
-                    <li key={row.agent_id}>
-                      <a
-                        href={routePath(route)}
-                        onClick={(event) => {
-                          if (
-                            event.button !== 0 ||
-                            event.metaKey ||
-                            event.ctrlKey ||
-                            event.shiftKey ||
-                            event.altKey
-                          )
-                            return;
-                          event.preventDefault();
-                          onNavigate(route);
-                        }}
-                      >
-                        {row.title?.trim() || 'Untitled agent'}
-                      </a>
-                      <ResourceAccessSummary
-                        className="agent-inventory__access"
-                        value={accessSummaries.get(row.agent_id)}
-                      />
-                      <span>{statusLabel(row.status)}</span>
-                      <span>{creationLabels[row.creation_origin]}</span>
-                      <span>{channelLabel(row.channel_usage)}</span>
-                      <time dateTime={row.created_at}>
-                        {new Date(row.created_at).toLocaleDateString()}
-                      </time>
-                    </li>
-                  );
-                })}
-              </ul>
+              <>
+                {accessSummaries.pending ? (
+                  <p className="sr-only" role="status">
+                    Checking Agent access…
+                  </p>
+                ) : null}
+                <ul
+                  className="agent-inventory__rows"
+                  aria-label="Agents in this scope"
+                  aria-busy={accessSummaries.pending || undefined}
+                >
+                  {page.items.map((row) => {
+                    const route: AppRoute = { kind: 'agent', agentId: row.agent_id };
+                    return (
+                      <li key={row.agent_id}>
+                        <a
+                          href={routePath(route)}
+                          onClick={(event) => {
+                            if (
+                              event.button !== 0 ||
+                              event.metaKey ||
+                              event.ctrlKey ||
+                              event.shiftKey ||
+                              event.altKey
+                            )
+                              return;
+                            event.preventDefault();
+                            onNavigate(route);
+                          }}
+                        >
+                          {row.title?.trim() || 'Untitled agent'}
+                        </a>
+                        <ResourceAccessSummary
+                          className="agent-inventory__access"
+                          value={accessSummaries.get(row.agent_id)}
+                        />
+                        <span>{statusLabel(row.status)}</span>
+                        <span>{creationLabels[row.creation_origin]}</span>
+                        <span>{channelLabel(row.channel_usage)}</span>
+                        <time dateTime={row.created_at}>
+                          {new Date(row.created_at).toLocaleDateString()}
+                        </time>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
             )}
             <nav className="agent-inventory__pages" aria-label="Agent inventory pages">
               <Button
