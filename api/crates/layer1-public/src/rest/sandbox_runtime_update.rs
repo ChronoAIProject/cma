@@ -21,6 +21,7 @@ use utoipa::ToSchema;
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateSandboxRuntimeRequest {
+    /// Exact image from `latest_version` for Update or `retry_target_version` for Retry.
     pub target_version: String,
 }
 
