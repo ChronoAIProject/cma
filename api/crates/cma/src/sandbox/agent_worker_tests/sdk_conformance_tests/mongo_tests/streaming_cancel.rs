@@ -1,5 +1,6 @@
 use super::super::cancellation_tests::cancel;
 use super::*;
+use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder};
 use layer3_adapter::{ContentBlock, ContentChunk, MessageId, SessionUpdate};
 
