@@ -46,7 +46,7 @@ interface AppFrameProps {
         readonly onNavigate: () => void;
       }) => ReactNode);
   readonly center: ReactNode;
-  readonly mainContentId?: string;
+  readonly mainContent?: { readonly id: string; readonly path?: string };
   /** Always rendered. A closed details column is zero-wide, never unmounted. */
   readonly details?: ReactNode;
   /** Whether the details column is asked for. */
@@ -78,7 +78,7 @@ interface AppFrameProps {
 export function AppFrame({
   sidebar,
   center,
-  mainContentId,
+  mainContent,
   details,
   detailsOpen,
   detailsExpanded = false,
@@ -319,14 +319,24 @@ export function AppFrame({
         {effectiveSidebarCollapsed ? 'Show navigation' : 'Hide navigation'}
       </button>
     ) : null;
+  // Keep the destination explicit when the Agent changes within this document.
   const skipLink =
-    mainContentId && !detailsModal ? (
+    mainContent && !detailsModal ? (
       <a
         className="frame__skip-link sr-only"
-        href={`#${mainContentId}`}
+        href={`${mainContent.path ?? ''}#${mainContent.id}`}
         onClick={(event) => {
+          if (
+            event.defaultPrevented ||
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          )
+            return;
           const main = frameRef.current?.querySelector<HTMLElement>(
-            `#${CSS.escape(mainContentId)}`,
+            `#${CSS.escape(mainContent.id)}`,
           );
           if (!main) return;
           event.preventDefault();
