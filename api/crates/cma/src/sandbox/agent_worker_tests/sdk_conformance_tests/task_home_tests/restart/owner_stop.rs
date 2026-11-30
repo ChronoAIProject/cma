@@ -145,7 +145,7 @@ async fn exercise_owner_stop_restart(
     let operations = AgentOperationService::new(store.clone(), harness.registry.clone());
     let mut config =
         AgentWorkerConfig::new("agent-worker", DEPLOYMENT_ID).with_ownership(coordinator.clone());
-    config.owner_stop_settlement_enabled = !historical;
+    config.stop_settlement.owner = !historical;
     harness.worker = AgentWorker::new(
         AgentWorkerDependencies {
             store: store.clone(),

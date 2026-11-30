@@ -130,6 +130,7 @@ pub(crate) struct FeatureFlags {
     pub reopen_output_refusal_enabled: bool,
     pub cleanup_continuation_enabled: bool,
     pub owner_stop_settlement_enabled: bool,
+    pub workspace_removal_turn_settlement_enabled: bool,
     pub owner_agent_restart_enabled: bool,
     pub agent_log_scan_cooperative_enabled: bool,
     pub retained_context_lookup: bool,

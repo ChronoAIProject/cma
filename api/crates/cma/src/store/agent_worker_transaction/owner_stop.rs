@@ -1,7 +1,7 @@
 use super::*;
 use layer2_core::sandbox::AgentLogKind;
 
-fn interrupts_turn(mutation: &AgentWorkMutation) -> bool {
+pub(super) fn interrupts_turn(mutation: &AgentWorkMutation) -> bool {
     matches!(
         mutation.agent_logs.first(),
         Some(AgentLogKind::TurnInterrupted { .. })

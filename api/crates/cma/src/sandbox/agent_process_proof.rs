@@ -1,14 +1,33 @@
 //! Read-only proof of the retained process before owner Stop settlement or restart.
 use layer2_core::sandbox::{
     store::AgentRestartSource, Agent, AgentWorkReceipt, AgentWorkStep, Sandbox, SandboxStatus,
-    Workspace, WorkspaceStatus, Worktree,
+    Workspace, WorkspaceStatus, WorkspaceWorkStep, Worktree,
 };
 use layer2_core::seconds_from_rfc3339;
 use layer3_adapter::wire::AgentProcessCloseProof;
 use layer3_adapter::{AdapterError, RuntimeHandle, SandboxAdapter};
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct StopSettlement {
+    pub owner: bool,
+    pub workspace_removal: bool,
+}
+
+impl StopSettlement {
+    pub(super) fn purpose(self, workspace: &Workspace) -> Option<CloseProofPurpose> {
+        match workspace.status {
+            WorkspaceStatus::Ready if self.owner => Some(CloseProofPurpose::SettleStop),
+            WorkspaceStatus::Removing if self.workspace_removal => {
+                Some(CloseProofPurpose::SettleWorkspaceRemoval)
+            }
+            _ => None,
+        }
+    }
+}
+
 pub(super) enum CloseProofPurpose {
     SettleStop,
+    SettleWorkspaceRemoval,
     AdmitRestart,
 }
 
@@ -32,11 +51,20 @@ pub(super) async fn prove_closed(
     runtime: &RuntimeHandle,
     purpose: CloseProofPurpose,
 ) -> Result<AgentRestartSource, CloseProofError> {
+    let workspace_allows_proof = match purpose {
+        CloseProofPurpose::SettleWorkspaceRemoval => {
+            workspace.status == WorkspaceStatus::Removing
+                && workspace.work.step == WorkspaceWorkStep::Remove
+        }
+        CloseProofPurpose::SettleStop | CloseProofPurpose::AdmitRestart => {
+            workspace.status == WorkspaceStatus::Ready
+        }
+    };
     if sandbox.id != agent.sandbox_id
         || sandbox.owner != agent.owner
         || sandbox.status != SandboxStatus::Active
         || sandbox.lifecycle.operation.is_some()
-        || workspace.status != WorkspaceStatus::Ready
+        || !workspace_allows_proof
         || workspace.id != agent.workspace_id
         || workspace.sandbox_id != sandbox.id
         || workspace.owner != agent.owner
@@ -74,7 +102,9 @@ pub(super) async fn prove_closed(
         .into());
     }
     let identity = match purpose {
-        CloseProofPurpose::SettleStop => status.ready_process_identity()?,
+        CloseProofPurpose::SettleStop | CloseProofPurpose::SettleWorkspaceRemoval => {
+            status.ready_process_identity()?
+        }
         CloseProofPurpose::AdmitRestart => status.restart_runtime()?,
     };
     let proof = AgentProcessCloseProof {
