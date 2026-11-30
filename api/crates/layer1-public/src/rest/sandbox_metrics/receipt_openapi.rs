@@ -60,6 +60,10 @@ pub(super) fn extend(paths: &mut Map<String, Value>, schemas: &mut Value) {
         "schema_version":{"type":"integer","const":1},
         "receipt":nullable(reference("UsageReceipt"))
     }));
+    let retry_after = json!({
+        "Retry-After": { "description": "Retry after 2 seconds", "schema": { "type": "integer", "minimum": 0 } }
+    });
+    let problem = json!({"application/problem+json":{"schema":reference("ProblemDocument")}});
     for (prefix, principal) in [("/api/v1/usage", "owner"), ("/api/v1/admin/usage", "admin")] {
         paths.insert(format!("{prefix}/metrics/receipts/sandboxes/{{sandbox}}"), json!({"get":{
             "operationId":format!("{principal}UsageReceipt"),
@@ -77,8 +81,9 @@ pub(super) fn extend(paths: &mut Map<String, Value>, schemas: &mut Value) {
                 "401":{"description":"Authentication required"},
                 "403":{"description":"Reporting capability required"},
                 "404":{"description":"Sandbox usage inaccessible"},
+                "429":{"description":"reporting_budget_exceeded. The reporting budget is exhausted.","headers":retry_after,"content":problem},
                 "501":{"description":"Usage receipts are disabled"},
-                "503":{"description":"Usage evidence temporarily unavailable"}
+                "503":{"description":"Usage evidence temporarily unavailable","headers":retry_after,"content":problem}
             }
         }}));
     }
