@@ -63,18 +63,26 @@ fn validate_hmac_references(
             ..
         } = source
         {
-            let old = current.and_then(|old| old.sources.get(index));
-            if !matches!(old, Some(Source::Custom { auth: CustomAuth::Hmac { key_id: id }, .. }) if id == key_id)
-            {
+            // A channel has at most one Custom source, even when it moves in the list.
+            let retained = current.is_some_and(|old| old.sources.iter().any(|source| {
+                matches!(source, Source::Custom { auth: CustomAuth::Hmac { key_id: id }, .. } if id == key_id)
+            }));
+            if !retained {
                 validate_hmac_id(key_id, format!("/sources/{index}/auth/key_id"))?;
             }
         }
     }
+    let mut saved_webhooks: Vec<_> = current
+        .into_iter()
+        .flat_map(|old| &old.reply.sinks)
+        .filter(|sink| matches!(sink, Sink::ResultWebhook { .. }))
+        .collect();
     for (index, sink) in sinks.iter().enumerate() {
         if let Sink::ResultWebhook { hmac_key_id, .. } = sink {
-            let old = current.and_then(|old| old.reply.sinks.get(index));
-            if !matches!(old, Some(Sink::ResultWebhook { hmac_key_id: id, .. }) if id == hmac_key_id)
-            {
+            // One saved destination permits one occurrence of the exact URL and key ID.
+            if let Some(saved) = saved_webhooks.iter().position(|old| *old == sink) {
+                saved_webhooks.swap_remove(saved);
+            } else {
                 validate_hmac_id(hmac_key_id, format!("/reply/sinks/{index}/hmac_key_id"))?;
             }
         }

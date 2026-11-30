@@ -175,6 +175,27 @@ describe('credential references (#3201)', () => {
 });
 
 describe('result webhook destination references (#4755)', () => {
+  it('preserves only the saved occurrences of an exact legacy URL and key', () => {
+    const legacy = webhook(' old');
+    const saved = { reply: { sinks: [{ type: 'sync' }, legacy] } };
+    const withSinks = (...sinks: Fields[]) => ({ reply: { sinks } });
+    expect(() => validateHmacCredentials(withSinks(legacy), {}, false, saved)).not.toThrow();
+    expect(() => validateHmacCredentials(withSinks(legacy, legacy), {}, false, saved)).toThrow(
+      '/reply/sinks/1/hmac_key_id',
+    );
+    expect(() =>
+      validateHmacCredentials(
+        withSinks({ ...legacy, url: 'https://example.test/new' }),
+        {},
+        false,
+        saved,
+      ),
+    ).toThrow('/reply/sinks/0/hmac_key_id');
+    expect(() =>
+      validateHmacCredentials(withSinks(legacy), { replace_hmac: true }, false, saved),
+    ).toThrow('/reply/sinks/0/hmac_key_id');
+  });
+
   it('refuses a missing or mismatched result webhook key ID on create and replacement without exposing secrets', () => {
     for (const create of [true, false]) {
       const values = { ...credentials, replace_hmac: !create };

@@ -82,6 +82,77 @@ fn stored_whitespace_hmac_references_can_be_retained_or_corrected() {
     check(&draft).unwrap();
 }
 
+#[test]
+fn update_keeps_legacy_hmac_references_when_sources_and_destinations_move() {
+    use super::{build_update, ChannelUpdateRequest};
+    use serde_json::json;
+
+    let mut fixture = routed();
+    fixture["routing"] = serde_json::Value::Null;
+    fixture["secrets"]["consumer_keys"] = json!([]);
+    let mut saved = definition(fixture);
+    let custom = json!({"type":"custom","auth":{"type":"hmac","key_id":" legacy"}});
+    let telegram = json!({"type":"telegram","bot_id":"123","admission":{"type":"all"}});
+    let webhook = json!({
+        "type":"result_webhook","url":"https://example.test/result","hmac_key_id":" legacy"
+    });
+    saved.sources = serde_json::from_value(json!([telegram, custom])).unwrap();
+    saved.reply.sinks = serde_json::from_value(json!([{"type":"sync"}, webhook])).unwrap();
+    saved.secrets.hmac_secrets = vec![(" legacy".into(), Secret::new("Zml4dHVyZQ=="))];
+    saved.secrets.telegram_bot_token = Some(Secret::new(["123", "fixture-bot"].join(":")));
+    saved.secrets.telegram_webhook_secret = Some(Secret::new("fixture-webhook"));
+    saved.validate().unwrap();
+
+    let body = json!({
+        "schema_version":saved.schema_version,"name":"Edited name","profile":saved.profile,
+        "provider":{"slug":saved.provider.slug},"sources":[telegram,custom],
+        "partition":saved.partition,"reply":saved.reply,"expected_version":saved.version
+    });
+    let update = |body| {
+        let request: ChannelUpdateRequest = serde_json::from_value(body).unwrap();
+        build_update(&request, &saved, WriteFlags::default())
+    };
+    update(body.clone()).unwrap();
+    for sources in [json!([custom]), json!([custom, telegram])] {
+        for sinks in [json!([webhook]), json!([webhook, {"type":"sync"}])] {
+            let mut moved = body.clone();
+            moved["sources"] = sources.clone();
+            moved["reply"]["sinks"] = sinks.clone();
+            update(moved).unwrap();
+        }
+    }
+    let mut changed_source = body.clone();
+    changed_source["sources"][1]["auth"]["key_id"] = " changed".into();
+    changed_source["credentials"] = json!({
+        "hmac_secrets":[{"key_id":" legacy","secret":"Zml4dHVyZQ=="},{"key_id":" changed","secret":"Zml4dHVyZQ=="}]
+    });
+    assert_eq!(
+        update(changed_source).unwrap_err().pointer,
+        "/sources/1/auth/key_id"
+    );
+    for (sinks, index) in [
+        (json!([webhook, webhook]), 1),
+        (
+            json!([{"type":"result_webhook","url":"https://example.test/new","hmac_key_id":" legacy"}]),
+            0,
+        ),
+        (
+            json!([{"type":"result_webhook","url":"https://example.test/result","hmac_key_id":" changed"}]),
+            0,
+        ),
+    ] {
+        let mut changed = body.clone();
+        changed["reply"]["sinks"] = sinks;
+        changed["credentials"] = json!({
+            "hmac_secrets":[{"key_id":" legacy","secret":"Zml4dHVyZQ=="},{"key_id":" changed","secret":"Zml4dHVyZQ=="}]
+        });
+        assert_eq!(
+            update(changed).unwrap_err().pointer,
+            format!("/reply/sinks/{index}/hmac_key_id")
+        );
+    }
+}
+
 /// Validate as a writer behind the multi-consumer flag would; with the flag
 /// off the write gate refuses every routed write before these checks run.
 fn check(definition: &ChannelDefinition) -> Result<(), ValidationError> {

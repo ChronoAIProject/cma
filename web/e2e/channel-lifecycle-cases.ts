@@ -86,7 +86,18 @@ export function registerChannelUpdateRecoveryCases() {
         await page.setViewportSize({ width, height: 1000 });
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
         await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
-        const { state } = await setup(page, baseURL!, record(true));
+        const initial = record(true);
+        const webhook = {
+          type: 'result_webhook',
+          url: 'https://example.test/result',
+          hmac_key_id: ' legacy',
+        };
+        initial.definition.reply = {
+          auto_final: true,
+          ack_after_ms: 0,
+          sinks: [{ type: 'sync' }, webhook],
+        };
+        const { state } = await setup(page, baseURL!, initial);
         await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
         const attempts: { body: string | null; key?: string }[] = [];
         let commits = 0;
@@ -100,7 +111,11 @@ export function registerChannelUpdateRecoveryCases() {
             state.row = {
               ...state.row,
               version: state.row.version + 1,
-              definition: { ...state.row.definition, name: 'Confirmed edit' },
+              definition: {
+                ...state.row.definition,
+                name: 'Confirmed edit',
+                reply: { ...initial.definition.reply, sinks: [webhook] },
+              },
             };
             return route.abort();
           }
@@ -118,6 +133,10 @@ export function registerChannelUpdateRecoveryCases() {
         await page.getByRole('button', { name: /^Channel: Team workspace/ }).click();
         const dialog = page.getByRole('dialog', { name: 'Channel settings' });
         const name = dialog.getByLabel('Channel name', { exact: true });
+        await dialog.getByRole('button', { name: 'Remove destination 1', exact: true }).click();
+        const legacyId = dialog.getByLabel('Destination 1 HMAC key ID', { exact: true });
+        await expect(legacyId).toHaveValue(' legacy');
+        await expect(legacyId).not.toHaveAttribute('aria-invalid', 'true');
         await name.fill('Confirmed edit');
         await dialog.getByRole('button', { name: 'Save channel', exact: true }).click();
         const retry = dialog.getByRole('button', { name: 'Retry same request', exact: true });
@@ -127,6 +146,7 @@ export function registerChannelUpdateRecoveryCases() {
         ).toBeVisible();
         expect(attempts[0]?.key).toBeTruthy();
         expect(attempts[1]).toEqual(attempts[0]);
+        expect(JSON.parse(attempts[0]!.body!).reply.sinks).toEqual([webhook]);
         expect(commits).toBe(1);
         await name.fill('Draft after conflict');
         await dialog.getByRole('button', { name: 'Save channel', exact: true }).click();

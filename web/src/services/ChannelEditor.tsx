@@ -101,6 +101,7 @@ export function ChannelEditor({
   const [busy, setBusy] = useState(false);
   const [edited, setEdited] = useState(false);
   const create = !baseline;
+  const hmacValidation = { draft, value: credentials, create, saved: baseline?.definition };
   const canWrite = useChannelWriteGuard(create || writable);
   const profile = object(draft.profile);
   const model = object(profile.model);
@@ -360,7 +361,7 @@ export function ChannelEditor({
             disabled={!writable || pending !== undefined || busy}
           >
             <ValidationMessageScope value={!pending && !busy ? error : undefined}>
-              <HmacCredentialsScope value={credentials} create={create}>
+              <HmacCredentialsScope {...hmacValidation}>
                 <NodeFields
                   active={active}
                   draft={draft}
