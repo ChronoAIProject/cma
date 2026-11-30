@@ -16,6 +16,17 @@ mod tests {
     };
     use crate::{HomeVolumeMode, HomeVolumeStore};
 
+    #[test]
+    fn cold_pool_audit_id_preserves_the_admitted_key() {
+        let first = "a".repeat(64);
+        let next = "b".repeat(64);
+        let audit = super::audit_id(&first).unwrap();
+        assert_eq!(uuid::Uuid::parse_str(&audit).unwrap().to_string(), audit);
+        assert_eq!(super::audit_id(&first).unwrap(), audit);
+        assert_ne!(super::audit_id(&next).unwrap(), audit);
+        assert!(super::audit_id("unadmitted").is_err());
+    }
+
     #[tokio::test]
     async fn v4_home_release_refuses_absence_for_a_replaced_allocation() {
         let fixture = Fixture::new().await;
@@ -199,10 +210,11 @@ pub(super) async fn send(
     operation: ColdPoolOperation,
     namespace: &str,
     resource_version: &str,
+    dispatch_key: &str,
 ) -> Result<bool> {
     let (name, uid) = operation.name_uid(binding);
     let mutation = ColdPoolMutation {
-        audit_id: Uuid::new_v4().to_string(),
+        audit_id: audit_id(dispatch_key)?,
         operation,
         namespace: namespace.into(),
         path: format!("{}/{name}", api.resource_url()),
@@ -259,6 +271,18 @@ pub(super) async fn send(
         return Err(super::super::api_error(error));
     }
     Ok(accepted)
+}
+
+fn audit_id(dispatch_key: &str) -> Result<String> {
+    if !crate::provider_finality::digest(dispatch_key) {
+        return Err(rejected(
+            "cold pool mutation requires its admitted dispatch key",
+        ));
+    }
+    // The provider requires UUID syntax. Re-encode the recorded action key
+    // while the request carries the exact provider UID and resource version.
+    let name = format!("cma-cold-pool-dispatch:{dispatch_key}");
+    Ok(Uuid::new_v5(&Uuid::NAMESPACE_OID, name.as_bytes()).to_string())
 }
 
 pub(super) fn classify_response(
