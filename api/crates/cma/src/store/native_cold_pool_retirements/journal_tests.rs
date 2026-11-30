@@ -143,6 +143,17 @@ async fn cold_journal_fences_each_wire_send_and_blocks_rollback_on_a_lost_acknow
         .authorize_mutation(&scope, &first, &binding, &pool)
         .await
         .unwrap());
+    let inconclusive = response(504, None);
+    assert!(!store
+        .observe_mutation(&scope, &binding, &pool, inconclusive.clone())
+        .await
+        .unwrap());
+    let mut duplicate_observation = inconclusive.clone();
+    duplicate_observation.body_sha256 = "1".repeat(64);
+    assert!(!store
+        .observe_mutation(&scope, &binding, &pool, duplicate_observation)
+        .await
+        .unwrap());
     expire(&store, &first).await;
     let successor = store.claim_sweep().await.unwrap().unwrap();
     assert!(store
@@ -182,12 +193,31 @@ async fn cold_journal_fences_each_wire_send_and_blocks_rollback_on_a_lost_acknow
     assert_eq!(receipt["attempts"].as_array().unwrap().len(), 2);
     assert_eq!(receipt["attempts"][1]["audit_id"], pool.audit_id);
     assert_eq!(receipt["attempts"][1]["resolution"], "pending");
+    assert_eq!(
+        receipt["attempts"][1]["initial_observation_sha256"],
+        inconclusive.body_sha256
+    );
     assert!(!store
         .authorize_mutation(&scope, &successor, &binding, &template)
         .await
         .unwrap());
     // A late trusted response can attach across takeover without authorizing another send.
+    let mut wrong_request = pool.clone();
+    wrong_request.resource_version = "101".into();
+    wrong_request.body["preconditions"]["resourceVersion"] = json!("101");
+    assert!(!store
+        .observe_mutation(&scope, &binding, &wrong_request, response(200, None))
+        .await
+        .unwrap());
+    assert!(!store
+        .confirm_absence(&scope, &binding, ColdPoolOperation::PoolDelete)
+        .await
+        .unwrap());
     assert!(store
+        .observe_mutation(&scope, &binding, &pool, response(200, None))
+        .await
+        .unwrap());
+    assert!(!store
         .observe_mutation(&scope, &binding, &pool, response(200, None))
         .await
         .unwrap());
@@ -201,11 +231,17 @@ async fn cold_journal_fences_each_wire_send_and_blocks_rollback_on_a_lost_acknow
         .unwrap()
         .get_timestamp("operationTime")
         .unwrap();
-    assert!(store
+    let receipt = store
         .rollback_receipt(&scope, 2, revoked, now)
         .await
-        .unwrap()
-        .clear());
+        .unwrap();
+    assert!(receipt.clear());
+    let receipt = serde_json::to_value(receipt).unwrap();
+    assert_eq!(
+        receipt["attempts"][1]["initial_observation_sha256"],
+        inconclusive.body_sha256
+    );
+    assert_eq!(receipt["attempts"][1]["resolution"], "applied");
     authorization(&db, &scope, 3, "all_eligible").await;
     authorization(&db, &scope, 4, "discovery").await;
     assert!(store

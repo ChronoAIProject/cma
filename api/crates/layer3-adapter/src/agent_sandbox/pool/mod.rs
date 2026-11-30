@@ -79,6 +79,7 @@ pub(super) use runtime::RUNTIME_REQUEST_ANNOTATION;
 pub(super) const API_VERSION: &str = "extensions.agents.x-k8s.io/v1beta1";
 const API_GROUP: &str = "extensions.agents.x-k8s.io";
 const POOL_RESOURCE: &str = "sandboxwarmpools";
+const TEMPLATE_RESOURCE: &str = "sandboxtemplates";
 const DIGEST_ANNOTATION: &str = "cma/native-pool-config";
 const DEFINITION_ANNOTATION: &str = "cma/native-pool-definition";
 
@@ -111,7 +112,7 @@ impl AgentSandboxPools {
         };
         Self {
             admission: None,
-            templates: extensions("SandboxTemplate", "sandboxtemplates"),
+            templates: extensions("SandboxTemplate", TEMPLATE_RESOURCE),
             pools: extensions("SandboxWarmPool", POOL_RESOURCE),
             claims: extensions("SandboxClaim", "sandboxclaims"),
             seeds: resource(

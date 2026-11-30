@@ -261,10 +261,8 @@ impl AgentSandboxPools {
             &version,
         )
         .await?
-            && api
-                .get_opt(&original.name_any())
-                .await
-                .map_err(api_error)?
+            && get_retirement_definition(api, &original.name_any(), operation.resource())
+                .await?
                 .is_none())
     }
 
@@ -334,21 +332,7 @@ impl AgentSandboxPools {
         &self,
         binding: &NativePoolBinding,
     ) -> Result<Option<DynamicObject>> {
-        match self.pools.get(&binding.name).await {
-            Ok(pool) => Ok(Some(pool)),
-            Err(kube::Error::Api(status))
-                if status.code == 404
-                    && status.reason == "NotFound"
-                    && status.details.as_ref().is_some_and(|details| {
-                        details.group == super::API_GROUP
-                            && details.kind == super::POOL_RESOURCE
-                            && details.name == binding.name
-                    }) =>
-            {
-                Ok(None)
-            }
-            Err(error) => Err(api_error(error)),
-        }
+        get_retirement_definition(&self.pools, &binding.name, super::POOL_RESOURCE).await
     }
 
     pub(super) async fn retirement_definitions(
@@ -368,10 +352,14 @@ impl AgentSandboxPools {
         }
         desired_template.metadata.uid = Some(binding.template_uid.clone());
         let (template, pool) = tokio::join!(
-            self.templates.get_opt(&binding.template_name),
+            get_retirement_definition(
+                &self.templates,
+                &binding.template_name,
+                super::TEMPLATE_RESOURCE
+            ),
             self.get_original_retirement_pool(binding)
         );
-        let template = template.map_err(api_error)?;
+        let template = template?;
         if let Some(actual) = &template {
             verify_definition_uid(actual, &binding.template_uid)?;
             verify_definition(actual, &desired_template)?;
@@ -391,6 +379,28 @@ impl AgentSandboxPools {
             }
         }
         Ok((template, pool))
+    }
+}
+
+async fn get_retirement_definition(
+    api: &Api<DynamicObject>,
+    name: &str,
+    resource: &str,
+) -> Result<Option<DynamicObject>> {
+    match api.get(name).await {
+        Ok(definition) => Ok(Some(definition)),
+        Err(kube::Error::Api(status))
+            if status.code == 404
+                && status.reason == "NotFound"
+                && status.details.as_ref().is_some_and(|details| {
+                    details.group == super::API_GROUP
+                        && details.kind == resource
+                        && details.name == name
+                }) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(api_error(error)),
     }
 }
 

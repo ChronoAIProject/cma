@@ -23,10 +23,10 @@ impl ColdPoolOperation {
         }
     }
 
-    fn resource(self) -> &'static str {
+    pub(super) fn resource(self) -> &'static str {
         match self {
-            Self::MarkerPatch | Self::PoolDelete => "sandboxwarmpools",
-            Self::TemplateDelete => "sandboxtemplates",
+            Self::MarkerPatch | Self::PoolDelete => super::POOL_RESOURCE,
+            Self::TemplateDelete => super::TEMPLATE_RESOURCE,
         }
     }
 

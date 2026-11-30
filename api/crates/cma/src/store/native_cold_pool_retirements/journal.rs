@@ -32,6 +32,8 @@ pub(super) struct Attempt {
     pub lease_generation: i64,
     pub settled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_observation: Option<ColdPoolResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response: Option<ColdPoolResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub absence_confirmed_at: Option<DateTime>,
@@ -53,6 +55,14 @@ impl Attempt {
             || self.principal.is_empty()
             || self.lease_owner.is_empty()
             || self.lease_generation <= 0
+            || self
+                .initial_observation
+                .as_ref()
+                .is_some_and(|observation| {
+                    !observation.valid_for(&self.request)
+                        || observation.confirmed_rejection
+                        || observation.accepted(operation)
+                })
         {
             return false;
         }
@@ -67,7 +77,7 @@ impl Attempt {
             None => !self.settled,
             Some(response) if !response.valid_for(&self.request) => false,
             Some(response) if response.confirmed_rejection => self.settled,
-            Some(response) => self.settled == response.accepted(operation),
+            Some(response) => self.settled && response.accepted(operation),
         }
     }
 }
@@ -239,6 +249,7 @@ impl MongoColdPoolRetirements {
             lease_owner: lease.lease_owner.clone(),
             lease_generation: lease.generation,
             settled: false,
+            initial_observation: None,
             response: None,
             absence_confirmed_at: None,
         })
@@ -269,25 +280,31 @@ impl MongoColdPoolRetirements {
             return Err(malformed());
         }
         let accepted = response.accepted(request.operation);
+        let field = if accepted || response.confirmed_rejection {
+            "response"
+        } else {
+            "initial_observation"
+        };
         // A DELETE response alone is provisional, including a foreground 202.
         let settled = response.confirmed_rejection
             || (accepted && request.operation == ColdPoolOperation::MarkerPatch);
+        let receipt = bson::serialize_to_document(&response).map_err(|_| malformed())?;
         let mut update = doc! {"$set": {
-            "mutation_attempts.$.response": bson::serialize_to_document(&response).map_err(|_| malformed())?,
-            "mutation_attempts.$.settled": settled,
+            format!("mutation_attempts.$.{field}"): receipt, "mutation_attempts.$.settled": settled,
         }};
         if settled {
             update.insert("$unset", doc! {"pending_mutation": ""});
         }
         let mut filter = self.journal_filter(scope, binding)?;
         filter.insert("pending_mutation", &request.audit_id);
-        filter.insert(
-            "mutation_attempts",
-            doc! {"$elemMatch": {
-                "request": bson::serialize_to_document(request).map_err(|_| malformed())?,
-                "settled": false, "response": {"$exists": false},
-            }},
-        );
+        let mut attempt = doc! {
+            "request": bson::serialize_to_document(request).map_err(|_| malformed())?,
+            "settled": false, "response": {"$exists": false},
+        };
+        if field == "initial_observation" {
+            attempt.insert(field, doc! {"$exists": false});
+        }
+        filter.insert("mutation_attempts", doc! {"$elemMatch": attempt});
         let result = self
             .rows
             .update_one(filter, update)

@@ -33,6 +33,7 @@ struct AttemptReceipt {
     operation: ColdPoolOperation,
     object_uid: String,
     resolution: &'static str,
+    initial_observation_sha256: Option<String>,
     response_sha256: Option<String>,
     absence_confirmed_at: Option<DateTime>,
 }
@@ -155,6 +156,9 @@ impl MongoColdPoolRetirements {
                         .1
                         .into(),
                     resolution,
+                    initial_observation_sha256: entry
+                        .initial_observation
+                        .map(|response| response.body_sha256),
                     response_sha256: entry.response.map(|response| response.body_sha256),
                     absence_confirmed_at: entry.absence_confirmed_at,
                 });
