@@ -169,6 +169,57 @@ async fn mongo_transition_checks_fence_before_status_and_receipt() {
 }
 
 #[tokio::test]
+async fn mongo_transition_requires_a_scalar_integer_fence() {
+    let Some((coll, mut session)) = fixture().await else {
+        return;
+    };
+    let malformed = [
+        doc! { "_id": "double", STATUS: "reviving", LEASE: { FENCE: 4.0 } },
+        doc! { "_id": "array", STATUS: "reviving", LEASE: { FENCE: [4] } },
+    ];
+    coll.insert_many([
+        malformed[0].clone(),
+        malformed[1].clone(),
+        doc! { "_id": "int32", STATUS: "reviving", LEASE: { FENCE: 4_i32 } },
+        doc! { "_id": "int64", STATUS: "reviving", LEASE: { FENCE: 4_i64 } },
+    ])
+    .await
+    .unwrap();
+
+    session.start_transaction().await.unwrap();
+    let mutation = doc! { "$set": { STATUS: "active" } };
+    for original in &malformed {
+        let id = original.get_str("_id").unwrap();
+        let outcome =
+            transition_with_fence(&coll, &mut session, id, 4, "reviving", mutation.clone()).await;
+        assert!(
+            matches!(outcome, Err(GuardedWriteError::Invalid(_))),
+            "{id}: {outcome:?}"
+        );
+    }
+    for id in ["int32", "int64"] {
+        assert_eq!(
+            transition_with_fence(&coll, &mut session, id, 4, "reviving", mutation.clone())
+                .await
+                .unwrap(),
+            TransitionOutcome::Applied
+        );
+    }
+    session.commit_transaction().await.unwrap();
+
+    for original in malformed {
+        let id = original.get_str("_id").unwrap();
+        let stored = coll.find_one(doc! { "_id": id }).await.unwrap().unwrap();
+        assert_eq!(stored, original);
+    }
+    for id in ["int32", "int64"] {
+        let stored = coll.find_one(doc! { "_id": id }).await.unwrap().unwrap();
+        assert_eq!(stored.get_str(STATUS).unwrap(), "active");
+    }
+    coll.drop().await.unwrap();
+}
+
+#[tokio::test]
 async fn mongo_side_writes_require_current_generation_and_live_status() {
     let Some((coll, mut session)) = fixture().await else {
         return;

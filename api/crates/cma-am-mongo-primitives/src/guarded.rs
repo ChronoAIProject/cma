@@ -8,6 +8,7 @@ use mongodb::{ClientSession, Collection};
 const LEASE: &str = "op_lease";
 const FENCE: &str = "op_fence";
 const FENCE_PATH: &str = "op_lease.op_fence";
+const FENCE_EXPRESSION: &str = "$op_lease.op_fence";
 const GENERATION: &str = "runtime_generation";
 const STATUS: &str = "status";
 const TERMINAL_STATUSES: [&str; 3] = ["retired", "deleted", "removed"];
@@ -173,6 +174,8 @@ pub async fn transition_with_fence(
     let filter = doc! {
         "_id": id,
         FENCE_PATH: expected,
+        // Aggregation $type reports an array as "array" even when it contains integers.
+        "$expr": { "$in": [{ "$type": FENCE_EXPRESSION }, ["int", "long"]] },
         "$and": [doc! { STATUS: expected_status }, nonterminal()],
     };
     let result = coll
