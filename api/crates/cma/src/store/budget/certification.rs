@@ -1,4 +1,3 @@
-use mongodb::bson::Document;
 use serde::{Deserialize, Serialize};
 
 use super::TurnRecord;
@@ -87,9 +86,7 @@ enum BookingSource {
     Conservative,
 }
 
-pub(super) fn present(record: &Document) -> bool {
-    record.contains_key("certification")
-}
+pub(super) use cma_am_spend::has_turn_certification as present;
 
 impl Certification {
     pub(super) fn valid(&self, record: &TurnRecord) -> bool {
