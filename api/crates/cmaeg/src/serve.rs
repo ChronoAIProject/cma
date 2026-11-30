@@ -440,7 +440,9 @@ pub(crate) async fn serve(
             _ = shutdown::wait_for_shutdown_signal() => drain_control.start(),
             _ = drain_control.requested() => {}
         }
-        drop(runtime_switch_worker);
+        if let Some(worker) = runtime_switch_worker {
+            worker.stop().await;
+        }
         let deadline = shutdown::Drain {
             tracker,
             drain_timeout: config.turns.drain,

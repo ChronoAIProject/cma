@@ -3,11 +3,12 @@ use layer2_core::sandbox::HierarchyReadError;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn runtime_policy_refreshes_two_manager_cells_after_a_majority_change() {
+async fn runtime_policy_refreshes_two_manager_cells_and_resumes_after_worker_faults() {
     use crate::{
         runtime_policy::Refresh,
         shutdown::ShutdownCoordinator,
         store::runtime_switches::{schema, MongoRuntimeSwitchStore, SeedPlan},
+        worker_supervision::{panic_next_poll, Workers},
     };
     use cma_runtime_policy::{
         Freshness, RegistryV1, RuntimePolicyReader, RuntimeSwitchKey, Scope, SnapshotCell,
@@ -35,9 +36,15 @@ async fn runtime_policy_refreshes_two_manager_cells_after_a_majority_change() {
     let (_, peer_refresh) = Refresh::compose(db.clone(), peer.clone(), false)
         .await
         .unwrap();
-    let mut workers = ShutdownCoordinator::new();
-    primary_refresh.unwrap().spawn(&mut workers);
-    peer_refresh.unwrap().spawn(&mut workers);
+    let mut primary_shutdown = ShutdownCoordinator::new();
+    let mut peer_shutdown = ShutdownCoordinator::new();
+    let peer_workers = Workers::new();
+    primary_refresh
+        .unwrap()
+        .spawn(&mut primary_shutdown, &Workers::new());
+    peer_refresh
+        .unwrap()
+        .spawn(&mut peer_shutdown, &peer_workers);
     assert_eq!(
         peer.for_operation(Instant::now()).freshness(),
         Freshness::ColdFallback
@@ -99,7 +106,81 @@ async fn runtime_policy_refreshes_two_manager_cells_after_a_majority_change() {
         let projection = cell.event_gateway_projection(Instant::now()).unwrap();
         assert_eq!(projection.version, changed.version);
     }
-    assert_eq!(workers.drain().await, 0);
+    assert_eq!(primary_shutdown.drain().await, 0);
+    let checkpoint = db.collection::<Document>(schema::CHECKPOINTS);
+    let checkpoint_id = doc! { "_id": epoch.to_string() };
+    let checkpoint_revision = || async {
+        checkpoint
+            .find_one(checkpoint_id.clone())
+            .await
+            .unwrap()
+            .and_then(|row| row.get_i64("revision").ok())
+    };
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while checkpoint_revision().await != Some(changed.version.revision.get()) {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the first Activity checkpoint must be durable");
+
+    let refresh = peer_workers.get("runtime_switch_refresh");
+    let projector = peer_workers.get("runtime_switch_activity");
+    panic_next_poll(&refresh);
+    panic_next_poll(&projector);
+    let wait_for_refresh = async {
+        while refresh.snapshot().state != "backoff" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let held = peer.for_operation(Instant::now());
+        assert_eq!(held.freshness(), Freshness::Stale);
+        assert_eq!(held.version(), Some(&changed.version));
+        assert_eq!(held.enabled(key), Some(true));
+    };
+    let wait_for_projector = async {
+        while projector.snapshot().state != "backoff" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::join!(wait_for_refresh, wait_for_projector);
+    })
+    .await
+    .expect("both supervisors must observe the faults");
+
+    let recovered = service
+        .change(
+            &operator,
+            ChangeCommand {
+                expected_epoch: epoch,
+                expected_revision: changed.version.revision,
+                operation_id: Uuid::new_v4(),
+                set: [(key, false)].into_iter().collect(),
+                reset_keys: Vec::new(),
+                reason_code: ReasonCode::Configure,
+                issue_number: None,
+            },
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let policy = peer.for_operation(Instant::now());
+            if policy.version() == Some(&recovered.version)
+                && checkpoint_revision().await == Some(recovered.version.revision.get())
+            {
+                assert_eq!(policy.freshness(), Freshness::Fresh);
+                assert_eq!(policy.enabled(key), Some(false));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("both workers must recover on the original snapshot cell");
+    assert_eq!(peer_shutdown.drain().await, 0);
+    assert_eq!(refresh.snapshot().state, "stopped");
+    assert_eq!(projector.snapshot().state, "stopped");
     db.drop().await.unwrap();
     client.shutdown().await;
 }

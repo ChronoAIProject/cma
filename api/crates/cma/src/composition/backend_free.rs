@@ -30,7 +30,7 @@ pub(crate) async fn serve(config: BackendFreeConfig) -> Result<(), String> {
     tracing::info!(bind = %config.server.bind, "CMA account control plane listening");
     let mut shutdown = crate::shutdown::ShutdownCoordinator::new();
     if let Some(refresh) = refresh {
-        refresh.spawn(&mut shutdown);
+        refresh.spawn(&mut shutdown, &crate::worker_supervision::Workers::new());
     }
     let result = axum::serve(
         listener,

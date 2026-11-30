@@ -255,7 +255,7 @@ async fn activate_and_start_workers(
 fn start_workers(composition: ControlPlaneComposition, shutdown: &mut ShutdownCoordinator) {
     composition::activity::spawn(composition.activity_worker, shutdown);
     if let Some(refresh) = composition.runtime_switch_refresh {
-        refresh.spawn(shutdown);
+        refresh.spawn(shutdown, &composition.workers);
     }
     shutdown.push(
         "read_telemetry",

@@ -1,12 +1,13 @@
 use super::*;
 use crate::{
-    shutdown::{signalled, ShutdownCoordinator},
+    shutdown::ShutdownCoordinator,
     store::runtime_switches::{MongoRuntimeSwitchStore, RuntimeSwitchActivityProjection},
+    worker_supervision::{self, Activity, Workers},
 };
 use axum::Router;
-use futures_util::FutureExt;
 use layer2_core::runtime_switches::{RuntimeSwitchService, RuntimeSwitchStore, SwitchFailure};
-use std::{panic::AssertUnwindSafe, time::Duration};
+use std::time::Duration;
+use tokio::sync::watch;
 
 const REFRESH_INTERVAL: Duration = Duration::from_millis(1750);
 const IO_LIMIT: Duration = Duration::from_secs(1);
@@ -41,49 +42,40 @@ impl Refresh {
         ))
     }
 
-    pub(crate) fn spawn(self, shutdown: &mut ShutdownCoordinator) {
-        let stop = shutdown.subscribe();
-        let audit_stop = shutdown.subscribe();
-        let source = self.store.clone();
-        let policy = self.policy.clone();
-        let worker_policy = policy.clone();
+    pub(crate) fn spawn(self, shutdown: &mut ShutdownCoordinator, workers: &Workers) {
+        let audit = (self.store.clone(), self.policy.clone());
+        let refresh = workers.get("runtime_switch_refresh");
         shutdown.push(
             "runtime_switch_refresh",
-            tokio::spawn(async move {
-                tokio::select! {
-                    _ = signalled(stop) => {}
-                    result = AssertUnwindSafe(self.run()).catch_unwind() => {
-                        if result.is_err() {
-                            worker_policy.mark_stale();
-                            metrics::counter!("cma_runtime_switch_refresh_total", "outcome" => "worker_failed")
-                                .increment(1);
-                            tracing::error!("runtime switch refresh worker terminated");
-                        }
-                    }
-                }
-            }),
+            worker_supervision::spawn(
+                self,
+                refresh,
+                shutdown.subscribe(),
+                |refresh, activity, stop| Box::pin(refresh.run(activity, stop)),
+                |_| Box::pin(async {}),
+            ),
         );
         shutdown.push(
             "runtime_switch_activity",
-            tokio::spawn(async move {
-                tokio::select! {
-                    _ = signalled(audit_stop) => {}
-                    result = AssertUnwindSafe(project(source, policy)).catch_unwind() => {
-                        if result.is_err() {
-                            metrics::counter!("cma_runtime_switch_activity_projection_total", "outcome" => "worker_failed")
-                                .increment(1);
-                            tracing::error!("runtime switch Activity projector terminated");
-                        }
-                    }
-                }
-            }),
+            worker_supervision::spawn(
+                audit,
+                workers.get("runtime_switch_activity"),
+                shutdown.subscribe(),
+                |(store, policy), activity, _| Box::pin(project(store, policy, activity)),
+                |_| Box::pin(async {}),
+            ),
         );
     }
 
-    async fn run(self) {
+    async fn run(&self, activity: Activity, stop: watch::Receiver<bool>) {
+        let _attempt = RefreshAttempt {
+            policy: &self.policy,
+            stop,
+        };
         let mut interval = tokio::time::interval(REFRESH_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
+            activity.waiting(REFRESH_INTERVAL + IO_LIMIT, "poll");
             interval.tick().await;
             let started = Instant::now();
             let result = tokio::time::timeout(IO_LIMIT, self.store.read())
@@ -123,20 +115,37 @@ impl Refresh {
             if let Some(age) = policy.source_age() {
                 metrics::gauge!("cma_runtime_switch_source_age_seconds").set(age.as_secs_f64());
             }
+            activity.scheduled();
         }
     }
 }
 
-async fn project(store: Arc<MongoRuntimeSwitchStore>, policy: Arc<SnapshotCell>) {
-    let projection = RuntimeSwitchActivityProjection::new(&store);
+struct RefreshAttempt<'a> {
+    policy: &'a SnapshotCell,
+    stop: watch::Receiver<bool>,
+}
+
+impl Drop for RefreshAttempt<'_> {
+    fn drop(&mut self) {
+        // A dropped or panicked attempt leaves its installed snapshot intact.
+        // An orderly generation stop is already covered by the authority age.
+        if !*self.stop.borrow() && self.stop.has_changed().is_ok() {
+            self.policy.mark_stale();
+        }
+    }
+}
+
+async fn project(store: &MongoRuntimeSwitchStore, policy: &SnapshotCell, activity: Activity) {
+    let projection = RuntimeSwitchActivityProjection::new(store);
     loop {
+        activity.waiting(REFRESH_INTERVAL + IO_LIMIT, "projection");
         if let Some(epoch) = policy
             .for_operation(Instant::now())
             .version()
             .map(|version| version.epoch)
         {
             let result =
-                tokio::time::timeout(IO_LIMIT, projection.project_page(&store, epoch)).await;
+                tokio::time::timeout(IO_LIMIT, projection.project_page(store, epoch)).await;
             let outcome = if matches!(result, Ok(Ok(_))) {
                 "accepted"
             } else {
@@ -145,6 +154,7 @@ async fn project(store: Arc<MongoRuntimeSwitchStore>, policy: Arc<SnapshotCell>)
             metrics::counter!("cma_runtime_switch_activity_projection_total", "outcome" => outcome)
                 .increment(1);
         }
+        activity.scheduled();
         tokio::time::sleep(REFRESH_INTERVAL).await;
     }
 }

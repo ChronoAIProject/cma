@@ -7,10 +7,11 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::task::JoinHandle;
+use tokio::{sync::watch, task::JoinHandle};
 
 const PATH: &str = "/api/v1/cmaeg/platform-runtime-switches";
 const INTERVAL: Duration = Duration::from_millis(1750);
+const MAX_RESTART_DELAY: Duration = Duration::from_secs(16);
 const IO_LIMIT: Duration = Duration::from_secs(1);
 const BODY_LIMIT: usize = 4096;
 
@@ -46,19 +47,36 @@ impl Refresh {
 
     pub(super) fn start(self) -> (Arc<SnapshotCell>, Worker) {
         let cell = self.policy.clone();
-        let worker_policy = cell.clone();
+        let (stop, mut stopped) = watch::channel(false);
         let task = tokio::spawn(async move {
-            if AssertUnwindSafe(self.run()).catch_unwind().await.is_err() {
-                worker_policy.mark_stale();
-                metrics::counter!("cmaeg_runtime_switch_refresh_total", "outcome" => "worker_failed")
-                    .increment(1);
-                tracing::error!("runtime switch projection worker terminated");
+            tokio::select! {
+                biased;
+                _ = stopped.wait_for(|stopped| *stopped) => {}
+                () = self.supervise() => {}
             }
         });
-        (cell, Worker(task))
+        (cell, Worker { stop, task })
     }
 
-    async fn run(self) {
+    async fn supervise(&self) {
+        let mut restart_delay = INTERVAL;
+        loop {
+            let result = AssertUnwindSafe(self.run(&mut restart_delay))
+                .catch_unwind()
+                .await;
+            self.policy.mark_stale();
+            metrics::counter!("cmaeg_runtime_switch_worker_exits_total").increment(1);
+            tracing::warn!(
+                panicked = result.is_err(),
+                delay_ms = restart_delay.as_millis() as u64,
+                "runtime switch projection worker will restart"
+            );
+            tokio::time::sleep(restart_delay).await;
+            restart_delay = (restart_delay * 2).min(MAX_RESTART_DELAY);
+        }
+    }
+
+    async fn run(&self, restart_delay: &mut Duration) {
         let mut interval = tokio::time::interval(INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -73,6 +91,9 @@ impl Refresh {
             if let Some(age) = policy.source_age() {
                 metrics::gauge!("cmaeg_runtime_switch_source_age_seconds").set(age.as_secs_f64());
             }
+            // A complete polling turn, including publication, is evidence the
+            // worker recovered. Transport refusals already mark the cell stale.
+            *restart_delay = INTERVAL;
         }
     }
 
@@ -127,90 +148,30 @@ impl Refresh {
     }
 }
 
-pub(crate) struct Worker(JoinHandle<()>);
+pub(crate) struct Worker {
+    stop: watch::Sender<bool>,
+    task: JoinHandle<()>,
+}
+
+impl Worker {
+    pub(crate) async fn stop(mut self) {
+        self.stop.send_replace(true);
+        match tokio::time::timeout(IO_LIMIT, &mut self.task).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                tracing::error!(%error, "runtime switch projection supervisor exited")
+            }
+            Err(_) => tracing::warn!("runtime switch projection supervisor stop timed out"),
+        }
+    }
+}
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        self.0.abort();
+        self.task.abort();
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::{
-        http::HeaderMap,
-        routing::{get, post},
-        Json, Router,
-    };
-    use cma_runtime_policy::{
-        Freshness, RegistryV1, Revision, RuntimeSwitchKey, SnapshotVersion, ValidatedSnapshot,
-    };
-
-    #[tokio::test]
-    async fn stale_successful_projection_cannot_renew_outbound_authority() {
-        let manager = Arc::new(SnapshotCell::platform(Scope::AgentManager));
-        let gateway = Arc::new(SnapshotCell::platform(Scope::EventGateway));
-        let epoch = uuid::Uuid::new_v4();
-        let install = |revision, source_age| {
-            let version = SnapshotVersion::v1(epoch, Revision::new(revision).unwrap());
-            let mut values = RegistryV1::defaults(Scope::AgentManager);
-            values.insert(RuntimeSwitchKey::GatewayContextRetry, true);
-            let snapshot =
-                ValidatedSnapshot::from_effective(version, Scope::AgentManager, values).unwrap();
-            manager
-                .install(snapshot, Instant::now(), source_age)
-                .unwrap();
-        };
-        install(1, Duration::from_secs(31));
-        let app = Router::new()
-            .route("/oauth/token", post(|| async {
-                Json(serde_json::json!({
-                    "access_token": "synthetic-policy-token", "token_type": "Bearer", "expires_in": 60,
-                }))
-            }))
-            .route(PATH, get({
-                let manager = manager.clone();
-                move |headers: HeaderMap| {
-                    assert_eq!(headers["authorization"], "Bearer synthetic-policy-token");
-                    let value = manager.event_gateway_projection(Instant::now()).unwrap();
-                    async move { Json(value) }
-                }
-            }));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let origin = format!("http://{}", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let refresh = Refresh {
-            client: reqwest::Client::new(),
-            endpoint: format!("{origin}{PATH}").parse().unwrap(),
-            auth: ServiceAuth::account(
-                &origin,
-                crate::config::ServiceAccountConfig {
-                    client_id: "fixture".into(),
-                    client_secret: cmaeg_core::channel::Secret::new("synthetic-account-material"),
-                },
-            )
-            .unwrap(),
-            policy: gateway.clone(),
-        };
-        assert!(!gateway.for_operation(Instant::now()).allows_new_outbound());
-        for _ in 0..2 {
-            assert_eq!(refresh.refresh_once().await, "accepted");
-            let policy = gateway.for_operation(Instant::now());
-            assert!(policy.source_age().unwrap() >= Duration::from_secs(31));
-            assert_eq!(policy.freshness(), Freshness::Stale);
-            assert_eq!(
-                policy.enabled(RuntimeSwitchKey::GatewayContextRetry),
-                Some(true)
-            );
-            assert!(!policy.allows_new_outbound());
-        }
-        install(2, Duration::ZERO);
-        assert_eq!(refresh.refresh_once().await, "accepted");
-        let policy = gateway.for_operation(Instant::now());
-        assert_eq!(policy.version().unwrap().revision.get(), 2);
-        assert!(policy.allows_new_outbound());
-        server.abort();
-        let _ = server.await;
-    }
-}
+#[path = "refresh_tests.rs"]
+mod tests;
