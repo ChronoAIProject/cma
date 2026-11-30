@@ -193,11 +193,16 @@ fn origin(id: &str, fence: u64) -> Origin {
         owner_id: SubjectId::new(FIXTURE_OWNER),
         op_id: format!("fixture-op-{fence}"),
         op_fence: fence,
+        write_fence: fence,
     }
 }
 
 fn lease(origin: &Origin, kind: &str) -> Document {
-    doc! {"op_id": &origin.op_id, "op_fence": origin.op_fence as i64, "op_kind": kind, "phase": "executing"}
+    let mut lease = doc! {"op_id": &origin.op_id, "op_fence": origin.write_fence as i64, "op_kind": kind, "phase": "executing"};
+    if origin.write_fence != origin.op_fence {
+        lease.insert("admitted_fence", origin.op_fence as i64);
+    }
+    lease
 }
 
 fn prepared() -> PreparedMintIdentity {

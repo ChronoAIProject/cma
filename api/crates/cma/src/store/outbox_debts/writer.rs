@@ -22,7 +22,7 @@ impl OutboxDebtStore {
             DebtResource::Agent(_) => &self.agents,
         };
         let id = origin.resource.id();
-        match check_fence(collection, tx, id, origin.op_fence).await? {
+        match check_fence(collection, tx, id, origin.write_fence).await? {
             FenceCheck::Current => {}
             FenceCheck::StaleFence => return Err(WriterError::StaleFence),
             FenceCheck::Superseded => return Err(WriterError::Superseded),
@@ -32,13 +32,19 @@ impl OutboxDebtStore {
             .session(&mut *tx)
             .await?
             .ok_or(WriterError::Superseded)?;
-        if row
+        let lease = row
             .get_document("op_lease")
-            .ok()
-            .and_then(|lease| lease.get_str("op_id").ok())
-            != Some(origin.op_id.as_str())
-        {
+            .map_err(|_| WriterError::Superseded)?;
+        if string(lease, "op_id")? != origin.op_id {
             return Err(WriterError::Superseded);
+        }
+        let admitted = if lease.contains_key("admitted_fence") {
+            integer(lease, "admitted_fence")?
+        } else {
+            integer(lease, "op_fence")?
+        };
+        if admitted != signed(origin.op_fence)? {
+            return Err(WriterError::DuplicateConflict);
         }
         if !matches!(origin.resource, DebtResource::Sandbox(_)) {
             if row.get_str("sandbox_id").ok() != Some(origin.sandbox_id.as_str()) {
@@ -227,9 +233,10 @@ impl DebtWriter for OutboxDebtStore {
             debt_key: origin.debt_key(CREDENTIAL),
             mint_key: mint_key.clone(),
         };
-        if self.insert(tx, guard.envelope()?, GUARD, now_ms).await?
-            == InsertOutcome::Existing(OutboxStatus::DeadLetter)
-        {
+        if !matches!(
+            self.insert(tx, guard.envelope()?, GUARD, now_ms).await?,
+            InsertOutcome::Inserted | InsertOutcome::Existing(GUARD)
+        ) {
             return Err(WriterError::Superseded);
         }
         Ok(guard)
@@ -263,7 +270,7 @@ impl DebtWriter for OutboxDebtStore {
             &self.sandboxes,
             tx,
             origin.sandbox_id.as_str(),
-            origin.op_fence,
+            origin.write_fence,
             "provisioning",
             doc! {"$set": {"mint_dispatch_guard_key": &guard.debt_key}},
         )
@@ -390,7 +397,7 @@ impl DebtWriter for OutboxDebtStore {
         if source.resource != winning_origin.resource
             || source.sandbox_id != winning_origin.sandbox_id
             || source.owner_id != winning_origin.owner_id
-            || source.op_fence >= winning_origin.op_fence
+            || source.write_fence >= winning_origin.op_fence
             || parent.get_bool("owner_slot_released").ok() != Some(true)
         {
             return Err(WriterError::Invalid("retiring guard lineage"));

@@ -70,7 +70,7 @@ impl OutboxDebtStore {
         let mut source_guard = None;
         let mut resolve = None;
         match (stat, resolution) {
-            (GUARD, None) if guard.origin.op_fence.checked_add(1) == Some(retire.op_fence) => {
+            (GUARD, None) if guard.origin.write_fence.checked_add(1) == Some(retire.op_fence) => {
                 if let Some(mint) = mint {
                     extra.push(mint);
                     source_guard = Some(guard.debt_key.as_str());
@@ -160,6 +160,7 @@ pub(super) fn native_origin(row: &Document) -> Result<Option<Origin>, WriterErro
         sandbox_id: SandboxId(string(row, "sandbox_id")?.to_owned()),
         owner_id: SubjectId::new(string(row, "owner_id")?),
         op_fence: fence(row)?,
+        write_fence: fence(row)?,
     };
     origin.validate()?;
     Ok(Some(origin))
@@ -258,9 +259,14 @@ impl OutboxDebtStore {
         else {
             return Ok(false);
         };
-        Ok(source_origin.op_fence.checked_add(1) == Some(link.fence)
+        Ok(source_origin.op_fence < link.fence
             && RetireLink::from(&destination) == *link
-            && retirement.is_none_or(|retire| retire == &destination)
+            && retirement.is_none_or(|retire| {
+                RetireLink::from(retire) == link.clone()
+                    && retire.resource == destination.resource
+                    && retire.owner_id == destination.owner_id
+                    && retire.sandbox_id == destination.sandbox_id
+            })
             && source_origin.resource == destination.resource
             && source_origin.sandbox_id == destination.sandbox_id
             && source_origin.owner_id == destination.owner_id
@@ -349,6 +355,18 @@ impl OutboxDebtStore {
         owner: &SubjectId,
     ) -> Result<u64, WriterError> {
         nonempty(owner.as_str())?;
+        // The caller has already acquired the owner admission fence in this
+        // transaction. Reading its durable revision here binds the offset to
+        // that same owner serialization and refuses an ownerless shortcut.
+        let owner_ledger = self
+            .owner_admissions
+            .find_one(doc! {"_id": owner.as_str()})
+            .session(&mut *tx)
+            .await?
+            .ok_or(WriterError::Superseded)?;
+        if integer(&owner_ledger, "fence")? < 0 {
+            return Err(WriterError::Invalid("owner admission fence"));
+        }
         let released = doc! {
             "owner": owner.as_str(), "owner_slot_released": true,
             "quota_release_acknowledgement": {"$exists": false},

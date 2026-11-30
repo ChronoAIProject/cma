@@ -44,7 +44,10 @@ pub(crate) struct Origin {
     pub sandbox_id: SandboxId,
     pub owner_id: SubjectId,
     pub op_id: String,
+    /// Fence that admitted the operation and derived its immutable debt keys.
     pub op_fence: u64,
+    /// Current custody fence used for aggregate checks after lease takeover.
+    pub write_fence: u64,
 }
 
 impl Origin {
@@ -197,6 +200,18 @@ pub(crate) struct DebtCandidate {
     pub payload: DebtPayload,
 }
 
+impl DebtCandidate {
+    /// Historical rows lack an admitted operation. Dispatch those through
+    /// their preserved provider evidence.
+    pub fn effect_key(&self, action: &str, target: &str) -> Option<DerivedOpKey> {
+        self.origin.as_ref().map(|origin| {
+            origin
+                .key_tree()
+                .compensation_effect_key(self.kind, action, target)
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DebtPayload {
     Credentials(Vec<CredentialTarget>),
@@ -327,6 +342,7 @@ pub(crate) enum WriterError {
 pub(crate) struct OutboxDebtStore {
     rows: Collection<Document>,
     sandboxes: Collection<Document>,
+    owner_admissions: Collection<Document>,
     workspaces: Collection<Document>,
     agents: Collection<Document>,
 }
@@ -343,6 +359,10 @@ impl OutboxDebtStore {
         Self {
             rows: super::durability::majority_collection(database, OUTBOX_DEBTS),
             sandboxes: super::durability::majority_collection(database, "sandboxes"),
+            owner_admissions: super::durability::majority_collection(
+                database,
+                "sandbox_admissions",
+            ),
             workspaces: super::durability::majority_collection(database, "workspaces"),
             agents: super::durability::majority_collection(database, "agents"),
         }
@@ -449,10 +469,11 @@ impl Origin {
         }
         if matches!(&self.resource, DebtResource::Sandbox(id) if id != &self.sandbox_id)
             || self.op_fence == 0
+            || self.write_fence < self.op_fence
         {
             return Err(WriterError::Invalid("origin lineage"));
         }
-        signed(self.op_fence)?;
+        signed(self.write_fence)?;
         Ok(())
     }
 
