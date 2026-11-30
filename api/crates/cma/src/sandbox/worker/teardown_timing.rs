@@ -70,6 +70,7 @@ pub(super) fn adapter_outcome(error: &AdapterError) -> &'static str {
         AdapterError::Rejected(_)
         | AdapterError::AdmittedSandboxSpecDrift
         | AdapterError::NativePoolConfigurationDrift
+        | AdapterError::DesktopStarting
         | AdapterError::DesktopFailed
         | AdapterError::SkillUpgradeRefused(_)
         | AdapterError::OperationIdentityConflict(_)
