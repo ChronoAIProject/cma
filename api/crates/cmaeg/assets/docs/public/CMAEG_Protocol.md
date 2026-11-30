@@ -434,9 +434,6 @@ before. The graduated gates are:
 - `CMAEG_DISCORD_REACTIONS_ENABLED`
 - `CMAEG_DYNAMIC_SOURCES_WRITES_ENABLED`
 - `CMAEG_GITHUB_ENABLED`
-- `CMAEG_LARK_FORMS_ENABLED`
-- `CMAEG_LARK_MESSAGE_EFFECTS_WRITES_ENABLED`
-- `CMAEG_LARK_RESOURCE_WRITES_ENABLED`
 - `CMAEG_MULTI_CONSUMER_WRITES_ENABLED`
 - `CMAEG_NATIVE_BOT_MENTIONS_WRITES_ENABLED`
 - `CMAEG_NATIVE_DISCORD_CONVERSATION_HISTORY_ENABLED`
@@ -457,20 +454,7 @@ before. The graduated gates are:
 - `CMAEG_NATIVE_DISCORD_THREAD_LIFECYCLE_ENABLED`
 - `CMAEG_NATIVE_DISCORD_THREAD_METADATA_ENABLED`
 - `CMAEG_NATIVE_DISCORD_WRITES_ENABLED`
-- `CMAEG_NATIVE_LARK_CONTROLS_ENABLED`
-- `CMAEG_NATIVE_LARK_CONVERSATION_HISTORY_ENABLED`
-- `CMAEG_NATIVE_LARK_FORMS_ENABLED`
-- `CMAEG_NATIVE_LARK_INTAKE_ENABLED`
-- `CMAEG_NATIVE_LARK_MEDIA_CARD_REPLACEMENTS_ENABLED`
-- `CMAEG_NATIVE_LARK_MEDIA_CONTROLS_ENABLED`
-- `CMAEG_NATIVE_LARK_MEDIA_ENABLED`
-- `CMAEG_NATIVE_LARK_MESSAGE_EFFECTS_ENABLED`
-- `CMAEG_NATIVE_LARK_MIXED_HISTORY_ENABLED`
-- `CMAEG_NATIVE_LARK_MULTI_IMAGE_CONTROLS_ENABLED`
 - `CMAEG_NATIVE_LARK_OUTBOUND_MEDIA_ENABLED`
-- `CMAEG_NATIVE_LARK_RECEIVED_REACTIONS_ENABLED`
-- `CMAEG_NATIVE_LARK_STICKERS_ENABLED`
-- `CMAEG_NATIVE_LARK_STICKER_REPLIES_ENABLED`
 - `CMAEG_NATIVE_LARK_THREAD_START_ENABLED`
 - `CMAEG_NATIVE_LARK_WRITES_ENABLED`
 - `CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED`
@@ -1650,18 +1634,17 @@ serialized default-card records are unchanged.
 
 Cards allow at most 4,000 displayed text characters, 100 elements/actions and
 28 KiB serialized card JSON, with a 32 KiB relay request bound. Over-limit cards
-are refused without truncation. With native forms disabled, form fields degrade
-to text; URL card images become links, with explicit
+are refused without truncation. When form context is ineligible, form fields degrade
+to text. URL card images become links, with explicit
 `plain_text_form`/`image_link` rendering outcomes.
 This is a verified code/adapter contract; real platform sends require separate
 production acceptance evidence.
 
 #### Native Lark and Feishu forms
 
-`CMAEG_LARK_FORMS_ENABLED=true`, together with the native-card gate, enables one
-neutral `Form` with 1–12 fields: text, number, date and single-choice. Named
-consumers also require the consumer-interaction gate. The flag defaults to false.
-Enabling it selects native forms only after structural preflight and existing
+The native-card gate enables one neutral `Form` with 1–12 fields: text, number,
+date and single-choice. Named consumers also require the consumer-interaction
+gate. Native forms are selected only after structural preflight and existing
 context eligibility checks succeed. Otherwise, valid replies retain their prior
 rendering and destination: Form-only replies use ordinary text, and forms mixed
 with eligible native Buttons/Choice retain those controls and `plain_text_form`.
@@ -1796,15 +1779,11 @@ receiving bot's independently obtained `bot_id` (`ou_` open_id), retain its chan
 key, and use raw-event verification. Never derive both the source bot pin and the
 candidate connection identity from the candidate's own bot-info response.
 
-`CMAEG_LARK_RESOURCE_WRITES_ENABLED` defaults to `true` as a [graduated gate](#graduated-rollout-gates). With it
-explicitly `false`, creating
-or changing a source containing this binding is refused at
-`/sources/<i>/lark_resources: lark_resource_writes_disabled`; retaining an exact
-existing source or removing the binding is allowed. Authenticated capability
-discovery advertises the optional `relay_authoring.lark_resource_writes_enabled`.
-Missing capability means new bindings are unavailable. Disabling writes does not
-revoke retained bindings; remove the binding or rotate its channel key to revoke
-previous resource locators. Inbound media still requires `CMAEG_MEDIA_ENABLED`.
+Creating or changing a source containing this binding requires the existing
+source and binding validation. Authenticated capability discovery advertises the
+optional `relay_authoring.lark_resource_writes_enabled`. Missing capability means
+new bindings are unavailable. Remove the binding or rotate its channel key to
+revoke previous resource locators. Inbound media still requires `CMAEG_MEDIA_ENABLED`.
 
 After signature/body-digest verification and normal message admission, the raw
 post's `header.app_id` must equal the configured `app_id`. CMA takes native
@@ -5721,7 +5700,7 @@ original reply custody apply. Location names are limited to 1024 UTF-8 bytes;
 coordinates are finite strings within latitude ±90 and longitude ±180.
 See native source details (maintainer guidance).
 
-`POST /v1/native-lark/{channel_id}` accepts encrypted schema-2.0 callbacks from an explicitly configured separate native app. Bodies require `application/json` and a single-field `{"encrypt":"..."}` envelope, bounded by the configured limit and at most 256 KiB. AES-256-CBC/PKCS#7 decryption uses SHA-256 of the current Encrypt Key and the first 16 decoded bytes as IV. Only a decrypted `type:"url_verification"` challenge may bypass signature headers: it requires a constant-time match of the current Verification Token and a nonempty challenge string of at most 4096 bytes without control characters. Absent or invalid signature headers do not reject an authenticated challenge. Its exact `{"challenge":...}` response shares the 2.5-second handler deadline and grants no Activity admission or reply-target authority. Plaintext challenges are rejected. All non-challenge callbacks require the existing mandatory single-valued signature headers, exact encrypted-body signature and five-minute timestamp window before event interpretation; failures cause no admission or durable state change. Current channel/source/credential checks apply to both paths. The `native_lark` source pins region, app, tenant and bot identity; its encrypted app secret, Encrypt Key and Verification Token are independent of NyxID. Authoring and intake gates default off. Text, recall and human reaction deltas use durable original-plan routing and native text replies with confirmed target receipts. Incoming edits are not claimed. See native Lark / Feishu (maintainer guidance) for setup, authentication, source shape, acknowledgment behavior, retention and limitations. Existing NyxID webhook URLs must not be replaced.
+`POST /v1/native-lark/{channel_id}` accepts encrypted schema-2.0 callbacks from an explicitly configured separate native app. Bodies require `application/json` and a single-field `{"encrypt":"..."}` envelope, bounded by the configured limit and at most 256 KiB. AES-256-CBC/PKCS#7 decryption uses SHA-256 of the current Encrypt Key and the first 16 decoded bytes as IV. Only a decrypted `type:"url_verification"` challenge may bypass signature headers: it requires a constant-time match of the current Verification Token and a nonempty challenge string of at most 4096 bytes without control characters. Absent or invalid signature headers do not reject an authenticated challenge. Its exact `{"challenge":...}` response shares the 2.5-second handler deadline and grants no Activity admission or reply-target authority. Plaintext challenges are rejected. All non-challenge callbacks require the existing mandatory single-valued signature headers, exact encrypted-body signature and five-minute timestamp window before event interpretation; failures cause no admission or durable state change. Current channel/source/credential checks apply to both paths. The `native_lark` source pins region, app, tenant and bot identity; its encrypted app secret, Encrypt Key and Verification Token are independent of NyxID. Native source authoring requires its independent authoring gate, and durable intake requires routed admission and recovery. Text, recall and human reaction deltas use durable original-plan routing and native text replies with confirmed target receipts. Incoming edits are not claimed. See native Lark / Feishu (maintainer guidance) for setup, authentication, source shape, acknowledgment behavior, retention and limitations. Existing NyxID webhook URLs must not be replaced.
 
 Native Telegram opted-in retained-message notifications also preserve anonymous
 `actor_chat` reactions and aggregate `message_reaction_count` updates. Both use
@@ -5733,7 +5712,7 @@ remain mandatory. See `CMAEG_Native_Telegram_Message_Events.md`.
 
 ### Separate native Lark message effects
 
-The separately provisioned native Lark/Feishu app can issue exact confirmed-message text-edit, recall and own-reaction authority under `CMAEG_NATIVE_LARK_MESSAGE_EFFECTS_ENABLED`. `CMAEG_NATIVE_LARK_RECEIVED_REACTIONS_ENABLED` independently adds reaction-only `received_message` context for the original retained routed human message. Both are [graduated gate](#graduated-rollout-gates)s that default true. This authority is distinct from NyxID relay `lark_effect`; its current region, app, tenant, bot, source credentials, channel record, selected consumer/provider and routing must still match. A single native message from a confirmed reply can issue one reference; multipart replies do not issue a reference to only their first part. Single media messages grant recall/reaction authority without text editing. References expire within 24 hours of the original receipt or message; received references also respect the original event expiry.
+The separately provisioned native Lark/Feishu app can issue exact confirmed-message text-edit, recall and own-reaction authority. Received-message reactions add reaction-only `received_message` context for the original retained routed human message. This authority is distinct from NyxID relay `lark_effect`; its current region, app, tenant, bot, source credentials, channel record, selected consumer/provider and routing must still match. A single native message from a confirmed reply can issue one reference; multipart replies do not issue a reference to only their first part. Single media messages grant recall/reaction authority without text editing. References expire within 24 hours of the original receipt or message; received references also respect the original event expiry.
 
 Stable effect claims and an exact-message durable fence span all native mutations. An unknown write, uncertain receipt storage, or partially applied reaction replacement keeps the message fenced across restart and new request keys. `updateMessage` has no idempotency-key argument; an uncertain native update is likewise fenced from further mutation. The client verifies fresh native bot custody and exact message metadata, then current local authority before every write. It removes only a retained reaction ID proven to belong to the same app, repeating the checks between removal and creation. See native Lark message effects (maintainer guidance) for the supported subset and regional API contracts.
 
@@ -5742,7 +5721,7 @@ Stable effect claims and an exact-message durable fence span all native mutation
 The existing updateMessage endpoint/tool additionally accepts the exclusive `native_media_update` patch with optional replacement, caption and text members. Omission preserves and empty text clears; null refuses. A visible-ASCII 1–128-byte idempotency key is required for this patch. Telegram caption is visible media text; Discord caption is attachment description/alt text and text is visible message content. Only new explicit revisioned media authority can use it; historical effects-only references remain edit-ineligible. The contract, fixed expiry, shared mutation fences, provider response checks and pending multipart-reference gap are specified in native media edits (maintainer guidance). Both issuance flags default false.
 ### Separate-app native Lark controls and forms
 
-Native Lark/Feishu interactive replies use distinct encrypted card authority, native receipts and `cnl1`/`cnlf1` locators. `CMAEG_NATIVE_LARK_CONTROLS_ENABLED` and `CMAEG_NATIVE_LARK_FORMS_ENABLED` are [graduated gate](#graduated-rollout-gates)s that default true; the latter also requires controls. Verified native event context reports `buttons`/`cards: native_card` and optional `forms` capability. The original human, exact conversation and retained existing group thread, default/named consumer, provider/key/credential/routing custody, schema and original 24-hour lifetime remain immutable. A single confirmed receipt and bound card are required before a usable reference is issued.
+Native Lark/Feishu interactive replies use distinct encrypted card authority, native receipts and `cnl1`/`cnlf1` locators. Controls and forms require durable native admission and eligible interactive context. Verified native event context reports `buttons`/`cards: native_card` and optional `forms` capability. The original human, exact conversation and retained existing group thread, default/named consumer, provider/key/credential/routing custody, schema and original 24-hour lifetime remain immutable. A single confirmed receipt and bound card are required before a usable reference is issued.
 
 Only encrypted signed v2 `card.action.trigger` callbacks can consume these cards. Both `header.token` and `event.token` are redacted. The canonical click and recoverable admission are one durable card CAS, and local recovery runs without platform retries. HTTP `{}` acknowledgement follows durable routed admission. Dispatch reopens stored card custody. Card PATCH, delete, own-reaction changes and initial callback consumption use one exact-message fence. A consumed click blocks mutations until its durable admission marker is saved, and recovery of that exact click does not depend on any later external fence. Uncertain external writes cannot be retried through a new key or restarted process. Replacement keeps the original lifetime and activates only after durable success. See native control contract (maintainer guidance) for limits and callback configuration.
 
@@ -5978,8 +5957,7 @@ recovery, search, file bytes, arbitrary destinations and other platforms.
 
 The same `readEventHistory(event_ref, cursor?, include_media?)` operation supports original native
 Lark/Feishu human events with independent source `conversation_history: true` at
-admission and read time and the
-`CMAEG_NATIVE_LARK_CONVERSATION_HISTORY_ENABLED` [graduated gate](#graduated-rollout-gates). Both exact chats and threads
+admission and read time. Both exact chats and threads
 are supported. Native scans use one descending provider page of at most 25 raw rows;
 only rows strictly earlier than the original millisecond timestamp are returned.
 The platform cannot seek within a thread, so empty pages with scanned/omitted counts
@@ -5991,14 +5969,12 @@ The existing page shape and Discord behavior remain unchanged. A native internal
 v2 legacy cursor and retained admission custody bind the original source, human, selected
 consumer/provider/key, partition and original expiry. Text/supported posts are
 projected; unsupported media/formats are counted omissions without invented
-attachment size or filename. The separate
-`CMAEG_NATIVE_LARK_MIXED_HISTORY_ENABLED` [graduated gate](#graduated-rollout-gates) permits explicit REST query/MCP argument
+attachment size or filename. The explicit REST query/MCP argument
 `include_media=true` to preserve supported post text around images/video and emit
 `omitted_content: ["media"]` without attachment facts, resource locators or extra
 requests. Retained posts do not increment whole-row omission counts. Omitted/false
 requests always retain legacy whole-row omission, so old strict clients do not
-receive the new enum even when the gate is enabled. True with a disabled gate
-returns 403; true on other platforms returns 400. Opted-in v3 cursors bind the mode,
+receive the new enum. True on other platforms returns 400. Opted-in v3 cursors bind the mode,
 which must be repeated on every continuation; a mismatch returns 400 before a
 platform read. Gateway serving and rollback readers must support v3 before activation.
 Rust opts in with `read_event_history_with_media(event_ref, cursor)`; TypeScript
@@ -6073,8 +6049,8 @@ such cards remain live.
 
 ### Native Lark image/control cards
 
-The independent `CMAEG_NATIVE_LARK_MEDIA_CONTROLS_ENABLED` [graduated gate](#graduated-rollout-gates)
-authorizes one confirmed PNG/JPEG image plus buttons/choices in the existing
+Eligible native image/control cards support one confirmed PNG/JPEG image plus
+buttons/choices in the existing
 native JSON 2.0 card path. Discovery adds optional
 `native_media.controls.kinds: ["image"]`, `max_attachments: 1`,
 `caption_max_chars: 0` and `update: true`. Other ordinary media kinds are not
@@ -6082,18 +6058,18 @@ combined-control capabilities. Exact app/chat/thread/source and consumer custody
 is checked before upload and again before the one card send. The compact image
 key is retained inside the existing encrypted card authority; attachment bytes
 and source URLs are not retained there. Existing content/control edits preserve
-the image, original lifetime and callback recovery; image replacement/removal and
-forms remain unsupported. Uncertain operations never issue a usable reference or
+the image, original lifetime and callback recovery. Explicit image replacement
+accepts a complete bounded image set, advertised by `controls.replace_media`.
+Removing every image and adding forms remain unsupported. Uncertain operations never issue a usable reference or
 fallback message. See native image controls (maintainer guidance).
 
-The additional `CMAEG_NATIVE_LARK_MULTI_IMAGE_CONTROLS_ENABLED` [graduated gate](#graduated-rollout-gates)
-permits two to four PNG/JPEG images in that same card and advertises
+The same card supports two to four PNG/JPEG images and advertises
 `controls.max_attachments: 4`. Every image is validated before any upload, and
 only the complete confirmed ordered set enters one durable card. New records
 use optional `images`; single-image records retain their original `image` bytes
-and custody hashes. All serving/rollback readers must support the new field
-before issuance. Edits preserve the exact ordered set, with no replacement
-authority; gate-off retained edits, callbacks and recovery continue.
+and custody hashes. Edits preserve the exact ordered set unless explicitly
+using the image replacement capability. Retained edits, callbacks and recovery
+remain supported.
 
 ### Native Lark / Feishu thread starts
 
@@ -6130,7 +6106,7 @@ for reader-first rollout, bounds and explicit omissions.
 
 ### Received native Lark stickers
 
-An authenticated native sticker is a descriptive message plus an `other` attachment with `variant: sticker`, without a resource source or thumbnail. When `capabilities.reply_with_received_sticker` is true, `replyToEvent` accepts the exclusive message `{"reply_with_received_sticker":true}` to resend only that original event's retained sticker. No caller key, URL, upload, arbitrary recipient, initiated send, update or thread creation is authorized. The field is omitted on legacy messages, preserving their serialized hashes. See native Lark received stickers (maintainer guidance) for the official platform limits and default-off rollout.
+An authenticated native sticker is a descriptive message plus an `other` attachment with `variant: sticker`, without a resource source or thumbnail. When `capabilities.reply_with_received_sticker` is true, `replyToEvent` accepts the exclusive message `{"reply_with_received_sticker":true}` to resend only that original event's retained sticker. No caller key, URL, upload, arbitrary recipient, initiated send, update or thread creation is authorized. The field is omitted on legacy messages, preserving their serialized hashes. See native Lark received stickers (maintainer guidance) for the official platform limits.
 
 ### Native static structured replies
 
