@@ -17,6 +17,7 @@ use super::sandbox_mongo::{
 mod acquisition;
 pub(super) mod admission;
 mod binding_diagnostics;
+mod coalescing;
 mod effects;
 mod failure;
 mod membership;
@@ -330,6 +331,24 @@ impl OwnershipStore for MongoAgentOwnership {
             .orders_member_writes_by_deadline(&token.instance_id)
             .then_some(until);
         self.renew_owner(token, cutoff).await
+    }
+
+    fn coalesces_challenge_renewals(&self, token: &OwnershipToken) -> bool {
+        self.orders_member_writes_by_deadline(&token.instance_id)
+    }
+
+    async fn renew_challenge_until(
+        &self,
+        token: &OwnershipToken,
+        received_at: tokio::time::Instant,
+        until: tokio::time::Instant,
+    ) -> Result<OwnershipLease, OwnershipError> {
+        if self.coalesces_challenge_renewals(token) {
+            self.renew_owner_for_challenge(token, received_at, until)
+                .await
+        } else {
+            self.renew_until(token, until).await
+        }
     }
 
     fn supports_batch_renewal(&self) -> bool {

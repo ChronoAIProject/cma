@@ -440,5 +440,8 @@ async fn renewal_deadline_is_retained_before_receiver_cancellation() {
 #[path = "receiver_failure_tests.rs"]
 mod persistence;
 
+#[path = "receiver_challenge_deadline_tests.rs"]
+mod challenge_deadline;
+
 #[path = "receiver_diagnostic_tests.rs"]
 mod diagnostics;

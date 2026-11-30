@@ -1,11 +1,14 @@
+use super::admission::MemberPermit;
+use super::coalescing::ChallengeWaiter;
 use super::{renewal_diagnostics::RenewalDiagnostic, *};
 use crate::store::member_write_diagnostics::MemberWrite;
 use crate::store::transaction_terminal::{
-    with_member_permit, AdmittedTransaction, GuardedTerminal as _,
+    with_member_permit_until_settled, AdmittedTransaction, GuardedTerminal as _,
 };
 use layer2_core::agent_ownership::{RenewalBatch, MAX_RENEWAL_BATCH, STORE_DEADLINE_MS};
 use mongodb::bson::Bson;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -76,17 +79,40 @@ impl MongoAgentOwnership {
         if self.uses_member_admission(chunk.instance) {
             diagnostic.observe_admission(started, deadline);
         }
+        let covered_tokens = self
+            .orders_member_writes_by_deadline(chunk.instance)
+            .then(|| Arc::from(tokens));
+        let shares_renewals = covered_tokens.is_some();
+        let mut challenges = Vec::new();
         let result = tokio::time::timeout_at(
             deadline,
-            self.renew_batch_with_retry(&chunk, &mut diagnostic, deadline, cutoff.is_some()),
+            self.renew_batch_with_retry(
+                &chunk,
+                &mut diagnostic,
+                deadline,
+                cutoff.is_some() || shares_renewals,
+                covered_tokens,
+                &mut challenges,
+            ),
         )
         .await;
-        diagnostic.finish(match &result {
+        let outcome = match &result {
+            Ok(Ok(_)) if shares_renewals && Instant::now() >= deadline => {
+                Some("transaction_deadline")
+            }
             Ok(Err(OwnershipError::Unavailable(_))) => Some("store_unavailable"),
             Err(_) => Some("transaction_deadline"),
             _ => None,
-        });
-        result.map_err(|_| unavailable("Agent ownership batch exceeded its deadline"))?
+        };
+        diagnostic.finish(outcome);
+        let result = match result {
+            Ok(result) if outcome != Some("transaction_deadline") => result,
+            _ => Err(unavailable("Agent ownership batch exceeded its deadline")),
+        };
+        for challenge in challenges {
+            challenge.finish(&result);
+        }
+        result
     }
 
     async fn renew_batch_with_retry(
@@ -95,14 +121,24 @@ impl MongoAgentOwnership {
         diagnostic: &mut RenewalDiagnostic<'_>,
         deadline: Instant,
         enforce_cutoff: bool,
+        covered_tokens: Option<Arc<[OwnershipToken]>>,
+        challenges: &mut Vec<ChallengeWaiter>,
     ) -> Result<RenewalBatch, OwnershipError> {
         let mut delay = Duration::from_millis(5);
         loop {
             diagnostic.phase("member_admission");
-            let permit = self
-                .admit_member_write(chunk.instance, deadline, "renew_batch")
+            let mut permit = self
+                .admit_batch_renewal(chunk.instance, deadline, covered_tokens.clone())
                 .await
                 .map_err(unavailable)?;
+            if let Some(permit) = &mut permit {
+                let permit_id = permit.diagnostic_id();
+                let mut participants = permit.take_challenges();
+                for participant in &mut participants {
+                    participant.joined(permit_id);
+                }
+                challenges.extend(participants);
+            }
             diagnostic.phase("start_session");
             let mut session = self
                 .client
@@ -113,9 +149,19 @@ impl MongoAgentOwnership {
             if enforce_cutoff && Instant::now() >= deadline {
                 return Err(unavailable("Agent ownership batch exceeded its deadline"));
             }
-            let aborted = match with_member_permit(
+            let permit_id = permit.as_ref().and_then(MemberPermit::diagnostic_id);
+            challenges
+                .retain(|waiter| !waiter.reply.is_closed() && waiter.trace.is_live(Instant::now()));
+            for challenge in challenges.iter_mut() {
+                challenge.dispatch(permit_id);
+            }
+            let aborted = match with_member_permit_until_settled(
                 permit.map(|permit| AdmittedTransaction::new(permit, &session)),
                 self.batch_transaction(chunk, diagnostic, &mut session),
+                |result| {
+                    covered_tokens.is_none()
+                        || !matches!(result, Err(OwnershipError::Unavailable(_)))
+                },
             )
             .await?
             {

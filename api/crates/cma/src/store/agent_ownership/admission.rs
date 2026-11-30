@@ -1,6 +1,7 @@
 //! Schedule the local writes that contend on one Manager's member document.
 
-use super::MongoAgentOwnership;
+use super::coalescing::{ChallengeWaiter, RenewalRequest};
+use super::{MongoAgentOwnership, OwnershipToken};
 use crate::store::member_write_diagnostics::AdmissionTiming;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -8,6 +9,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::{sleep_until, timeout_at, Instant};
+
+mod renewal_queue;
 
 tokio::task_local! {
     /// The original work claim's cutoff, captured by the background publisher.
@@ -48,6 +51,7 @@ struct DeadlineQueue {
     sequence: u64,
     waiters: BTreeMap<QueueKey, Instant>,
     maintenance_by_eligibility: BTreeMap<(Instant, u64), QueueKey>,
+    renewals: BTreeMap<QueueKey, RenewalRequest>,
 }
 
 impl DeadlineQueue {
@@ -78,6 +82,7 @@ impl DeadlineQueue {
     }
 
     fn remove(&mut self, key: QueueKey) -> bool {
+        self.renewals.remove(&key);
         let Some(eligible_until) = self.waiters.remove(&key) else {
             return false;
         };
@@ -145,15 +150,27 @@ impl MemberAdmission {
         self.acquire_before(deadline, deadline, class).await
     }
 
+    #[cfg(test)]
     async fn acquire_before(
         self: &Arc<Self>,
         deadline: Instant,
         eligible_until: Instant,
         class: WriteClass,
     ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
+        self.acquire_request(deadline, eligible_until, class, RenewalRequest::Ordinary)
+            .await
+    }
+
+    async fn acquire_request(
+        self: &Arc<Self>,
+        deadline: Instant,
+        eligible_until: Instant,
+        class: WriteClass,
+        renewal: RenewalRequest,
+    ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
         if let Some(queue) = &self.ordered {
             return self
-                .acquire_ordered(queue, deadline, eligible_until, class)
+                .acquire_ordered(queue, deadline, eligible_until, class, renewal)
                 .await;
         }
         let maintenance = !matches!(class, WriteClass::Publication);
@@ -170,7 +187,7 @@ impl MemberAdmission {
                         true
                     })
                 {
-                    return MemberPermit(self.clone(), None);
+                    return MemberPermit(self.clone(), None, Vec::new());
                 }
                 if Instant::now() >= deadline {
                     std::future::pending::<()>().await;
@@ -190,12 +207,16 @@ impl MemberAdmission {
         deadline: Instant,
         eligible_until: Instant,
         class: WriteClass,
+        renewal: RenewalRequest,
     ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
         let mut changes = self.state.subscribe();
         timeout_at(eligible_until, async {
             let (key, changed) = {
                 let mut queue = queue.lock().unwrap();
                 let key = queue.insert(class, deadline, eligible_until);
+                if !matches!(renewal, RenewalRequest::Ordinary) {
+                    queue.renewals.insert(key, renewal);
+                }
                 (key, !queue.held)
             };
             let _registration = DeadlineWaiter {
@@ -212,11 +233,12 @@ impl MemberAdmission {
                     let mut queue = queue.lock().unwrap();
                     let now = Instant::now();
                     if !queue.held {
-                        if let Some((first, transition)) = queue.next(now) {
+                        if let Some((first, transition)) = queue.select(now) {
                             if first == key {
+                                let covered = queue.take_covered_challenges(key, now);
                                 queue.remove(key);
                                 queue.held = true;
-                                return MemberPermit(self.clone(), None);
+                                return MemberPermit(self.clone(), None, covered);
                             }
                             transition
                         } else {
@@ -278,11 +300,19 @@ impl Drop for MaintenanceWaiter<'_> {
     }
 }
 
-pub(in crate::store) struct MemberPermit(Arc<MemberAdmission>, Option<AdmissionTiming>);
+pub(in crate::store) struct MemberPermit(
+    Arc<MemberAdmission>,
+    Option<AdmissionTiming>,
+    Vec<ChallengeWaiter>,
+);
 
 impl MemberPermit {
     pub(in crate::store) fn diagnostic_id(&self) -> Option<u64> {
         self.1.as_ref().map(|timing| timing.id)
+    }
+
+    pub(super) fn take_challenges(&mut self) -> Vec<ChallengeWaiter> {
+        std::mem::take(&mut self.2)
     }
 }
 
@@ -327,6 +357,40 @@ impl MongoAgentOwnership {
         eligible_until: Instant,
         operation: &'static str,
     ) -> Result<Option<MemberPermit>, tokio::time::error::Elapsed> {
+        self.admit_member_request(
+            member,
+            deadline,
+            eligible_until,
+            operation,
+            RenewalRequest::Ordinary,
+        )
+        .await
+    }
+
+    pub(super) async fn admit_batch_renewal(
+        &self,
+        member: &str,
+        deadline: Instant,
+        tokens: Option<Arc<[OwnershipToken]>>,
+    ) -> Result<Option<MemberPermit>, tokio::time::error::Elapsed> {
+        self.admit_member_request(
+            member,
+            deadline,
+            deadline,
+            "renew_batch",
+            tokens.map_or(RenewalRequest::Ordinary, RenewalRequest::Batch),
+        )
+        .await
+    }
+
+    pub(super) async fn admit_member_request(
+        &self,
+        member: &str,
+        deadline: Instant,
+        eligible_until: Instant,
+        operation: &'static str,
+        renewal: RenewalRequest,
+    ) -> Result<Option<MemberPermit>, tokio::time::error::Elapsed> {
         let Some(gate) = self.admission.as_ref().filter(|gate| gate.member == member) else {
             return Ok(None);
         };
@@ -344,7 +408,9 @@ impl MongoAgentOwnership {
             started,
             if ordered { eligible_until } else { deadline },
         );
-        let mut permit = gate.acquire_before(deadline, eligible_until, class).await;
+        let mut permit = gate
+            .acquire_request(deadline, eligible_until, class, renewal)
+            .await;
         if let Ok(permit) = &mut permit {
             if let Some(timing) = &mut timing {
                 let now = Instant::now();
@@ -365,5 +431,7 @@ impl MongoAgentOwnership {
     }
 }
 
+#[cfg(test)]
+mod coalescing_tests;
 #[cfg(test)]
 mod tests;

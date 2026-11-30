@@ -186,6 +186,19 @@ pub trait OwnershipStore: Send + Sync {
     ) -> Result<OwnershipLease, OwnershipError> {
         self.renew(token).await
     }
+    fn coalesces_challenge_renewals(&self, _token: &OwnershipToken) -> bool {
+        false
+    }
+    /// The challenge has already been received. The result must be an exact
+    /// durable renewal made after receipt and usable within the caller cutoff.
+    async fn renew_challenge_until(
+        &self,
+        token: &OwnershipToken,
+        _received_at: tokio::time::Instant,
+        until: tokio::time::Instant,
+    ) -> Result<OwnershipLease, OwnershipError> {
+        self.renew_until(token, until).await
+    }
     fn supports_batch_renewal(&self) -> bool {
         false
     }
