@@ -15,7 +15,7 @@ use crate::rest::agent_lifecycle::{
 };
 use crate::rest::creation_outcomes::{
     is_covered_key,
-    routes::{begin_submission, problem},
+    routes::{begin_submission, problem, verify_agent_proof},
     Algorithm, Identity, Operation, RefusalCode, ValidationRefusal,
 };
 use crate::rest::idempotency::{IdempotencyKey, RequestBody};
@@ -71,6 +71,29 @@ pub(crate) async fn create_lifecycle(
     let backend = creation.as_ref().map(|Extension(backend)| backend.as_ref());
     let new_sandbox = request.sandbox_id.is_none() && request.workspace_id.is_none();
     let covered = is_covered_key(&key);
+    if covered && !caller.authorization.allows(Capability::CreateSandbox) {
+        return problem(StatusCode::FORBIDDEN);
+    }
+    let proof = match backend.filter(|_| covered) {
+        Some(backend) => {
+            let Some(digest) = wire_digest.as_deref() else {
+                return problem(StatusCode::BAD_REQUEST);
+            };
+            let identity = Identity {
+                owner: &caller.subject,
+                deployment: backend.deployment(),
+                operation: Operation::AgentBootstrap,
+                key: &key,
+                algorithm: Algorithm::NyxidWire,
+                wire_digest: digest,
+            };
+            if let Err(response) = verify_agent_proof(backend, &identity, &request).await {
+                return response;
+            }
+            Some((backend, identity))
+        }
+        None => None,
+    };
     let validation_error = request.validate_template().err().or_else(|| {
         (request.desktop && request.initial_message.is_none()).then(|| {
             AgentLifecycleProvisioningError::Invalid(
@@ -79,12 +102,10 @@ pub(crate) async fn create_lifecycle(
         })
     });
     if let Some(error) = validation_error {
-        if let Some(backend) = backend.filter(|backend| {
-            new_sandbox
-                && covered
-                && caller.authorization.allows(Capability::CreateSandbox)
-                && backend.validation_settlement_enabled()
-        }) {
+        if let Some((backend, identity)) = proof
+            .as_ref()
+            .filter(|(backend, _)| new_sandbox && backend.validation_settlement_enabled())
+        {
             let refusal = match &error {
                 AgentLifecycleProvisioningError::Template(error) => {
                     ValidationRefusal::TaskTemplate {
@@ -97,18 +118,7 @@ pub(crate) async fn create_lifecycle(
                 }
                 _ => return error.into_response(),
             };
-            let Some(digest) = wire_digest.as_deref() else {
-                return problem(StatusCode::BAD_REQUEST);
-            };
-            let identity = Identity {
-                owner: &caller.subject,
-                deployment: backend.deployment(),
-                operation: Operation::AgentBootstrap,
-                key: &key,
-                algorithm: Algorithm::NyxidWire,
-                wire_digest: digest,
-            };
-            if let Err(status) = backend.refuse_validation(&identity, refusal).await {
+            if let Err(status) = backend.refuse_validation(identity, refusal).await {
                 return problem(status);
             }
         }
@@ -116,9 +126,6 @@ pub(crate) async fn create_lifecycle(
     }
     if covered && !new_sandbox {
         return problem(StatusCode::BAD_REQUEST);
-    }
-    if covered && !caller.authorization.allows(Capability::CreateSandbox) {
-        return problem(StatusCode::FORBIDDEN);
     }
     let submission = if new_sandbox {
         match begin_submission(
