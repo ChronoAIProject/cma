@@ -106,6 +106,7 @@ COPY api/ ./
 ARG TARGETARCH
 ARG CHRONO_BUILD=development
 ARG CHRONO_BUILD_SHA=development
+ARG CMA_LANE_FEATURES=""
 # Archived source can predate restored Cargo fingerprints. Rebuild workspace
 # artifacts, retaining Rust's incremental state for its source checks.
 RUN --mount=type=cache,id=cma-api-registry,target=/usr/local/cargo/registry,sharing=locked \
@@ -117,7 +118,7 @@ RUN --mount=type=cache,id=cma-api-registry,target=/usr/local/cargo/registry,shar
     && if test -d target/release-incremental; then mkdir -p target/release; rm -rf target/release/incremental; mv target/release-incremental target/release/incremental; fi \
     && CARGO_INCREMENTAL=1 CHRONO_BUILD="${CHRONO_BUILD}" \
     CHRONO_BUILD_SHA="${CHRONO_BUILD_SHA}" \
-    cargo build --release --locked --bin cma \
+    cargo build --release --locked --bin cma --features "${CMA_LANE_FEATURES}" \
       --config profile.release.package.cma.codegen-units=256 \
     && mkdir /out \
     && cp /build/target/release/cma /out/cma

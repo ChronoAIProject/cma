@@ -128,6 +128,8 @@ impl MongoSandboxStore {
                 let _ = session.abort_guarded().await;
                 return Err(error.into());
             }
+            #[cfg(feature = "lane-fault-4652")]
+            super::lane_fault_4652::abort_installing(&mut session, &transaction).await?;
             let stop_wake = matches!(&receipt, Receipt::SaveSandbox(_, _, _, Some(_)));
             match commit_transaction(&mut session).await {
                 CommitOutcome::Committed => return Ok(stop_wake),

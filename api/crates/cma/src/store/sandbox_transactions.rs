@@ -20,6 +20,8 @@ use mongodb::options::ReadConcern;
 mod channel_reuse;
 mod command_revival;
 mod commit;
+#[cfg(feature = "lane-fault-4652")]
+mod lane_fault_4652;
 mod missing_runtime_stop_wake;
 mod repository_failure;
 mod sandbox_save;
