@@ -25,10 +25,10 @@ mod bot_cases;
 mod bot_setup_cases;
 mod capacity_recovery_cases;
 mod channel_usage_cases;
+mod corpus;
 mod creation_inventory_cases;
 mod creation_outcome_cases;
 mod credential_cases;
-mod corpus;
 mod deliverable_cases;
 mod desktop_cases;
 mod document_cases;
@@ -204,6 +204,9 @@ async fn scenario(name: &str) -> Scenario {
         return scenario;
     }
     if let Some(scenario) = resource_revocation_cases::scenario(name).await {
+        return scenario;
+    }
+    if let Some(scenario) = super::admin::runtime_switches::tests::scenario(name) {
         return scenario;
     }
     if let Some(scenario) = platform_spend_cases::scenario(name) {

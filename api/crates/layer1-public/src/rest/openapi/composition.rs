@@ -44,6 +44,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(super::super::admin::admission::document());
     document.merge(super::admin_runtime::AdminRuntimeApi::openapi());
     document.merge(super::super::admin::spend::document());
+    document.merge(super::super::admin::runtime_switches::document());
     document.merge(super::super::account_deletion::document());
     document.merge(super::super::legal_consent::document());
     document.merge(super::super::privacy_export::document());
