@@ -44,6 +44,14 @@ pub enum AdapterError {
     NativePoolConfigurationDrift,
     #[error("native pool binding UID changed")]
     NativePoolBindingUidMismatch,
+    #[error("native pool target changed outside its watermark")]
+    NativePoolTargetWatermarkDrift,
+    #[error("native pool target generation was superseded")]
+    NativePoolTargetSuperseded,
+    #[error("native spare drain found an unrecorded or ambiguous Claim")]
+    NativePoolDrainUnrecordedClaim,
+    #[error("native spare drain found a retained or unproven Sandbox attached to the pool")]
+    NativePoolDrainAttachedMember,
     #[error("recorded native definitions absent (pool={pool}, template={template})")]
     NativePoolDefinitionAbsent { pool: bool, template: bool },
     /// Current authority no longer permits the operation.
@@ -106,6 +114,10 @@ impl AdapterError {
             Self::AdmittedSandboxSpecDrift => Self::AdmittedSandboxSpecDrift,
             Self::NativePoolConfigurationDrift => Self::NativePoolConfigurationDrift,
             Self::NativePoolBindingUidMismatch => Self::NativePoolBindingUidMismatch,
+            Self::NativePoolTargetWatermarkDrift => Self::NativePoolTargetWatermarkDrift,
+            Self::NativePoolTargetSuperseded => Self::NativePoolTargetSuperseded,
+            Self::NativePoolDrainUnrecordedClaim => Self::NativePoolDrainUnrecordedClaim,
+            Self::NativePoolDrainAttachedMember => Self::NativePoolDrainAttachedMember,
             absent @ Self::NativePoolDefinitionAbsent { .. } => absent,
             Self::AccessRevoked => Self::AccessRevoked,
             refusal @ Self::SkillUpgradeRefused(_) => refusal,

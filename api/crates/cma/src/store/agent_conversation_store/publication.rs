@@ -174,7 +174,7 @@ pub(in crate::store) async fn apply_mutation_with_capacity(
     .await?;
     replace_agent(
         store,
-        &current,
+        (&current, &current_row),
         mutation,
         integrity.integrity,
         exact_checkpoint,

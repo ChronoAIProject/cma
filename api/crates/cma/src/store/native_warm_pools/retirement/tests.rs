@@ -1,6 +1,7 @@
 use super::*;
 mod canary_and_candidate_tests;
 mod machine;
+mod standard_size;
 use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
 
 impl MongoNativeWarmPools {
@@ -19,7 +20,7 @@ impl MongoNativeWarmPools {
 fn drain_homes_only(homes: Vec<HomeVolumeAttachment>) -> Option<NativePoolDrain> {
     Some(NativePoolDrain {
         homes,
-        claims: vec![],
+        ..Default::default()
     })
 }
 
@@ -418,7 +419,8 @@ async fn drain_preserves_failed_history_and_rechecks_late_allocations_and_corrup
         drain,
         NativePoolDrain {
             homes: vec![],
-            claims: vec![claim]
+            claims: vec![claim],
+            ..Default::default()
         }
     );
     for collection in ["native_prepared_sandboxes", "warm_sandboxes"] {

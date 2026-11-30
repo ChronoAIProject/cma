@@ -141,14 +141,14 @@ pub trait HostedBackend: Send + Sync {
             "retained provider deletion is unavailable".into(),
         ))
     }
-    async fn probe_unreachable_receiver(
+    async fn probe_retirement_receiver(
         &self,
         _handle: &RuntimeHandle,
         _request: &ProviderSandboxRequest,
         _home: &crate::HomeVolumeAttachment,
         _owner: &crate::owner_protocol::TransportOwner,
-    ) -> Result<Option<crate::RetirementPod>> {
-        Ok(None)
+    ) -> Result<crate::RetirementReceiverProbe> {
+        Ok(crate::RetirementReceiverProbe::Inconclusive)
     }
     async fn challenge_retirement_receiver(
         &self,

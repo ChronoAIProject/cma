@@ -1,5 +1,5 @@
 import { useAccessSummaries, type AccessSummaries } from './useAccessSummaries';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useId, useMemo, useState } from 'react';
 import { type AccessibleSandboxSummary } from '@cma/client';
 import type { ResourceViewsClient } from './client';
 import type { AppRoute } from '../routing/routes';
@@ -183,6 +183,7 @@ function SandboxGroup({
   readonly onAccessChanged: () => void;
   readonly statusFilter: string;
 }) {
+  const groupId = useId();
   const node = `group:${label}`;
   const open = !expansion.collapsed.has(node);
   return (
@@ -191,6 +192,7 @@ function SandboxGroup({
         type="button"
         className="resource-tree__heading"
         aria-expanded={open}
+        aria-controls={groupId}
         aria-label={`${open ? 'Collapse' : 'Expand'} ${label} sandboxes`}
         onClick={() => expansion.toggle(node)}
       >
@@ -198,34 +200,36 @@ function SandboxGroup({
         <span>{label}</span>
         <span className="resource-tree__count">{items.length}</span>
       </button>
-      {open ? (
-        <div
-          role="tree"
-          aria-label={`${label} sandboxes`}
-          aria-busy={accessSummaries.pending || undefined}
-          onKeyDown={keyboardNavigation}
-        >
-          {items.map((sandbox) => (
-            <SandboxBranch
-              key={sandbox.id}
-              client={client}
-              sandbox={sandbox}
-              expansion={expansion}
-              route={route}
-              accessSummary={accessSummaries.get(sandbox.id)}
-              onNavigate={onNavigate}
-              onAccessChanged={onAccessChanged}
-            />
-          ))}
-          {items.length === 0 ? (
-            <p className="resource-tree__empty">
-              {statusFilter === 'all'
-                ? `No ${label.toLowerCase()} sandboxes on this page.`
-                : sandboxFilterEmpty(statusFilter, true)}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
+      <div id={groupId} hidden={!open}>
+        {open ? (
+          <div
+            role="tree"
+            aria-label={`${label} sandboxes`}
+            aria-busy={accessSummaries.pending || undefined}
+            onKeyDown={keyboardNavigation}
+          >
+            {items.map((sandbox) => (
+              <SandboxBranch
+                key={sandbox.id}
+                client={client}
+                sandbox={sandbox}
+                expansion={expansion}
+                route={route}
+                accessSummary={accessSummaries.get(sandbox.id)}
+                onNavigate={onNavigate}
+                onAccessChanged={onAccessChanged}
+              />
+            ))}
+            {items.length === 0 ? (
+              <p className="resource-tree__empty">
+                {statusFilter === 'all'
+                  ? `No ${label.toLowerCase()} sandboxes on this page.`
+                  : sandboxFilterEmpty(statusFilter, true)}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
     </section>
   );
 }

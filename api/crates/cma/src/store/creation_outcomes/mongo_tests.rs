@@ -2,6 +2,8 @@ use super::*;
 use contract::{Algorithm, RequestFingerprint, UnknownReason};
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 
+#[path = "mongo_lifecycle_diagnostics_tests.rs"]
+mod mongo_lifecycle_diagnostics_tests;
 #[path = "mongo_lifecycle_route_tests.rs"]
 mod mongo_lifecycle_route_tests;
 #[path = "mongo_lookup_tests.rs"]

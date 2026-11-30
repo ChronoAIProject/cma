@@ -22,6 +22,12 @@ CONFIG_LOADERS = frozenset({"Config", "ConfigBuilder", "Environment", "File", "S
 BUILD_MACROS = frozenset({"env", "option_env"})
 LOADERS = frozenset({"dotenv", "dotenvy", "envy", "getenv", "secure_getenv", "std_env"})
 SCOPED = re.compile(r"(?<![\w])(?:std::)?env::(?:var|var_os|vars|vars_os)(?![\w])")
+MACRO_IMPORT = re.compile(r"\b(?:use|extern\s+crate)\s+[^;]+;")
+MACRO_PATH = re.compile(r"(?<![\w:$])(?:::)?(?:[A-Za-z_]\w*::)+[A-Za-z_]\w*")
+MACRO_CALL = re.compile(r"(?<![\w$])([A-Za-z_]\w*)\s*([!(])")
+MACRO_IMPORT_NAMES = re.compile(r"\b(?:" + "|".join(sorted(LOADERS | {
+    "std", "env", "config",
+})) + r")\b")
 
 
 def compact(node):
@@ -71,7 +77,7 @@ def config_loader(parts):
     )
 
 
-def import_kind(node):
+def import_kind(node, scope=None):
     argument = node.child_by_field_name("argument")
     if argument is None:
         return None
@@ -89,8 +95,66 @@ def import_kind(node):
                 return "env_import"
         if parts and (parts[0] in LOADERS or parts[-1] in {"getenv", "secure_getenv"}):
             return "loader_import"
-        if config_loader(parts) and (absolute or not declares_local_config(node)):
+        if config_loader(parts) and (absolute or not declares_local_config(scope if scope is not None else node)):
             return "loader_import"
+    return None
+
+
+def extern_crate_kind(node):
+    name = compact(node.child_by_field_name("name"))
+    if name == "std" and node.child_by_field_name("alias"):
+        return "env_import"
+    if name in LOADERS | {"config"}:
+        return "loader_import"
+    return None
+
+
+def scoped_read(path, scope):
+    if SCOPED.search(path):
+        return "env_read"
+    parts = path.removeprefix("::").split("::")
+    if parts[0] in LOADERS or parts[-1] in {"getenv", "secure_getenv"}:
+        return "loader_read"
+    if config_loader(parts) and (path.startswith("::") or not declares_local_config(scope)):
+        if not in_import(scope):
+            return "loader_read"
+    return None
+
+
+def macro_tokens(node):
+    if node.type.endswith("_comment"):
+        return
+    if node.type.endswith("_literal"):
+        yield "_literal"
+    elif node.child_count:
+        for child in node.children:
+            yield from macro_tokens(child)
+    else:
+        yield node.text.decode().removeprefix("r#")
+
+
+def macro_kind(node):
+    # The grammar keeps macro bodies as tokens. Parse only complete import
+    # fragments and reject unresolved imports that name configuration inputs.
+    source = re.sub(r"\s*::\s*", "::", " ".join(macro_tokens(node)))
+    for match in MACRO_IMPORT.finditer(source):
+        declaration = match.group()
+        if not MACRO_IMPORT_NAMES.search(declaration):
+            continue
+        try:
+            item, = parse(declaration, RUST).named_children
+        except ValueError:
+            return "macro_read"
+        kind = import_kind(item, node) if item.type == "use_declaration" else extern_crate_kind(item)
+        if kind:
+            return "macro_read"
+    if any(scoped_read(match.group(), node) for match in MACRO_PATH.finditer(source)):
+        return "macro_read"
+    calls = MACRO_CALL.findall(source)
+    if any(name in LOADERS for name, _ in calls):
+        return "macro_read"
+    if any(name in BUILD_MACROS and delimiter == "!" for name, delimiter in calls):
+        return "build_env"
     return None
 
 
@@ -108,31 +172,16 @@ def classify(node):
     if node.type == "use_declaration":
         return import_kind(node)
     if node.type == "extern_crate_declaration":
-        name = node.child_by_field_name("name")
-        if name and compact(name) == "std" and node.child_by_field_name("alias"):
-            return "env_import"
-        if name and compact(name) in LOADERS | {"config"}:
-            return "loader_import"
+        return extern_crate_kind(node)
     if node.type == "macro_invocation":
         name = node.child_by_field_name("macro")
         if name and tail(name) in BUILD_MACROS:
             return "build_env"
     if node.type in {"token_tree", "token_tree_pattern"}:
-        text = compact(node)
-        if SCOPED.search(text) or re.search(r"dotenv!|(?:getenv|secure_getenv)\(", text):
-            return "macro_read"
-        if re.search(r"(?:env|option_env)!", text):
-            return "build_env"
+        if node.parent is None or node.parent.type != node.type:
+            return macro_kind(node)
     if node.type == "scoped_identifier":
-        text = compact(node)
-        if SCOPED.search(text):
-            return "env_read"
-        parts = text.removeprefix("::").split("::")
-        if parts[0] in LOADERS or tail(node) in {"getenv", "secure_getenv"}:
-            return "loader_read"
-        if config_loader(parts) and (text.startswith("::") or not declares_local_config(node)):
-            if not in_import(node):
-                return "loader_read"
+        return scoped_read(compact(node), node)
     if node.type == "call_expression":
         function = node.child_by_field_name("function")
         if function and function.type == "identifier" and compact(function) in LOADERS:
@@ -179,8 +228,6 @@ def read_sites(path, source, *, tree=None, external_test=False):
             if attribute is not None and compact(attribute) in {"std::env::var(name)", "std::env::var_os(name)"}:
                 continue
         if node.parent and node.parent.type in {"scoped_identifier", "scoped_use_list"}:
-            continue
-        if node.type in {"token_tree", "token_tree_pattern"} and node.parent and node.parent.type == node.type:
             continue
         context = phase(node, kind, path)
         if external_test and context == "runtime":

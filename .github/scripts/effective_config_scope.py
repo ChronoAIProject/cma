@@ -10,6 +10,12 @@ from ci_tracks.syntax import descendants, string_value
 # Rust module paths must be fixed source inputs for test-only classification.
 PATH = re.compile(r'path\s*=\s*"([^"\\]+)"\s*', re.S)
 COMMENTS = {"line_comment", "block_comment"}
+# These helpers need Cargo binary targets so the tests can spawn them.
+# The Event Gateway image builds and ships only the cmaeg binary.
+EG_TEST_BINARIES = {
+    "cmaeg-admission-fixture": "tests/admission_fixture/fixture.rs",
+    "cmaeg-media-probe": "tests/support/media_probe.rs",
+}
 
 
 def attribute_items(node):
@@ -216,7 +222,12 @@ def crate_roots(crate):
             targets = [package[kind]] if kind == "lib" and kind in package else package.get(kind, ())
             for target in targets:
                 if "path" in target:
-                    yield crate / target["path"], kind in {"test", "bench"}
+                    path = target["path"]
+                    eg_fixture = (
+                        kind == "bin" and crate.name == "cmaeg"
+                        and EG_TEST_BINARIES.get(target.get("name")) == path
+                    )
+                    yield crate / path, kind in {"test", "bench"} or eg_fixture
         build = package.get("package", {}).get("build")
         if isinstance(build, str):
             yield crate / build, False

@@ -1,0 +1,342 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { PlatformSettings } from '@cma/client';
+import { LocalStartup } from './agent-startup-fixtures';
+import { LocalUsageFilterOptions } from './usage-filter-options.fixture';
+import { LocalUsageMetrics } from './usage-metrics.fixture';
+import {
+  ADMIN_CAPABILITIES,
+  initialStoredSettings,
+  warmPoolItems,
+  warmPoolList,
+} from './operations-a11y-copy.fixture';
+import { metricRow, reportFixture } from '../src/usage/metrics/fixtures.test-support';
+import { ownerAmounts } from '../src/operator/spendBudget';
+import { testBudget } from '../src/operator/spendTestFixtures';
+
+async function chromiumAXTree(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+    return nodes.filter((node) => !node.ignored);
+  } finally {
+    await cdp.detach();
+  }
+}
+
+async function disclosureNamesInAXTree(page: Page): Promise<readonly string[]> {
+  const nodes = await chromiumAXTree(page);
+  return nodes
+    .filter((node) => node.role?.value === 'DisclosureTriangle')
+    .map((node) => String(node.name?.value ?? '').trim());
+}
+
+test('LOCAL #4905 Warm pools exposes unique accessible names for every row and history disclosure in Chromium AXTree', async ({
+  page,
+  baseURL,
+}, info) => {
+  const boundary = new LocalStartup();
+  const metrics = new LocalUsageMetrics();
+  metrics.presentationRows = [metricRow];
+  await boundary.route(page, baseURL!);
+  await metrics.route(page);
+  await metrics.session(page, ADMIN_CAPABILITIES);
+  await page.route('**/api/v1/admin/warm-pools', (route) => route.fulfill({ json: warmPoolList }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+
+  const verifyWarmPoolsDisclosures = async () => {
+    await expect(page.getByRole('table', { name: 'Current runtime pools' })).toBeVisible();
+    await expect(page.getByRole('table', { name: 'Shared desktop pool' })).toBeVisible();
+
+    const standardSection = page.getByRole('region', { name: 'Standard runtime' });
+    const desktopSection = page.getByRole('region', { name: 'Shared desktop runtime' });
+    await standardSection.getByText('Retained previous templates (1)', { exact: true }).click();
+    await desktopSection.getByText('Retained previous templates (1)', { exact: true }).click();
+    await expect(
+      page.getByRole('table', { name: 'Standard runtime retained previous templates' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('table', { name: 'Shared desktop runtime retained previous templates' }),
+    ).toBeVisible();
+
+    const summaryStats = await page.locator('.warm-pools summary').evaluateAll((elements) =>
+      elements.map((element) => ({
+        visible: (element.textContent ?? '').trim(),
+        ariaLabel: element.getAttribute('aria-label'),
+      })),
+    );
+    const configSummaries = summaryStats.filter((item) => item.visible === 'Pool configuration');
+    const diagnosticSummaries = summaryStats.filter((item) => item.visible === 'Pool diagnostics');
+    expect(configSummaries).toHaveLength(warmPoolItems.length);
+    expect(diagnosticSummaries).toHaveLength(warmPoolItems.length);
+    for (const item of [...configSummaries, ...diagnosticSummaries]) {
+      expect(item.ariaLabel).toBeTruthy();
+      expect(item.ariaLabel!.startsWith(item.visible)).toBe(true);
+    }
+
+    if (info.project.name === 'chromium') {
+      const disclosureNames = await disclosureNamesInAXTree(page);
+      expect(new Set(disclosureNames).size).toBe(disclosureNames.length);
+
+      const axConfigNames = disclosureNames.filter((name) => name.startsWith('Pool configuration'));
+      const axDiagnosticNames = disclosureNames.filter((name) =>
+        name.startsWith('Pool diagnostics'),
+      );
+      expect(axConfigNames).toHaveLength(warmPoolItems.length);
+      expect(axDiagnosticNames).toHaveLength(warmPoolItems.length);
+      expect(axConfigNames).not.toContain('Pool configuration');
+      expect(axDiagnosticNames).not.toContain('Pool diagnostics');
+      expect(axConfigNames).toContain(
+        'Pool configuration — Standard, cma-runtime 0.19.71, 1000 millicores / 4096 MiB, pool 1111aaaa',
+      );
+      expect(axConfigNames).toContain(
+        'Pool configuration — Standard, cma-runtime 0.19.71, 1000 millicores / 4096 MiB, pool 2222bbbb',
+      );
+      expect(axConfigNames).toContain(
+        'Pool configuration — Standard, cma-runtime sha256:cccccccccccc, 500 millicores / 1024 MiB',
+      );
+      expect(axConfigNames).toContain(
+        'Pool configuration — Shared desktop, cma-runtime-omarchy 0.19.71, 2000 millicores / 8192 MiB',
+      );
+      expect(axDiagnosticNames).toContain(
+        'Pool diagnostics — Standard, cma-runtime 0.19.70, 2000 millicores / 8192 MiB',
+      );
+      expect(axDiagnosticNames).toContain(
+        'Pool diagnostics — Shared desktop, cma-runtime-omarchy 0.19.70, 1000 millicores / 4096 MiB',
+      );
+    }
+  };
+
+  await page.goto('/operations?tab=warm_pools');
+  await verifyWarmPoolsDisclosures();
+
+  const targetConfig = page
+    .locator('.warm-pools summary')
+    .filter({ hasText: /^Pool configuration$/ })
+    .first();
+  await targetConfig.click();
+  await expect(targetConfig.locator('..')).toHaveAttribute('open', '');
+  await expect(
+    page
+      .locator('.warm-pools summary')
+      .filter({ hasText: /^Pool configuration$/ })
+      .nth(1)
+      .locator('..'),
+  ).not.toHaveAttribute('open');
+
+  await page.reload();
+  await verifyWarmPoolsDisclosures();
+
+  expect(boundary.errors).toEqual([]);
+  expect(boundary.unexpected).toEqual([]);
+  expect(boundary.writes).toEqual([]);
+});
+
+test('LOCAL #4906 Usage report renders administrator-facing coverage notices with zero raw snake_case tokens in DOM and AXTree', async ({
+  page,
+  baseURL,
+}, info) => {
+  const boundary = new LocalStartup();
+  const metrics = new LocalUsageMetrics();
+  metrics.measuredVisible = true;
+  metrics.presentationRows = [metricRow];
+  await boundary.route(page, baseURL!);
+  await metrics.route(page);
+  await new LocalUsageFilterOptions().route(page);
+  await metrics.session(page, ADMIN_CAPABILITIES);
+
+  const rawTokens = [
+    'measurement_coverage_incomplete',
+    'allocation_history_incomplete',
+    'source_unavailable',
+    'no_finalized_samples',
+    'unknown_backend_gap_token',
+  ] as const;
+
+  await page.route('**/api/v1/admin/usage/metrics/reports', async (route) => {
+    const base = reportFixture(true, 'report-coverage-a11y');
+    const settled = {
+      ...base,
+      scope: { principal: 'local-owner', admin: true },
+      report_complete: false,
+      source_health: 'source_unavailable',
+      warnings: [...rawTokens],
+      summary: {
+        ...base.summary!,
+        sandbox_count: 1,
+        running_count: 1,
+        infrastructure: {
+          ...base.summary!.infrastructure!,
+          state: 'source_unavailable',
+        },
+      },
+    };
+    metrics.reports.set(settled.report_id, settled);
+    await route.fulfill({ json: settled });
+  });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+
+  const expectedNotices = [
+    'Measurement coverage is incomplete.',
+    'Allocation history is incomplete.',
+    'Measurement source is unavailable.',
+    'No finalized measurement samples are available for this period.',
+    'Coverage details are incomplete for part of this report.',
+  ];
+
+  const verifyUsageNotices = async () => {
+    const noticeList = page.getByRole('list', { name: 'Usage report coverage notices' });
+    await expect(noticeList).toBeVisible();
+    await expect(noticeList.getByRole('listitem')).toHaveText(expectedNotices);
+    await expect(page.getByText(/Source health: Unavailable\./)).toBeVisible();
+
+    const infraSummary = page.getByText('Infrastructure diagnostics (excluded from owner totals)', {
+      exact: true,
+    });
+    await infraSummary.click();
+    await expect(infraSummary.locator('..')).toContainText('Unavailable; 2 identities unproven.');
+
+    const visibleText = await page.locator('main').innerText();
+    for (const token of rawTokens) expect(visibleText).not.toContain(token);
+
+    if (info.project.name === 'chromium') {
+      const nodes = await chromiumAXTree(page);
+      const axNames = nodes.map((node) => String(node.name?.value ?? '')).filter(Boolean);
+      const combinedAX = axNames.join('\n');
+      for (const expected of expectedNotices) expect(combinedAX).toContain(expected);
+      expect(combinedAX).toContain('Source health: Unavailable.');
+      for (const token of rawTokens) expect(combinedAX).not.toContain(token);
+    }
+  };
+
+  await page.goto('/operations?tab=sandboxes');
+  await verifyUsageNotices();
+  await page.reload();
+  await verifyUsageNotices();
+
+  expect(boundary.errors).toEqual([]);
+  expect(boundary.unexpected).toEqual([]);
+  expect(boundary.writes).toEqual([]);
+});
+
+test('LOCAL #4908 Platform settings exposes unique section-scoped Details and Configured values disclosures before and after edits', async ({
+  page,
+  baseURL,
+}, info) => {
+  const boundary = new LocalStartup();
+  const metrics = new LocalUsageMetrics();
+  await boundary.route(page, baseURL!);
+  await metrics.route(page);
+  await metrics.session(page, ADMIN_CAPABILITIES);
+
+  let storedSettings = initialStoredSettings();
+
+  await page.route('**/api/v1/admin/settings', async (route) => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON() as {
+        expected_revision: number;
+        settings: PlatformSettings;
+      };
+      expect(body.expected_revision).toBe(storedSettings.revision);
+      storedSettings = {
+        ...storedSettings,
+        revision: storedSettings.revision + 1,
+        settings: body.settings,
+      };
+    }
+    await route.fulfill({ json: storedSettings });
+  });
+  await page.route('**/api/v1/admin/spend', (route) =>
+    route.fulfill({
+      json: { metering_enabled: false, settings_revision: storedSettings.revision },
+    }),
+  );
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+
+  const expectedDetails = [
+    'Spend controls details',
+    'Cloud metering details',
+    'Default owner policy details',
+    'Owner overrides details',
+    'Request models details',
+  ];
+
+  const verifySettingsDisclosures = async (expectConfiguredValues: boolean) => {
+    await expect(page.getByRole('navigation', { name: 'Settings overview' })).toBeVisible();
+    const summaries = await page.locator('.operator-settings summary').evaluateAll((elements) =>
+      elements.map((element) => ({
+        visible: (element.textContent ?? '').trim(),
+        ariaLabel: element.getAttribute('aria-label'),
+      })),
+    );
+
+    const detailSummaries = summaries.filter((item) => item.visible === 'Details');
+    expect(detailSummaries.map((item) => item.ariaLabel)).toEqual(expectedDetails);
+
+    const configuredSummaries = summaries.filter((item) => item.visible === 'Configured values');
+    expect(configuredSummaries.map((item) => item.ariaLabel)).toEqual(
+      expectConfiguredValues
+        ? ['Owner overrides configured values', 'Request models configured values']
+        : [],
+    );
+
+    if (info.project.name === 'chromium') {
+      const disclosureNames = await disclosureNamesInAXTree(page);
+      expect(new Set(disclosureNames).size).toBe(disclosureNames.length);
+      expect(disclosureNames).not.toContain('Details');
+      expect(disclosureNames).not.toContain('Configured values');
+      for (const name of expectedDetails) expect(disclosureNames).toContain(name);
+      if (expectConfiguredValues) {
+        expect(disclosureNames).toContain('Owner overrides configured values');
+        expect(disclosureNames).toContain('Request models configured values');
+      }
+    }
+  };
+
+  await page.goto('/operations?tab=settings');
+  await verifySettingsDisclosures(false);
+
+  // Configure owner overrides and request models, save, and verify disclosure names persist.
+  await page.getByRole('button', { name: 'Edit Owner overrides' }).click();
+  await page.getByRole('button', { name: 'Add owner override' }).click();
+  await page.getByLabel('Owner override 1: owner ID').fill('fixture-owner');
+  for (const [field, label] of Object.entries(ownerAmounts))
+    await page
+      .getByLabel(`Owner override 1: ${label}`, { exact: true })
+      .fill(String(testBudget.default_policy![field as keyof typeof ownerAmounts]));
+  await page
+    .getByLabel('Owner override 1: Day-boundary timezone (IANA)')
+    .fill(testBudget.default_policy!.day_timezone);
+
+  await page.getByRole('button', { name: 'Edit Request models' }).click();
+  await page.getByRole('button', { name: 'Add request model' }).click();
+  await page.getByLabel('Request model 1: model name').fill('fixture-model');
+  await page.getByLabel('Request model 1: input overhead (tokens)').fill('16');
+
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByText('Settings saved at revision 5.')).toBeVisible();
+  await verifySettingsDisclosures(true);
+
+  const spendDetails = page
+    .getByRole('region', { name: 'Spend controls', exact: true })
+    .locator('summary', { hasText: /^Details$/ });
+  await spendDetails.click();
+  await expect(spendDetails.locator('..')).toHaveAttribute('open', '');
+  await expect(
+    page
+      .getByRole('region', { name: 'Cloud metering', exact: true })
+      .locator('summary', { hasText: /^Details$/ })
+      .locator('..'),
+  ).not.toHaveAttribute('open');
+
+  await page.reload();
+  await verifySettingsDisclosures(true);
+
+  expect(boundary.errors).toEqual([]);
+  expect(boundary.unexpected).toEqual([]);
+  expect(boundary.writes).toEqual([]);
+});

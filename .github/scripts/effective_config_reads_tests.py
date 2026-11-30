@@ -74,16 +74,16 @@ class GateTests(unittest.TestCase):
             self.assertIn("obsolete", next(gate.changes(original, {}, include_obsolete=True)))
 
 
-    def inventory(self, files):
+    def inventory(self, files, crate_name="cma"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            crate = root / "api/crates/cma"
+            crate = root / "api/crates" / crate_name
             for name, body in files.items():
                 path = crate / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(body)
             return {
-                Path(name).relative_to("api/crates/cma").as_posix(): rows
+                Path(name).relative_to(Path("api/crates") / crate_name).as_posix(): rows
                 for name, rows in gate.inventory(root).items()
             }
 
@@ -105,6 +105,24 @@ class GateTests(unittest.TestCase):
             "tool.rs": 'fn read() { std::env::var("RUNTIME").ok(); }',
         })
         self.assertEqual(entries["tool.rs"][0][:2], ["runtime", "env_read"])
+
+    def test_reviewed_eg_fixture_binary_requires_a_test_only_source_graph(self):
+        manifest = (SOURCE_ROOT / "api/crates/cmaeg/Cargo.toml").read_text()
+        for fixture, source, kind in (
+            ("tests/support/media_probe.rs",
+             'fn main() { println!("{}", std::env::vars_os().count()); }', "macro_read"),
+            ("tests/admission_fixture/fixture.rs",
+             'fn main() { std::env::var_os("EG_DIAGNOSTIC_CONFIG"); }', "env_read"),
+        ):
+            with self.subTest(fixture=fixture):
+                files = {"Cargo.toml": manifest, fixture: source}
+                baseline = self.inventory(files, "cmaeg")
+                self.assertEqual(baseline[fixture][0][:2], ["test", kind])
+                files["src/main.rs"] = f'#[path = "../{fixture}"] mod probe;'
+                runtime = self.inventory(files, "cmaeg")
+                self.assertEqual(runtime[fixture][0][:2], ["runtime", kind])
+                self.assertTrue(any("unclassified runtime" in row
+                                    for row in gate.changes(baseline, runtime)))
 
     def test_a_cfg_that_also_runs_in_production_keeps_runtime_reads(self):
         entries = self.inventory({
@@ -185,6 +203,65 @@ class GateTests(unittest.TestCase):
         ):
             with self.subTest(source=source):
                 self.assertTrue(gate.read_sites(PROBE, source))
+
+    def test_macro_read_called_by_the_production_token_provider_is_rejected(self):
+        source = (SOURCE_ROOT / PROBE).read_text()
+        original = "std::env::var(&self.0)"
+        self.assertEqual(source.count(original), 1)
+        macro = """
+        macro_rules! probe_input {
+            () => {{
+                use std as platform;
+                use platform::env as inputs;
+                inputs::var("SYNTHETIC")
+            }};
+        }
+        """
+        start = source.index("\nuse ") + 1
+        mutated = (source[:start] + macro + source[start:]).replace(
+            original, '{ let _ = probe_input!(); ' + original + ' }',
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            file = root / PROBE
+            file.parent.mkdir(parents=True)
+            file.write_text(source)
+            (root / gate.BASELINE.parent).mkdir(parents=True)
+            gate.write_inventory(root, gate.inventory(root))
+            self.assertEqual(self.gate(root).returncode, 0)
+            file.write_text(mutated)
+            for args in ((), ("--strict", "am")):
+                with self.subTest(args=args):
+                    result = self.gate(root, *args)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn(f"{PROBE}: unclassified runtime macro_read", result.stderr)
+
+    def test_macro_configuration_loader_is_classified(self):
+        for body in (
+            'use config::{Environment as Input, Source}; Input::with_prefix("SYNTHETIC").collect();',
+            'use config::Source; config::Environment::with_prefix("SYNTHETIC").collect();',
+            'use std::{env as inputs, sync}; inputs::vars();',
+            'extern crate std as platform; platform::env::vars();',
+        ):
+            with self.subTest(body=body):
+                source = f"macro_rules! check {{ () => {{{body}}}; }}"
+                self.assertEqual(
+                    {key[:2] for key in gate.read_sites(PROBE, source)}, {("runtime", "macro_read")},
+                )
+
+    def test_business_macro_tokens_are_accepted(self):
+        source = """
+        macro_rules! report {
+            ($value:expr) => {{
+                use std::sync::Arc;
+                use crate::config::Config;
+                // A literal or comment containing a path is not a read.
+                let _ = "config::Environment";
+                Arc::new(Config::from($value))
+            }};
+        }
+        """
+        self.assertFalse(gate.read_sites(PROBE, source))
 
     def assert_runtime_reference_reopens_test_inventory(self, reference, diagnostic):
         with tempfile.TemporaryDirectory() as directory:
