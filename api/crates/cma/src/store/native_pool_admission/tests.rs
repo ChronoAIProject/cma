@@ -259,3 +259,137 @@ async fn native_pool_admission_retains_uncertain_target_dispatch_across_retry() 
     assert!(writer.reserve_target(&binding.config_sha256).await.is_err());
     db.drop().await.unwrap();
 }
+
+fn dispatch_audit_request(sequence: i64) -> NativePoolAuditRequest {
+    NativePoolAuditRequest {
+        sequence,
+        audit_id: uuid::Uuid::new_v4().to_string(),
+        method: "POST".into(),
+        path: "/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/fixture/sandboxclaims".into(),
+        name: "fixture-claim".into(),
+        request_digest: "a".repeat(64),
+        receiver_uid: None,
+        receiver_version: None,
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn native_pool_admission_audit_pending_send_holds_across_writer_fencing() {
+    let (db, writer, collector) = stores().await;
+    let binding = binding();
+    let legacy = writer.reserve(&allocation(&binding)).await.unwrap();
+    let writer = writer.with_audit_principal(Some("system:serviceaccount:fixture:cma".into()));
+    assert!(writer
+        .append_dispatch_audit(&legacy, "writer", &dispatch_audit_request(1))
+        .await
+        .is_err());
+    assert!(writer
+        .rows
+        .find_one(doc! {"_id": &legacy})
+        .await
+        .unwrap()
+        .unwrap()
+        .get("dispatch_audit")
+        .is_none());
+    writer.release(&legacy).await.unwrap();
+
+    let no_write = writer.reserve(&allocation(&binding)).await.unwrap();
+    writer.selected(&no_write, &binding).await.unwrap();
+    writer
+        .claimed(&allocation(&binding), &binding, None)
+        .await
+        .unwrap();
+    let permit = writer.reserve(&allocation(&binding)).await.unwrap();
+    let original = "original-writer";
+    let successor = "successor-writer";
+    let first = dispatch_audit_request(1);
+    writer
+        .append_dispatch_audit(&permit, original, &first)
+        .await
+        .unwrap();
+    assert!(writer
+        .append_dispatch_audit(&permit, successor, &first)
+        .await
+        .is_err());
+    assert!(writer.release(&permit).await.is_err());
+    assert!(writer.selected(&permit, &binding).await.is_err());
+    assert!(writer
+        .seal_dispatch_audit(&permit, original, 1)
+        .await
+        .is_err());
+
+    // Reassignment does not revoke a send that was already authorized.
+    let changed = writer
+        .rows
+        .update_one(
+            doc! {"_id":&permit, "dispatch_audit.writer":original},
+            doc! {"$set":{"dispatch_audit.writer":successor}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(changed.matched_count, 1);
+    assert!(writer
+        .seal_dispatch_audit(&permit, successor, 1)
+        .await
+        .is_err());
+    assert!(writer
+        .finish_dispatch_send(&permit, successor, &first.audit_id, 1)
+        .await
+        .is_err());
+    assert!(writer
+        .finish_dispatch_send(&permit, original, "other-audit-id", 1)
+        .await
+        .is_err());
+    assert!(writer
+        .finish_dispatch_send(&permit, original, &first.audit_id, 2)
+        .await
+        .is_err());
+    assert!(!collector.close_for_retirement(&binding).await.unwrap());
+
+    writer
+        .finish_dispatch_send(&permit, original, &first.audit_id, 1)
+        .await
+        .unwrap();
+    let second = dispatch_audit_request(2);
+    assert!(writer
+        .append_dispatch_audit(&permit, original, &second)
+        .await
+        .is_err());
+    writer
+        .append_dispatch_audit(&permit, successor, &second)
+        .await
+        .unwrap();
+    writer
+        .finish_dispatch_send(&permit, successor, &second.audit_id, 2)
+        .await
+        .unwrap();
+    assert!(writer.release(&permit).await.is_err());
+    writer
+        .seal_dispatch_audit(&permit, successor, 2)
+        .await
+        .unwrap();
+    assert!(writer
+        .append_dispatch_audit(&permit, successor, &dispatch_audit_request(3))
+        .await
+        .is_err());
+    let row = writer
+        .rows
+        .find_one(doc! {"_id": &permit})
+        .await
+        .unwrap()
+        .unwrap();
+    let audit = row.get_document("dispatch_audit").unwrap();
+    assert_eq!(
+        audit.get_str("principal").unwrap(),
+        "system:serviceaccount:fixture:cma"
+    );
+    assert_eq!(audit.get_i64("sequence").unwrap(), 2);
+    assert_eq!(audit.get_array("requests").unwrap().len(), 2);
+    assert!(audit.get_bool("sealed").unwrap());
+    assert!(!audit.contains_key("pending"));
+    assert!(!collector.close_for_retirement(&binding).await.unwrap());
+    writer.release(&permit).await.unwrap();
+    assert!(collector.close_for_retirement(&binding).await.unwrap());
+    db.drop().await.unwrap();
+}
