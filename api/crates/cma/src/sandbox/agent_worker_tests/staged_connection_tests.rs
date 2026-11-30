@@ -13,8 +13,8 @@ impl LiveAgentConnectionLossHandler for ObservedConnectionLoss {
         self.completed.notify_one();
     }
 
-    async fn publication_lost(&self, attachment: LiveAgentAttachmentIdentity) {
-        self.durable.publication_lost(attachment).await;
+    async fn publication_lost(&self, attachment: LiveAgentAttachmentIdentity, next_fence: u64) {
+        self.durable.publication_lost(attachment, next_fence).await;
     }
 }
 
@@ -127,7 +127,7 @@ async fn completed_publication_loss_cannot_reschedule_a_newer_connection() {
     // Also cover a newer claim completing after the local registry check but
     // before the callback's durable read.
     DurableAgentConnectionLossHandler::new(harness.store.clone())
-        .publication_lost(old.identity())
+        .publication_lost(old.identity(), old.identity().authority_fence + 1)
         .await;
     let unchanged = harness.stored(&agent.id).await;
     assert_eq!(unchanged.revision, ready.revision);

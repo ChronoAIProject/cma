@@ -58,7 +58,7 @@ async fn response_admission_reads_durable_open_before_ready_publication_without_
     drop(response);
 }
 
-struct Authority(SubjectId);
+pub(super) struct Authority(pub(super) SubjectId);
 pub(super) fn context(owner: &SubjectId) -> CallerContext {
     CallerContext {
         credential_source: layer2_core::resource_access::CredentialSource::Retained,
