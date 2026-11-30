@@ -14,11 +14,12 @@ mod debts;
 mod schema;
 #[cfg(test)]
 mod tests;
+mod wave_one;
 
 pub use debts::{debt_key, sandbox_shard_id, OUTBOX_DEBTS};
 pub use schema::{agent_log_sequence_index, outbox_debt_indexes};
 
-pub const MIGRATION_ID: &str = "atomic-lifecycle-v2-convergence";
+pub const MIGRATION_ID: &str = "atomic-lifecycle-v2-convergence-safety";
 pub const SERVICE: &str = "cma-agent-manager";
 /// The older Agent Manager ledger uses a different receipt and lock format.
 pub const LEDGER: &str = "agent_manager_lifecycle_migrations";
@@ -56,7 +57,12 @@ pub fn role(database: &str, apply: bool) -> Document {
 
 pub async fn runner(db: &Database) -> Result<Runner> {
     let manifest = manifest(db).await?;
-    Ok(Runner::new(db, LEDGER, SERVICE, &[manifest]))
+    Ok(Runner::new(
+        db,
+        LEDGER,
+        SERVICE,
+        &[wave_one::MANIFEST, manifest],
+    ))
 }
 
 /// The preflight and application paths share the same schema and data filters.
@@ -75,6 +81,7 @@ pub async fn manifest(db: &Database) -> Result<Manifest> {
             })
             .map_err(crate::database_error)?;
             convergence::inspect(db, false).await?;
+            wave_one::inspect(db).await?;
             backfill::inspect(db).await
         })
         .await?,
@@ -98,6 +105,9 @@ pub async fn apply(
             || async {
                 let db = &runner.db;
                 schema::register(db).await?;
+                if runner.completed(wave_one::MANIFEST).await? {
+                    wave_one::apply(db).await?;
+                }
                 convergence::apply(db).await?;
                 backfill::apply(db).await
             },
@@ -126,6 +136,9 @@ async fn inspect(runner: &Runner, manifest: Manifest) -> Result<bool> {
         schema::register(db).await?;
         convergence::inspect(db, completed).await?;
         if !completed {
+            if runner.completed(wave_one::MANIFEST).await? {
+                wave_one::inspect(db).await?;
+            }
             backfill::inspect(db).await?;
         }
         Ok(())

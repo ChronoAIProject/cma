@@ -352,3 +352,12 @@ async fn a_debt_write_failure_rolls_back_the_slot_release_and_other_debt() {
     assert_eq!(runner.status(manifest).await.unwrap()["completed"], false);
     db.drop().await.unwrap();
 }
+
+#[test]
+fn wave_one_manifest_preserves_the_shipped_checksum() {
+    assert_eq!(wave_one::MANIFEST.id, "atomic-lifecycle-v2-convergence");
+    assert_eq!(
+        wave_one::MANIFEST.checksum(),
+        "103140978fcffd13c96fd0dfe6ae1192573d7c9d921e1668cb8d54af27cd2095"
+    );
+}

@@ -65,7 +65,10 @@ pub(super) async fn enqueue(
     Ok(())
 }
 
-fn home_storage_payload(record: &Document, sandbox_id: &str) -> Result<Option<Document>> {
+pub(super) fn home_storage_payload(
+    record: &Document,
+    sandbox_id: &str,
+) -> Result<Option<Document>> {
     let lifecycle = optional_document(record, "lifecycle")?;
     let home = lifecycle
         .map(|lifecycle| optional_document(lifecycle, "home"))
@@ -219,7 +222,16 @@ async fn credential_payload(
     Ok((!payload.is_empty()).then_some(payload))
 }
 
-async fn insert(
+pub(super) fn immutable_debt(creation: &Creation<'_>, kind: &str, payload: &Document) -> Document {
+    let key = debt_key(creation.id, kind, creation.fence as u64);
+    doc! {
+        "_id": key, "sandbox_id": creation.id, "owner_id": creation.owner,
+        "kind": kind, "op_fence": creation.fence, "payload": payload,
+        "shard_id": creation.shard,
+    }
+}
+
+pub(super) async fn insert(
     db: &Database,
     session: &mut ClientSession,
     creation: &Creation<'_>,
@@ -237,11 +249,7 @@ async fn insert(
     // fails with a duplicate ID instead of releasing the slot with wrong debt.
     db.collection::<Document>(OUTBOX_DEBTS)
         .update_one(
-            doc! {
-                "_id": &key, "sandbox_id": creation.id, "owner_id": creation.owner,
-                "kind": kind, "op_fence": creation.fence, "payload": payload,
-                "shard_id": creation.shard,
-            },
+            immutable_debt(creation, kind, &payload),
             doc! {"$setOnInsert": row},
         )
         .upsert(true)

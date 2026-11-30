@@ -208,3 +208,132 @@ async fn ambiguous_provisioning_allocation_blocks_completion_without_consuming_e
     assert!(rows(&db, OUTBOX_DEBTS).await.is_empty());
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
+async fn forward_cutover_preserves_wave_one_receipts_and_repairs_bound_home_debt() {
+    let db = crate::tests::fixture().await;
+    let previous = wave_one::MANIFEST;
+    let previous_runner = Runner::new(&db, LEDGER, SERVICE, &[previous]);
+    previous_runner
+        .activate("fixture Wave 1 cutover")
+        .await
+        .unwrap();
+    let release = Release {
+        source: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        image: "example.invalid/cma-agent-manager@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    };
+    let lease = previous_runner
+        .claim(previous, &release, false)
+        .await
+        .unwrap();
+    let runner = super::super::runner(&db).await.unwrap();
+    let current = runner.manifest(MIGRATION_ID).unwrap();
+    assert_eq!(runner.status(current).await.unwrap()["active"], previous.id);
+    assert_eq!(
+        run(&runner, current).await.unwrap_err(),
+        "migration lease held or an interrupted effect requires reconciliation"
+    );
+    schema::register(&db).await.unwrap();
+    previous_runner.finish(&lease, true, false).await.unwrap();
+    assert_eq!(
+        previous_runner.status(previous).await.unwrap()["completed"],
+        true
+    );
+    let previous_receipts: Vec<_> = rows(&db, LEDGER)
+        .await
+        .into_iter()
+        .filter(|row| row.get_str("migration").ok() == Some(previous.id))
+        .collect();
+    assert_eq!(previous_receipts.len(), 2);
+
+    let mut converted = sandbox("wave-one-failed", "failed", "none");
+    converted.insert("owner_slot_released", true);
+    converted.insert("shard_id", i32::from(sandbox_shard_id("wave-one-failed")));
+    let runtime = doc! {"runtime_id": "fixture-bound-runtime", "runtime_version": "fixture-image"};
+    let record = converted.get_document_mut("record").unwrap();
+    record.insert(
+        "failure",
+        doc! {
+            "class": "provisioning_failed", "detail": wave_one::CREATION_FAILURE_DETAIL,
+        },
+    );
+    record.insert("runtime", runtime.clone());
+    record.insert("work", doc! {"step": {"kind": "none"}, "next_fence": 8_i64});
+    let sandboxes = db.collection::<Document>(convergence::SANDBOXES);
+    sandboxes.insert_one(converted.clone()).await.unwrap();
+
+    let mut unknown = converted.clone();
+    unknown.insert("_id", "wave-one-missing-allocation");
+    unknown.insert(
+        "shard_id",
+        i32::from(sandbox_shard_id("wave-one-missing-allocation")),
+    );
+    let record = unknown.get_document_mut("record").unwrap();
+    record.insert("id", "wave-one-missing-allocation");
+    record.remove("runtime");
+    record.insert("lifecycle", doc! {"runtime_generation_high_water": 1_i64});
+    sandboxes.insert_one(unknown.clone()).await.unwrap();
+
+    let before = rows(&db, convergence::SANDBOXES).await;
+    let ledger_before = rows(&db, LEDGER).await;
+    let reason = "Wave 1 allocation evidence requires operator reconciliation";
+    assert_eq!(plan(&runner).await.unwrap_err(), reason);
+    assert_eq!(run(&runner, current).await.unwrap_err(), reason);
+    assert_eq!(runner.status(current).await.unwrap()["completed"], false);
+    assert_eq!(rows(&db, convergence::SANDBOXES).await, before);
+    assert_eq!(rows(&db, LEDGER).await, ledger_before);
+    assert!(rows(&db, OUTBOX_DEBTS).await.is_empty());
+    sandboxes
+        .delete_one(doc! {"_id": "wave-one-missing-allocation"})
+        .await
+        .unwrap();
+
+    let mut installing = sandbox("wave-two-installing", "installing", "none");
+    let reservation = doc! {"operation_id": "fixture-reservation", "generation": 1_i64};
+    installing.get_document_mut("record").unwrap().insert(
+        "lifecycle",
+        doc! {"runtime_generation_high_water": 1_i64, "runtime_provision": &reservation},
+    );
+    sandboxes.insert_one(installing).await.unwrap();
+
+    assert_eq!(plan(&runner).await.unwrap()["postcondition_ready"], false);
+    assert_eq!(run(&runner, current).await.unwrap()["outcome"], "completed");
+    assert_eq!(runner.status(current).await.unwrap()["completed"], true);
+    assert_eq!(plan(&runner).await.unwrap()["postcondition_ready"], true);
+    let sandboxes = rows(&db, convergence::SANDBOXES).await;
+    assert_eq!(sandboxes.len(), 2);
+    assert_eq!(sandboxes[0], converted);
+    assert_eq!(sandboxes[1].get_str("status").unwrap(), "failed");
+    let debts = rows(&db, OUTBOX_DEBTS).await;
+    assert_eq!(debts.len(), 2);
+    for (id, payload) in [
+        ("wave-one-failed", doc! {"legacy_runtime": runtime}),
+        (
+            "wave-two-installing",
+            doc! {"legacy_runtime_provision": reservation},
+        ),
+    ] {
+        let key = debt_key(id, HOME_STORAGE_RELEASE, 7);
+        let debt = debts
+            .iter()
+            .find(|row| row.get_str("_id") == Ok(key.as_str()))
+            .unwrap();
+        assert_eq!(debt.get_document("payload").unwrap(), &payload);
+    }
+    let ledger = rows(&db, LEDGER).await;
+    let retained: Vec<_> = ledger
+        .iter()
+        .filter(|row| row.get_str("migration").ok() == Some(previous.id))
+        .cloned()
+        .collect();
+    assert_eq!(retained, previous_receipts);
+    assert_eq!(
+        run(&runner, current).await.unwrap()["outcome"],
+        "already_completed"
+    );
+    assert_eq!(rows(&db, convergence::SANDBOXES).await, sandboxes);
+    assert_eq!(rows(&db, OUTBOX_DEBTS).await, debts);
+    assert_eq!(rows(&db, LEDGER).await, ledger);
+    db.drop().await.unwrap();
+}

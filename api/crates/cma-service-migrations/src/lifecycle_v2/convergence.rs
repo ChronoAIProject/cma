@@ -37,7 +37,7 @@ pub(super) fn candidates() -> Document {
     }
 }
 
-fn allocation_evidence() -> Document {
+pub(super) fn allocation_evidence() -> Document {
     doc! {"$or": [
         {"record.runtime": {"$ne": Bson::Null}},
         {"record.lifecycle.runtime_provision": {"$ne": Bson::Null}},
@@ -170,11 +170,12 @@ async fn converge_one(db: &Database, session: &mut ClientSession, id: &str) -> R
         .await?;
         set.insert("shard_id", shard);
         set.insert("owner_slot_released", true);
+        // The repair predicate uses Wave 1's original failure detail.
         set.insert(
             "record.failure",
             doc! {
                 "class": "provisioning_failed",
-                "detail": "Sandbox creation was interrupted by the lifecycle migration.",
+                "detail": "Sandbox creation was interrupted during the lifecycle cutover.",
             },
         );
         FAILED
@@ -230,7 +231,7 @@ pub(super) fn optional_document<'a>(row: &'a Document, key: &str) -> Result<Opti
     }
 }
 
-fn int(row: &Document, key: &str) -> Result<i64> {
+pub(super) fn int(row: &Document, key: &str) -> Result<i64> {
     match row.get(key) {
         Some(Bson::Int32(value)) => Ok(i64::from(*value)),
         Some(Bson::Int64(value)) => Ok(*value),
