@@ -264,7 +264,8 @@ pub(super) async fn exercise_replay_race() {
 
 #[cfg(test)]
 pub(super) async fn exercise_revive_release() {
-    use super::binding::{fixture_sandbox_fields, CommandReviveOperation, ReviveSettlement};
+    use super::binding::{CommandReviveOperation, PauseAdmission, ReviveSettlement};
+    use super::lane_records::take_over_fixture_lease;
     use crate::store::sandbox_maintenance::mongo_integration_tests::{
         active_sandbox, database, insert_agent, ready_agent,
     };
@@ -300,14 +301,6 @@ pub(super) async fn exercise_revive_release() {
         MajorOpKind::PauseSandbox,
         "fixture-member".into(),
         0,
-    )
-    .unwrap();
-    let lease = ActiveOpLease::successor(
-        Some(&pause),
-        "revive-receipt".into(),
-        MajorOpKind::ReviveSandbox,
-        "fixture-member".into(),
-        10,
     )
     .unwrap();
     let operation = |op_id, op_fence| CommandReviveOperation {
@@ -349,6 +342,15 @@ pub(super) async fn exercise_revive_release() {
     let mut wake = request(&agent, &pausing, "wake-after-pause");
     wake.queue_capacity = 8;
     let wake_command = record(super::reserve::apply(&store, &wake, &mut tx).await.unwrap());
+    let pause_successor = take_over_fixture_lease(&store, &mut tx, &parent.id, &pause).await;
+    let lease = ActiveOpLease::successor(
+        Some(&pause_successor),
+        "revive-receipt".into(),
+        MajorOpKind::ReviveSandbox,
+        "fixture-member".into(),
+        10,
+    )
+    .unwrap();
     assert_eq!(
         preempt_with_fence(
             &store.sandboxes,
@@ -379,7 +381,10 @@ pub(super) async fn exercise_revive_release() {
             &mut tx,
             operation(&lease.op_id, lease.op_fence),
             wake_command.clone(),
-            Some(operation(&pause.op_id, pause.op_fence)),
+            Some(PauseAdmission {
+                sandbox_id: &parent.id,
+                lease: &pause_successor,
+            }),
         )
         .await
         .unwrap();
@@ -400,23 +405,7 @@ pub(super) async fn exercise_revive_release() {
     );
 
     start_transaction(&mut tx).await.unwrap();
-    let successor = lease
-        .take_over("successor".into(), lease.lease_until_ms)
-        .unwrap();
-    assert_eq!(
-        preempt_with_fence(
-            &store.sandboxes,
-            &mut tx,
-            parent.id.as_str(),
-            mongodb::bson::serialize_to_document(&successor).unwrap(),
-            doc! {},
-        )
-        .await
-        .unwrap(),
-        PreemptionOutcome::Applied {
-            fence: successor.op_fence
-        },
-    );
+    let successor = take_over_fixture_lease(&store, &mut tx, &parent.id, &lease).await;
     assert_eq!(
         transition_with_fence(
             &store.sandboxes,
@@ -489,4 +478,12 @@ pub(super) async fn exercise_revive_release() {
     assert_eq!(woke.receipt, wake_command.receipt);
     assert_eq!(woke.revision, wake_command.revision + 2);
     client.database(&name).drop().await.unwrap();
+}
+
+#[cfg(test)]
+fn fixture_sandbox_fields(sandbox: &layer2_core::sandbox::Sandbox) -> Document {
+    sandbox.validate().unwrap();
+    let mut fields = crate::store::sandboxes::sandbox_document(sandbox, 1).unwrap();
+    fields.remove("_id");
+    fields
 }

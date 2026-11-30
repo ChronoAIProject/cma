@@ -82,7 +82,21 @@ pub(super) async fn admission_document(
             op_id: &lease.op_id,
             op_fence: lease.op_fence,
         };
-        let evidence = operation.evidence(store, status, tx).await?;
+        let evidence = if status == SandboxStatus::Pausing {
+            let fence = check_fence(&store.sandboxes, tx, sandbox_id.as_str(), lease.op_fence)
+                .await
+                .map_err(records::guard_error)?;
+            if fence != FenceCheck::Current {
+                return Err(CommandLedgerError::StaleClaim.into());
+            }
+            PauseAdmission {
+                sandbox_id: &sandbox_id,
+                lease: &lease,
+            }
+            .evidence()?
+        } else {
+            operation.evidence(store, status, tx).await?
+        };
         records::set_status(&mut document, records::ADMITTED)?;
         document.insert(field, evidence);
     }
@@ -115,6 +129,25 @@ pub struct CommandReviveOperation<'a> {
     pub op_fence: u64,
 }
 
+/// Stable pause identity even when the supplied lease has changed custody.
+pub struct PauseAdmission<'a> {
+    pub sandbox_id: &'a SandboxId,
+    pub lease: &'a ActiveOpLease,
+}
+
+impl PauseAdmission<'_> {
+    fn evidence(&self) -> Result<Document, CommandLedgerError> {
+        if self.lease.op_kind != MajorOpKind::PauseSandbox {
+            return Err(CommandLedgerError::StaleClaim);
+        }
+        let key = self
+            .lease
+            .effect_keys(self.sandbox_id.as_str())
+            .supervisor_operation_key("wake_after_pause");
+        Ok(doc! {"sandbox_id": self.sandbox_id.as_str(), "admission_key": key.as_str()})
+    }
+}
+
 #[allow(dead_code, reason = "Published before the B3 revive transaction")]
 pub enum ReviveSettlement {
     Runnable,
@@ -141,12 +174,8 @@ impl CommandReviveOperation<'_> {
         }
         let op_fence =
             signed(self.op_fence, "revive fence").map_err(|_| CommandLedgerError::Corrupt)?;
-        let kind = if status == SandboxStatus::Pausing {
-            MajorOpKind::PauseSandbox
-        } else {
-            MajorOpKind::ReviveSandbox
-        };
-        let op_kind = record_bson(&kind).map_err(|_| CommandLedgerError::Corrupt)?;
+        let op_kind =
+            record_bson(&MajorOpKind::ReviveSandbox).map_err(|_| CommandLedgerError::Corrupt)?;
         let operation = store
             .sandboxes
             .find_one(doc! {
@@ -187,7 +216,7 @@ impl MongoSandboxStore {
         tx: &mut ClientSession,
         op: CommandReviveOperation<'_>,
         mut command: AdmittedAgentCommand,
-        paused_after: Option<CommandReviveOperation<'_>>,
+        paused_after: Option<PauseAdmission<'_>>,
     ) -> Result<AdmittedAgentCommand, ApplyError> {
         if command.status != AgentResponseStatus::Queued || command.work != Default::default() {
             return Err(CommandLedgerError::Conflict.into());
@@ -196,22 +225,15 @@ impl MongoSandboxStore {
         revive_agent_status(self, &op, &command.receipt.envelope.agent_id, tx).await?;
         let mut prior = doc! {"status": "queued"};
         if let Some(pause) = paused_after {
-            let fence = signed(pause.op_fence, "pause admission fence")
-                .map_err(|_| CommandLedgerError::Corrupt)?;
             if pause.sandbox_id != op.sandbox_id
-                || pause.op_id == op.op_id
-                || evidence
-                    .get_i64("op_fence")
-                    .ok()
-                    .is_none_or(|revive| fence >= revive)
+                || pause.lease.op_id == op.op_id
+                || pause.lease.op_fence >= op.op_fence
             {
                 return Err(CommandLedgerError::StaleClaim.into());
             }
             prior = doc! {
                 "status": records::ADMITTED,
-                "wake_after_pause": {
-                    "sandbox_id": pause.sandbox_id.as_str(), "op_id": pause.op_id, "op_fence": fence,
-                },
+                "wake_after_pause": pause.evidence()?,
             };
         }
         prior.extend(doc! {
@@ -474,12 +496,4 @@ pub(in crate::store) fn domain_error(error: CommandLedgerError) -> SandboxStoreE
         CommandLedgerError::Unavailable => SandboxStoreError::Unavailable(error.to_string()),
         _ => SandboxStoreError::Conflict,
     }
-}
-
-#[cfg(test)]
-pub(super) fn fixture_sandbox_fields(sandbox: &layer2_core::sandbox::Sandbox) -> Document {
-    sandbox.validate().unwrap();
-    let mut fields = crate::store::sandboxes::sandbox_document(sandbox, 1).unwrap();
-    fields.remove("_id");
-    fields
 }

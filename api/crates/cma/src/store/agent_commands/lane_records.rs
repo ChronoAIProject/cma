@@ -100,6 +100,30 @@ pub(super) fn require_destructive_settlement(
 }
 
 #[cfg(test)]
+pub(super) async fn take_over_fixture_lease(
+    store: &super::MongoSandboxStore,
+    tx: &mut mongodb::ClientSession,
+    id: &layer2_core::SandboxId,
+    lease: &ActiveOpLease,
+) -> ActiveOpLease {
+    use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+    let next = lease
+        .take_over("successor".into(), lease.lease_until_ms)
+        .unwrap();
+    let fields = mongodb::bson::serialize_to_document(&next).unwrap();
+    let result = preempt_with_fence(&store.sandboxes, tx, id.as_str(), fields, doc! {})
+        .await
+        .unwrap();
+    assert_eq!(
+        result,
+        PreemptionOutcome::Applied {
+            fence: next.op_fence
+        }
+    );
+    next
+}
+
+#[cfg(test)]
 pub(super) async fn exercise_destructive_settlement() {
     use super::records::{CommandCutoff, CommandSettlementTarget, Interrupted, UNFINISHED};
     use super::ApplyError;
