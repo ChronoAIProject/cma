@@ -138,6 +138,12 @@ impl MongoProviderToolSource {
         };
         let existing = self.relay_record(scope, session).await?;
         let (_, request, fence, _) = attachment.scope();
+        if existing
+            .as_ref()
+            .is_some_and(|record| record.request != *request || record.fence > fence)
+        {
+            return Err(refused().into());
+        }
         let retain_relay = if !existing.as_ref().is_some_and(|record| record.confirmed)
             && request.restart_runtime.is_some()
         {
@@ -160,7 +166,6 @@ impl MongoProviderToolSource {
             confirmed: false,
             migration_sequence: None,
         });
-        record.request = request.clone();
         record.fence = fence;
         self.save_relay(&record, session).await?;
         if record.confirmed || !previously_opened || retain_relay {
@@ -226,6 +231,7 @@ impl MongoProviderToolSource {
             .ok_or_else(refused)?;
         let expected = self.relay_binding(attachment.clone(), scope)?;
         if !expected.same_transport(attachment)
+            || record.request != *attachment.scope().1
             || record.fence != attachment.scope().2
             || record
                 .conversation
