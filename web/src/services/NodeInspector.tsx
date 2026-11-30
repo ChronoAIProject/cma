@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   ConfigurationSections,
   OpenProducerConfiguration,
@@ -24,6 +24,15 @@ import {
   words,
   type ChannelSelection,
 } from './channelTopology';
+
+// Match the breakpoint that switches configuration navigation to a row.
+const horizontalNavigationQuery = '(max-width: 720px)';
+const horizontalNavigation = () => window.matchMedia(horizontalNavigationQuery).matches;
+const subscribeHorizontalNavigation = (notify: () => void) => {
+  const query = window.matchMedia(horizontalNavigationQuery);
+  query.addEventListener('change', notify);
+  return () => query.removeEventListener('change', notify);
+};
 
 type Fact = readonly [string, ReactNode];
 function Facts({ facts }: { readonly facts: readonly Fact[] }) {
@@ -174,6 +183,11 @@ export function NodeInspector({
   const panel = useRef<HTMLElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const navButtons = useRef(new Map<string, HTMLButtonElement>());
+  const horizontal = useSyncExternalStore(
+    subscribeHorizontalNavigation,
+    horizontalNavigation,
+    () => false,
+  );
   const { sections: settings, register } = useConfigurationSections();
   const [activeSection, setActiveSection] = useState(`${id}-${initialSection}`);
   const requestedSection = useRef<string | undefined>(`${id}-${initialSection}`);
@@ -237,7 +251,8 @@ export function NodeInspector({
     containerRef: navRef,
     itemsRef: navButtons,
     activeKey: activeSection,
-    enabled: open,
+    // Observing the desktop sidebar participates in unrelated layout deliveries.
+    enabled: open && horizontal,
     layoutKey: navigationIds,
   });
   useEffect(() => {
