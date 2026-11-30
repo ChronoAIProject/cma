@@ -54,7 +54,7 @@ impl AgentSandboxPools {
             config_sha256: &request.pool.config_sha256,
         };
         let mut permit = None;
-        let mut outcome = super::admission::DispatchOutcome::default();
+        let mut outcome = self.dispatch_outcome(None);
         let actual = match observed.map_err(api_error)? {
             Some(actual) => actual,
             None => {
@@ -64,7 +64,10 @@ impl AgentSandboxPools {
                     binding.await?;
                 }
                 permit = self.reserve_allocation(&allocation).await?;
-                create_observed(&self.claims, &desired, &mut outcome).await?
+                outcome = self.dispatch_outcome(permit.as_deref());
+                let created = create_observed(&self.claims, &desired, &mut outcome).await;
+                outcome.seal_audit().await?;
+                created?
             }
         };
         verify_claim(&actual, &desired)?;
