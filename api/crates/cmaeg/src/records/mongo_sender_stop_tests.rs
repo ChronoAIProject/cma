@@ -32,6 +32,8 @@ async fn exercise(uri: &str, db: &Database) -> Result<(), Box<dyn std::error::Er
             db.run_command(doc! {"createUser":user,"pwd":&password,"roles":grants})
                 .await?;
             let mut options = ClientOptions::parse(uri).await?;
+            options.app_name = Some(format!("{name}-{user}"));
+            options.retry_writes = Some(false);
             options.credential = Some(
                 Credential::builder()
                     .username(user.to_owned())
@@ -85,6 +87,8 @@ async fn exercise(uri: &str, db: &Database) -> Result<(), Box<dyn std::error::Er
     assert_eq!(legacy.get("channel").await?.blob, b"channel");
     let a = SenderStopRecords::open(&first).await?;
     let b = SenderStopRecords::open(&second).await?;
+    super::write_tests::exercise_writes(&a, &b).await;
+    super::write_tests::recover_lost_write_acknowledgements(&a, &b, db).await;
     let id = "a".repeat(64);
     let raw = db.collection::<Document>(COLLECTION);
     let row = doc! {"_id":&id,"schema_version":VERSION,"revision":1_i64,
