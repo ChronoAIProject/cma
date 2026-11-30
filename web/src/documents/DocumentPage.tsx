@@ -12,6 +12,9 @@ import { IconChevronLeftOutline14, IconShareOutline16, IconDownloadOutline16 } f
 import { DocumentComments } from './DocumentComments';
 import { DocumentSharing } from './DocumentSharing';
 import { DocumentSaveNotice } from './DocumentSaveNotice';
+import { DocumentLimitNotice } from './DocumentLimitNotice';
+import { downloadDocumentDraft } from './documentDownload';
+import { documentLimit, MAX_DOCUMENT_BYTES, type DocumentLimit } from './documentLimits';
 import { documentDraft, retainDocumentDraft, type DocumentSaveIntent } from './drafts';
 import { readDocumentShareToken, retainDocumentShareToken } from './shareToken';
 import {
@@ -44,6 +47,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const [shareToken] = useState(() => readDocumentShareToken(id));
   const [loaded, setLoaded] = useState<Loaded>();
   const [error, setError] = useState<string>();
+  const [limit, setLimit] = useState<DocumentLimit>();
   const [revision, setRevision] = useState(0);
   const [title, setTitle] = useState('');
   const [markdown, setMarkdown] = useState('');
@@ -62,7 +66,8 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
   const owner = loaded?.document.access === 'owner';
   const dirty = owner && (title !== loaded.document.title || markdown !== loaded.markdown);
   const canChange = owner && !preview && !busy && !conflict;
-  const canEdit = canChange;
+  const oversized = dirty && new TextEncoder().encode(markdown).length > MAX_DOCUMENT_BYTES;
+  const visibleLimit = dirty && !intent && !conflict && (oversized ? 'content-size' : limit);
   const canSave =
     canChange &&
     (intent !== undefined ||
@@ -70,7 +75,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
         title.trim().length > 0 &&
         new TextEncoder().encode(title.trim()).length <= 240 &&
         markdown.trim().length > 0 &&
-        new TextEncoder().encode(markdown).length <= 1024 * 1024));
+        !oversized));
   const revoke = () => {
     loadRequest.current?.abort();
     mutation.current?.abort();
@@ -80,6 +85,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
     setTitle('');
     setMarkdown('');
     setIntent(undefined);
+    setLimit(undefined);
     setBusy(false);
     setShareOpen(false);
     setDiscardOpen(false);
@@ -111,6 +117,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
       setTitle(retained?.title ?? document.title);
       setMarkdown(retained?.markdown ?? source.markdown);
       setIntent(retained?.saveIntent);
+      setLimit(retained?.limit);
       setConflict(
         retained !== undefined &&
           !retained.saveIntent &&
@@ -139,10 +146,10 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
       viewer,
       id,
       dirty || intent
-        ? { title, markdown, sourceRevision: loaded.baseSourceRevision, saveIntent: intent }
+        ? { title, markdown, sourceRevision: loaded.baseSourceRevision, saveIntent: intent, limit }
         : undefined,
     );
-  }, [viewer, id, loaded, owner, dirty, title, markdown, intent]);
+  }, [viewer, id, loaded, owner, dirty, title, markdown, intent, limit]);
   const save = async () => {
     if (mutation.current || !loaded || !canSave) return;
     const retained = intent ?? {
@@ -155,6 +162,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
     setBusy(true);
     setIntent(retained);
     setError(undefined);
+    setLimit(undefined);
     try {
       const document = await client.update(id, retained.body, {
         signal: request.signal,
@@ -177,11 +185,17 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
           setIntent(undefined);
           if (cause.status === 409) setConflict(true);
         }
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : 'Save could not be confirmed. Retry the same save.',
-        );
+        const refusal = documentLimit(cause);
+        if (refusal) {
+          console.warn('Document save refused by a limit.', { limit: refusal });
+          setLimit(refusal);
+        } else {
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : 'Save could not be confirmed. Retry the same save.',
+          );
+        }
       }
     } finally {
       mutation.current = undefined;
@@ -203,20 +217,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
     setError(undefined);
     setRevision((value) => value + 1);
   };
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }));
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `${
-      Array.from(title, (character) =>
-        character.charCodeAt(0) < 32 || '/\\'.includes(character) ? '-' : character,
-      )
-        .join('')
-        .slice(0, 100) || 'document'
-    }.md`;
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
+  const download = () => downloadDocumentDraft(title, markdown);
   const exportSaved = async () => {
     if (
       (exportRequest.current && !exportRequest.current.signal.aborted) ||
@@ -279,7 +280,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
               aria-label="Document title"
               value={title}
               maxLength={240}
-              disabled={!canEdit}
+              disabled={!canChange}
               onChange={(event) => setTitle(event.target.value)}
             />
           ) : (
@@ -372,6 +373,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
       {owner && new TextEncoder().encode(title.trim()).length > 240 ? (
         <Alert tone="warning">Keep the document title within 240 bytes.</Alert>
       ) : null}
+      {visibleLimit ? <DocumentLimitNotice limit={visibleLimit} onDownload={download} /> : null}
       {error && !intent ? (
         <Alert
           tone="error"
@@ -433,7 +435,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
                 <RichDocumentEditor
                   key={`${id}:${revision}`}
                   source={markdown}
-                  editable={canEdit}
+                  editable={canChange}
                   onChange={setMarkdown}
                   onSave={() => void save()}
                 />
