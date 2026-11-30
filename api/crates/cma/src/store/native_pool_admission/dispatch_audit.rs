@@ -12,11 +12,13 @@ pub(super) fn dispatched(permit: &str) -> Document {
     }
 }
 
-pub(super) fn sealed_or_legacy() -> Document {
+pub(super) fn ready_for_settlement() -> Document {
     doc! {"$or": [
         {"dispatch_audit": {"$exists": false}},
         {"dispatch_audit.version": exact(VERSION), "dispatch_audit.sealed": exact(true),
          "dispatch_audit.pending": {"$exists": false}},
+        {"dispatch_audit.version": exact(VERSION), "dispatch_audit.sequence": exact(0_i64),
+         "dispatch_audit.writer": {"$exists": false}, "dispatch_audit.pending": {"$exists": false}},
     ]}
 }
 
@@ -24,6 +26,17 @@ impl MongoNativePoolAdmission {
     pub(crate) fn with_audit_principal(mut self, principal: Option<String>) -> Self {
         self.audit_principal = principal;
         self
+    }
+
+    pub(super) fn new_audit_history(&self) -> Result<Option<Document>> {
+        let Some(principal) = self.audit_principal.as_ref() else {
+            return Ok(None);
+        };
+        let scope = bson::serialize_to_bson(&self.scope).map_err(|_| invalid())?;
+        Ok(Some(doc! {
+            "version": VERSION, "scope": scope, "principal": principal, "sealed":false,
+            "sequence": 0_i64, "requests": [],
+        }))
     }
 
     pub(super) async fn record_audit_request(
@@ -39,23 +52,31 @@ impl MongoNativePoolAdmission {
         let pending =
             doc! {"writer":writer, "audit_id":&request.audit_id, "sequence":request.sequence};
         let mut filter = dispatched(permit);
-        let update = if request.sequence == 1 {
-            // A dispatch has exactly one writer. Evidence for an existing
-            // history can never be replaced by opening a fresh history.
-            filter.insert("dispatch_audit", doc! {"$exists":false});
-            let scope = bson::serialize_to_bson(&self.scope).map_err(|_| invalid())?;
-            doc! {"$set":{"dispatch_audit":{
-                "version":VERSION, "writer":writer, "sequence":request.sequence, "sealed":false,
-                "scope":scope, "principal":principal, "pending":pending, "requests":[entry],
-            }}}
+        let previous = request
+            .sequence
+            .checked_sub(1)
+            .filter(|sequence| *sequence >= 0)
+            .ok_or_else(invalid)?;
+        filter.extend(open_history(previous));
+        filter.insert("dispatch_audit.principal", exact(principal.as_str()));
+        let scope = bson::serialize_to_bson(&self.scope).map_err(|_| invalid())?;
+        filter.insert("dispatch_audit.scope", exact(scope));
+        if previous == 0 {
+            // Only a fresh permit issued with recording enabled can start a
+            // history. A legacy permit cannot prove its earlier wire history.
+            filter.insert("dispatch_audit.writer", doc! {"$exists":false});
         } else {
-            filter.extend(open_history(writer, request.sequence - 1));
+            filter.insert("dispatch_audit.writer", exact(writer));
+        }
+        self.update_audit(
+            filter,
             doc! {
-                "$set":{"dispatch_audit.sequence":request.sequence, "dispatch_audit.pending":pending},
+                "$set":{"dispatch_audit.sequence":request.sequence, "dispatch_audit.writer":writer,
+                        "dispatch_audit.pending":pending},
                 "$push":{"dispatch_audit.requests":entry},
-            }
-        };
-        self.update_audit(filter, update).await
+            },
+        )
+        .await
     }
 
     pub(super) async fn finish_audit_send(
@@ -82,7 +103,8 @@ impl MongoNativePoolAdmission {
         sequence: i64,
     ) -> Result<()> {
         let mut filter = dispatched(permit);
-        filter.extend(open_history(writer, sequence));
+        filter.extend(open_history(sequence));
+        filter.insert("dispatch_audit.writer", exact(writer));
         self.update_audit(filter, doc! {"$set":{"dispatch_audit.sealed":true}})
             .await
     }
@@ -100,9 +122,9 @@ impl MongoNativePoolAdmission {
     }
 }
 
-fn open_history(writer: &str, sequence: i64) -> Document {
+fn open_history(sequence: i64) -> Document {
     doc! {
-        "dispatch_audit.version":exact(VERSION), "dispatch_audit.writer":exact(writer),
+        "dispatch_audit.version":exact(VERSION),
         "dispatch_audit.sequence":exact(sequence), "dispatch_audit.sealed":exact(false),
         "dispatch_audit.pending":{"$exists":false},
     }

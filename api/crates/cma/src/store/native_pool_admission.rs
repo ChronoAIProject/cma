@@ -161,11 +161,15 @@ impl MongoNativePoolAdmission {
             "$setOnInsert": {"document_schema_version":DOCUMENT_SCHEMA_VERSION,"state":"open"},
             "$inc":{"active":1_i64},
         }).upsert(true).session(&mut *session).await.map_err(gate_error)?;
+        let mut row = doc! {
+            "_id":permit, "document_schema_version":DOCUMENT_SCHEMA_VERSION,
+            "kind":KIND, "gate":&intent.gate,"state":"dispatched",
+        };
+        if let Some(history) = self.new_audit_history()? {
+            row.insert("dispatch_audit", history);
+        }
         self.rows
-            .insert_one(doc! {
-                "_id":permit, "document_schema_version":DOCUMENT_SCHEMA_VERSION,
-                "kind":KIND, "gate":&intent.gate,"state":"dispatched",
-            })
+            .insert_one(row)
             .session(session)
             .await
             .map_err(|_| unavailable())?;
@@ -205,7 +209,7 @@ impl MongoNativePoolAdmission {
         session: &mut ClientSession,
     ) -> layer3_adapter::Result<()> {
         let mut filter = dispatch_audit::dispatched(permit);
-        filter.extend(dispatch_audit::sealed_or_legacy());
+        filter.extend(dispatch_audit::ready_for_settlement());
         let row = self
             .rows
             .find_one_and_delete(filter)
@@ -316,7 +320,7 @@ impl NativePoolAdmissionFence for MongoNativePoolAdmission {
     ) -> layer3_adapter::Result<()> {
         let mut filter = dispatch_audit::dispatched(permit);
         filter.insert("gate", self.gate(&binding.config_sha256)?);
-        filter.extend(dispatch_audit::sealed_or_legacy());
+        filter.extend(dispatch_audit::ready_for_settlement());
         let result = self.rows.update_one(filter,
             doc! {"$set":{"state":"selected","pool_uid":&binding.uid,"template_uid":&binding.template_uid}})
             .await.map_err(|_| unavailable())?;

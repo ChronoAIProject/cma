@@ -258,8 +258,29 @@ fn dispatch_audit_request(sequence: i64) -> NativePoolAuditRequest {
 #[ignore = "requires disposable MongoDB replica set"]
 async fn native_pool_admission_audit_pending_send_holds_across_writer_fencing() {
     let (db, writer, collector) = stores().await;
-    let writer = writer.with_audit_principal(Some("system:serviceaccount:fixture:cma".into()));
     let binding = binding();
+    let legacy = writer.reserve(&allocation(&binding)).await.unwrap();
+    let writer = writer.with_audit_principal(Some("system:serviceaccount:fixture:cma".into()));
+    assert!(writer
+        .append_dispatch_audit(&legacy, "writer", &dispatch_audit_request(1))
+        .await
+        .is_err());
+    assert!(writer
+        .rows
+        .find_one(doc! {"_id": &legacy})
+        .await
+        .unwrap()
+        .unwrap()
+        .get("dispatch_audit")
+        .is_none());
+    writer.release(&legacy).await.unwrap();
+
+    let no_write = writer.reserve(&allocation(&binding)).await.unwrap();
+    writer.selected(&no_write, &binding).await.unwrap();
+    writer
+        .claimed(&allocation(&binding), &binding, None)
+        .await
+        .unwrap();
     let permit = writer.reserve(&allocation(&binding)).await.unwrap();
     let original = "original-writer";
     let successor = "successor-writer";
