@@ -20,7 +20,11 @@ async fn superseded_usage_callback_preserves_cursor_and_emits_no_charge() {
         0,
     )
     .unwrap();
+    let successor_lease = lease.take_over("successor-member".into(), 5_000).unwrap();
+    assert_eq!(lease.op_id, successor_lease.op_id);
+    assert!(successor_lease.op_fence > lease.op_fence);
     let lease = mongodb::bson::serialize_to_document(&lease).unwrap();
+    let successor_lease = mongodb::bson::serialize_to_document(&successor_lease).unwrap();
     let sandboxes = fixture.db.collection::<Document>("sandboxes");
     sandboxes
         .update_one(
@@ -31,19 +35,37 @@ async fn superseded_usage_callback_preserves_cursor_and_emits_no_charge() {
         .unwrap();
     let row = sandboxes.find_one(resource.clone()).await.unwrap().unwrap();
     let authority = UsageCheckpointAuthority::read(&row).unwrap().unwrap();
+    let mut replacement = parent.clone();
+    replacement.revision += 1;
+    replacement.updated_at = MINUTE.into();
+    replacement.lifecycle.runtime_generation_high_water = 2;
+    let runtime = replacement.runtime.as_mut().unwrap();
+    runtime.runtime_id = "fixture-replacement-runtime".into();
+    runtime.provision_generation = Some(2);
+    fixture
+        .store
+        .save_sandbox(parent.revision, replacement)
+        .await
+        .unwrap();
+
+    // Until the canonical Mongo envelope lands, fixtures supply its query fields.
+    sandboxes
+        .update_one(
+            resource.clone(),
+            doc! {"$set":{"runtime_generation":2_i64,"op_lease":&successor_lease}},
+        )
+        .await
+        .unwrap();
     let states = fixture
         .db
         .collection::<Document>(crate::store::sandbox_usage::STATES);
     let before = states.find_one(resource.clone()).await.unwrap().unwrap();
-
-    sandboxes
-        .update_one(resource.clone(), doc! {"$set":{"runtime_generation":2_i64}})
-        .await
-        .unwrap();
+    let events_before = fixture.count(crate::store::sandbox_usage::EVENTS).await;
+    let captures_before = fixture.count(CAPTURES).await;
     assert_eq!(
         fixture
             .store
-            .checkpoint_usage_at(parent.id.as_str(), MINUTE, true, Some(&authority))
+            .checkpoint_usage_at(parent.id.as_str(), TWO_MINUTES, true, Some(&authority))
             .await
             .unwrap(),
         UsageCheckpointOutcome::Superseded
@@ -52,21 +74,21 @@ async fn superseded_usage_callback_preserves_cursor_and_emits_no_charge() {
         states.find_one(resource.clone()).await.unwrap().unwrap(),
         before
     );
-    assert_eq!(fixture.count(crate::store::sandbox_usage::EVENTS).await, 1);
-    assert_eq!(fixture.count(CAPTURES).await, 1);
+    assert_eq!(
+        fixture.count(crate::store::sandbox_usage::EVENTS).await,
+        events_before
+    );
+    assert_eq!(fixture.count(CAPTURES).await, captures_before);
     assert_eq!(fixture.count(OUTBOX).await, 0);
     let current = sandboxes.find_one(resource.clone()).await.unwrap().unwrap();
-    assert_eq!(current.get_document("op_lease").unwrap(), &lease);
+    assert_eq!(current.get_document("op_lease").unwrap(), &successor_lease);
     assert_eq!(current.get_i64("runtime_generation").unwrap(), 2);
     assert!(!current.contains_key("runtime_usage_write_guard"));
 
-    sandboxes
-        .update_one(resource.clone(), doc! {"$set":{"runtime_generation":1_i64}})
-        .await
-        .unwrap();
+    let authority = UsageCheckpointAuthority::read(&current).unwrap().unwrap();
     let outcome = fixture
         .store
-        .checkpoint_usage_at(parent.id.as_str(), MINUTE, true, Some(&authority))
+        .checkpoint_usage_at(parent.id.as_str(), TWO_MINUTES, true, Some(&authority))
         .await
         .unwrap();
     let UsageCheckpointOutcome::Recorded(event) = outcome else {
@@ -74,14 +96,20 @@ async fn superseded_usage_callback_preserves_cursor_and_emits_no_charge() {
     };
     assert_eq!(event.sandbox_id, parent.id);
     assert_eq!(event.source_seq, 1);
-    assert_eq!(event.transaction_id(), source_id(&parent, 2));
+    assert_eq!(
+        event.transaction_id(),
+        source_id(&parent, events_before + 1)
+    );
     let after = states.find_one(resource).await.unwrap().unwrap();
     assert_eq!(
         after.get_i64("revision").unwrap(),
         before.get_i64("revision").unwrap() + 1
     );
-    assert_eq!(fixture.count(crate::store::sandbox_usage::EVENTS).await, 2);
-    assert_eq!(fixture.count(CAPTURES).await, 2);
+    assert_eq!(
+        fixture.count(crate::store::sandbox_usage::EVENTS).await,
+        events_before + 1
+    );
+    assert_eq!(fixture.count(CAPTURES).await, captures_before + 1);
     fixture.db.drop().await.unwrap();
 }
 

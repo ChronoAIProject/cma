@@ -1,7 +1,7 @@
 //! Read-only validation of final retirement receipts written by the retired bridge.
 use layer2_core::profiles::content_digest;
 use layer2_core::sandbox::{lifecycle::SandboxStatus, Sandbox};
-use mongodb::bson::Document;
+use mongodb::bson::{Bson, Document};
 use serde::{Deserialize, Serialize};
 mod model;
 use model::HistorySeal;
@@ -57,7 +57,7 @@ pub(super) fn validate_document(document: &Document, sandbox: &Sandbox) -> Resul
             .and_then(|step| step.get_str("kind"))
             .ok()
             != Some("none")
-        || work.get("lease").is_some_and(|lease| !lease.is_null())
+        || !matches!(work.get("lease"), None | Some(Bson::Null))
         || sandbox.credential.current.is_some()
         || sandbox.credential.pending.is_some()
         || !sandbox.credential.revoke_debt.is_empty()
