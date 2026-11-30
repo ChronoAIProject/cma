@@ -34,7 +34,7 @@ async fn superseded_usage_callback_preserves_cursor_and_emits_no_charge() {
         .await
         .unwrap();
     let row = sandboxes.find_one(resource.clone()).await.unwrap().unwrap();
-    let authority = UsageCheckpointAuthority::read(&row).unwrap().unwrap();
+    let authority = UsageCheckpointAuthority::read(&row).unwrap();
     let mut replacement = parent.clone();
     replacement.revision += 1;
     replacement.updated_at = MINUTE.into();
@@ -85,7 +85,7 @@ async fn superseded_usage_callback_preserves_cursor_and_emits_no_charge() {
     assert_eq!(current.get_i64("runtime_generation").unwrap(), 2);
     assert!(!current.contains_key("runtime_usage_write_guard"));
 
-    let authority = UsageCheckpointAuthority::read(&current).unwrap().unwrap();
+    let authority = UsageCheckpointAuthority::read(&current).unwrap();
     let outcome = fixture
         .store
         .checkpoint_usage_at(parent.id.as_str(), TWO_MINUTES, true, Some(&authority))

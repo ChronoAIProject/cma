@@ -62,26 +62,6 @@ impl Ids {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn billing_ids_preserve_wire_format_and_distinguish_effects() {
-        let admitted = DeterministicKeyTree::new("fixture-resource", "fixture-operation", 1);
-        let opening = billing_id(&admitted, "opening", "0");
-        let uuid = uuid::Uuid::parse_str(&opening).unwrap();
-        assert_eq!(uuid.get_version_num(), 4);
-        assert_eq!(uuid.get_variant(), uuid::Variant::RFC4122);
-        assert_eq!(uuid.to_string(), opening);
-        assert_eq!(billing_id(&admitted, "opening", "0"), opening);
-        assert_ne!(billing_id(&admitted, "usage", "0"), opening);
-        assert_ne!(billing_id(&admitted, "opening", "1"), opening);
-        let successor = DeterministicKeyTree::new("fixture-resource", "fixture-operation", 2);
-        assert_ne!(billing_id(&successor, "opening", "0"), opening);
-    }
-}
-
 fn header(
     stream: &Stream,
     capture: &Captured,
@@ -198,4 +178,24 @@ pub(super) fn fact_value(
         "coverage":{"cpu":coverage(fact.quantity.uptime_seconds)?,"memory":coverage(fact.quantity.uptime_seconds)?,
             "disk":coverage(fact.retained_home_seconds)?}}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn billing_ids_preserve_wire_format_and_distinguish_effects() {
+        let admitted = DeterministicKeyTree::new("fixture-resource", "fixture-operation", 1);
+        let opening = billing_id(&admitted, "opening", "0");
+        let uuid = uuid::Uuid::parse_str(&opening).unwrap();
+        assert_eq!(uuid.get_version_num(), 4);
+        assert_eq!(uuid.get_variant(), uuid::Variant::RFC4122);
+        assert_eq!(uuid.to_string(), opening);
+        assert_eq!(billing_id(&admitted, "opening", "0"), opening);
+        assert_ne!(billing_id(&admitted, "usage", "0"), opening);
+        assert_ne!(billing_id(&admitted, "opening", "1"), opening);
+        let successor = DeterministicKeyTree::new("fixture-resource", "fixture-operation", 2);
+        assert_ne!(billing_id(&successor, "opening", "0"), opening);
+    }
 }

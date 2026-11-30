@@ -15,9 +15,10 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UsageCheckpointAuthority {
+    sandbox_id: String,
     owner: String,
     created_at: String,
-    generation: u64,
+    generation: Option<u64>,
     operation: Option<(String, u64)>,
 }
 
@@ -29,19 +30,21 @@ pub(crate) enum UsageCheckpointOutcome {
 }
 
 impl UsageCheckpointAuthority {
-    pub(in crate::store) fn read(row: &Document) -> Result<Option<Self>, SandboxStoreError> {
+    pub(in crate::store) fn read(row: &Document) -> Result<Self, SandboxStoreError> {
         let generation = match row.get("runtime_generation") {
-            Some(Bson::Int32(value)) => i64::from(*value),
-            Some(Bson::Int64(value)) => *value,
-            None | Some(Bson::Null) => return Ok(None),
+            Some(Bson::Int32(value)) => Some(i64::from(*value)),
+            Some(Bson::Int64(value)) => Some(*value),
+            None | Some(Bson::Null) => None,
             _ => {
                 return Err(SandboxStoreError::Corrupt(
                     "invalid usage generation".into(),
                 ))
             }
         };
-        let generation =
-            unsigned(generation, "usage runtime generation").map_err(SandboxStoreError::Corrupt)?;
+        let generation = generation
+            .map(|generation| unsigned(generation, "usage runtime generation"))
+            .transpose()
+            .map_err(SandboxStoreError::Corrupt)?;
         let operation = match row.get("op_lease") {
             None | Some(Bson::Null) => None,
             Some(value) => {
@@ -52,7 +55,8 @@ impl UsageCheckpointAuthority {
         };
         let invalid =
             |error: mongodb::bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
-        Ok(Some(Self {
+        Ok(Self {
+            sandbox_id: row.get_str("_id").map_err(invalid)?.into(),
             owner: row.get_str("owner").map_err(invalid)?.into(),
             created_at: row
                 .get_document("record")
@@ -61,7 +65,7 @@ impl UsageCheckpointAuthority {
                 .into(),
             generation,
             operation,
-        }))
+        })
     }
 }
 
@@ -106,17 +110,11 @@ impl MongoSandboxStore {
                 .map_err(unavailable)?;
             let mut count = 0;
             while let Some(document) = cursor.try_next().await.map_err(unavailable)? {
-                let id = document
-                    .get_str("_id")
-                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
                 let at = layer2_core::now_rfc3339();
-                if let Some(authority) = UsageCheckpointAuthority::read(&document)? {
-                    self.checkpoint_usage_at(id, &at, false, Some(&authority))
-                        .await?;
-                } else {
-                    self.checkpoint_usage_one(id, &at).await?;
-                }
-                after = id.to_owned();
+                let authority = UsageCheckpointAuthority::read(&document)?;
+                self.checkpoint_usage_at(&authority.sandbox_id, &at, false, Some(&authority))
+                    .await?;
+                after = authority.sandbox_id;
                 count += 1;
             }
             if count < 100 {
@@ -126,6 +124,7 @@ impl MongoSandboxStore {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn checkpoint_usage_one(
         &self,
         id: &str,
@@ -227,7 +226,7 @@ async fn checkpoint_in(
         });
     };
     let current = UsageCheckpointAuthority::read(&document).map_err(Domain)?;
-    if captured.is_some_and(|captured| Some(captured) != current.as_ref()) {
+    if captured.is_some_and(|captured| captured != &current) {
         tracing::debug!(
             sandbox_id = id,
             "usage checkpoint superseded by runtime authority"
@@ -235,11 +234,13 @@ async fn checkpoint_in(
         return Ok(UsageCheckpointOutcome::Superseded);
     }
     let sandbox = crate::store::sandboxes::read_sandbox(&document).map_err(Domain)?;
-    // Terminal accounting is driven by the lifecycle transition. The local
-    // scan can still account for an already retained home on historical rows.
-    if let Some(authority) = current.filter(|_| captured.is_some() || sandbox.retired_at.is_none())
-    {
-        if !fence_runtime_usage(&store.sandboxes, session, id, authority.generation).await? {
+    // A retired Sandbox has no runtime publication authority. Its current
+    // retained-home inventory can still be metered by the database baseline.
+    if sandbox.retired_at.is_some() && captured.is_some_and(|source| source.generation.is_some()) {
+        return Ok(UsageCheckpointOutcome::Superseded);
+    }
+    if let Some(generation) = current.generation.filter(|_| sandbox.retired_at.is_none()) {
+        if !fence_runtime_usage(&store.sandboxes, session, id, generation).await? {
             return Ok(UsageCheckpointOutcome::Superseded);
         }
     }

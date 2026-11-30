@@ -199,23 +199,37 @@ pub(super) async fn apply_with_runtime_generation(
     let current = read_snapshot(store, id, session).await?;
     request.require_current(&current.provenance)?;
     if let Some(generation) = captured_generation {
-        let agent = current
-            .provenance
-            .resource
-            .lineage
-            .agent
-            .as_ref()
-            .ok_or(SandboxStoreError::NotFound)?;
+        let lineage = &current.provenance.resource.lineage;
+        let agent = lineage.agent.as_ref().ok_or(SandboxStoreError::NotFound)?;
         if agent.conversation.runtime_generation != Some(generation)
-            || !fence_runtime_usage(&store.agents, session, id.as_str(), generation)
+            || lineage
+                .sandbox
+                .runtime
+                .as_ref()
+                .and_then(|runtime| runtime.provision_generation)
+                != Some(generation)
+        {
+            tracing::debug!(agent_id = %id, runtime_generation = generation, "channel usage superseded");
+            return Err(SandboxStoreError::Conflict.into());
+        }
+        for (collection, resource_id) in [
+            (&store.sandboxes, lineage.sandbox.id.as_str()),
+            (&store.agents, id.as_str()),
+        ] {
+            if !fence_runtime_usage(collection, session, resource_id, generation)
                 .await
                 .map_err(|error| match error {
                     TransactionEventError::Driver(error) => UsageError::Driver(error),
                     TransactionEventError::Domain(error) => UsageError::Domain(error),
                 })?
-        {
-            tracing::debug!(agent_id = %id, runtime_generation = generation, "channel usage superseded");
-            return Err(SandboxStoreError::Conflict.into());
+            {
+                tracing::debug!(
+                    resource_id,
+                    runtime_generation = generation,
+                    "channel usage superseded"
+                );
+                return Err(SandboxStoreError::Conflict.into());
+            }
         }
     }
     if let Some(row) = store
