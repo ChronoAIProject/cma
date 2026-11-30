@@ -248,7 +248,7 @@ layer3-adapter/src/
   runtime.rs        provisioning, install, credentials and runtime handles
   workspace.rs      Workspace and Worktree operations
   agent.rs          Agent home and conversation operations
-  checkpoint.rs     writer-fenced checkpoint and restore operations
+  wire/             fenced supervisor operation contracts
   hosted/           shared runtime transport and lifecycle
   provider/         sandbox-provider transport
   codex/            the one supported agent provider's conventions
@@ -270,13 +270,16 @@ the sandbox user `cma`, with home `/home/cma`, and supervises:
   and workspace setup after credential availability.
 - Distinct Worktrees and Agent homes, with per-Agent skills and configuration
   supplied by Layer 3. Agents never execute in the main checkout.
-- Conversation bridges, operation receipts, writer fencing, whole-home
-  checkpoint/restore, and resource observations.
+- Conversation bridges, fenced operation receipts, batch conversation reopen
+  on retained homes, and resource observations.
 
 The supervisor is provider-neutral. It receives process and home plans and
 carries conversation data without interpreting a provider's transcript format.
-The current runtime contract is version **3**, identified by the image label
-`dev.chrono.cma.runtime-contract`; unsupported or missing versions are refused.
+The current runtime contract is version **4**, identified by the image label
+`dev.chrono.cma.runtime-contract`. The control plane refuses unsupported or
+missing versions. The supervisor uses fenced operations for runtime bootstrap,
+workspace and Agent preparation, batch restore and reopen, and Agent lifecycle
+control.
 
 ### Dependency rule: enforced in CI
 
@@ -417,26 +420,27 @@ and rollback preserve the existing runtime, native conversation, admitted turns,
 approvals and dirty work. An incompatible feature stays disabled until retained
 runtime coexistence and uninterrupted interaction are proved.
 
-Managed native homes support two explicit update policies: the owner's Sandbox
-Details update command, and a daily check at 02:00 Asia/Singapore. The first
-observation of a default runtime waits until the next daily boundary; deployment
-or restart does not authorize immediate replacement. A requested update pins
-its exact target and waits for all admitted Agent and Workspace work to settle.
-It suspends the native Sandbox, changes its image and generation, and reopens
-the original conversations on the same PVC/home. IDs and original pool/claim/home
-authority remain unchanged. An initially paused Sandbox returns to paused unless
-new owner work supersedes that intent. Failures retain their exact phase and
-pinned target for retry; a recovery stalled at conversation reopen on a
-superseded target offers the latest qualified image for explicit Retry. Retry
-admission requires the exact confirmed image and rejects a changed target. Custom-image
-Sandboxes are excluded.
+Op 7 Revive launches the Sandbox's recorded image on its retained home.
+Owner requests, messages, control actions and creation use this same-image
+path. The replacement Pod has a new boot identity. A pooled runtime retains
+its original claim and member authority. If revival fails, the controller
+confirms the replacement Pod has stopped before restoring `Paused`.
 
-An owner/control/message/creation revival from Paused uses the latest managed
-runtime on that same retained native Sandbox and home. Already admitted updates
-retain their pinned target; RuntimeLost alone never upgrades an otherwise
-unchanged runtime. Native pause/resume changes operating mode and binds the
-replacement Pod with a new boot identity. A pooled runtime retains its original
-claim and member authority across that transition.
+The owner's Sandbox Details update command pins the exact qualified target for
+an eligible managed Sandbox. From `Paused`, `runtime-update` records
+`pending_followup_update` and starts Op 7 on the recorded image. It automatically
+continues to Op 8 ManualImageUpdate after Op 7 commits `Active` and admitted
+Agent and Workspace work has settled. A failed revival clears the follow-up
+and returns the Sandbox to `Paused` after physical stop is confirmed.
+
+Op 8 records the current image in `rollback_image` before replacing the Pod.
+It reopens the original conversations on the same home, preserving resource
+IDs and claim authority. If the target cannot boot or restore within the update
+budget, the controller confirms the target Pod is gone before starting the
+image recorded in `rollback_image`. If that recovery exceeds its own budget,
+the controller confirms the recovery Pod is gone and leaves the Sandbox `Paused`
+on the original image.
+
 Deletion waits for the claim, Sandbox and every owned Pod to disappear before
 releasing its PVC and completing database cleanup.
 
@@ -543,20 +547,18 @@ from the approved release's history and have an exact staging verification
 receipt. The Machine runtime is qualified in staging. Until pointer following
 is activated, staging deploys runtime images together with Agent Manager.
 
-For new managed allocations, managed-runtime updates and owner-requested revival
-under §5, each lane uses the active digest that Agent Manager has durably
-recorded as its released default. `CHRONO_SANDBOX_IMAGE` and
+For new managed allocations and selection of a manual update target under §5,
+each lane uses the active digest that Agent Manager has durably recorded as
+its released default. `CHRONO_SANDBOX_IMAGE` and
 `CHRONO_MACHINE_SANDBOX_IMAGE` bootstrap empty Agent and Machine Included lanes,
 respectively, and supply the fixed defaults in deployments without durable lane
 authority. After pointer following is activated, the CD runtime lanes advance
 their own environment's pointers to verified, finalized digests. Agent Manager
 verifies the digest named by its environment's pointer, prewarms the matching
 native pool, and promotes that digest only after the pool is ready. Freezing
-following preserves the active digest. Existing live Sandboxes retain their
-image until an admitted update reaches idle. Deployment alone never starts
-immediate image-drift rotation. Persisted update requests require a compatible
-reader during rollback; older binaries that reject the new lifecycle metadata
-cannot safely be restored after admission.
+following preserves the active digest. Existing Sandboxes retain their recorded
+image until an admitted manual update changes it. Persisted update requests
+require a compatible reader during API rollback.
 
 Full procedure in private maintainer guidance.
 
