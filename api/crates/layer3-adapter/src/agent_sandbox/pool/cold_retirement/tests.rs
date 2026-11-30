@@ -121,7 +121,12 @@ fn fenced(fixture: &Fixture) -> AgentSandboxPools {
 }
 
 async fn candidate(fixture: &Fixture) -> NativePoolBinding {
-    let binding = fixture.client.configure(&spec(), 0).await.unwrap().binding;
+    let mut spec = spec();
+    spec.image.labels.insert(
+        crate::RUNTIME_CONTRACT_LABEL.into(),
+        crate::RUNTIME_CONTRACT_VERSION.into(),
+    );
+    let binding = fixture.client.configure(&spec, 0).await.unwrap().binding;
     let mut state = fixture.state.lock().unwrap();
     let row = state.rows.get_mut(&pool_path(&binding)).unwrap();
     row["metadata"]["generation"] = json!(1);

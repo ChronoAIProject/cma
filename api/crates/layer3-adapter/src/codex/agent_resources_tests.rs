@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
+    hosted::{HostedMutation, HostedMutationReceipt},
     provider::ProviderSandboxRequest,
-    wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame},
+    wire::{FencedReceipt, FencedRequest, RequestFrame, ResponseFrame},
     AdapterError, Result,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -27,12 +28,15 @@ impl HostedBackend for BatchBackend {
         self.memory.exchange(handle, request).await
     }
 
-    async fn prepare_agent_resources(
+    async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        requested: &v4::PrepareAgentResourcesRequest,
-    ) -> Result<v4::PrepareAgentResourcesResponse> {
+        mutation: &HostedMutation,
+    ) -> Result<HostedMutationReceipt> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        let HostedMutation::PrepareResources(requested) = mutation else {
+            panic!("preparation dispatched an unexpected mutation");
+        };
         assert_eq!(requested, &request());
         let mut reply = received(requested);
         match self.corrupt.load(Ordering::SeqCst) {
@@ -48,18 +52,7 @@ impl HostedBackend for BatchBackend {
             9 => return Err(AdapterError::StaleFence { current_fence: 8 }),
             _ => unreachable!(),
         }
-        Ok(reply)
-    }
-
-    async fn open_agent(
-        &self,
-        _: &RuntimeHandle,
-        _: FencedRequest<AgentLaunch>,
-        _: Option<String>,
-        _: HostedAgentOpenSettings,
-        _: mpsc::Sender<ConversationUpdate>,
-    ) -> Result<(ConversationChannel, FencedReceipt<AgentOpenReceipt>)> {
-        panic!("preparation cannot open a process")
+        Ok(HostedMutationReceipt::PrepareResources(reply))
     }
 
     async fn teardown(&self, _: &RuntimeHandle) -> Result<()> {
