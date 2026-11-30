@@ -368,6 +368,32 @@ class StagingWorkflowTest < Minitest::Test
     end
   end
 
+  def test_prepared_web_retry_uses_the_checked_controller
+    staging = workflow('staging-cd').fetch('jobs')
+    web = staging.fetch('protected_web')
+    check = staging.fetch('verify_web_controller')
+    assert_equal web['if'], check['if']
+    assert_includes web.fetch('needs'), 'verify_web_controller'
+    assert_equal '${{ needs.verify_web_controller.outputs.revision }}', web.dig('with', 'infra_ref')
+    assert_equal ['CMA_INFRA_APP_PRIVATE_KEY'], check.fetch('secrets').keys
+    %w[am eg].each do |component|
+      assert_equal '${{ needs.infrastructure.outputs.revision }}',
+                   staging.fetch("promote_#{component}").dig('with', 'infra_ref')
+    end
+    verifier = workflow('staging-web-retry-controller')
+    events = verifier.fetch('on', verifier[true])
+    assert_equal ['develop'], events.dig('push', 'branches')
+    assert_equal %w[push workflow_call], events.keys
+    assert_equal '${{ jobs.verify.outputs.revision }}', events.dig('workflow_call', 'outputs', 'revision', 'value')
+    job = verifier.dig('jobs', 'verify')
+    assert_equal 'chrono-ai-staging', job['environment']
+    assert_equal '${{ steps.controller.outputs.revision }}', job.dig('outputs', 'revision')
+    assert_equal({ 'contents' => 'read' }, verifier.fetch('permissions'))
+    refute_includes job.to_s, 'CD_NYXID_CLIENT'
+    step = job.fetch('steps').find { |entry| entry['id'] == 'controller' }
+    assert_match(/\A[0-9a-f]{40}\z/, step.dig('env', 'CD_INFRA_REF'))
+  end
+
   def test_protected_web_callers_forward_oidc_to_deployment_only
     entry = workflow('staging-cd').fetch('jobs').fetch('protected_web')
     wrapper = workflow('staging-web-continuity').fetch('jobs')
@@ -424,7 +450,8 @@ class StagingWorkflowTest < Minitest::Test
     %w[staging-cd staging-release staging-promote redeploy-staging].each do |name|
       workflow(name)['jobs'].each_value do |job|
         if %w[./.github/workflows/staging-promote.yml ./.github/workflows/staging-deploy.yml
-              ./.github/workflows/staging-web-continuity.yml ./.github/workflows/staging-publication-plan.yml].include?(job['uses'])
+              ./.github/workflows/staging-web-continuity.yml ./.github/workflows/staging-publication-plan.yml
+              ./.github/workflows/staging-web-retry-controller.yml].include?(job['uses'])
           job = job.reject { |field, _| field == 'secrets' }
         end
         %w[NYXID_CHRONO_CD_KEY CD_NYXID_CLIENT_ID CD_NYXID_CLIENT_SECRET].each { |field| refute_includes job.to_s, field }
@@ -1063,7 +1090,8 @@ class StagingWorkflowTest < Minitest::Test
     'staging-deploy' => { 'deploy' => %w[infra-token infra-checkout], 'report' => %w[evidence] },
     'staging-publication-plan' => { 'publication_plan' => %w[infra-token infra-checkout] },
     'staging-release' => { 'publish' => %w[web-archive receipts], 'finalize' => %w[receipts-download] },
-    'staging-web-continuity-epoch' => { 'observe' => %w[infra-token infra-checkout] }
+    'staging-web-continuity-epoch' => { 'observe' => %w[infra-token infra-checkout] },
+    'staging-web-retry-controller' => { 'verify' => %w[infra-token] }
   }.freeze
   # Optional steps whose failure only costs time; publication decides the outcome later.
   OPTIONAL = ['Expose cache runtime to the Buildx client', 'Check release ownership',
@@ -1100,7 +1128,7 @@ class StagingWorkflowTest < Minitest::Test
         end
       end
     end
-    assert_equal 12, optional.size
+    assert_equal 13, optional.size
     # A job is never repeated or made optional, and no other step may hide its failure.
     REPEATED.each_key do |name|
       workflow(name)['jobs'].each do |job_id, job|
