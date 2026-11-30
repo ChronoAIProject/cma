@@ -105,6 +105,7 @@ fn category(error: &AdapterError) -> &'static str {
         AdapterError::PromptNotWritten(_) => "prompt_not_written",
         AdapterError::InputAuthorityUnavailable(_) => "input_authority_unavailable",
         AdapterError::Unavailable(_) => "unavailable",
+        AdapterError::DesktopStarting => "desktop_starting",
         AdapterError::DesktopFailed => "desktop_failed",
         AdapterError::NativeClaimNotReady(_) => "native_claim_not_ready",
         AdapterError::Rejected(_) => "rejected",

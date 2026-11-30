@@ -16,6 +16,7 @@ pub(super) fn protected_setup_failure(error: AdapterError, phase: &'static str) 
         | AdapterError::SkillUpgradeRefused(_)
         | AdapterError::AdmittedSandboxSpecDrift
         | AdapterError::NativePoolConfigurationDrift
+        | AdapterError::DesktopStarting
         | AdapterError::DesktopFailed => AdapterError::Rejected,
         AdapterError::OperationIdentityConflict(_) => AdapterError::OperationIdentityConflict,
         AdapterError::RuntimeLedgerHold(_) => AdapterError::RuntimeLedgerHold,

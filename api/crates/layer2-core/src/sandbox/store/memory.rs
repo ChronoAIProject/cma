@@ -63,6 +63,8 @@ mod lifecycle_validation_tests;
 mod maintenance;
 #[cfg(test)]
 mod maintenance_tests;
+#[cfg(test)]
+mod purge_turn_timeout_tests;
 mod reconciliation;
 #[cfg(test)]
 mod reconciliation_tests;

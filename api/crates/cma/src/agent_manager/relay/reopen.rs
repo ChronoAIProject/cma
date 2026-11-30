@@ -266,6 +266,7 @@ fn terminal(error: &layer3_adapter::AdapterError) -> bool {
         | SkillUpgradeRefused(_)
         | AdmittedSandboxSpecDrift
         | NativePoolConfigurationDrift
+        | DesktopStarting
         | DesktopFailed => true,
         PromptNotWritten(_)
         | InputAuthorityUnavailable(_)
