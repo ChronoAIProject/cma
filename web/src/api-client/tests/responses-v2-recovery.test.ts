@@ -43,7 +43,10 @@ describe('Responses v2 admitted stream recovery', () => {
     );
     await expect(
       t.client.responsesV2.create(request, { onEvent: t.onEvent, onRecovery }),
-    ).rejects.toMatchObject({ code: 'response_review_required' });
+    ).rejects.toMatchObject({
+      code: 'response_review_required',
+      message: 'Needs review. Contact your CMA administrator about this response.',
+    });
     expect(t.onEvent.mock.calls.map(([event]) => event)).toEqual([events()[0], error]);
     expect(onRecovery).not.toHaveBeenCalled();
     expect(methods(t.fetch)).toEqual(['POST']);
@@ -140,6 +143,35 @@ describe('Responses v2 admitted stream recovery', () => {
     );
   });
 
+  it('replays an event once when the first replay ends mid-frame', async () => {
+    vi.useFakeTimers();
+    const t = harness();
+    const frames = events();
+    const onRecovery = vi.fn();
+    // Drop the closing JSON brace and the SSE delimiter from the first text delta.
+    const partialDelta = wire(frames.slice(4, 5)).slice(0, -3);
+    t.fetch
+      .mockResolvedValueOnce(sse(wire(frames.slice(0, 2))))
+      .mockResolvedValueOnce(sse(wire(frames.slice(2, 4)) + partialDelta))
+      .mockResolvedValueOnce(sse(wire(frames.slice(4))));
+
+    const outcome = t.client.responsesV2.create(request, { onEvent: t.onEvent, onRecovery });
+    const assertion = expect(outcome).resolves.toEqual(completed);
+    await Promise.all([vi.runAllTimersAsync(), assertion]);
+
+    expect(methods(t.fetch)).toEqual(['POST', 'GET', 'GET']);
+    const replay = `https://cma.example/api/v2/responses/${responseId}/events`;
+    expect(t.fetch.mock.calls.slice(1).map(([url]) => String(url))).toEqual([
+      `${replay}?starting_after=1`,
+      `${replay}?starting_after=3`,
+    ]);
+    expect(onRecovery.mock.calls.map(([notice]) => [notice.startingAfter, notice.reason])).toEqual([
+      [1, 'premature_eof'],
+      [3, 'premature_eof'],
+    ]);
+    expect(t.onEvent.mock.calls.map(([event]) => event)).toEqual(frames);
+  });
+
   it('recovers from an admitted receipt before the first durable frame', async () => {
     const t = harness();
     t.fetch.mockResolvedValueOnce(sse(':\n\n')).mockResolvedValueOnce(sse());
@@ -185,15 +217,25 @@ describe('Responses v2 admitted stream recovery', () => {
     expect(t.onEvent.mock.calls.map(([event]) => event)).toEqual(events());
   });
 
-  it.each([401, 403, 404])('propagates HTTP %s after authorization changes', async (status) => {
+  it.each([
+    [401, 'resource_not_found', 'refused'],
+    [403, 'resource_not_found', 'refused'],
+    [404, 'resource_not_found', 'refused'],
+    [
+      409,
+      'response_review_required',
+      'Needs review. Contact your CMA administrator about this response.',
+    ],
+  ])('stops replay after HTTP %s with %s', async (status, code, message) => {
     const t = harness();
+    const onRecovery = vi.fn();
     t.fetch.mockResolvedValueOnce(prefix()).mockResolvedValueOnce(
       json(
         {
           error: {
             type: 'invalid_request_error',
-            code: 'resource_not_found',
-            message: 'refused',
+            code,
+            message,
             param: null,
           },
         },
@@ -201,9 +243,13 @@ describe('Responses v2 admitted stream recovery', () => {
       ),
     );
     await expect(
-      t.client.responsesV2.create(request, { onEvent: t.onEvent }),
-    ).rejects.toMatchObject({ status });
+      t.client.responsesV2.create(request, { onEvent: t.onEvent, onRecovery }),
+    ).rejects.toMatchObject({ status, code, message, isRetryable: false });
     expect(methods(t.fetch)).toEqual(['POST', 'GET']);
+    expect(String(t.fetch.mock.calls[1]![0])).toBe(
+      `https://cma.example/api/v2/responses/${responseId}/events?starting_after=4`,
+    );
+    expect(onRecovery).toHaveBeenCalledTimes(1);
   });
 
   it.each<Record<string, string>>([

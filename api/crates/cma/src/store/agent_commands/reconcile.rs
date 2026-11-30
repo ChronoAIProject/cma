@@ -29,6 +29,78 @@ pub(in crate::store) async fn apply(
         .map(|(command, _)| command)
 }
 
+/// Fold the existing command ledger against the terminal event just published in this transaction.
+pub(in crate::store) async fn settle_interrupted_first_message(
+    store: &MongoSandboxStore,
+    current: &layer2_core::sandbox::Agent,
+    logs: &[layer2_core::sandbox::AgentLogEntry],
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    use layer2_core::sandbox::{AgentLogKind, FirstMessageDelivery};
+    let Some(first) = &current.conversation.first_message else {
+        return Ok(());
+    };
+    let Some(binding) = first.common_binding.as_ref() else {
+        return Ok(());
+    };
+    if first.is_terminal()
+        || !logs.iter().any(|entry| {
+            matches!(
+                entry.kind,
+                AgentLogKind::FirstMessageChanged {
+                    state: FirstMessageDelivery::Failed,
+                    ..
+                }
+            )
+        })
+    {
+        return Ok(());
+    }
+    use layer2_core::sandbox::agent_io::{AgentResponseStatus, CommandFailureCode};
+    let (command, outcome) =
+        apply_observed(store, &binding.receipt().envelope.command_id, session).await?;
+    binding.require_command(&command)?;
+    let cancelled =
+        command.status == AgentResponseStatus::Cancelled && command.work.failure.is_none();
+    let runtime_lost = command.status == AgentResponseStatus::Failed
+        && command
+            .work
+            .failure
+            .as_ref()
+            .is_some_and(|failure| failure.code == CommandFailureCode::RuntimeLost);
+    if !(cancelled || runtime_lost)
+        || command
+            .work
+            .dispatch
+            .as_ref()
+            .map(|dispatch| dispatch.turn_sequence)
+            != first.turn_sequence
+    {
+        return Err(CommandLedgerError::Conflict.into());
+    }
+    if !matches!(outcome, Outcome::Settled) {
+        // apply_observed leaves an already terminal command unchanged. Re-read
+        // its source in this transaction to reject a contradictory receipt.
+        let row = store
+            .agents
+            .find_one(doc! {"_id": current.id.as_str()})
+            .session(&mut *session)
+            .await?
+            .ok_or(CommandLedgerError::Conflict)?;
+        let agent = read_agent(&row).map_err(domain_error)?;
+        let (evidence, _) = load_evidence(store, &agent, &row, &command, session)
+            .await
+            .map_err(|error| match error {
+                EvidenceError::Apply(error) => error,
+                _ => CommandLedgerError::Conflict.into(),
+            })?;
+        if !evidence.matches_terminal_observation(&command, &agent)? {
+            return Err(CommandLedgerError::Conflict.into());
+        }
+    }
+    Ok(())
+}
+
 pub(super) async fn apply_observed(
     store: &MongoSandboxStore,
     id: &AgentCommandId,
@@ -136,20 +208,7 @@ pub(super) async fn apply_observed(
         }
         Err(error) => return Err(error.into()),
     };
-    let evidence = match command_evidence::read_transaction(
-        store, &agent, &agent_row, &command, session,
-    )
-    .await
-    {
-        Ok(Some(evidence)) => Ok((evidence, false)),
-        // The segmented reader returns None exclusively for legacy roots.
-        Ok(None) => legacy_evidence(store, &agent, &agent_row, &command, session)
-            .await
-            .map(|evidence| (evidence, true)),
-        Err(ReadError::Read(error)) => Err(evidence_error(error)),
-        Err(ReadError::Missing) => Err(EvidenceError::Block(Reason::MissingEvidence)),
-        Err(ReadError::Contradiction) => Err(EvidenceError::Block(Reason::InvalidEvidence)),
-    };
+    let evidence = load_evidence(store, &agent, &agent_row, &command, session).await;
     let (evidence, legacy) = match evidence {
         Ok(evidence) => evidence,
         Err(EvidenceError::LegacyContradiction(sequence)) => {
@@ -373,6 +432,25 @@ enum EvidenceError {
     Apply(ApplyError),
     Block(Reason),
     LegacyContradiction(u64),
+}
+
+async fn load_evidence(
+    store: &MongoSandboxStore,
+    agent: &layer2_core::sandbox::Agent,
+    row: &mongodb::bson::Document,
+    command: &AdmittedAgentCommand,
+    session: &mut ClientSession,
+) -> Result<(CommandEvidence, bool), EvidenceError> {
+    match command_evidence::read_transaction(store, agent, row, command, session).await {
+        Ok(Some(evidence)) => Ok((evidence, false)),
+        // The segmented reader returns None exclusively for legacy roots.
+        Ok(None) => legacy_evidence(store, agent, row, command, session)
+            .await
+            .map(|evidence| (evidence, true)),
+        Err(ReadError::Read(error)) => Err(evidence_error(error)),
+        Err(ReadError::Missing) => Err(EvidenceError::Block(Reason::MissingEvidence)),
+        Err(ReadError::Contradiction) => Err(EvidenceError::Block(Reason::InvalidEvidence)),
+    }
 }
 
 impl From<CommandLedgerError> for EvidenceError {

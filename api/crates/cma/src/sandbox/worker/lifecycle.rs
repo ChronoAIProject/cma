@@ -7,6 +7,7 @@ use layer2_core::sandbox::{
     Sandbox, SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxPausePhase,
     SandboxRevivePhase,
 };
+use layer3_adapter::{reopen_diagnostics, InspectionAdmission};
 
 use super::SandboxWorker;
 
@@ -19,6 +20,7 @@ mod publish_active;
 mod queue;
 pub(in crate::sandbox) mod reopen_output;
 mod reopen_owned;
+mod reopen_publisher;
 mod reopen_refusal;
 pub(super) use reopen_owned::{PendingReopen, ReopenGates};
 mod restore;
@@ -33,6 +35,49 @@ impl SandboxWorker {
         sandbox: Sandbox,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
+        let revive_reopen = matches!(
+            sandbox.lifecycle.operation,
+            Some(SandboxLifecycleOperation::Revive {
+                phase: SandboxRevivePhase::ConversationReopen,
+                ..
+            })
+        );
+        let rotation_reopen = matches!(
+            sandbox.lifecycle.operation,
+            Some(SandboxLifecycleOperation::ImageRotation {
+                phase: SandboxImageRotationPhase::ConversationReopen,
+                ..
+            })
+        );
+        let admission = if revive_reopen
+            && self.config.native_publisher_reopen_fallback_enabled
+            && sandbox.retained_home_recovery().is_none()
+            && sandbox
+                .lifecycle
+                .home
+                .as_ref()
+                .is_some_and(|home| home.request.policy.is_native_vct())
+        {
+            InspectionAdmission::publisher_reopen()
+        } else {
+            InspectionAdmission::ready()
+        };
+        let work = Box::pin(self.run_lifecycle_with_admission(sandbox, now, &admission));
+        if revive_reopen || rotation_reopen {
+            reopen_publisher::trace_reopen(work).await
+        } else {
+            work.await
+        }
+    }
+
+    async fn run_lifecycle_with_admission(
+        &self,
+        sandbox: Sandbox,
+        now: SystemTime,
+        admission: &InspectionAdmission,
+    ) -> Result<(), SandboxStoreError> {
+        use reopen_publisher::measure;
+
         // A restore eventually redelivers a credential even when its service
         // generation floor does not require minting. Gate the whole operation
         // before checkpoint, runtime, Agent, or retained-key effects.
@@ -41,11 +86,13 @@ impl SandboxWorker {
             Some(SandboxLifecycleOperation::Revive { .. })
                 | Some(SandboxLifecycleOperation::ImageRotation { .. })
         ) {
-            if let Err(error) = self
-                .dependencies
-                .credentials
-                .require_lifecycle_restore(&sandbox)
-                .await
+            if let Err(error) = measure(
+                "credential_provenance",
+                self.dependencies
+                    .credentials
+                    .require_lifecycle_restore(&sandbox),
+            )
+            .await
             {
                 return self
                     .handle_lifecycle_failure(
@@ -59,10 +106,14 @@ impl SandboxWorker {
         if sandbox.runtime.is_some()
             && !crate::sandbox::runtime_attachment::native_pause_teardown(&sandbox)
         {
-            if let Err(error) = crate::sandbox::runtime_attachment::adopt_bound_runtime(
-                self.dependencies.adapter.as_ref(),
-                &sandbox,
-                &self.config.deployment_id,
+            if let Err(error) = reopen_diagnostics::measure(
+                "publisher_adopt_runtime",
+                crate::sandbox::runtime_attachment::inspect_bound_runtime_after(
+                    self.dependencies.adapter.as_ref(),
+                    &sandbox,
+                    &self.config.deployment_id,
+                    admission,
+                ),
             )
             .await
             {

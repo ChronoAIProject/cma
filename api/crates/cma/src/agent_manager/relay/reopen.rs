@@ -265,7 +265,13 @@ fn terminal(error: &layer3_adapter::AdapterError) -> bool {
         | OperationIdentityConflict(_)
         | SkillUpgradeRefused(_)
         | AdmittedSandboxSpecDrift
+        | NativePoolBindingUidMismatch
+        | NativePoolTargetWatermarkDrift
+        | NativePoolTargetSuperseded
+        | NativePoolDrainUnrecordedClaim
+        | NativePoolDrainAttachedMember
         | NativePoolConfigurationDrift
+        | DesktopStarting
         | DesktopFailed => true,
         PromptNotWritten(_)
         | InputAuthorityUnavailable(_)
