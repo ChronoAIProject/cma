@@ -36,7 +36,7 @@ pub use delivery::*;
 pub use ingress::*;
 pub(crate) use management::{
     channel_cancel_create_enabled, channel_create_fence_required, channel_mutation_custody_enabled,
-    cma_record_origin_aliases,
+    channel_update_receipts_enabled, cma_record_origin_aliases,
 };
 pub use media::{
     MediaConfig, MediaToolProviders, CMAEG_MEDIA_CACHE_BYTES, CMAEG_MEDIA_DOWNLOAD_BYTES_PER_HOUR,

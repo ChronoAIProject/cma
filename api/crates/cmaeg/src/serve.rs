@@ -47,7 +47,6 @@ pub(crate) async fn serve(
     let (records, creator_auth, browser) =
         crate::serve_storage::compose(&config, service_auth.clone()).await?;
     let console_sessions = console::prepare_sessions(&config.console, &records).await?;
-    // Install before constructing instrumented pools and queues.
     let metrics = telemetry::install()?;
     let providers = Arc::new(
         providers::ProviderClient::from_config(&config)?
@@ -68,6 +67,7 @@ pub(crate) async fn serve(
         observers.index.clone(),
     );
     crate::channels::profile_revision::configure(&config, &mut state)?;
+    state.channel_update_receipts_enabled = crate::config::channel_update_receipts_enabled()?;
     activity::configure(&config, &mut state, &mut observers).await?;
     let telegram = Arc::new(telegram::TelegramClient::production(
         config.delivery.reply_timeout,

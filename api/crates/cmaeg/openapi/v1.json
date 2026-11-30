@@ -12018,6 +12018,18 @@
             }
           },
           {
+            "description": "1..=256 ASCII bytes. When durable update receipts are enabled, an identical committed update replays its result for ten minutes.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "in": "path",
             "name": "channel_id",
             "required": true,
