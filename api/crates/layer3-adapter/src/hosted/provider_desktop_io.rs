@@ -59,14 +59,18 @@ impl Captured {
             response.recycle().await?
         } else {
             let (name, credential) = transport.auth_header(&self.endpoint);
-            let mut response = transport
+            let request = transport
                 .desktop_http
                 .post(url)
                 .header(name, credential)
-                .json(request)
-                .send()
-                .await
-                .map_err(|_| refused())?;
+                .json(request);
+            if action == "challenge" {
+                diagnostics::challenge_post_started();
+            }
+            let mut response = request.send().await.map_err(|_| refused())?;
+            if action == "challenge" {
+                diagnostics::challenge_post_response(response.status(), response.headers());
+            }
             if !response.status().is_success() {
                 if response.status() == http::StatusCode::SERVICE_UNAVAILABLE
                     && failed_desktop_header(response.headers())
