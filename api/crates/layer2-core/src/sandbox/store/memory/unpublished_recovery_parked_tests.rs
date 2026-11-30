@@ -369,7 +369,7 @@ async fn retrying_a_parked_update_before_reopen_keeps_its_pinned_target() {
 }
 
 #[tokio::test]
-async fn rotation_recovery_uses_qualified_managed_lane_for_retry_and_automatic_reopen() {
+async fn rotation_recovery_keeps_the_admitted_image_until_an_explicit_retry() {
     for origin in [
         SandboxRuntimeImageOrigin::ManagedMachine,
         SandboxRuntimeImageOrigin::ManagedDesktop,
@@ -381,13 +381,10 @@ async fn rotation_recovery_uses_qualified_managed_lane_for_retry_and_automatic_r
                 store.desktop_runtime_version = Some("image-v3".into());
             }
             if automatic {
-                store
-                    .lock()
-                    .sandboxes
-                    .get_mut(&id)
-                    .unwrap()
-                    .lifecycle
-                    .unpublished_recovery_attempted = false;
+                let mut state = store.lock();
+                let sandbox = state.sandboxes.get_mut(&id).unwrap();
+                sandbox.lifecycle.unpublished_recovery_attempted = false;
+                sandbox.runtime.as_mut().unwrap().runtime_version = "image-v2".into();
             }
             let store = Arc::new(store);
             let release = if origin == SandboxRuntimeImageOrigin::ManagedMachine {
@@ -406,24 +403,28 @@ async fn rotation_recovery_uses_qualified_managed_lane_for_retry_and_automatic_r
                 subject: before.sandbox.owner.clone(),
                 authorization: crate::Authorization::new([crate::Capability::UseOwnSandboxes]),
             };
-            store.lock().held_runtime_target = Some("image-v3".into());
-            assert!(service
-                .automatic_recovery_target(&before.sandbox, "image-v3")
-                .is_none());
-            assert!(!service.can_update(&before.sandbox));
+            let held = if automatic { "image-v2" } else { "image-v3" };
+            store.lock().held_runtime_target = Some(held.into());
+            assert!(service.automatic_recovery_target(&before.sandbox).is_none());
+            if !automatic {
+                assert!(!service.can_update(&before.sandbox));
+            }
             store.lock().held_runtime_target = None;
 
             let after = if automatic {
                 assert_eq!(
-                    service.automatic_recovery_target(&before.sandbox, "image-v3"),
-                    Some("image-v3")
+                    service.automatic_recovery_target(&before.sandbox),
+                    Some("image-v2")
                 );
                 service.recover_failed_unpublished(&id).await.unwrap()
             } else {
                 assert!(service.retry_uses_latest(&before.sandbox, "image-v2", "image-v3"));
                 service.request(&owner, &id, "image-v2").await.unwrap()
             };
-            assert_eq!(after.admitted_runtime_update_target(), Some("image-v3"));
+            assert_eq!(
+                after.admitted_runtime_update_target(),
+                Some(if automatic { "image-v2" } else { "image-v3" }),
+            );
             assert_eq!(after.runtime_update_request().unwrap().automatic, automatic);
             assert_eq!(after.lifecycle.home, before.sandbox.lifecycle.home);
             assert_eq!(

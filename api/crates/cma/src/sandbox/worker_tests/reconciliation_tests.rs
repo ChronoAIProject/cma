@@ -40,6 +40,77 @@ pub(super) async fn active_with_exact_image(harness: &Harness) -> (Sandbox, Syst
 }
 
 #[tokio::test]
+async fn historical_runtime_loss_without_image_authority_holds_before_provisioning() {
+    use layer2_core::sandbox::store::{
+        SandboxReconciliationStore, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
+    };
+
+    let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
+    let (mut active, now) = active_with_exact_image(&harness).await;
+    let revision = active.revision;
+    let checkpoint = layer2_core::sandbox::SandboxCheckpointRef::seal(
+        &layer3_adapter::CheckpointReceipt {
+            epoch: 1,
+            object_reference: "checkpoint/historical".into(),
+            sha256: "a".repeat(64),
+            writers: layer3_adapter::WriterState::Resumed,
+        },
+        &[],
+        rfc3339_at(now),
+    )
+    .unwrap();
+    active.lifecycle.checkpoints.latest = Some(checkpoint.clone());
+    active.revision += 1;
+    harness
+        .store
+        .save_sandbox(revision, active.clone())
+        .await
+        .unwrap();
+    let loss_at = now + Duration::from_secs(1);
+    assert_eq!(
+        harness
+            .store
+            .recover_runtime_loss(SandboxRuntimeLossRequest {
+                sandbox_id: active.id.clone(),
+                expected_revision: active.revision,
+                expected_runtime: active.runtime.clone(),
+                native_retirement_finality: false,
+                retain_runtime: false,
+                interruption_cause: Default::default(),
+                observed_at: rfc3339_at(loss_at),
+            })
+            .await
+            .unwrap(),
+        SandboxRuntimeLossOutcome::RecoveryScheduled,
+    );
+    let recovering = harness.stored(&active.id).await;
+    assert!(recovering.runtime.is_none());
+    assert!(recovering.lifecycle.suspended_runtime.is_none());
+    assert!(recovering.lifecycle.home.is_none());
+    let requests = harness.backend.requests().await;
+    let newer = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let worker = harness.worker_with_runtime_image(
+        "recovery",
+        fresh_adapter(&harness, Some(&newer)),
+        &newer,
+    );
+    worker.run_one(&active.id, loss_at).await.unwrap();
+
+    let held = harness.stored(&active.id).await;
+    assert_eq!(held.status, SandboxStatus::Failed);
+    assert!(held
+        .failure
+        .as_ref()
+        .unwrap()
+        .detail
+        .contains("original runtime image could not be verified"));
+    assert_eq!(held.lifecycle.checkpoints.latest, Some(checkpoint));
+    assert!(held.lifecycle.home.is_none());
+    assert!(held.lifecycle.runtime_provision.is_none());
+    assert_eq!(harness.backend.requests().await, requests);
+}
+
+#[tokio::test]
 async fn startup_and_reconciliation_retain_the_persisted_image_across_upgrade_and_rollback() {
     let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
     let (active, now) = active_with_exact_image(&harness).await;

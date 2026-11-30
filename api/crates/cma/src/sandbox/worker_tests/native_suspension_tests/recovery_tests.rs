@@ -83,13 +83,9 @@ async fn process_loss_retains_object_home_and_conversations_across_every_worker_
 
     fixture.backend.lose_suspend.store(true, Ordering::SeqCst);
     fixture.backend.lose_resume.store(true, Ordering::SeqCst);
+    let newer_image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
     let resumed = fixture
-        .drive(
-            &active.id,
-            &mut now,
-            SandboxStatus::Active,
-            "changed-default-image",
-        )
+        .drive(&active.id, &mut now, SandboxStatus::Active, &newer_image)
         .await;
     let before = active.runtime.as_ref().unwrap();
     let after = resumed.runtime.as_ref().unwrap();
@@ -172,6 +168,12 @@ async fn older_recovery_without_retained_binding_fails_without_reclaiming_origin
     fixture.step(&active.id, now, &runtime_image()).await;
     let failed = fixture.harness.stored(&active.id).await;
     assert_eq!(failed.status, SandboxStatus::Failed);
+    assert!(failed
+        .failure
+        .as_ref()
+        .unwrap()
+        .detail
+        .contains("original runtime image could not be verified"));
     assert_eq!(failed.lifecycle.home, active.lifecycle.home);
     assert!(!failed.lifecycle.home.as_ref().unwrap().released);
     assert_eq!(fixture.backend.calls.snapshot(), ["create"]);
