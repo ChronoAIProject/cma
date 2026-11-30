@@ -1,0 +1,279 @@
+//! Session-bound writes for lifecycle documents and their asynchronous metadata.
+
+use std::{error::Error, fmt};
+
+use bson::{doc, Bson, Document};
+use mongodb::{ClientSession, Collection};
+
+const LEASE: &str = "op_lease";
+const FENCE: &str = "op_fence";
+const FENCE_PATH: &str = "op_lease.op_fence";
+const GENERATION: &str = "runtime_generation";
+const STATUS: &str = "status";
+const TERMINAL_STATUSES: [&str; 3] = ["retired", "deleted", "removed"];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TransitionOutcome {
+    Applied,
+    Superseded,
+    StaleFence,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FenceCheck {
+    Current,
+    Superseded,
+    StaleFence,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PreemptionOutcome {
+    Applied { fence: u64 },
+    Superseded,
+    StaleFence,
+}
+
+#[derive(Debug)]
+pub enum GuardedWriteError {
+    Invalid(String),
+    Mongo(mongodb::error::Error),
+}
+
+impl fmt::Display for GuardedWriteError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Invalid(message) => formatter.write_str(message),
+            Self::Mongo(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl Error for GuardedWriteError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Invalid(_) => None,
+            Self::Mongo(error) => Some(error),
+        }
+    }
+}
+
+impl From<mongodb::error::Error> for GuardedWriteError {
+    fn from(error: mongodb::error::Error) -> Self {
+        Self::Mongo(error)
+    }
+}
+
+fn nonterminal() -> Document {
+    doc! { STATUS: { "$nin": TERMINAL_STATUSES } }
+}
+
+fn touches(path: &str, protected: &str) -> bool {
+    fn is_descendant(path: &str, parent: &str) -> bool {
+        path.strip_prefix(parent)
+            .is_some_and(|suffix| suffix.starts_with('.'))
+    }
+
+    path == protected || is_descendant(path, protected) || is_descendant(protected, path)
+}
+
+fn validate_mutation(mutation: &Document, protected: &[&str]) -> Result<(), GuardedWriteError> {
+    let touches_protected = |path| protected.iter().any(|field| touches(path, field));
+    for (operator, fields) in mutation {
+        let Bson::Document(fields) = fields else {
+            return Err(GuardedWriteError::Invalid(
+                "expected an update document".into(),
+            ));
+        };
+        if !operator.starts_with('$') {
+            return Err(GuardedWriteError::Invalid(
+                "expected an update operator".into(),
+            ));
+        }
+        for (path, value) in fields {
+            let rename_target = (operator == "$rename").then(|| value.as_str()).flatten();
+            if touches_protected(path) || rename_target.is_some_and(touches_protected) {
+                return Err(GuardedWriteError::Invalid(
+                    "guarded mutation touches a protected lifecycle field".into(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn stored_fence(document: &Document) -> Result<Option<i64>, GuardedWriteError> {
+    let fence = match document.get(LEASE) {
+        None | Some(Bson::Null) => return Ok(None),
+        Some(Bson::Document(lease)) => match lease.get(FENCE) {
+            Some(Bson::Int32(value)) => i64::from(*value),
+            Some(Bson::Int64(value)) => *value,
+            _ => return Err(GuardedWriteError::Invalid("invalid stored op_fence".into())),
+        },
+        _ => return Err(GuardedWriteError::Invalid("invalid stored op_lease".into())),
+    };
+    crate::unsigned(fence, FENCE).map_err(GuardedWriteError::Invalid)?;
+    Ok(Some(fence))
+}
+
+async fn read_lifecycle(
+    coll: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+) -> Result<Option<Document>, GuardedWriteError> {
+    Ok(coll
+        .find_one(doc! { "_id": id })
+        .projection(doc! { "_id": 0, LEASE: 1, STATUS: 1 })
+        .comment(Bson::from("lifecycle.read_fence"))
+        .session(session)
+        .await?)
+}
+
+async fn read_fence_check(
+    coll: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    expected: Option<i64>,
+) -> Result<FenceCheck, GuardedWriteError> {
+    let Some(document) = read_lifecycle(coll, session, id).await? else {
+        return Ok(FenceCheck::Superseded);
+    };
+    Ok(match stored_fence(&document)? {
+        Some(current) if Some(current) != expected => FenceCheck::StaleFence,
+        Some(_) => FenceCheck::Current,
+        None => FenceCheck::Superseded,
+    })
+}
+
+/// Verify the fence before consulting an operation receipt in the same transaction.
+///
+/// `Current` also permits replay after the status has advanced. A fresh write
+/// must still pass the atomic status and fence predicates of [`transition_with_fence`].
+pub async fn check_fence(
+    coll: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    expected_fence: u64,
+) -> Result<FenceCheck, GuardedWriteError> {
+    let expected = crate::signed(expected_fence, FENCE).map_err(GuardedWriteError::Invalid)?;
+    read_fence_check(coll, session, id, Some(expected)).await
+}
+
+/// Apply an operator update to the in-flight lifecycle state held by this fence.
+/// Keep the lease fence on completion so a subsequent claim can advance it.
+pub async fn transition_with_fence(
+    coll: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    expected_fence: u64,
+    expected_status: &str,
+    mutation: Document,
+) -> Result<TransitionOutcome, GuardedWriteError> {
+    let expected = crate::signed(expected_fence, FENCE).map_err(GuardedWriteError::Invalid)?;
+    validate_mutation(&mutation, &[FENCE_PATH])?;
+    let filter = doc! {
+        "_id": id,
+        FENCE_PATH: expected,
+        "$and": [doc! { STATUS: expected_status }, nonterminal()],
+    };
+    let result = coll
+        .update_one(filter, mutation)
+        .comment(Bson::from("lifecycle.transition"))
+        .session(&mut *session)
+        .await?;
+    if result.matched_count > 0 {
+        return Ok(TransitionOutcome::Applied);
+    }
+    // Classify ordering before status so an old receipt cannot mask a stale worker.
+    match read_fence_check(coll, session, id, Some(expected)).await? {
+        FenceCheck::StaleFence => Ok(TransitionOutcome::StaleFence),
+        FenceCheck::Current | FenceCheck::Superseded => Ok(TransitionOutcome::Superseded),
+    }
+}
+
+/// Take over a document in any nonterminal status and return the new fence.
+/// The supplied lease replaces the old lease. A resource with no prior lease
+/// starts at fence one. Use the same transaction for related quota and debt writes.
+pub async fn preempt_with_fence(
+    coll: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    mut new_lease: Document,
+    mut mutation: Document,
+) -> Result<PreemptionOutcome, GuardedWriteError> {
+    validate_mutation(&mutation, &[LEASE])?;
+    let Some(document) = read_lifecycle(coll, session, id).await? else {
+        return Ok(PreemptionOutcome::Superseded);
+    };
+    if document
+        .get_str(STATUS)
+        .is_ok_and(|status| TERMINAL_STATUSES.contains(&status))
+    {
+        return Ok(PreemptionOutcome::Superseded);
+    }
+    let current = stored_fence(&document)?;
+    let next = current.unwrap_or_default().checked_add(1).ok_or_else(|| {
+        GuardedWriteError::Invalid("op_fence exceeds the BSON integer range".into())
+    })?;
+    new_lease.insert(FENCE, next);
+    if !mutation.contains_key("$set") {
+        mutation.insert("$set", Document::new());
+    }
+    mutation
+        .get_document_mut("$set")
+        .expect("validated update operator")
+        .insert(LEASE, new_lease);
+
+    // The compare-and-swap binds the replacement to the fence used to compute it.
+    let mut filter = doc! { "_id": id, FENCE_PATH: current };
+    filter.extend(nonterminal());
+    let result = coll
+        .update_one(filter, mutation)
+        .comment(Bson::from("lifecycle.preempt"))
+        .session(&mut *session)
+        .await?;
+    if result.matched_count > 0 {
+        let fence = crate::unsigned(next, FENCE).map_err(GuardedWriteError::Invalid)?;
+        return Ok(PreemptionOutcome::Applied { fence });
+    }
+    match read_fence_check(coll, session, id, current).await? {
+        FenceCheck::StaleFence => Ok(PreemptionOutcome::StaleFence),
+        FenceCheck::Current | FenceCheck::Superseded => Ok(PreemptionOutcome::Superseded),
+    }
+}
+
+/// Apply an asynchronous side write under the runtime generation that produced it.
+pub async fn side_write_with_generation(
+    coll: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    expected_generation: u64,
+    mutation: Document,
+) -> Result<TransitionOutcome, GuardedWriteError> {
+    let generation =
+        crate::signed(expected_generation, GENERATION).map_err(GuardedWriteError::Invalid)?;
+    validate_mutation(&mutation, &[LEASE, STATUS, GENERATION])?;
+    let mut filter = doc! { "_id": id, GENERATION: generation };
+    filter.extend(nonterminal());
+    let result = coll
+        .update_one(filter, mutation)
+        .comment(Bson::from("lifecycle.side_write"))
+        .session(session)
+        .await?;
+    Ok(if result.matched_count > 0 {
+        TransitionOutcome::Applied
+    } else {
+        TransitionOutcome::Superseded
+    })
+}
+
+/// Build a lifecycle transition future with mandatory fence and status predicates.
+#[macro_export]
+macro_rules! guarded_update {
+    ($coll:expr, $session:expr, $id:expr, $fence:expr, $status:expr, $mutation:expr $(,)?) => {
+        $crate::guarded::transition_with_fence($coll, $session, $id, $fence, $status, $mutation)
+    };
+}
+
+#[cfg(test)]
+#[path = "guarded_tests.rs"]
+mod tests;
