@@ -68,7 +68,7 @@ function gap(): Extract<V2AgentStreamFrame, { type: 'cma.agent.live_gap' }> {
   };
 }
 
-it('shows a reconnect suffix literally until the recorded reply fills the same row', () => {
+it('renders a reconnect suffix with Markdown and a caret until the recorded reply arrives', () => {
   const reconnect = gap();
   const suffix = '    9. const λ = "你好";\n```\n[plain](https://example.test)';
   const code = '    8. const α = "start";\n    9. const λ = "你好";\n';

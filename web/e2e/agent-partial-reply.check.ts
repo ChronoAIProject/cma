@@ -42,9 +42,15 @@ for (const width of [390, 1600]) {
 
           const reply = page.locator('.message--assistant');
           await expect(reply).toHaveCount(1);
-          await expect(reply.getByRole('status')).toHaveText(notice);
-          expect(await reply.locator('.agent-content').textContent()).toBe(suffix);
-          const caret = reply.locator('.agent-content [data-streaming-caret]');
+          await expect(
+            reply.getByRole('status').and(reply.getByText(notice, { exact: true })),
+          ).toBeVisible();
+          const content = reply.locator('.agent-content');
+          await expect(content.locator('pre code').first()).toHaveText(
+            'const label = "你好 λ";\nreturn label;',
+          );
+          await expect(content).toContainText('9. Review the result.');
+          const caret = content.locator('[data-streaming-caret]');
           await expect(caret).toBeVisible();
           await expect(caret).toHaveAttribute('aria-hidden', 'true');
           await expect(caret).toHaveCSS('animation-name', 'none');
