@@ -204,19 +204,23 @@ pub(crate) struct DebtCandidate {
     pub sandbox_id: String,
     pub kind: CompensationDebtKind,
     pub next_attempt_at_ms: i64,
-    pub origin_fence: u64,
+    pub origin_fence: Option<u64>,
     pub shard_id: u16,
     pub attempts: u64,
     pub claim_revision: Option<u64>,
     pub owner_id: SubjectId,
     pub origin: Option<Origin>,
     pub payload: DebtPayload,
+    stored_origin_fence: Option<Bson>,
 }
 
 impl DebtCandidate {
     /// Historical rows lack an admitted operation. Dispatch those through
     /// their preserved provider evidence.
     pub fn effect_key(&self, action: &str, target: &str) -> Option<DerivedOpKey> {
+        if matches!(self.payload, DebtPayload::Invalid(_)) {
+            return None;
+        }
         self.origin.as_ref().map(|origin| {
             origin
                 .key_tree()
@@ -236,7 +240,7 @@ pub(crate) enum DebtPayload {
         unobserved: bool,
     },
     MigratedHome(Document),
-    Invalid,
+    Invalid(AttemptError),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -245,7 +249,7 @@ pub(crate) struct ClaimToken {
     pub member: String,
     pub revision: u64,
     pub expires_at_ms: i64,
-    invalid_payload: bool,
+    invalid: Option<AttemptError>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -275,6 +279,7 @@ pub(crate) enum AttemptError {
     AuthorityMismatch,
     ProofUnavailable,
     InvalidPayload,
+    InvalidEnvelope,
 }
 
 impl AttemptError {
@@ -285,6 +290,7 @@ impl AttemptError {
             Self::AuthorityMismatch => "authority_mismatch",
             Self::ProofUnavailable => "proof_unavailable",
             Self::InvalidPayload => "invalid_payload",
+            Self::InvalidEnvelope => "invalid_envelope",
         }
     }
 }

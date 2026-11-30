@@ -1,5 +1,7 @@
 //! Replica-set contracts for the outbox repository.
 
+use std::time::Duration;
+
 use crate::store::outbox_debts::*;
 use cma_am_mongo_primitives::{
     guarded::{preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome},
@@ -168,6 +170,30 @@ impl Fixture {
             .await
             .unwrap()
             .unwrap()
+    }
+
+    async fn server_ms(&self) -> i64 {
+        self.db
+            .run_command(doc! {"hello": 1})
+            .await
+            .unwrap()
+            .get_datetime("localTime")
+            .unwrap()
+            .timestamp_millis()
+    }
+
+    async fn wait_for_server_ms(&self, target: i64) -> i64 {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let now = self.server_ms().await;
+                if now >= target {
+                    return now;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("MongoDB clock advanced to the claim deadline")
     }
 
     async fn cleanup(self) {
@@ -384,7 +410,19 @@ async fn outbox_writer_duplicate_race_replays_outer_transaction() {
         .put_parent(&origin, "retiring", "retire_sandbox")
         .await;
     let key = origin.debt_key(CHANNEL);
+    fixture
+        .db
+        .create_collection(migration::OUTBOX_DEBTS)
+        .await
+        .unwrap();
     let mut loser = fixture.tx().await;
+    assert!(fixture
+        .sandboxes()
+        .find_one(doc! {"_id": origin.sandbox_id.as_str()})
+        .session(&mut loser)
+        .await
+        .unwrap()
+        .is_some());
     assert!(fixture
         .rows()
         .find_one(doc! {"_id": &key})
@@ -393,13 +431,15 @@ async fn outbox_writer_duplicate_race_replays_outer_transaction() {
         .unwrap()
         .is_none());
     payable(&fixture, &origin, channel(1)).await;
-    assert!(matches!(
-        fixture
-            .store
-            .upsert_pending(&mut loser, &origin, &[channel(1)], 3)
-            .await,
-        Err(WriterError::Mongo(_))
-    ));
+    let collision = fixture
+        .store
+        .upsert_pending(&mut loser, &origin, &[channel(1)], 3)
+        .await;
+    assert!(
+        matches!(&collision, Err(WriterError::Mongo(error))
+            if cma_am_mongo_primitives::transactions::is_confirmed_body_retry(error)),
+        "snapshot collision must retain the driver's retry disposition: {collision:?}"
+    );
     let _ = loser.abort_transaction().await;
     let mut replay = fixture.tx().await;
     assert_eq!(
@@ -760,6 +800,7 @@ async fn d1_outbox_successful_guard_requires_verified_retirement_successor() {
     session.abort_transaction().await.unwrap();
     fixture.rows().insert_one(successor).await.unwrap();
 
+    let now = fixture.server_ms().await;
     let candidate = fixture
         .store
         .due_in(&[winning.shard_id()], 9, 4)
@@ -770,7 +811,7 @@ async fn d1_outbox_successful_guard_requires_verified_retirement_successor() {
         .unwrap();
     let ClaimOutcome::Claimed(claim) = fixture
         .store
-        .claim_in(&candidate, "fixture-member", 9, 20)
+        .claim_in(&candidate, "fixture-member", now, now + 60_000)
         .await
         .unwrap()
     else {
@@ -783,7 +824,7 @@ async fn d1_outbox_successful_guard_requires_verified_retirement_successor() {
             AttemptResult::Settled {
                 evidence_id: "fixture-revoke-receipt".into(),
             },
-            10,
+            now,
         )
         .await
         .unwrap();
@@ -856,62 +897,78 @@ async fn d1_outbox_stale_claim_cannot_publish() {
         .await;
     payable(&fixture, &origin, channel(1)).await;
     let bucket = [origin.shard_id()];
-    let due = fixture.store.due_in(&bucket, 3, 1).await.unwrap();
+    let stale_clock = fixture.server_ms().await;
+    let due = fixture.store.due_in(&bucket, stale_clock, 1).await.unwrap();
+    let expiry = stale_clock + 750;
     let ClaimOutcome::Claimed(first) = fixture
         .store
-        .claim_in(&due[0], "fixture-member", 3, 7)
+        .claim_in(&due[0], "fixture-member", stale_clock, expiry)
         .await
         .unwrap()
     else {
         panic!("first claim")
     };
-    assert!(fixture
-        .store
-        .due_in(&bucket, 6, 1)
-        .await
-        .unwrap()
-        .is_empty());
-    let due = fixture.store.due_in(&bucket, 7, 1).await.unwrap();
+
+    let now = fixture.wait_for_server_ms(expiry).await;
+    let before = fixture.row(&first.debt_key).await;
+    let settled = AttemptResult::Settled {
+        evidence_id: "fixture-late-receipt".into(),
+    };
+    assert_eq!(
+        fixture
+            .store
+            .finish_claim(&first, settled, stale_clock)
+            .await
+            .unwrap(),
+        WriteDisposition::Superseded
+    );
+    assert_eq!(fixture.row(&first.debt_key).await, before);
+    assert_eq!(before.get_i64("attempts").unwrap(), 0);
+
+    let due = fixture.store.due_in(&bucket, now, 1).await.unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .claim_in(&due[0], "fixture-member", stale_clock, expiry)
+            .await
+            .unwrap(),
+        ClaimOutcome::Superseded
+    );
+    assert_eq!(fixture.row(&first.debt_key).await, before);
     let ClaimOutcome::Claimed(next) = fixture
         .store
-        .claim_in(&due[0], "fixture-member", 7, 12)
+        .claim_in(&due[0], "fixture-member", now, now + 60_000)
         .await
         .unwrap()
     else {
         panic!("replacement claim")
     };
     assert_eq!(next.revision, first.revision + 1);
+
+    let retry_at = now + 5_000;
     let retry = AttemptResult::Retry {
-        next_attempt_at_ms: 20,
+        next_attempt_at_ms: retry_at,
         error: AttemptError::Unavailable,
     };
     assert_eq!(
         fixture
             .store
-            .finish_claim(&first, retry.clone(), 6)
+            .finish_claim(&first, retry.clone(), stale_clock)
             .await
             .unwrap(),
         WriteDisposition::Superseded
     );
     assert_eq!(
-        fixture
-            .store
-            .finish_claim(&next, retry.clone(), 12)
-            .await
-            .unwrap(),
-        WriteDisposition::Superseded
-    );
-    assert_eq!(
-        fixture.store.finish_claim(&next, retry, 10).await.unwrap(),
+        fixture.store.finish_claim(&next, retry, now).await.unwrap(),
         WriteDisposition::Applied(OutboxStatus::Pending)
     );
     let row = fixture.row(&next.debt_key).await;
     assert_eq!(row.get_i64("op_fence").unwrap(), 7);
     assert_eq!(row.get_i64("attempts").unwrap(), 1);
-    assert_eq!(row.get_i64("next_attempt_at_ms").unwrap(), 20);
+    assert_eq!(row.get_i64("next_attempt_at_ms").unwrap(), retry_at);
     assert!(fixture
         .store
-        .due_in(&bucket, 19, 1)
+        .due_in(&bucket, retry_at - 1, 1)
         .await
         .unwrap()
         .is_empty());
@@ -936,6 +993,14 @@ async fn d1_outbox_invalid_payload_isolated_without_blocking_healthy_due_rows() 
         "payload": {"targets": "malformed"}, "attempts": 0_i64,
         "next_attempt_at_ms": 1_i64, "created_at_ms": 1_i64,
     }).await.unwrap();
+    let historical_key = "fixture-bad-debt-key";
+    fixture.rows().insert_one(doc! {
+        "_id": historical_key, "debt_key": historical_key, "sandbox_id": invalid.sandbox_id.as_str(),
+        "owner_id": invalid.owner_id.as_str(), "op_fence": 6_i64,
+        "kind": CREDENTIAL.as_str(), "status": "pending", "shard_id": i32::from(invalid.shard_id()),
+        "payload": {"legacy_provider_key_ids": ["fixture-key"]}, "attempts": 0_i64,
+        "next_attempt_at_ms": 1_i64, "created_at_ms": 1_i64,
+    }).await.unwrap();
     let healthy_id = (0..10_000)
         .map(|index| format!("sandbox-healthy-{index}"))
         .find(|id| sandbox_shard_id(id) == invalid.shard_id())
@@ -945,39 +1010,57 @@ async fn d1_outbox_invalid_payload_isolated_without_blocking_healthy_due_rows() 
         .put_parent(&healthy, "retiring", "retire_sandbox")
         .await;
     payable(&fixture, &healthy, channel(1)).await;
+    let now = fixture.server_ms().await;
     let candidates = fixture
         .store
         .due_in(&[invalid.shard_id()], 2, 32)
         .await
         .unwrap();
-    assert_eq!(candidates.len(), 2);
-    let invalid_candidate = candidates
-        .iter()
-        .find(|candidate| candidate.debt_key == key)
-        .unwrap();
-    assert_eq!(invalid_candidate.payload, DebtPayload::Invalid);
-    let ClaimOutcome::Claimed(claim) = fixture
-        .store
-        .claim_in(invalid_candidate, "fixture-member", 2, 20)
-        .await
-        .unwrap()
-    else {
-        panic!("invalid row must be isolatable")
-    };
-    assert_eq!(
-        fixture
+    assert_eq!(candidates.len(), 3);
+    for (key, error) in [
+        (key.as_str(), AttemptError::InvalidPayload),
+        (historical_key, AttemptError::InvalidEnvelope),
+    ] {
+        let invalid_candidate = candidates
+            .iter()
+            .find(|candidate| candidate.debt_key == key)
+            .unwrap();
+        assert_eq!(invalid_candidate.payload, DebtPayload::Invalid(error));
+        assert!(invalid_candidate
+            .effect_key("fixture-action", "fixture-target")
+            .is_none());
+        let ClaimOutcome::Claimed(claim) = fixture
             .store
-            .finish_claim(
-                &claim,
-                AttemptResult::DeadLetter {
-                    error: AttemptError::InvalidPayload
-                },
-                3
-            )
+            .claim_in(invalid_candidate, "fixture-member", now, now + 60_000)
             .await
-            .unwrap(),
-        WriteDisposition::Applied(OutboxStatus::DeadLetter)
-    );
+            .unwrap()
+        else {
+            panic!("invalid row must be isolatable")
+        };
+        assert!(matches!(
+            fixture
+                .store
+                .finish_claim(
+                    &claim,
+                    AttemptResult::Settled {
+                        evidence_id: "fixture-invalid-settlement".into()
+                    },
+                    now,
+                )
+                .await,
+            Err(WriterError::Invalid(_))
+        ));
+        assert_eq!(
+            fixture
+                .store
+                .finish_claim(&claim, AttemptResult::DeadLetter { error }, now)
+                .await
+                .unwrap(),
+            WriteDisposition::Applied(OutboxStatus::DeadLetter)
+        );
+        let row = fixture.row(key).await;
+        assert_eq!(row.get_i64("attempts").unwrap(), 1);
+    }
     assert!(fixture
         .store
         .due_in(&[healthy.shard_id()], 2, 32)
@@ -1080,6 +1163,7 @@ async fn d1_outbox_exact_retire_group_requires_every_key_settled() {
         PendingIntent::CredentialRevoke(vec![known_key()]),
     )
     .await;
+    let now = fixture.server_ms().await;
     for candidate in fixture
         .store
         .due_in(&[origin.shard_id()], 3, 2)
@@ -1088,7 +1172,7 @@ async fn d1_outbox_exact_retire_group_requires_every_key_settled() {
     {
         let ClaimOutcome::Claimed(claim) = fixture
             .store
-            .claim_in(&candidate, "fixture-member", 3, 7)
+            .claim_in(&candidate, "fixture-member", now, now + 60_000)
             .await
             .unwrap()
         else {
@@ -1102,7 +1186,7 @@ async fn d1_outbox_exact_retire_group_requires_every_key_settled() {
                     AttemptResult::Settled {
                         evidence_id: "fixture-receipt".into()
                     },
-                    4
+                    now
                 )
                 .await
                 .unwrap(),
