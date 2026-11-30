@@ -63,7 +63,7 @@ pub(super) async fn fixture() -> Database {
     grant_fixture_operator(&db, LEDGER).await;
     db
 }
-async fn grant_fixture_operator(db: &Database, ledger: &str) {
+pub(super) async fn grant_fixture_operator(db: &Database, ledger: &str) {
     db.run_command(operator_role(db.name(), ledger))
         .await
         .unwrap();

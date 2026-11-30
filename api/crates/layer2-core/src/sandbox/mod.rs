@@ -141,12 +141,11 @@ mod first_message_dispatch;
 mod first_message_service;
 pub use failed_provision::SandboxFailedRuntimeProvision;
 mod hierarchy;
-pub mod task_activity;
-mod task_status;
-pub use task_status::AgentTaskStatus;
 mod home;
 pub mod home_backup;
 mod home_native;
+pub mod task_activity;
+mod task_status;
 pub use home_native::SandboxNativePool;
 mod home_recovery;
 mod home_restore;
@@ -160,9 +159,11 @@ pub use idle_evidence::{agentless_idle_refusal, agentless_idle_with_children};
 mod interruption;
 mod launch_recovery;
 mod launch_service;
-mod lifecycle;
+#[path = "lifecycle.rs"]
+mod legacy_lifecycle;
+#[path = "lifecycle_v2/mod.rs"]
+pub mod lifecycle;
 mod lifecycle_result;
-pub mod lifecycle_v2;
 pub use lifecycle_result::{
     runtime_update_parked, SandboxLifecycleAction, SandboxLifecycleAdmission,
     SandboxLifecycleResult, SandboxLifecycleResultState, LIFECYCLE_RESULT_SECONDS,
@@ -376,7 +377,7 @@ pub use inactivity::{
     SandboxAgentLogActivity, PLATFORM_SPEND_PAUSE_NOTICE,
 };
 pub use interruption::{SandboxInterruption, SandboxInterruptionCause};
-pub use lifecycle::{
+pub use legacy_lifecycle::{
     SandboxImageRotationPhase, SandboxLifecycleAuthority, SandboxLifecycleOperation,
     SandboxLifecycleState, SandboxPausePhase,
 };
@@ -495,5 +496,5 @@ mod title_store_tests;
 mod title_value_tests;
 #[cfg(test)]
 mod workspace_service_tests;
-pub use runtime_capacity::RuntimeCapacityError;
+pub use {runtime_capacity::RuntimeCapacityError, task_status::AgentTaskStatus};
 pub mod model_credit;
