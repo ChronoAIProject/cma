@@ -204,3 +204,70 @@ pub(super) async fn pause_preparation(state: &Arc<State>) -> Option<Active> {
     state.preparation_release.notified().await;
     Some(guard)
 }
+
+#[tokio::test]
+async fn native_desktop_challenge_propagates_only_exact_terminal_failure_header() {
+    for (fault, terminal) in [(8, true), (9, false), (10, false), (11, false)] {
+        let fixture =
+            Fixture::start(Mode::Persistent, NativeRuntimeTransport::KubernetesExec).await;
+        fixture
+            .transport
+            .bind_native_runtime(&handle(), "logical-sandbox", &"a".repeat(64))
+            .await
+            .unwrap();
+        fixture.state.fault.store(fault, Ordering::SeqCst);
+        let error = DesktopOwnedRuntime::challenge(&*fixture.transport, &handle())
+            .await
+            .err()
+            .expect("faulted challenge must fail");
+        if terminal {
+            assert_eq!(error, AdapterError::DesktopFailed);
+        } else {
+            assert!(matches!(error, AdapterError::Unavailable(_)));
+        }
+        fixture.transport.retire(&handle()).await.unwrap();
+        fixture.drained().await;
+    }
+}
+
+#[tokio::test]
+async fn native_desktop_open_fenced_revokes_after_websocket_refusal_and_releases_claim() {
+    let fixture = Fixture::start(Mode::Persistent, NativeRuntimeTransport::KubernetesExec).await;
+    fixture
+        .transport
+        .bind_native_runtime(&handle(), "logical-sandbox", &"a".repeat(64))
+        .await
+        .unwrap();
+    let challenge = DesktopOwnedRuntime::challenge(&*fixture.transport, &handle())
+        .await
+        .unwrap();
+    // Fault 8 hits the WebSocket upgrade after confirm succeeds; the adapter
+    // must revoke on the same fenced Pod and report claim_released() == true.
+    let transport = fixture.transport.clone();
+    let state = fixture.state.clone();
+    state.hold_next_upgrade.store(true, Ordering::SeqCst);
+    let opening = tokio::spawn(async move {
+        DesktopOwnedRuntime::open_fenced(&*transport, &handle(), &owner(), &challenge).await
+    });
+    tokio::time::timeout(Duration::from_secs(2), state.preparation_entered.notified())
+        .await
+        .expect("confirm must finish before handshake preparation");
+    state.fault.store(8, Ordering::SeqCst);
+    state.preparation_release.notify_one();
+    let failure = tokio::time::timeout(Duration::from_secs(2), opening)
+        .await
+        .unwrap()
+        .unwrap()
+        .err()
+        .expect("failed desktop upgrade must fail open_fenced");
+    assert_eq!(failure.error, AdapterError::DesktopFailed);
+    assert!(failure.claim_released());
+    let requests = fixture.state.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 4);
+    assert!(requests[0].starts_with("POST /runtime/desktop/ownership/challenge "));
+    assert!(requests[1].starts_with("POST /runtime/desktop/ownership/confirm "));
+    assert!(requests[2].starts_with("GET /runtime/desktop "));
+    assert!(requests[3].starts_with("POST /runtime/desktop/ownership/revoke "));
+    fixture.transport.retire(&handle()).await.unwrap();
+    fixture.drained().await;
+}

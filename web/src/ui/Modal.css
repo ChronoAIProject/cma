@@ -204,6 +204,8 @@
   min-height: 0;
   flex: 1;
   overflow: auto;
+  scrollbar-gutter: stable;
+  padding-inline-end: calc(24px - var(--cma-scrollbar-width));
 }
 @media (max-width: 767px) {
   .modal:has(> .usage-dialog) {

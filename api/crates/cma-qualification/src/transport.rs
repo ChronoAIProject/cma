@@ -13,7 +13,7 @@ use std::{
     io::{self, Read},
     os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Component, Path, PathBuf},
-    sync::Arc,
+    sync::{atomic::AtomicBool, Arc},
     time::Duration,
 };
 use tokio::{
@@ -47,11 +47,13 @@ enum Mode {
     Renewal,
 }
 
+#[derive(Clone)]
 pub struct Plan {
     digest: [u8; 32],
     context: ControlContext,
     lifetime: Duration,
     mode: Mode,
+    used: Arc<AtomicBool>,
 }
 
 impl Plan {
@@ -96,6 +98,7 @@ impl Plan {
             context: ControlContext::from_digests(plan.request_digest, plan.agent_digest),
             lifetime,
             mode: plan.mode,
+            used: Arc::new(AtomicBool::new(false)),
         })
     }
     pub fn needs_renewal_store(&self) -> bool {
@@ -109,6 +112,14 @@ pub struct ControlServer {
 }
 
 impl ControlServer {
+    pub async fn stop(mut self) -> Result<(), tokio::task::JoinError> {
+        self.task.abort();
+        match (&mut self.task).await {
+            Err(error) if error.is_cancelled() => Ok(()),
+            result => result,
+        }
+    }
+
     pub fn bind(
         path: PathBuf,
         plan: Plan,
@@ -127,7 +138,6 @@ impl ControlServer {
         let socket = SocketPath::own(path)?;
         fs::set_permissions(&socket.path, fs::Permissions::from_mode(0o600))?;
         let task = tokio::spawn(async move {
-            let mut used = false;
             while let Ok((stream, _)) = listener.accept().await {
                 if stream
                     .peer_cred()
@@ -139,7 +149,6 @@ impl ControlServer {
                         &registry,
                         coordinator.as_deref(),
                         isolated_renewal_store.as_ref(),
-                        &mut used,
                     )
                     .await;
                 }

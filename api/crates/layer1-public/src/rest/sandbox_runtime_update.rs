@@ -13,7 +13,6 @@ use axum::{
 };
 use layer2_core::sandbox::{
     Sandbox, SandboxRuntimeImageOrigin, SandboxRuntimeUpdateError, SandboxRuntimeUpdateService,
-    SandboxStatus,
 };
 use layer2_core::{Capability, SandboxId};
 use serde::{Deserialize, Serialize};
@@ -36,6 +35,10 @@ pub struct SandboxRuntimeUpdateView {
     pub state: SandboxRuntimeUpdateStatus,
     pub can_update: bool,
     pub preserves_home: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automatic_update_eligible: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automatic_update_blocked_reason: Option<String>,
     pub schedule: RuntimeUpdateScheduleView,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked_reason: Option<String>,
@@ -84,7 +87,7 @@ pub enum RuntimeUpdateImageOrigin {
 }
 
 impl SandboxRuntimeUpdateView {
-    pub(super) fn new(sandbox: &Sandbox, service: &SandboxRuntimeUpdateService) -> Self {
+    pub(super) async fn new(sandbox: &Sandbox, service: &SandboxRuntimeUpdateService) -> Self {
         // One release for the whole view, so its fields always agree.
         let latest_version = service.latest_version_for(sandbox).unwrap_or_default();
         let current_version = sandbox
@@ -94,6 +97,9 @@ impl SandboxRuntimeUpdateView {
         let can_update = service.can_update_to(sandbox, &latest_version);
         let qualified = service.target_is_qualified(sandbox, &latest_version);
         let current_confirmed = sandbox.managed_desktop_runtime_confirmed();
+        let automatic_eligibility = service
+            .automatic_eligibility(sandbox, &latest_version)
+            .await;
         let image_origin = match sandbox.lifecycle.runtime_image_origin {
             Some(SandboxRuntimeImageOrigin::ManagedDesktop) => {
                 RuntimeUpdateImageOrigin::ManagedDesktop
@@ -139,6 +145,8 @@ impl SandboxRuntimeUpdateView {
             )
         } else if !current_confirmed && pending.is_none() {
             Some("The current Desktop runtime could not be confirmed.".into())
+        } else if service.machine_scope_blocks(sandbox) && pending.is_none() {
+            Some("Managed Machine runtime updates are disabled for this Sandbox.".into())
         } else if !qualified && pending.is_none() {
             Some(
                 if image_origin == RuntimeUpdateImageOrigin::ManagedMachine {
@@ -149,7 +157,10 @@ impl SandboxRuntimeUpdateView {
                 .into(),
             )
         } else if pending.is_none() && !can_update {
-            runtime_update_lifecycle_reason(sandbox.status).map(str::to_owned)
+            sandbox
+                .status
+                .runtime_update_blocked_reason()
+                .map(str::to_owned)
         } else {
             None
         };
@@ -184,6 +195,10 @@ impl SandboxRuntimeUpdateView {
             update_available,
             state,
             preserves_home: same_home,
+            automatic_update_eligible: automatic_eligibility.map(|result| result.is_ok()),
+            automatic_update_blocked_reason: automatic_eligibility
+                .and_then(Result::err)
+                .map(str::to_owned),
             schedule: RuntimeUpdateScheduleView {
                 timezone: "Asia/Singapore".into(),
                 local_time: "02:00".into(),
@@ -196,21 +211,6 @@ impl SandboxRuntimeUpdateView {
             failure,
         }
     }
-}
-
-pub(super) fn runtime_update_lifecycle_reason(status: SandboxStatus) -> Option<&'static str> {
-    Some(match status {
-        SandboxStatus::Provisioning => "Runtime updates are unavailable while the Sandbox is provisioning.",
-        SandboxStatus::Installing => "Runtime updates are unavailable while the Sandbox is installing software.",
-        SandboxStatus::Pausing => "Runtime updates are unavailable while the Sandbox is pausing.",
-        SandboxStatus::Reviving => "Runtime updates are unavailable while the Sandbox is resuming.",
-        SandboxStatus::CredentialRotating => "Runtime updates are unavailable during Sandbox credential rotation.",
-        SandboxStatus::Rotating => "Runtime updates are unavailable during Sandbox runtime rotation.",
-        SandboxStatus::Failed => "Runtime updates are blocked by the Sandbox failure. Open Technical details for the reported failure.",
-        SandboxStatus::Retiring => "The Sandbox is retiring. Runtime updates are unavailable.",
-        SandboxStatus::Retired => "The Sandbox is retired. Runtime updates are unavailable.",
-        SandboxStatus::Active | SandboxStatus::Paused => return None,
-    })
 }
 
 #[utoipa::path(post, path = "/api/v1/sandboxes/{id}/runtime-update", tag = "sandboxes",
@@ -243,7 +243,7 @@ pub(super) async fn update(
                 .await
                 .map_err(problem)?;
             let mut view = SandboxView::from(&sandbox);
-            view.runtime_update = Some(SandboxRuntimeUpdateView::new(&sandbox, service));
+            view.runtime_update = Some(SandboxRuntimeUpdateView::new(&sandbox, service).await);
             Ok((StatusCode::ACCEPTED, Json(view)).into_response())
         },
     )

@@ -98,6 +98,35 @@ impl AgentCommandStore for InMemorySandboxStore {
         Ok(Some(record.clone()))
     }
 
+    async fn read_control_receipt(
+        &self,
+        scope: &str,
+        key_sha256: &str,
+    ) -> Result<Option<crate::sandbox::agent_io::AdmittedTargetedControl>, CommandLedgerError> {
+        use crate::sandbox::agent_io::AdmittedTargetedControl;
+
+        let state = self.lock();
+        let Some(id) = state
+            .agent_command_keys
+            .get(&(scope.into(), key_sha256.into()))
+        else {
+            return Ok(None);
+        };
+        let record = state
+            .agent_commands
+            .get(id)
+            .ok_or(CommandLedgerError::Corrupt)?;
+        let binding = state
+            .targeted_controls
+            .get(id)
+            .ok_or(CommandLedgerError::Corrupt)?;
+        binding.validate(record)?;
+        Ok(Some(AdmittedTargetedControl {
+            record: record.clone(),
+            binding: binding.clone(),
+        }))
+    }
+
     async fn get_external_event_command(
         &self,
         key: &str,

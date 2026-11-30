@@ -18,26 +18,42 @@ pub(in crate::store) async fn save(
     current: &Workspace,
     workspace: &Workspace,
 ) -> Result<(), SandboxStoreError> {
-    let observe = store.workspace_authority_retry
+    let stage = retry_stage(store.workspace_authority_retry, current, workspace);
+    let observe = stage.is_some();
+    let deadline = if observe {
+        workspace_deadline(current)?
+    } else {
+        None
+    };
+    retry_workspace_write(deadline, stage.unwrap_or("workspace_save"), || {
+        save_once(store, current.revision, workspace, observe)
+    })
+    .await
+}
+
+fn retry_stage(
+    workspace_authority_retry: bool,
+    current: &Workspace,
+    workspace: &Workspace,
+) -> Option<&'static str> {
+    let observe = workspace_authority_retry
         && current.work.authority_protocol.is_some()
         && current.status == WorkspaceStatus::Preparing
         && matches!(
             current.work.step,
             WorkspaceWorkStep::Prepare | WorkspaceWorkStep::Setup
         );
-    let pin = observe
-        && current.work.step == workspace.work.step
+    if !observe {
+        return None;
+    }
+    let pin = current.work.step == workspace.work.step
         && current.work.execution.is_none()
         && workspace.work.execution.is_some();
-    let deadline = if pin {
-        workspace_deadline(current)?
+    Some(if pin {
+        "pre_effect_pin"
     } else {
-        None
-    };
-    retry_workspace_write(deadline, "pre_effect_pin", || {
-        save_once(store, current.revision, workspace, observe)
+        "workspace_save"
     })
-    .await
 }
 
 async fn save_once(
@@ -101,4 +117,109 @@ async fn observe_publication(store: &MongoSandboxStore, workspace: &Workspace) -
         .flatten()
         .and_then(|row| crate::store::workspaces::read_workspace(&row).ok());
     crate::store::work_lease_update::workspace_matches(stored.as_ref(), workspace)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer2_core::profiles::{
+        WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot,
+    };
+    use layer2_core::sandbox::store::WorkAuthorityProtocol;
+    use layer2_core::sandbox::{
+        ProvisioningExecution, WorkspaceOrigin, WorkspaceSource, WorkspaceWorkState,
+    };
+    use layer2_core::{SandboxId, SubjectId, WorkspaceId, WorkspaceProfileId};
+
+    fn sample_workspace(status: WorkspaceStatus, step: WorkspaceWorkStep) -> Workspace {
+        let mut work = WorkspaceWorkState::new(step, "2026-09-05T00:01:00Z".into());
+        work.authority_protocol = Some(WorkAuthorityProtocol::RenewedV1);
+        Workspace {
+            id: WorkspaceId("wks_retry_stage".into()),
+            sandbox_id: SandboxId("sbx_retry_stage".into()),
+            owner: SubjectId("owner".into()),
+            origin: WorkspaceOrigin::Manual,
+            profile: WorkspaceProfileSnapshot {
+                id: WorkspaceProfileId("wkp_retry_stage".into()),
+                revision: 1,
+                digest: "d".repeat(64),
+                content: WorkspaceProfileContent {
+                    location: WorkspaceLocation::Directory {
+                        name: "project".into(),
+                    },
+                    name: "project".into(),
+                    setup_commands: vec![],
+                    agent_profiles: vec![],
+                },
+            },
+            name: "project".into(),
+            path: "/home/cma/project".into(),
+            source: WorkspaceSource::Empty,
+            resolved_commit: None,
+            status,
+            work,
+            next_worktree_number: 1,
+            created_at: "2026-09-05T00:00:00Z".into(),
+            ready_at: None,
+            failed: None,
+            removed_at: None,
+            revision: 2,
+        }
+    }
+
+    #[test]
+    fn retry_stage_covers_pin_and_other_observed_preparing_saves() {
+        for step in [WorkspaceWorkStep::Prepare, WorkspaceWorkStep::Setup] {
+            let unpinned = sample_workspace(WorkspaceStatus::Preparing, step);
+            let mut pinned = unpinned.clone();
+            pinned.work.execution = Some(ProvisioningExecution::default());
+            pinned.revision += 1;
+            assert_eq!(
+                retry_stage(true, &unpinned, &pinned),
+                Some("pre_effect_pin")
+            );
+
+            let mut retried = pinned.clone();
+            retried.work.attempts += 1;
+            retried.revision += 1;
+            assert_eq!(retry_stage(true, &pinned, &retried), Some("workspace_save"));
+        }
+
+        let mut prepare = sample_workspace(WorkspaceStatus::Preparing, WorkspaceWorkStep::Prepare);
+        prepare.work.execution = Some(ProvisioningExecution::default());
+        let mut setup = prepare.clone();
+        setup.work.step = WorkspaceWorkStep::Setup;
+        setup.revision += 1;
+        assert_eq!(retry_stage(true, &prepare, &setup), Some("workspace_save"));
+    }
+
+    #[test]
+    fn retry_stage_returns_none_when_disabled_or_not_observed_preparing_work() {
+        let unpinned = sample_workspace(WorkspaceStatus::Preparing, WorkspaceWorkStep::Prepare);
+        let mut pinned = unpinned.clone();
+        pinned.work.execution = Some(ProvisioningExecution::default());
+        pinned.revision += 1;
+
+        assert_eq!(retry_stage(false, &unpinned, &pinned), None);
+
+        let mut legacy = unpinned.clone();
+        legacy.work.authority_protocol = None;
+        assert_eq!(retry_stage(true, &legacy, &pinned), None);
+
+        for (status, step) in [
+            (WorkspaceStatus::Removing, WorkspaceWorkStep::Remove),
+            (
+                WorkspaceStatus::Preparing,
+                WorkspaceWorkStep::RecoverPrepare,
+            ),
+            (WorkspaceStatus::Ready, WorkspaceWorkStep::None),
+            (WorkspaceStatus::Failed, WorkspaceWorkStep::None),
+            (WorkspaceStatus::Removed, WorkspaceWorkStep::None),
+        ] {
+            let current = sample_workspace(status, step);
+            let mut next = current.clone();
+            next.revision += 1;
+            assert_eq!(retry_stage(true, &current, &next), None);
+        }
+    }
 }

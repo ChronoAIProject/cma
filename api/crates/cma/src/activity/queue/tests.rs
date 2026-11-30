@@ -180,7 +180,7 @@ async fn coordinator_drains_partial_batches_without_waiting_for_batch_interval()
         assert!(queue.try_enqueue(record.clone()));
     }
     let mut shutdown = crate::shutdown::ShutdownCoordinator::new();
-    shutdown.push(worker.spawn(shutdown.subscribe()));
+    shutdown.push("fixture", worker.spawn(shutdown.subscribe()));
     let start = Instant::now();
     assert_eq!(shutdown.drain().await, 0);
     assert_eq!(start.elapsed(), Duration::ZERO);
@@ -200,7 +200,7 @@ async fn coordinator_deadline_counts_all_outstanding_and_closes_admission() {
         assert!(queue.try_enqueue(record()));
     }
     let mut shutdown = crate::shutdown::ShutdownCoordinator::new();
-    shutdown.push(worker.spawn(shutdown.subscribe()));
+    shutdown.push("fixture", worker.spawn(shutdown.subscribe()));
     let start = Instant::now();
     assert_eq!(shutdown.drain().await, 1);
     assert_eq!(start.elapsed(), Duration::from_secs(30));
@@ -290,7 +290,7 @@ async fn shutdown_preserves_a_write_in_progress_and_drains_queued_tail() {
     store.blocked.store(true, Ordering::Relaxed);
     let (queue, worker) = ActivityQueue::new(store.clone());
     let mut shutdown = crate::shutdown::ShutdownCoordinator::new();
-    shutdown.push(worker.spawn(shutdown.subscribe()));
+    shutdown.push("fixture", worker.spawn(shutdown.subscribe()));
     let records: Vec<_> = (0..300).map(|_| record()).collect();
     for record in &records {
         assert!(queue.try_enqueue(record.clone()));

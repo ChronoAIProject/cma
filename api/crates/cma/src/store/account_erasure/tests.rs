@@ -110,20 +110,28 @@ async fn try_drain(
             qualification,
         )
         .await?;
-        super::progress::acknowledge(inventory, &batch, owner);
+        acknowledge_test_batch(inventory, &batch, owner);
         for (collection, count) in batch.deleted {
             *counts.entry(collection).or_default() += count;
-        }
-        for id in batch.pending_key_ids.get(owner).into_iter().flatten() {
-            if !inventory.pending_key_ids.contains(id) {
-                inventory.pending_key_ids.push(id.clone());
-            }
         }
         if !batch.has_more {
             return Ok(counts);
         }
     }
     panic!("erasure failed to finish within its bounded batch budget");
+}
+
+pub(in crate::store) fn acknowledge_test_batch(
+    inventory: &mut ErasureInventory,
+    batch: &Batch,
+    owner: &str,
+) {
+    super::progress::acknowledge(inventory, batch, owner);
+    for id in batch.pending_key_ids.get(owner).into_iter().flatten() {
+        if !inventory.pending_key_ids.contains(id) {
+            inventory.pending_key_ids.push(id.clone());
+        }
+    }
 }
 
 #[tokio::test]

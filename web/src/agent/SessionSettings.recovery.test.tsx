@@ -24,7 +24,6 @@ function draw(
         agentId={agentId}
         active={active}
         runtimeReady
-        busy={false}
         authorizeUpdate={authorizeUpdate}
       />
     </CmaClientProvider>

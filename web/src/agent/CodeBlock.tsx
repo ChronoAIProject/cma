@@ -77,11 +77,15 @@ export function CodeBlock({ children }: { readonly children?: ReactNode }) {
             })();
           }}
         />
-        <span className="sr-only" role="status">
-          {copy === 'copied' ? 'Code copied' : copy === 'failed' ? 'Copy failed' : ''}
-        </span>
       </div>
       <pre className="code-block__pre">{children}</pre>
+      <div className={copy === 'failed' ? 'code-block__copy-status' : 'sr-only'} role="status">
+        {copy === 'copied'
+          ? 'Code copied'
+          : copy === 'failed'
+            ? 'Copy failed. Select and copy the code above.'
+            : ''}
+      </div>
     </div>
   );
 }

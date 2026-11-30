@@ -118,7 +118,10 @@ impl AgentWorker {
             Ok(())
         }
         .await;
-        self.finish_capacity_attempt(&claimed, result, now + started.elapsed())
+        let result = self
+            .finish_capacity_attempt(&claimed, result, now + started.elapsed())
+            .await;
+        self.finish_interaction_step_attempt(&claimed, result, now + started.elapsed())
             .await
     }
 

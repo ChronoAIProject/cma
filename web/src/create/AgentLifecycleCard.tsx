@@ -228,19 +228,13 @@ function AgentLifecycleForm({
             : 'A shared desktop can only be added with a new Sandbox; an existing Sandbox keeps its original setup.'}
         </p>
       </div>
-      {/*
-       * Read-only on purpose: the lifecycle request sends no inline
-       * settings, so the summary states the server's defaults rather
-       * than offering a choice it would not honour.
-       */}
       <section className="agent-lifecycle-settings" aria-labelledby="agent-settings-title">
         <span className="agent-lifecycle-settings__icon" aria-hidden="true">
           <IconAgentPresetOutline16 />
         </span>
         <div>
           <h3 id="agent-settings-title">Agent settings</h3>
-          <p>gpt-6 · High reasoning · Autonomous</p>
-          <p>The Agent works without asking first. Change this anytime from the message box.</p>
+          <p>Uses deployment defaults. Change Agent settings from the message box.</p>
         </div>
       </section>
     </>

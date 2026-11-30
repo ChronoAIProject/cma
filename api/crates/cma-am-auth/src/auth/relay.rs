@@ -1,7 +1,7 @@
 //! Fresh exact-caller proof before public owner lookup. No completed-result cache.
 use super::{
-    cookie_authorization, identity::VerifiedSubject, identity_lifetime, persistence::*,
-    session_routes, AuthMode, AuthState,
+    browser_session::live_login_matches, cookie_authorization, identity::VerifiedSubject,
+    identity_lifetime, persistence::*, session_routes, AuthMode, AuthState,
 };
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use layer2_core::resource_access::{CallerContext, CredentialSource};
@@ -50,6 +50,28 @@ impl BrowserRelayProof {
 
     pub fn matches(&self, method: &Method, uri: &Uri) -> bool {
         *method == Method::GET && self.target.as_ref() == Some(&Self::target_digest(uri))
+    }
+
+    pub(super) async fn current_for_receipt(
+        &self,
+        auth: &AuthState,
+        context: &CallerContext,
+    ) -> Result<(), StatusCode> {
+        valid(context)?;
+        let subject = &context.caller.subject;
+        let (login, state) = auth
+            .store
+            .browser_session(&self.login)
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        if !live_login_matches(&login, &self.login, subject)
+            || !state.is_some_and(|current| subject_matches(&current, subject, &self.key))
+            || !identity_lifetime::current(auth, &self.verification)
+        {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        valid(context)
     }
 
     fn target_digest(uri: &Uri) -> SecretDigest {
@@ -193,7 +215,11 @@ impl RelayCaller {
                 .await
                 .map_err(|error| match error {
                     cookie_authorization::CustodyError::Changed => StatusCode::UNAUTHORIZED,
-                    cookie_authorization::CustodyError::Store(_) => StatusCode::SERVICE_UNAVAILABLE,
+                    cookie_authorization::CustodyError::Store(_)
+                    | cookie_authorization::CustodyError::ConsumptionChanged
+                    | cookie_authorization::CustodyError::PublicationChanged(_) => {
+                        StatusCode::SERVICE_UNAVAILABLE
+                    }
                 })?;
             require_login(&self.auth, login, &self.context).await?;
         }
@@ -245,6 +271,34 @@ async fn login_expiry(
         })
         .map(|current| current.expires_at)
         .ok_or(StatusCode::UNAUTHORIZED)
+}
+
+async fn subject_custody(
+    auth: &AuthState,
+    subject: &layer2_core::SubjectId,
+    key: &cookie_authorization::VerificationKey,
+) -> Result<SubjectAuthState, StatusCode> {
+    let state = auth
+        .store
+        .subject(subject)
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    if !subject_matches(&state, subject, key) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    Ok(state)
+}
+
+fn subject_matches(
+    state: &SubjectAuthState,
+    subject: &layer2_core::SubjectId,
+    key: &cookie_authorization::VerificationKey,
+) -> bool {
+    &state.subject == subject
+        && state
+            .usable_tokens(SystemTime::now())
+            .is_some_and(|tokens| &cookie_authorization::VerificationKey::new(state, tokens) == key)
 }
 
 #[cfg(any(test, feature = "test-support"))]

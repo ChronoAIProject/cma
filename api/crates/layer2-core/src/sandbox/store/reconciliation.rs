@@ -65,6 +65,12 @@ pub enum ReconciliationSandbox {
     Present(Box<Sandbox>),
 }
 
+pub enum ReconciliationHomeReservation {
+    Missing,
+    Held,
+    Present(Box<crate::sandbox::SandboxHome>),
+}
+
 #[async_trait]
 pub trait SandboxReconciliationStore: SandboxStore {
     /// Read the owned row after checking unowned authority. Quarantine holds its
@@ -83,8 +89,8 @@ pub trait SandboxReconciliationStore: SandboxStore {
     async fn unowned_home_reservation(
         &self,
         _id: &SandboxId,
-    ) -> Result<Option<crate::sandbox::SandboxHome>, SandboxStoreError> {
-        Ok(None)
+    ) -> Result<ReconciliationHomeReservation, SandboxStoreError> {
+        Ok(ReconciliationHomeReservation::Missing)
     }
 
     /// Read unowned home authority before owned authority, across atomic warm claims.

@@ -10,6 +10,7 @@ use futures_util::StreamExt;
 use layer2_core::sandbox::{
     AgentLiveError, AgentLiveFragment, AgentLivePublisher, AgentLiveSource, AgentLiveSubscription,
 };
+use relay_diagnostics::{peer_live_request_id, record_peer_live_response};
 use tokio::{sync::broadcast::error::RecvError, time::Instant};
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -86,13 +87,23 @@ impl AgentLiveSource for LiveSource {
         let (ready, admission) = tokio::sync::oneshot::channel();
         let relay = self.0.clone();
         let id = id.clone();
-        tokio::spawn(async move {
+        let follow = async move {
             let _permit = permit;
             tokio::select! {
                 _ = publisher.closed() => (),
                 _ = relay.follow(id, &publisher, Some(ready)) => (),
             }
-        });
+        };
+        match &self.0.generation_tasks {
+            Some(tasks) => {
+                if !tasks.spawn(follow) {
+                    return Err(AgentLiveError::Capacity);
+                }
+            }
+            None => {
+                tokio::spawn(follow);
+            }
+        }
         Ok(Some(subscription.with_admission_deadline(
             admission,
             LIVE_ADMISSION_DEADLINE,
@@ -204,6 +215,7 @@ impl Relay {
         ) else {
             return LiveExit::PeerAdmission;
         };
+        let peer_request_id = peer_live_request_id(&headers);
         let url = format!(
             "{}{}",
             destination.member.relay_address.trim_end_matches('/'),
@@ -219,8 +231,12 @@ impl Relay {
             Ok(Err(_)) => return LiveExit::PeerTransport,
             Err(_) => return LiveExit::PeerTimeout,
         };
-        if !response.status().is_success() {
-            let error = if response.status() == axum::http::StatusCode::TOO_MANY_REQUESTS {
+        let status = response.status();
+        if !status.is_success() {
+            if let Some(request_id) = peer_request_id {
+                record_peer_live_response(request_id, "follower", status, Refusal::PeerResponse);
+            }
+            let error = if status == axum::http::StatusCode::TOO_MANY_REQUESTS {
                 metrics::counter!("cma_relay_refusals_total", "class" => "observer", "reason" => "remote_capacity").increment(1);
                 AgentLiveError::Capacity
             } else {
@@ -343,16 +359,24 @@ pub(super) async fn serve(
     State(relay): State<Arc<Relay>>,
     Path(agent): Path<String>,
     RawQuery(query): RawQuery,
+    headers: HeaderMap,
     Extension(_peer): Extension<http::VerifiedPeer>,
 ) -> Response {
+    let refused = |reason| {
+        let response = http::unavailable();
+        if let Some(request_id) = peer_live_request_id(&headers) {
+            record_peer_live_response(request_id, "owner", response.status(), reason);
+        }
+        response
+    };
     let Some(authority) = layer2_core::agent_ownership::execution_authority() else {
-        return http::unavailable();
+        return refused(Refusal::ExecutionAuthorityMissing);
     };
     if authority.token.agent_id.as_str() != agent {
-        return http::unavailable();
+        return refused(Refusal::AuthorityChanged(AuthorityCheck::ExecutionAgent));
     }
     let Some(updates) = relay.updates.upgrade() else {
-        return http::unavailable();
+        return refused(Refusal::LiveUpdatesUnavailable);
     };
     let subscription = updates.subscribe_local(&authority.token.agent_id);
     let heads = updates.subscribe_local_head(&authority.token.agent_id);

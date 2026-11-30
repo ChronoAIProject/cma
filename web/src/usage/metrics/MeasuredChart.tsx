@@ -25,9 +25,16 @@ export function MeasuredChart({
     return () => observer.disconnect();
   }, []);
 
+  const chartKey =
+    children.key == null
+      ? `${size.width}x${size.height}`
+      : `${String(children.key)}:${size.width}x${size.height}`;
+
   return (
     <div ref={container} className={className} aria-hidden="true">
-      {size.width > 0 && size.height > 0 ? cloneElement(children, size) : null}
+      {size.width > 0 && size.height > 0
+        ? cloneElement(children, { ...size, key: chartKey })
+        : null}
     </div>
   );
 }

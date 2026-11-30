@@ -12,6 +12,7 @@ pub const DEFAULT_AGENT_PROFILE_ID: &str = "agp_default_v2";
 pub const DEFAULT_PROFILE_REVISION: u32 = 1;
 pub const MIN_PAUSE_AFTER_SECONDS: u64 = 60;
 pub const MAX_PAUSE_AFTER_SECONDS: u64 = 86_400;
+pub const MAX_SANDBOX_LIMIT: u32 = u16::MAX as u32;
 pub const DEFAULT_CHECKPOINT_INTERVAL_SECONDS: u64 = 30 * 60;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -190,6 +191,22 @@ impl PlatformSettings {
                 ));
             }
         }
+        for (field, limit) in [
+            (
+                "limits.max_sandboxes_per_user",
+                self.limits.max_sandboxes_per_user,
+            ),
+            (
+                "limits.visitor_max_sandboxes",
+                self.limits.visitor_max_sandboxes,
+            ),
+        ] {
+            if limit > MAX_SANDBOX_LIMIT {
+                return Err(CoreError::InvalidRequest(format!(
+                    "{field} must be between 0 and {MAX_SANDBOX_LIMIT}"
+                )));
+            }
+        }
         for (field, revision) in [
             (
                 "defaults.sandbox_profile.revision",
@@ -293,6 +310,48 @@ mod tests {
             settings.inactivity.pause_after_seconds = seconds;
             let error = settings.validate().unwrap_err().to_string();
             assert!(error.contains("inactivity.pause_after_seconds"));
+        }
+    }
+
+    #[test]
+    fn sandbox_limits_accept_only_u16_policy_bounds() {
+        use crate::sandbox::store::SandboxLimitClass;
+
+        for limit in [0, 1, 10, MAX_SANDBOX_LIMIT] {
+            let mut settings = PlatformSettings::default();
+            settings.limits.max_sandboxes_per_user = limit;
+            settings.limits.visitor_max_sandboxes = limit;
+            assert!(settings.validate().is_ok(), "refused {limit}");
+            let expected = u16::try_from(limit).unwrap();
+            assert_eq!(
+                SandboxLimitClass::Owner.current_limit(&settings).unwrap(),
+                expected
+            );
+            assert_eq!(
+                SandboxLimitClass::Visitor.current_limit(&settings).unwrap(),
+                expected
+            );
+            let roundtrip: PlatformSettings =
+                serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
+            assert_eq!(roundtrip, settings);
+        }
+        for limit in [MAX_SANDBOX_LIMIT + 1, u32::MAX] {
+            let mut owner = PlatformSettings::default();
+            owner.limits.max_sandboxes_per_user = limit;
+            let error = owner.validate().unwrap_err().to_string();
+            assert!(error.contains("limits.max_sandboxes_per_user"), "{error}");
+            assert!(error.contains("65535"), "{error}");
+
+            let mut visitor = PlatformSettings::default();
+            visitor.limits.visitor_max_sandboxes = limit;
+            let error = visitor.validate().unwrap_err().to_string();
+            assert!(error.contains("limits.visitor_max_sandboxes"), "{error}");
+            assert!(error.contains("65535"), "{error}");
+        }
+        for launches in [0, MAX_SANDBOX_LIMIT, MAX_SANDBOX_LIMIT + 1, u32::MAX] {
+            let mut settings = PlatformSettings::default();
+            settings.limits.visitor_max_launches_per_day = launches;
+            assert!(settings.validate().is_ok(), "refused launches={launches}");
         }
     }
 

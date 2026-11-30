@@ -312,6 +312,35 @@ async fn receipt_requires_live_provider_permissions_and_the_same_credential_at_r
 }
 
 #[tokio::test]
+async fn logout_during_final_standing_read_prevents_browser_receipt_release() {
+    let standing = Arc::new(Standing {
+        final_read: Some(StandingGate::default()),
+        ..Standing::default()
+    });
+    let (auth, owner, _provider) = owner_auth(standing.clone()).await;
+    let session = auth.issue_browser_login(owner).await.unwrap();
+    let app = router(auth.clone(), standing.clone());
+    let request = Request::post(LOOKUP_PATH)
+        .header("cookie", format!("{AUTH_COOKIE}={session}"))
+        .body(Body::empty())
+        .unwrap();
+    let lookup = tokio::spawn(app.oneshot(request));
+    let gate = standing.final_read.as_ref().unwrap();
+    tokio::time::timeout(Duration::from_secs(2), gate.reached.notified())
+        .await
+        .expect("the final verification reached the standing read");
+    auth.revoke_browser_login(&session).await.unwrap();
+    gate.release.notify_one();
+
+    let response = lookup.await.unwrap().unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let body = axum::body::to_bytes(response.into_body(), 2048)
+        .await
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&body).contains("fixture-proof"));
+}
+
+#[tokio::test]
 async fn invalidated_provider_receipt_prevents_release_during_final_standing_read() {
     let standing = Arc::new(Standing {
         final_read: Some(StandingGate::default()),

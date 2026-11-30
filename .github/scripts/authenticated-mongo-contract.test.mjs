@@ -133,6 +133,7 @@ for (const reuse of [false, true]) {
       const name = `cma-im-mongo-${'ab'.repeat(12)}`;
       assert.equal(created.args[created.args.indexOf('--name')+1], name);
       assert.equal(created.args[created.args.indexOf('--label')+1], `dev.chrono.cma.im-contract=${'ab'.repeat(12)}`);
+      assert.equal(created.args[created.args.indexOf('--ulimit')+1], 'nofile=64000:64000');
       assert.ok(created.args.includes('mongo:8.0.13@sha256:cf340b1e5283843c63eb12999922f20c463ae31285f746d30f05dcc21cd1d47c'));
       assert.match(created.args.at(-1), /--setParameter enableTestCommands=1$/);
       assert.deepEqual(calls.at(-1).args, ['rm', '--force', '--volumes', name]);

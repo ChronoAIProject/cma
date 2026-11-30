@@ -14,6 +14,8 @@ use tokio::sync::{RwLock, Semaphore};
 use super::*;
 use crate::auth::{permissions::PermissionEvidence, AuthMode};
 
+#[path = "bearer_authorization_tests/agent_key_diagnostic_tests.rs"]
+mod agent_key_diagnostic_tests;
 #[path = "bearer_authorization_tests/budget_tests.rs"]
 mod budget_tests;
 #[path = "bearer_authorization_tests/capacity_diagnostic_tests.rs"]
