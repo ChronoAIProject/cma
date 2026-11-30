@@ -431,11 +431,4 @@ impl SandboxLifecycleComposition {
             .clone()
             .capacity_recovery_commands(service)
     }
-
-    pub(crate) async fn initialize(&self, stopping: impl Fn() -> bool) -> Result<(), String> {
-        self.reconciliation
-            .initialize_before_workers_until(std::time::SystemTime::now(), stopping)
-            .await
-            .map_err(|error| format!("sandbox runtime initialization failed: {error}"))
-    }
 }
