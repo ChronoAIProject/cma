@@ -148,7 +148,9 @@ pub(super) async fn serve(
     .map_err(str::to_owned)
     .and_then(|result| result);
     if let Err(error) = initialized {
-        teardown(config, gate, service, manager.as_ref(), shutdown).await?;
+        if let Err(cleanup) = teardown(config, gate, service, manager.as_ref(), shutdown).await {
+            return Err(format!("{error}. Generation drain failed: {cleanup}"));
+        }
         return retry_if_temporary(Some(&dependency), gate, error);
     }
     prerequisite(

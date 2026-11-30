@@ -70,13 +70,22 @@ mod mongo {
             "inventory stays held across both readiness responses"
         );
         fixture.assert_no_historical_scan().await;
+        let admitted = http
+            .get(format!("{origin}/api/v1/sandboxes/sbx_fixture_00000"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(admitted.status(), StatusCode::OK);
+        let before = historical_sandbox(0);
         assert_eq!(
-            http.get(format!("{origin}/api/v1/sandboxes"))
-                .send()
+            fixture
+                .db
+                .collection::<Document>("sandboxes")
+                .find_one(doc! {"_id": "sbx_fixture_00000"})
                 .await
-                .unwrap()
-                .status(),
-            StatusCode::OK,
+                .unwrap(),
+            Some(before),
+            "reading readiness cannot advance any resource fence",
         );
         release.send_replace(true);
         timeout(Duration::from_secs(10), async {
