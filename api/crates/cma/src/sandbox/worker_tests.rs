@@ -49,6 +49,7 @@ mod funding_tests;
 mod home_restore_reader_tests;
 mod home_tests;
 mod hot_scope_tests;
+mod installing_publication_tests;
 mod lifecycle_failure_clock_tests;
 mod lifecycle_queue_conflict_tests;
 mod lifecycle_queue_contention_tests;
@@ -72,6 +73,7 @@ mod warmup_transfer_tests;
 mod work_authority_tests;
 mod workspace_adoption_tests;
 mod workspace_prepare_recovery_tests;
+mod workspace_retired_parent_tests;
 
 const PROFILE_TIME: &str = "2026-09-05T00:00:00Z";
 

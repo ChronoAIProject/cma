@@ -6,7 +6,7 @@ use std::sync::{
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
-use super::OutputRetention;
+use super::{OpenDiagnostics, OutputRetention};
 
 pub(super) struct BridgeInput {
     pub frame: Vec<u8>,
@@ -19,9 +19,18 @@ pub(super) struct QueuedStop {
     pub discarded: Arc<AtomicBool>,
 }
 
+#[cfg(test)]
 pub(super) fn spawn_writer(
+    stdin: impl AsyncWrite + Unpin + Send + 'static,
+    input: mpsc::Receiver<BridgeInput>,
+) {
+    spawn_writer_with_diagnostics(stdin, input, None);
+}
+
+pub(super) fn spawn_writer_with_diagnostics(
     mut stdin: impl AsyncWrite + Unpin + Send + 'static,
     mut input: mpsc::Receiver<BridgeInput>,
+    open_diagnostics: Option<Arc<OpenDiagnostics>>,
 ) {
     tokio::spawn(async move {
         while let Some(input) = input.recv().await {
@@ -48,6 +57,9 @@ pub(super) fn spawn_writer(
                     stop.discarded.store(true, Ordering::Release);
                     continue;
                 }
+            }
+            if let Some(diagnostics) = &open_diagnostics {
+                diagnostics.input(&input.frame);
             }
             let write = async {
                 stdin.write_all(&input.frame).await?;

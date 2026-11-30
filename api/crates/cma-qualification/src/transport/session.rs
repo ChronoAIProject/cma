@@ -108,8 +108,8 @@ pub(super) async fn serve(
     registry: &Registry,
     coordinator: Option<&OwnershipCoordinator>,
     isolated_store: Option<&Arc<dyn OwnershipStore>>,
-    used: &mut bool,
 ) -> io::Result<()> {
+    use std::sync::atomic::Ordering;
     let mut session = Session::Empty;
     let mut history = Vec::<(Request, Reply)>::new();
     loop {
@@ -136,14 +136,14 @@ pub(super) async fn serve(
             return Err(refusal("qualification command sequence refused"));
         }
         let reply = match request.action {
-            Action::Arm if !*used => {
+            Action::Arm if !plan.used.load(Ordering::Acquire) => {
                 let armed = timeout(
                     IO_TIMEOUT,
                     session.arm(&request, plan, registry, coordinator, isolated_store),
                 )
                 .await?;
                 if armed.is_some() {
-                    *used = true;
+                    plan.used.store(true, Ordering::Release);
                 }
                 armed.unwrap_or(Reply::Refused)
             }

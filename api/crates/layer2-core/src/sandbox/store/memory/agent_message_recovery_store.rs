@@ -49,6 +49,9 @@ impl AgentConversationStore for LostCommitReply {
         if self.publish_on_commit.swap(false, Ordering::SeqCst) {
             anchor_tests::publish_connection(&self.store, &current.id).await;
         }
+        if let Some(error) = self.publication_error.lock().unwrap().take() {
+            return Err(error);
+        }
         let outcome = self
             .store
             .commit_agent_message_update(current, previous, next, mutation)

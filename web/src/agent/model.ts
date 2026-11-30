@@ -34,6 +34,7 @@ export interface ToolCall {
   readonly finishedAt?: string;
   readonly progressAt?: string;
   readonly output?: { readonly text: string; readonly truncated: boolean };
+  readonly exitCode?: number;
   readonly order?: number;
   readonly sequence?: number;
   readonly id: string;

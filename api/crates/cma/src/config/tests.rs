@@ -2,6 +2,8 @@ use super::home;
 include!("../config_tests.rs");
 #[path = "erasure_tests.rs"]
 mod erasure;
+#[path = "feature_bundle_tests.rs"]
+mod feature_bundle;
 #[path = "machine_pool_tests.rs"]
 mod machine_pools;
 #[path = "../config_native_tests.rs"]
