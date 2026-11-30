@@ -1,0 +1,141 @@
+use std::time::Duration;
+
+use serde_json::{from_value, json, to_value};
+
+use super::*;
+
+macro_rules! status_contract {
+    ($test:ident, $status:ident, $terminal:ident; $($variant:ident => $wire:literal),+ $(,)?) => {
+        #[test]
+        fn $test() {
+            $(
+                let status = $status::$variant;
+                assert_eq!(status.as_str(), $wire);
+                assert_eq!(to_value(status).unwrap(), json!($wire));
+                assert_eq!(from_value::<$status>(json!($wire)).unwrap(), status);
+                assert_eq!(status.is_terminal(), status == $status::$terminal);
+            )+
+        }
+    };
+}
+
+status_contract!(sandbox_status_contract, SandboxStatus, Retired;
+    Provisioning => "provisioning",
+    Active => "active",
+    Pausing => "pausing",
+    Paused => "paused",
+    Reviving => "reviving",
+    Rotating => "rotating",
+    Retiring => "retiring",
+    Failed => "failed",
+    Retired => "retired",
+);
+
+status_contract!(workspace_status_contract, WorkspaceStatus, Removed;
+    Preparing => "preparing",
+    Ready => "ready",
+    Removing => "removing",
+    Failed => "failed",
+    Removed => "removed",
+);
+
+status_contract!(agent_status_contract, AgentStatus, Deleted;
+    Starting => "starting",
+    Ready => "ready",
+    Working => "working",
+    WaitingApproval => "waiting_approval",
+    Paused => "paused",
+    Stopping => "stopping",
+    Stopped => "stopped",
+    Restarting => "restarting",
+    Deleting => "deleting",
+    Failed => "failed",
+    Deleted => "deleted",
+);
+
+#[test]
+fn guarded_write_exclusions_match_terminal_statuses() {
+    assert_eq!(TERMINAL_STATUS_NAMES, ["retired", "deleted", "removed"]);
+}
+
+#[test]
+fn rejects_statuses_from_other_models() {
+    assert!(from_value::<SandboxStatus>(json!("installing")).is_err());
+    assert!(from_value::<SandboxStatus>(json!("credential_rotating")).is_err());
+    assert!(from_value::<WorkspaceStatus>(json!("deleted")).is_err());
+    assert!(from_value::<AgentStatus>(json!("removed")).is_err());
+}
+
+#[test]
+fn operation_deadlines_and_serialized_names_are_stable() {
+    use MajorOpKind::*;
+
+    for (kind, name, seconds) in [
+        (ClaimPreparedSandbox, "claim_prepared_sandbox", 30),
+        (ProvisionSandbox, "provision_sandbox", 120),
+        (CreateWorkspace, "create_workspace", 180),
+        (RemoveWorkspace, "remove_workspace", 180),
+        (StartAgent, "start_agent", 60),
+        (Turn, "turn", 5),
+        (StopAgent, "stop_agent", 45),
+        (RestartAgent, "restart_agent", 45),
+        (DeleteAgent, "delete_agent", 45),
+        (PauseSandbox, "pause_sandbox", 30),
+        (ReviveSandbox, "revive_sandbox", 90),
+        (UpdateSandboxImage, "update_sandbox_image", 120),
+        (RetireSandbox, "retire_sandbox", 30),
+    ] {
+        assert_eq!(kind.hard_deadline(), Duration::from_secs(seconds));
+        assert_eq!(to_value(kind).unwrap(), json!(name));
+        assert_eq!(from_value::<MajorOpKind>(json!(name)).unwrap(), kind);
+    }
+    assert_eq!(ActiveOpLease::LEASE_DURATION, Duration::from_secs(5));
+}
+
+#[test]
+fn sandbox_lifecycle_round_trips_fenced_recovery_metadata() {
+    let document = json!({
+        "status": "reviving",
+        "op_fence": 7,
+        "op_lease": {
+            "op_id": "operation-7",
+            "op_kind": "revive_sandbox",
+            "op_fence": 7,
+            "owner_member": "member-a",
+            "lease_until_ms": 15_000,
+            "deadline_at_ms": 100_000,
+            "phase": "fencing_rollback",
+        },
+        "rollback_image": "image-a",
+        "pending_dir_tombstones": ["workspaces/previous"],
+        "pending_followup_update": "image-b",
+        "owner_slot_released": false,
+    });
+    let sandbox = from_value::<SandboxLifecycle>(document.clone()).unwrap();
+    let lease = sandbox.op_lease.as_ref().unwrap();
+    assert_eq!(lease.op_fence, sandbox.op_fence);
+    assert_eq!(lease.phase, OpExecPhase::FencingRollback);
+    assert_eq!(to_value(sandbox).unwrap(), document);
+    assert_eq!(
+        to_value(OpExecPhase::Executing).unwrap(),
+        json!("executing")
+    );
+}
+
+#[test]
+fn cleared_lease_keeps_fence_and_defaults_absent_metadata() {
+    let sandbox = from_value::<SandboxLifecycle>(json!({
+        "status": "paused",
+        "op_fence": 7,
+    }))
+    .unwrap();
+    assert!(sandbox.op_lease.is_none());
+    assert!(sandbox.rollback_image.is_none());
+    assert!(sandbox.pending_dir_tombstones.is_empty());
+    assert!(sandbox.pending_followup_update.is_none());
+    assert!(!sandbox.owner_slot_released);
+    assert_eq!(
+        to_value(sandbox).unwrap(),
+        json!({ "status": "paused", "op_fence": 7, "owner_slot_released": false })
+    );
+}

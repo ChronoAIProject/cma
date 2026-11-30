@@ -162,6 +162,7 @@ mod launch_recovery;
 mod launch_service;
 mod lifecycle;
 mod lifecycle_result;
+pub mod lifecycle_v2;
 pub use lifecycle_result::{
     runtime_update_parked, SandboxLifecycleAction, SandboxLifecycleAdmission,
     SandboxLifecycleResult, SandboxLifecycleResultState, LIFECYCLE_RESULT_SECONDS,
@@ -347,12 +348,10 @@ pub use credential_prerequisite::{
     FixedSandboxCredentialPrerequisite, SandboxCredentialPrerequisite,
     SandboxCredentialPrerequisiteError,
 };
-pub use error::SandboxModelError;
 pub use event::{
     AgentAvailableCommand, AgentConfigOption, AgentLogEntry, AgentLogKind, AgentPlanStep,
     ExternalApprovalResolution, RecordedToolOutput, SandboxEvent, SandboxEventKind,
 };
-pub use execution::ProvisioningExecution;
 pub use first_message::{
     FirstMessageDelivery, FirstMessageFailure, FirstMessagePreparation, FirstMessagePurpose,
     FirstMessageRecord, MAX_FIRST_MESSAGE_BYTES,
@@ -383,8 +382,6 @@ pub use lifecycle::{
 };
 pub use lifecycle_service::SandboxLifecycleCommandError;
 pub use limits::{enforce_agent_limit, enforce_workspace_limit, SandboxLimitError};
-pub use pending_approvals::PendingAgentApprovals;
-pub use provision::*;
 pub use queued_message::{
     QueuedAgentMessage, QueuedMessageState, MAX_AGENT_MESSAGE_BYTES, MAX_QUEUED_AGENT_MESSAGES,
     QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS,
@@ -433,6 +430,8 @@ pub use workspace_service::{
 };
 pub use workspace_work::{WorkspaceWorkLease, WorkspaceWorkState, WorkspaceWorkStep};
 pub use worktree::Worktree;
+pub use {error::SandboxModelError, execution::ProvisioningExecution};
+pub use {pending_approvals::PendingAgentApprovals, provision::*};
 #[cfg(test)]
 mod agent_model_tests;
 #[cfg(test)]
