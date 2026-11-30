@@ -37,7 +37,7 @@ mod retirement;
 mod retirement_credentials;
 mod retry;
 mod scheduling;
-pub(crate) use scheduling::ScopedSandboxClaim;
+pub(crate) use scheduling::SandboxReceiverCustody;
 mod startup_hold;
 mod support;
 mod teardown;

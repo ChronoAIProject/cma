@@ -1,6 +1,9 @@
 //! Mongo persistence for sandbox aggregates.
 
-use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource};
+use crate::sandbox::worker::{
+    execution::persisted_sandbox_status,
+    fenced_timeout::{OperationContext, OperationResource},
+};
 use futures_util::TryStreamExt;
 use layer2_core::ids::{SandboxId, SubjectId};
 use layer2_core::sandbox::lifecycle::OpExecPhase;
@@ -63,7 +66,12 @@ impl MongoSandboxStore {
             "shard_id": i32::from(shard_id),
             "status": { "$in": ["provisioning", "pausing", "reviving", "rotating", "retiring"] },
             "op_lease.phase": { "$in": ["executing", "fencing_rollback"] },
-        }).projection(doc! {
+            "$or": [
+                { "op_retry_at_ms": null },
+                { "$expr": { "$lte": ["$op_retry_at_ms", { "$toLong": "$$NOW" }] } },
+            ],
+        }).read_concern(ReadConcern::majority()).projection(doc! {
+            "status": 1,
             "op_lease": 1,
             "op_attempt": 1,
             "owner_epoch": 1,
@@ -84,10 +92,19 @@ impl MongoSandboxStore {
         } else {
             0
         };
+        let lease = bson::deserialize_from_bson::<layer2_core::sandbox::lifecycle::ActiveOpLease>(
+            read_value("op_lease")?,
+        )
+        .map_err(|_| invalid())?;
+        if row.get_str("status").map_err(|_| invalid())?
+            != persisted_sandbox_status(lease.op_kind)?.as_str()
+        {
+            return Err(invalid());
+        }
         Ok(Some(OperationContext {
             sandbox_id: id.clone(),
             resource: OperationResource::Sandbox,
-            lease: bson::deserialize_from_bson(read_value("op_lease")?).map_err(|_| invalid())?,
+            lease,
             owner_epoch: numeric("owner_epoch")?,
             runtime_generation: numeric("runtime_generation")?,
             attempt,

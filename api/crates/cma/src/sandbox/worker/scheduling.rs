@@ -1,6 +1,6 @@
 //! Follow only immediately due progress; retries and external waits yield the sweep.
-use super::execution::SandboxOperationEffects;
-use super::fenced_timeout::{ExecError, OperationContext, Outcome};
+use super::execution::{persisted_sandbox_status, SandboxOperationEffects};
+use super::fenced_timeout::{Confirmed, ExecError, OperationContext, Outcome};
 use super::SandboxWorker;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::store::MongoSandboxStore;
@@ -13,14 +13,14 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 #[async_trait::async_trait]
-pub(crate) trait ScopedSandboxClaim: Send + Sync {
-    /// Bind the exact persisted operation and obtain or recover its custody.
-    async fn claim_in(
+pub(crate) trait SandboxReceiverCustody: Send + Sync {
+    /// Confirm the current member at the recorded receiver. Transfer can
+    /// return a successor epoch only after durable confirmation.
+    async fn confirm_epoch(
         &self,
         scope: &WorkScope<'_>,
-        candidate: &ScopedCandidate<SandboxId>,
-        now: SystemTime,
-    ) -> Result<Option<OperationContext>, SandboxStoreError>;
+        incumbent: &OperationContext,
+    ) -> Result<Option<u64>, SandboxStoreError>;
 }
 
 #[async_trait::async_trait]
@@ -31,7 +31,6 @@ pub(super) trait ScopedSandboxOperations: Send + Sync {
         &self,
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<SandboxId>,
-        now: SystemTime,
     ) -> Result<Option<OperationContext>, SandboxStoreError>;
 
     async fn execute_claimed(
@@ -43,12 +42,12 @@ pub(super) trait ScopedSandboxOperations: Send + Sync {
 
 struct RegisteredSandboxOperations<C, E> {
     store: Arc<MongoSandboxStore>,
-    claims: C,
+    custody: C,
     effects: E,
 }
 
 #[async_trait::async_trait]
-impl<C: ScopedSandboxClaim, E: SandboxOperationEffects> ScopedSandboxOperations
+impl<C: SandboxReceiverCustody, E: SandboxOperationEffects> ScopedSandboxOperations
     for RegisteredSandboxOperations<C, E>
 {
     fn store(&self) -> &MongoSandboxStore {
@@ -59,9 +58,47 @@ impl<C: ScopedSandboxClaim, E: SandboxOperationEffects> ScopedSandboxOperations
         &self,
         scope: &WorkScope<'_>,
         candidate: &ScopedCandidate<SandboxId>,
-        now: SystemTime,
     ) -> Result<Option<OperationContext>, SandboxStoreError> {
-        self.claims.claim_in(scope, candidate, now).await
+        if candidate.id != candidate.sandbox_id || !scope.accepts(candidate) {
+            return Ok(None);
+        }
+        let Some(incumbent) = self
+            .store
+            .read_admitted_sandbox_operation(&candidate.id, candidate.shard_id)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let phases = self
+            .store
+            .sandbox_phases(persisted_sandbox_status(incumbent.lease.op_kind)?.as_str());
+        let available = incumbent.lease.lease_until_ms <= phases.server_time_ms().await?;
+        let current_member = incumbent.lease.owner_member == scope.member_instance_id;
+        if !available && !current_member {
+            return Ok(None);
+        }
+        let Some(epoch) = self.custody.confirm_epoch(scope, &incumbent).await? else {
+            return Ok(None);
+        };
+        if available {
+            return Ok(
+                match phases
+                    .claim_expired_operation(&incumbent, scope.member_instance_id, epoch)
+                    .await?
+                {
+                    Confirmed::Applied(lease) | Confirmed::Replayed(lease) => Some(lease),
+                    Confirmed::StaleFence | Confirmed::Superseded => None,
+                },
+            );
+        }
+        if epoch != incumbent.owner_epoch {
+            return Ok(None);
+        }
+        Ok(matches!(
+            phases.confirm_claim(&incumbent).await?,
+            Confirmed::Applied(()) | Confirmed::Replayed(())
+        )
+        .then_some(incumbent))
     }
 
     async fn execute_claimed(
@@ -161,17 +198,17 @@ impl SandboxWorker {
     pub(crate) fn install_scoped_operations<C, E>(
         &self,
         store: Arc<MongoSandboxStore>,
-        claims: C,
+        custody: C,
         effects: E,
     ) -> Result<(), SandboxStoreError>
     where
-        C: ScopedSandboxClaim + 'static,
+        C: SandboxReceiverCustody + 'static,
         E: SandboxOperationEffects + 'static,
     {
         self.scoped_operations
             .set(Arc::new(RegisteredSandboxOperations {
                 store,
-                claims,
+                custody,
                 effects,
             }))
             .map_err(|_| {
@@ -226,10 +263,7 @@ impl SandboxWorker {
             else {
                 return first_error.map_or(Ok(completed), Err);
             };
-            let claim = match work
-                .claim_in(&current_scope, &candidate, now + started.elapsed())
-                .await
-            {
+            let claim = match work.claim_in(&current_scope, &candidate).await {
                 Ok(Some(claim)) => claim,
                 Ok(None) => continue,
                 Err(error) => {
