@@ -1,4 +1,6 @@
+use super::super::mongo_tests::fixture_parent;
 use super::*;
+use crate::agent_manager::shard_router::preferred_member;
 use layer3_adapter::owner_protocol::{
     ReceiverCleanup, ReceiverConfirmationCustody, ReceiverRevocation, ReceiverSettlementFailure,
     ReceiverSettlementWatch, TransportAuthority,
@@ -185,8 +187,9 @@ pub(super) fn assigned(membership: &Membership, name: &str, prefix: &str) -> Age
     (0..100)
         .map(|index| AgentId(format!("{prefix}-{index}")))
         .find(|id| {
-            layer2_core::agent_ownership::candidates(id, membership, None).unwrap()[0].instance_id
-                == name
+            preferred_member(&fixture_parent(id), membership)
+                .unwrap()
+                .is_some_and(|member| member.instance_id == name)
         })
         .unwrap()
 }
