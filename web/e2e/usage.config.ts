@@ -13,6 +13,7 @@ export default defineConfig({
   testMatch: [
     'account-usage.check.ts',
     'operations-usage.check.ts',
+    'operations-a11y-copy.check.ts',
     'binding-holds.check.ts',
     'usage-settings.check.ts',
     'usage-date-range.check.ts',

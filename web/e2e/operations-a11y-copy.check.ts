@@ -30,127 +30,183 @@ async function disclosureNamesInAXTree(page: Page): Promise<readonly string[]> {
     .map((node) => String(node.name?.value ?? '').trim());
 }
 
-test('LOCAL #4905 Warm pools exposes unique accessible names for every row and history disclosure in Chromium AXTree', async ({
-  page,
-  baseURL,
-}, info) => {
-  const boundary = new LocalStartup();
-  const metrics = new LocalUsageMetrics();
-  metrics.presentationRows = [metricRow];
-  await boundary.route(page, baseURL!);
-  await metrics.route(page);
-  await metrics.session(page, ADMIN_CAPABILITIES);
-  await page.route('**/api/v1/admin/warm-pools', (route) => route.fulfill({ json: warmPoolList }));
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+for (const theme of ['light', 'dark'] as const) {
+  for (const width of [390, 1600] as const) {
+    test(`LOCAL Warm pools actions and disclosures #4941 #4905 ${theme} ${width}px`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      const boundary = new LocalStartup();
+      const metrics = new LocalUsageMetrics();
+      metrics.presentationRows = [metricRow];
+      await boundary.route(page, baseURL!);
+      await metrics.route(page);
+      await metrics.session(page, ADMIN_CAPABILITIES);
+      await page.route('**/api/v1/admin/warm-pools', (route) =>
+        route.fulfill({ json: warmPoolList }),
+      );
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
 
-  const verifyWarmPoolsDisclosures = async () => {
-    await expect(page.getByRole('table', { name: 'Current runtime pools' })).toBeVisible();
-    await expect(page.getByRole('table', { name: 'Shared desktop pool' })).toBeVisible();
+      const currentPool =
+        'Standard, cma-runtime 0.19.71, 1000 millicores / 4096 MiB, pool 1111aaaa';
+      const previousPool =
+        'Standard, cma-runtime 0.19.71, 1000 millicores / 4096 MiB, pool 2222bbbb';
+      const driftedPool = 'Shared desktop, cma-runtime-omarchy 0.19.71, 2000 millicores / 8192 MiB';
+      const verifyWarmPoolsDisclosures = async () => {
+        await expect(page.getByRole('table', { name: 'Current runtime pools' })).toBeVisible();
+        await expect(page.getByRole('table', { name: 'Shared desktop pool' })).toBeVisible();
 
-    const standardSection = page.getByRole('region', { name: 'Standard runtime' });
-    const desktopSection = page.getByRole('region', { name: 'Shared desktop runtime' });
-    await standardSection.getByText('Retained previous templates (1)', { exact: true }).click();
-    await desktopSection.getByText('Retained previous templates (1)', { exact: true }).click();
-    await expect(
-      page.getByRole('table', { name: 'Standard runtime retained previous templates' }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole('table', { name: 'Shared desktop runtime retained previous templates' }),
-    ).toBeVisible();
+        const standardSection = page.getByRole('region', { name: 'Standard runtime' });
+        const desktopSection = page.getByRole('region', { name: 'Shared desktop runtime' });
+        await standardSection.getByText('Retained previous templates (1)', { exact: true }).click();
+        await desktopSection.getByText('Retained previous templates (1)', { exact: true }).click();
+        await expect(
+          page.getByRole('table', { name: 'Standard runtime retained previous templates' }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole('table', { name: 'Shared desktop runtime retained previous templates' }),
+        ).toBeVisible();
 
-    const summaryStats = await page.locator('.warm-pools summary').evaluateAll((elements) =>
-      elements.map((element) => ({
-        visible: (element.textContent ?? '').trim(),
-        ariaLabel: element.getAttribute('aria-label'),
-      })),
-    );
-    const configSummaries = summaryStats.filter((item) => item.visible === 'Pool configuration');
-    const diagnosticSummaries = summaryStats.filter((item) => item.visible === 'Pool diagnostics');
-    expect(configSummaries).toHaveLength(warmPoolItems.length);
-    expect(diagnosticSummaries).toHaveLength(warmPoolItems.length);
-    for (const item of [...configSummaries, ...diagnosticSummaries]) {
-      expect(item.ariaLabel).toBeTruthy();
-      expect(item.ariaLabel!.startsWith(item.visible)).toBe(true);
-    }
-
-    if (info.project.name === 'chromium') {
-      const disclosureNames = await disclosureNamesInAXTree(page);
-      expect(new Set(disclosureNames).size).toBe(disclosureNames.length);
-
-      const axConfigNames = disclosureNames.filter((name) => name.startsWith('Pool configuration'));
-      const axDiagnosticNames = disclosureNames.filter((name) =>
-        name.startsWith('Pool diagnostics'),
-      );
-      expect(axConfigNames).toHaveLength(warmPoolItems.length);
-      expect(axDiagnosticNames).toHaveLength(warmPoolItems.length);
-      expect(axConfigNames).not.toContain('Pool configuration');
-      expect(axDiagnosticNames).not.toContain('Pool diagnostics');
-      expect(axConfigNames).toContain(
-        'Pool configuration — Standard, cma-runtime 0.19.71, 1000 millicores / 4096 MiB, pool 1111aaaa',
-      );
-      expect(axConfigNames).toContain(
-        'Pool configuration — Standard, cma-runtime 0.19.71, 1000 millicores / 4096 MiB, pool 2222bbbb',
-      );
-      expect(axConfigNames).toContain(
-        'Pool configuration — Standard, cma-runtime sha256:cccccccccccc, 500 millicores / 1024 MiB',
-      );
-      expect(axConfigNames).toContain(
-        'Pool configuration — Shared desktop, cma-runtime-omarchy 0.19.71, 2000 millicores / 8192 MiB',
-      );
-      expect(axDiagnosticNames).toContain(
-        'Pool diagnostics — Standard, cma-runtime 0.19.70, 2000 millicores / 8192 MiB',
-      );
-      expect(axDiagnosticNames).toContain(
-        'Pool diagnostics — Shared desktop, cma-runtime-omarchy 0.19.70, 1000 millicores / 4096 MiB',
-      );
-
-      // #4941: Every WarmPoolRow action button and target input has a unique Label-in-Name AX name.
-      const axNodes = await chromiumAXTree(page);
-      const axRowActionButtons = axNodes
-        .filter((node) => node.role?.value === 'button')
-        .map((node) => String(node.name?.value ?? '').trim())
-        .filter((name) =>
-          /^(Update target|Disable pool|Retry now|Reconcile watermark)\b/.test(name),
+        const summaryStats = await page.locator('.warm-pools summary').evaluateAll((elements) =>
+          elements.map((element) => ({
+            visible: (element.textContent ?? '').trim(),
+            ariaLabel: element.getAttribute('aria-label'),
+          })),
         );
-      expect(axRowActionButtons.length).toBeGreaterThanOrEqual(9);
-      expect(new Set(axRowActionButtons).size).toBe(axRowActionButtons.length);
-      for (const name of axRowActionButtons) {
-        expect(name).toMatch(/^(Update target|Disable pool|Retry now|Reconcile watermark) for /);
-      }
-      const axTargetInputs = axNodes
-        .filter((node) => node.role?.value === 'spinbutton')
-        .map((node) => String(node.name?.value ?? '').trim())
-        .filter((name) => name.startsWith('Ready Sandbox target'));
-      expect(axTargetInputs.length).toBeGreaterThanOrEqual(3);
-      expect(new Set(axTargetInputs).size).toBe(axTargetInputs.length);
-    }
-  };
+        const configSummaries = summaryStats.filter(
+          (item) => item.visible === 'Pool configuration',
+        );
+        const diagnosticSummaries = summaryStats.filter(
+          (item) => item.visible === 'Pool diagnostics',
+        );
+        expect(configSummaries).toHaveLength(warmPoolItems.length);
+        expect(diagnosticSummaries).toHaveLength(warmPoolItems.length);
+        for (const item of [...configSummaries, ...diagnosticSummaries]) {
+          expect(item.ariaLabel).toBeTruthy();
+          expect(item.ariaLabel!.startsWith(item.visible)).toBe(true);
+        }
 
-  await page.goto('/operations?tab=warm_pools');
-  await verifyWarmPoolsDisclosures();
+        if (info.project.name === 'chromium') {
+          const disclosureNames = await disclosureNamesInAXTree(page);
+          expect(new Set(disclosureNames).size).toBe(disclosureNames.length);
 
-  const targetConfig = page
-    .locator('.warm-pools summary')
-    .filter({ hasText: /^Pool configuration$/ })
-    .first();
-  await targetConfig.click();
-  await expect(targetConfig.locator('..')).toHaveAttribute('open', '');
-  await expect(
-    page
-      .locator('.warm-pools summary')
-      .filter({ hasText: /^Pool configuration$/ })
-      .nth(1)
-      .locator('..'),
-  ).not.toHaveAttribute('open');
+          const axConfigNames = disclosureNames.filter((name) =>
+            name.startsWith('Pool configuration'),
+          );
+          const axDiagnosticNames = disclosureNames.filter((name) =>
+            name.startsWith('Pool diagnostics'),
+          );
+          expect(axConfigNames).toHaveLength(warmPoolItems.length);
+          expect(axDiagnosticNames).toHaveLength(warmPoolItems.length);
+          expect(axConfigNames).not.toContain('Pool configuration');
+          expect(axDiagnosticNames).not.toContain('Pool diagnostics');
+          expect(axConfigNames).toContain(
+            'Pool configuration — Standard, cma-runtime 0.19.71, 1000 millicores / 4096 MiB, pool 1111aaaa',
+          );
+          expect(axConfigNames).toContain(
+            'Pool configuration — Standard, cma-runtime 0.19.71, 1000 millicores / 4096 MiB, pool 2222bbbb',
+          );
+          expect(axConfigNames).toContain(
+            'Pool configuration — Standard, cma-runtime sha256:cccccccccccc, 500 millicores / 1024 MiB',
+          );
+          expect(axConfigNames).toContain(
+            'Pool configuration — Shared desktop, cma-runtime-omarchy 0.19.71, 2000 millicores / 8192 MiB',
+          );
+          expect(axDiagnosticNames).toContain(
+            'Pool diagnostics — Standard, cma-runtime 0.19.70, 2000 millicores / 8192 MiB',
+          );
+          expect(axDiagnosticNames).toContain(
+            'Pool diagnostics — Shared desktop, cma-runtime-omarchy 0.19.70, 1000 millicores / 4096 MiB',
+          );
 
-  await page.reload();
-  await verifyWarmPoolsDisclosures();
+          const axNodes = await chromiumAXTree(page);
+          const axRowActionButtons = axNodes
+            .filter((node) => node.role?.value === 'button')
+            .map((node) => String(node.name?.value ?? '').trim())
+            .filter((name) =>
+              /^(Update target|Disable pool|Retry now|Reconcile watermark)\b/.test(name),
+            );
+          expect(axRowActionButtons).toHaveLength(10);
+          expect(axRowActionButtons).toEqual(
+            expect.arrayContaining([
+              `Update target for ${currentPool}`,
+              `Disable pool for ${currentPool}`,
+              `Disable pool for ${previousPool}`,
+              'Retry now for Standard, cma-runtime 0.19.70, 2000 millicores / 8192 MiB',
+              `Reconcile watermark for ${driftedPool}`,
+            ]),
+          );
+          expect(new Set(axRowActionButtons).size).toBe(axRowActionButtons.length);
+          for (const name of axRowActionButtons) {
+            expect(name).toMatch(
+              /^(Update target|Disable pool|Retry now|Reconcile watermark) for /,
+            );
+          }
+          const axTargetInputs = axNodes
+            .filter((node) => node.role?.value === 'spinbutton')
+            .map((node) => String(node.name?.value ?? '').trim())
+            .filter((name) => name.startsWith('Ready Sandbox target'));
+          expect(axTargetInputs).toHaveLength(3);
+          expect(axTargetInputs).toContain(`Ready Sandbox target for ${currentPool}`);
+          expect(new Set(axTargetInputs).size).toBe(axTargetInputs.length);
+        }
+      };
 
-  expect(boundary.errors).toEqual([]);
-  expect(boundary.unexpected).toEqual([]);
-  expect(boundary.writes).toEqual([]);
-});
+      await page.goto('/operations?tab=warm_pools');
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      await verifyWarmPoolsDisclosures();
+
+      const currentTable = page.getByRole('region', { name: 'Current runtime pools', exact: true });
+      const targetConfig = currentTable.getByLabel(`Pool configuration — ${currentPool}`, {
+        exact: true,
+      });
+      const previousConfig = page.getByLabel(`Pool configuration — ${previousPool}`, {
+        exact: true,
+      });
+      await currentTable.focus();
+      await page.keyboard.press('Tab');
+      await expect(targetConfig).toBeFocused();
+      await page.keyboard.press('Space');
+      await expect(targetConfig.locator('..')).toHaveAttribute('open', '');
+      await expect(previousConfig.locator('..')).not.toHaveAttribute('open');
+
+      await page.keyboard.press('Tab');
+      const diagnostic = currentTable.getByLabel(`Pool diagnostics — ${currentPool}`, {
+        exact: true,
+      });
+      await expect(diagnostic).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(diagnostic.locator('..')).toHaveAttribute('open', '');
+      await page.keyboard.press('Tab');
+      await expect(
+        currentTable.getByRole('spinbutton', { name: `Ready Sandbox target for ${currentPool}` }),
+      ).toBeFocused();
+      await page.keyboard.press('Tab');
+      const disable = currentTable.getByRole('button', {
+        name: `Disable pool for ${currentPool}`,
+        exact: true,
+      });
+      await expect(disable).toBeFocused();
+      await page.keyboard.press('Enter');
+      const confirmation = page.getByRole('dialog', { name: 'Disable warm pool' });
+      await expect(confirmation).toContainText('from 3 to 0');
+      await expect(disable).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await expect(confirmation).toBeHidden();
+      await expect(disable).toBeFocused();
+      await page.screenshot({ path: info.outputPath('warm-pools.png') });
+
+      await page.reload();
+      await verifyWarmPoolsDisclosures();
+
+      expect(boundary.errors).toEqual([]);
+      expect(boundary.unexpected).toEqual([]);
+      expect(boundary.writes).toEqual([]);
+    });
+  }
+}
 
 test('LOCAL #4906 Usage report renders administrator-facing coverage notices with zero raw snake_case tokens in DOM and AXTree', async ({
   page,
