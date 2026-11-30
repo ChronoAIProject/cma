@@ -223,6 +223,7 @@ impl FeatureFlags {
                 lookup,
                 "CHRONO_AGENT_RECONCILIATION_IDLE_PACING_ENABLED",
             )?,
+            pace_idle_agent_discovery: flag(lookup, "CHRONO_AGENT_DISCOVERY_IDLE_PACING_ENABLED")?,
             resume_agent_reconciliation: flag(
                 lookup,
                 "CHRONO_AGENT_RECONCILIATION_RESUME_ENABLED",

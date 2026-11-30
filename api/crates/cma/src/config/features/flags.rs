@@ -136,6 +136,7 @@ pub(crate) struct FeatureFlags {
     pub context_diagnostics: bool,
     pub event_driven_reconciliation: bool,
     pub pace_idle_agent_reconciliation: bool,
+    pub pace_idle_agent_discovery: bool,
     pub resume_agent_reconciliation: bool,
     pub stale_turn_reconciliation: bool,
     pub stale_turn_terminal: bool,

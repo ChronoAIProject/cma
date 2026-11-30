@@ -154,6 +154,10 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
                 ),
         );
     }
+    if config.features.pace_idle_agent_discovery {
+        Arc::make_mut(&mut stores.sandbox_model).agent_command_admitted =
+            Some(Arc::new(tokio::sync::Notify::new()));
+    }
     Arc::make_mut(&mut stores.agent_lifecycle).global_sandbox_limit = config.global_sandbox_limit;
     Ok(Arc::new(
         stores
