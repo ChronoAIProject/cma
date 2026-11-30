@@ -23,7 +23,7 @@ impl AgentTaskStatus {
             return self;
         }
         match sandbox.status {
-            super::SandboxStatus::Active => self,
+            super::SandboxStatus::Active | super::SandboxStatus::CredentialRotating => self,
             super::SandboxStatus::Paused | super::SandboxStatus::Pausing => Self::Paused,
             super::SandboxStatus::Failed => Self::Failed,
             super::SandboxStatus::Retiring | super::SandboxStatus::Retired => Self::Stopped,
@@ -155,6 +155,21 @@ impl AgentTaskStatus {
             AgentLogKind::TurnInterrupted { .. } => Self::Stopped,
             AgentLogKind::TurnStarted { .. } => Self::Working,
             _ => Self::Unknown,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AgentTaskStatus;
+    use crate::sandbox::{lifecycle_test_support::sandbox, SandboxStatus};
+
+    #[test]
+    fn service_credential_refresh_preserves_task_progress() {
+        let mut value = sandbox();
+        value.status = SandboxStatus::CredentialRotating;
+        for status in [AgentTaskStatus::Working, AgentTaskStatus::Completed] {
+            assert_eq!(status.in_sandbox(&value), status);
         }
     }
 }
