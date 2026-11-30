@@ -10,6 +10,7 @@ interface Intent {
   readonly receipt?: Receipt;
   readonly message?: string;
   readonly refused?: boolean;
+  readonly targetChanged?: boolean;
   readonly parkedConversation?: boolean;
   readonly recoveryConflict?: { readonly requestId?: string };
 }
@@ -84,21 +85,25 @@ export function useRuntimeUpdate(
       if (!request.signal.aborted) {
         const refused =
           error instanceof ApiError && error.status < 500 && ![408, 429].includes(error.status);
+        const targetChanged = refused && error.code === 'runtime_update_target_changed';
         const recoveryConflict =
-          refused && error.status === 409 && next.parkedConversation
+          refused && !targetChanged && error.status === 409 && next.parkedConversation
             ? { requestId: error.requestId }
             : undefined;
         publish({
           ...next,
           refused,
+          targetChanged,
           recoveryConflict,
-          message: refused
-            ? recoveryConflict
-              ? undefined
-              : error.status === 409
-                ? 'The available runtime or Sandbox status changed. Review the latest status before requesting an update again.'
-                : error.message
-            : 'The update request is not yet confirmed. Retry to check this same request.',
+          message: targetChanged
+            ? 'The available Runtime image changed. Review and confirm the new image.'
+            : refused
+              ? recoveryConflict
+                ? undefined
+                : error.status === 409
+                  ? 'The available runtime or Sandbox status changed. Review the latest status before requesting an update again.'
+                  : error.message
+              : 'The update request is not yet confirmed. Retry to check this same request.',
         });
       }
     } finally {

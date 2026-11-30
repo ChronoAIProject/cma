@@ -169,16 +169,21 @@ impl SandboxRuntimeUpdateService {
                 .is_some_and(|binding| binding.runtime_version != latest)
     }
 
-    /// Whether a retry of the pinned target may recover onto the observed release.
-    pub fn retry_uses_latest(&self, sandbox: &Sandbox, pinned: &str, latest: &str) -> bool {
-        sandbox.has_managed_runtime_image()
-            && !sandbox.requires_retained_runtime_transition()
-            && !scoped_explicit_retry(sandbox)
-            && self.recovery.is_some()
-            && sandbox.unpublished_recovery_candidate()
-            && self
-                .explicit_recovery_target(sandbox, Some(pinned), latest)
-                .is_some_and(|target| target != pinned)
+    /// Exact image to submit for a retry against the observed release.
+    pub fn retry_target<'a>(&self, sandbox: &'a Sandbox, latest: &'a str) -> Option<&'a str> {
+        if !self.can_update_to(sandbox, latest) {
+            return None;
+        }
+        let pending = sandbox
+            .runtime_update_request()
+            .filter(|request| request.completed_at.is_none());
+        if sandbox.unpublished_recovery_candidate() {
+            let pinned = pending.map(|request| request.target_version.as_str());
+            return self.explicit_recovery_target(sandbox, pinned, latest);
+        }
+        pending
+            .filter(|request| request.failure.is_some())
+            .map(|request| request.target_version.as_str())
     }
 
     fn explicit_recovery_target<'a>(
@@ -354,6 +359,9 @@ impl SandboxRuntimeUpdateService {
                 let target = self
                     .explicit_recovery_target(&sandbox, Some(target_version), latest)
                     .ok_or(SandboxRuntimeUpdateError::NotAvailable)?;
+                if target != target_version {
+                    return Err(SandboxRuntimeUpdateError::TargetChanged);
+                }
                 if self.released.require_current(&released).is_err() {
                     superseded_release(&released).await;
                     continue;
