@@ -299,6 +299,7 @@ impl AgentHistoryExporter for AdapterAgentHistoryExporter {
                     | AdapterError::AtCapacity(_) => AgentHistoryExportError::Unavailable,
                     AdapterError::Rejected(_)
                     | AdapterError::AdmittedSandboxSpecDrift
+                    | AdapterError::NativePoolBindingUidMismatch
                     | AdapterError::NativePoolConfigurationDrift
                     | AdapterError::DesktopStarting
                     | AdapterError::DesktopFailed
@@ -367,6 +368,7 @@ fn resource_failure(sandbox_id: &str, error: AdapterError) -> SandboxResourceRea
         ),
         AdapterError::Rejected(_)
         | AdapterError::AdmittedSandboxSpecDrift
+        | AdapterError::NativePoolBindingUidMismatch
         | AdapterError::NativePoolConfigurationDrift
         | AdapterError::DesktopStarting
         | AdapterError::DesktopFailed
