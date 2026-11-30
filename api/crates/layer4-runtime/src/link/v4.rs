@@ -13,12 +13,15 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     failure::{Result, RuntimeError},
-    mutation_ledger::{Descendants, Fenced, Mutation, MutationPermit, MutationScope},
-    paths::safe_component,
+    mutation_ledger::{Descendants, Fenced, Mutation, MutationLifetime, MutationPermit},
     supervisor::{MutationEffect, Supervisor},
 };
 
-use super::{conversation::ownership_header, runtime_failure};
+use super::{
+    conversation::ownership_header,
+    ownership::{invalid_target, MutationTarget as Target},
+    runtime_failure,
+};
 
 pub(super) fn routes(router: Router<Arc<Supervisor>>) -> Router<Arc<Supervisor>> {
     router
@@ -36,14 +39,16 @@ type Effect<P, R> =
 struct Action<P, R> {
     name: &'static str,
     descendants: Descendants,
+    home_bound: bool,
     effect: Effect<P, R>,
 }
 
 macro_rules! action {
-    ($name:literal, $descendants:ident, $effect:ident) => {
+    ($name:literal, $descendants:ident, $home_bound:literal, $effect:ident) => {
         Action {
             name: $name,
             descendants: Descendants::$descendants,
+            home_bound: $home_bound,
             effect: |supervisor, permit, started, payload| {
                 Box::pin(supervisor.$effect(permit, started, payload))
             },
@@ -69,7 +74,7 @@ async fn bootstrap(
         request,
         Target::Sandbox,
         fingerprint,
-        action!("bootstrap", Preserve, bootstrap_runtime_effect),
+        action!("bootstrap", Preserve, false, bootstrap_runtime_effect),
     )
     .await
 }
@@ -79,7 +84,10 @@ async fn initialize(
     headers: HeaderMap,
     Json(request): Json<InitializeWorkspaceRequest>,
 ) -> Response {
-    let target = Target::Workspace(request.request.workspace.workspace_id.clone());
+    let target = Target::Workspace(
+        request.request.workspace.workspace_id.clone(),
+        request.request.workspace.name.clone(),
+    );
     let fingerprint = fingerprint(&request.request);
     direct(
         supervisor,
@@ -90,6 +98,7 @@ async fn initialize(
         action!(
             "initialize_workspace",
             ActivateOnSuccess,
+            true,
             initialize_workspace_effect
         ),
     )
@@ -101,7 +110,10 @@ async fn remove(
     headers: HeaderMap,
     Json(request): Json<RemoveWorkspaceRequest>,
 ) -> Response {
-    let target = Target::Workspace(request.request.workspace_id.clone());
+    let target = Target::Workspace(
+        request.request.workspace_id.clone(),
+        request.request.name.clone(),
+    );
     let fingerprint = fingerprint(&request.request);
     direct(
         supervisor,
@@ -109,7 +121,12 @@ async fn remove(
         request,
         target,
         fingerprint,
-        action!("remove_workspace", Invalidate, remove_workspace_effect),
+        action!(
+            "remove_workspace",
+            Invalidate,
+            true,
+            remove_workspace_effect
+        ),
     )
     .await
 }
@@ -119,7 +136,10 @@ async fn open(
     headers: HeaderMap,
     Json(request): Json<OpenAgentCompleteRequest>,
 ) -> Response {
-    let target = Target::Slot(request.request.resources.agent_id.0.clone());
+    let target = Target::Slot(
+        request.request.resources.agent_id.0.clone(),
+        Some(request.request.resources.worktree.clone()),
+    );
     let fingerprint = fingerprint(&request.request);
     direct(
         supervisor,
@@ -127,7 +147,12 @@ async fn open(
         request,
         target,
         fingerprint,
-        action!("open_agent_complete", Preserve, open_agent_complete_effect),
+        action!(
+            "open_agent_complete",
+            Preserve,
+            false,
+            open_agent_complete_effect
+        ),
     )
     .await
 }
@@ -144,14 +169,15 @@ async fn purge(
             "purge path and payload must identify the same slot",
         ));
     }
+    let target = Target::Slot(slot, request.request.worktree.clone());
     let fingerprint = fingerprint(&request.request);
     direct(
         supervisor,
         headers,
         request,
-        Target::Slot(slot),
+        target,
         fingerprint,
-        action!("purge_agent_slot", Preserve, purge_agent_slot_effect),
+        action!("purge_agent_slot", Preserve, true, purge_agent_slot_effect),
     )
     .await
 }
@@ -177,6 +203,7 @@ async fn reopen_batch(
         action!(
             "restore_and_reopen_batch",
             Preserve,
+            false,
             restore_and_reopen_batch_effect
         ),
     )
@@ -207,7 +234,10 @@ pub(super) async fn control(
     match request {
         ControlRequest::PrepareAgentResources(request) => {
             let payload = &request.request;
-            let target = Target::Slot(payload.resources.agent_id.0.clone());
+            let target = Target::Slot(
+                payload.resources.agent_id.0.clone(),
+                Some(payload.resources.worktree.clone()),
+            );
             let fingerprint = fingerprint(&(
                 &payload.rt_op_id,
                 credential_identity(&payload.credential),
@@ -222,35 +252,39 @@ pub(super) async fn control(
                 action!(
                     "prepare_agent_resources",
                     Preserve,
+                    false,
                     prepare_agent_resources_effect
                 ),
                 PrepareAgentResources
             )
         }
         ControlRequest::RestartAgent(request) => {
-            let target = Target::Slot(request.request.agent.agent_id.0.clone());
+            let target = Target::Reopen(
+                request.request.agent.agent_id.0.clone(),
+                request.request.agent.cwd.clone(),
+            );
             let fingerprint = fingerprint(&request.request);
             dispatch_control!(
                 request,
                 target,
                 fingerprint,
-                action!("restart_agent", Preserve, restart_agent_effect),
+                action!("restart_agent", Preserve, false, restart_agent_effect),
                 RestartAgent
             )
         }
         ControlRequest::StopAgent(request) => {
-            let target = Target::Slot(request.request.slot.0.clone());
+            let target = Target::Slot(request.request.slot.0.clone(), None);
             let fingerprint = fingerprint(&request.request);
             dispatch_control!(
                 request,
                 target,
                 fingerprint,
-                action!("stop_agent", Preserve, stop_agent_effect),
+                action!("stop_agent", Preserve, false, stop_agent_effect),
                 StopAgent
             )
         }
         ControlRequest::InstallSkill(request) => {
-            let target = Target::Slot(request.request.install.agent_id.0.clone());
+            let target = Target::Slot(request.request.install.agent_id.0.clone(), None);
             // Archive URLs can be refreshed without changing the pinned content.
             let fingerprint = if request.request.install.has_valid_sha256() {
                 fingerprint(&(
@@ -268,7 +302,7 @@ pub(super) async fn control(
                 request,
                 target,
                 fingerprint,
-                action!("install_skill", Preserve, install_skill_effect),
+                action!("install_skill", Preserve, true, install_skill_effect),
                 InstallSkill
             )
         }
@@ -281,17 +315,16 @@ pub(super) async fn control(
                 request,
                 Target::Sandbox,
                 fingerprint,
-                action!("rotate_credential", Preserve, rotate_credential_effect),
+                action!(
+                    "rotate_credential",
+                    Preserve,
+                    false,
+                    rotate_credential_effect
+                ),
                 RotateCredential
             )
         }
     }
-}
-
-enum Target {
-    Sandbox,
-    Workspace(String),
-    Slot(String),
 }
 
 trait IdentifiedPayload {
@@ -349,6 +382,7 @@ async fn dispatch<P, R>(
     Action {
         name: action,
         descendants,
+        home_bound,
         effect,
     }: Action<P, R>,
 ) -> Fenced<FencedReceipt<R>>
@@ -362,31 +396,27 @@ where
     }
     supervisor.verify_mutation_runtime(&provenance.runtime)?;
     let owner = ownership_header(&headers)?;
-    let (scope, slot) = match target {
-        Target::Sandbox => (MutationScope::Sandbox, None),
-        Target::Workspace(workspace) => (MutationScope::Workspace { workspace }, None),
-        Target::Slot(slot) => {
-            safe_component(&slot, "agent slot")?;
-            let workspace = provenance.workspace_id.clone().ok_or_else(invalid_target)?;
-            (
-                MutationScope::AgentSlot {
-                    workspace,
-                    slot: slot.clone(),
-                },
-                Some(slot),
-            )
-        }
-    };
-    if slot.is_none() && (owner.is_some() || provenance.workspace_id.is_some()) {
+    let target = target.resolve(&supervisor, provenance)?;
+    if target.slot.is_none() && (owner.is_some() || provenance.workspace_id.is_some()) {
         return Err(invalid_target());
     }
+    let slot = target.slot;
     let mutation = Mutation {
-        scope,
+        scope: target.scope,
         action,
         rt_op_id: request.request.rt_op_id().to_owned(),
         originating_fence: provenance.originating_fence,
         fingerprint: fingerprint?,
         descendants,
+        lifetime: if home_bound {
+            MutationLifetime::Home
+        } else {
+            MutationLifetime::Runtime {
+                boot_id: provenance.runtime.boot_id.clone(),
+            }
+        },
+        historical_workspace: target.workspace,
+        historical_worktree: target.worktree,
     };
     let fence = request.authority_fence;
     let started_at = std::time::Instant::now();
@@ -433,13 +463,6 @@ where
         "runtime fenced mutation"
     );
     result.map(|result| result.map(|receipt| FencedReceipt::new(fence, receipt)))
-}
-
-fn invalid_target() -> RuntimeError {
-    RuntimeError::rejected(
-        "runtime_mutation_identity",
-        "mutation requires its exact runtime and resource identity",
-    )
 }
 
 fn credential_identity(

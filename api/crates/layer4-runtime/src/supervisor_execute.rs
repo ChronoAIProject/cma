@@ -10,8 +10,6 @@ impl Supervisor {
                 | RequestFrame::BootstrapRestore(_)
                 | RequestFrame::Credential(_)
                 | RequestFrame::CredentialForReceiver { .. }
-                | RequestFrame::Restore(_)
-                | RequestFrame::ResumeCheckpointWriters(_)
                 | RequestFrame::Resources
         ) {
             self.authorize_preparation(&request).await?;
@@ -175,14 +173,13 @@ impl Supervisor {
                     &home,
                 )?))
             }
-            RequestFrame::Checkpoint(request) => self.checkpoint(&request).await,
-            RequestFrame::CheckpointForTeardown(request) => {
-                self.checkpoint_for_teardown(request).await
-            }
-            RequestFrame::ResumeCheckpointWriters(request) => {
-                self.resume_checkpoint_writers(request).await
-            }
-            RequestFrame::Restore(request) => self.restore(&request).await,
+            RequestFrame::Checkpoint(_)
+            | RequestFrame::CheckpointForTeardown(_)
+            | RequestFrame::ResumeCheckpointWriters(_)
+            | RequestFrame::Restore(_) => Err(RuntimeError::rejected(
+                "unknown_frame",
+                "online checkpoint and restore have been retired",
+            )),
             RequestFrame::Resources => Ok(ResponseFrame::Resources(
                 self.resources.sample(std::time::Instant::now()).into(),
             )),

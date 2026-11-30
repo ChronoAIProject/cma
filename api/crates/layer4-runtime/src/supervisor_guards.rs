@@ -1,7 +1,14 @@
-use std::path::Path;
+use std::{future::Future, path::Path, pin::Pin};
+
+use layer3_adapter::wire::v4::{
+    RotateCredentialPayload, RotateCredentialReceipt, RuntimeIdentity, WorktreeTarget,
+};
+use serde::{de::DeserializeOwned, Serialize};
 
 use super::{Phase, Supervisor};
 use crate::failure::{Result, RuntimeError};
+use crate::manager_ownership::OwnerSession;
+use crate::mutation_ledger::{Fenced, Mutation, MutationEntry, MutationOutcome, MutationPermit};
 use crate::mutation_store::ProcessFilter;
 use crate::paths::safe_component;
 
@@ -130,4 +137,134 @@ impl Supervisor {
             }
         }
     }
+}
+
+pub(crate) type MutationEffect<'a, R> = Pin<Box<dyn Future<Output = Fenced<R>> + Send + 'a>>;
+
+impl Supervisor {
+    pub(crate) fn verify_mutation_runtime(&self, runtime: &RuntimeIdentity) -> Result<()> {
+        if runtime.sandbox_id != self.config.sandbox_id
+            || runtime.generation != self.config.generation
+            || runtime.boot_id != self.boot_id
+            || Some(&runtime.home_identity) != self.config.home_identity.as_ref()
+        {
+            return Err(RuntimeError::rejected(
+                "runtime_mutation_identity",
+                "mutation requires its exact runtime and resource identity",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn mutation_worktree(&self, cwd: &str) -> Result<WorktreeTarget> {
+        let (workspace, name) = crate::worktree::parse_path(&self.config.home, Path::new(cwd))
+            .ok_or_else(|| {
+                RuntimeError::rejected(
+                    "runtime_mutation_identity",
+                    "mutation worktree is outside the verified home",
+                )
+            })?;
+        Ok(WorktreeTarget { workspace, name })
+    }
+
+    pub(crate) async fn dispatch_mutation<P, R>(
+        &self,
+        fence: u64,
+        mutation: Mutation,
+        payload: P,
+        session: Option<&OwnerSession>,
+        effect: for<'a> fn(&'a Supervisor, &'a MutationPermit, bool, P) -> MutationEffect<'a, R>,
+    ) -> Fenced<R>
+    where
+        P: Send,
+        R: DeserializeOwned + Serialize + Send,
+    {
+        // Keep concurrent requests from driving a Started effect twice.
+        let _owner = match session {
+            Some(session) => Some(session.permit().await?),
+            None => None,
+        };
+        let _operation = self.operation_gate.lock().await;
+        if let Some(permit) = &_owner {
+            if permit
+                .deadline()
+                .is_some_and(|deadline| deadline <= tokio::time::Instant::now())
+            {
+                return Err(RuntimeError::rejected(
+                    "manager_ownership_stale",
+                    "transport ownership expired while waiting for dispatch",
+                ));
+            }
+        }
+        self.mutations.require_serving().await?;
+        let _writer = self.removal_writer_guard()?;
+        let ledger = self.mutations.mutation_ledger()?;
+        let permit = match ledger.admit_mutation(fence, mutation).await? {
+            Ok(permit) => permit,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let started = match ledger.begin_mutation(&permit).await? {
+            Ok(MutationEntry::New) => false,
+            Ok(MutationEntry::Started) => true,
+            Ok(MutationEntry::Settled(outcome)) => return mutation_receipt(outcome).map(Ok),
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let result = effect(self, &permit, started, payload).await;
+        let outcome = match &result {
+            Ok(Ok(receipt)) => MutationOutcome::Completed {
+                receipt: serde_json::to_value(receipt).map_err(|_| invalid_receipt())?,
+            },
+            Err(error) if !error.retryable => MutationOutcome::Failed {
+                code: error.code.clone(),
+                detail: error.detail.clone(),
+            },
+            _ => return result,
+        };
+        match ledger.finish_mutation(&permit, outcome).await? {
+            Ok(()) => result,
+            Err(refusal) => Ok(Err(refusal)),
+        }
+    }
+
+    pub(crate) async fn rotate_credential_effect(
+        &self,
+        _permit: &MutationPermit,
+        _started: bool,
+        request: RotateCredentialPayload,
+    ) -> Fenced<RotateCredentialReceipt> {
+        let RotateCredentialPayload {
+            rt_op_id,
+            credential,
+        } = request;
+        self.install_credential(&layer3_adapter::CredentialFrame {
+            operation_id: rt_op_id.clone(),
+            value: credential.value,
+            custody_generation: credential.custody_generation,
+            github_route: credential.github_route,
+        })
+        .await?;
+        Ok(Ok(RotateCredentialReceipt {
+            rt_op_id,
+            installed: true,
+        }))
+    }
+}
+
+fn mutation_receipt<R: DeserializeOwned>(outcome: MutationOutcome) -> Result<R> {
+    match outcome {
+        MutationOutcome::Completed { receipt } => {
+            serde_json::from_value(receipt).map_err(|_| invalid_receipt())
+        }
+        MutationOutcome::Failed { code, detail }
+        | MutationOutcome::Indeterminate { code, detail } => {
+            Err(RuntimeError::recorded(code, detail, false))
+        }
+    }
+}
+
+fn invalid_receipt() -> RuntimeError {
+    RuntimeError::unavailable(
+        "runtime_mutation_receipt_invalid",
+        "the runtime could not encode or decode its mutation receipt",
+    )
 }
