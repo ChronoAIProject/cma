@@ -2,7 +2,7 @@ use super::*;
 
 use futures_util::StreamExt as _;
 
-use super::settlement::{fence, kind as row_kind, verify_stored_identity};
+use super::settlement::{fence, verify_stored_identity};
 use layer2_core::SHARD_BUCKET_COUNT;
 use mongodb::options::ReturnDocument;
 
@@ -223,16 +223,8 @@ impl OutboxDebtStore {
                 .get_document("_id")
                 .map_err(|_| WriterError::Invalid("inventory labels"))?;
             inventory.push(OutboxInventory {
-                kind: kind_value(
-                    labels
-                        .get_str("kind")
-                        .map_err(|_| WriterError::Invalid("inventory kind"))?,
-                )?,
-                status: status_value(
-                    labels
-                        .get_str("status")
-                        .map_err(|_| WriterError::Invalid("inventory status"))?,
-                )?,
+                kind: kind(labels)?,
+                status: status(labels)?,
                 count: u64::try_from(integer(&row, "count")?)
                     .map_err(|_| WriterError::Invalid("inventory count"))?,
                 oldest_created_at_ms: integer(&row, "oldest_created_at_ms")?,
@@ -243,7 +235,7 @@ impl OutboxDebtStore {
 }
 
 fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
-    let kind = row_kind(row)?;
+    let kind = kind(row)?;
     let stored_claim = row.get("claim").cloned();
     let stored_claim_revision = row.get("claim_revision").cloned();
     let claim_revision = integer(row, "claim_revision")
@@ -302,6 +294,9 @@ fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
 }
 
 fn targets<T: serde::de::DeserializeOwned>(payload: &Document) -> Result<Vec<T>, WriterError> {
+    if payload.len() != 1 {
+        return Err(WriterError::Invalid("debt targets"));
+    }
     mongodb::bson::deserialize_from_bson(
         payload
             .get("targets")
@@ -320,22 +315,29 @@ pub(super) fn decode_payload(
         .get_document("payload")
         .map_err(|_| WriterError::Invalid("debt payload"))?;
     if let Some(origin) = origin {
-        return match kind {
+        let intent = match kind {
             CREDENTIAL if payload.contains_key("mint_op_id") => {
                 let mint = string(payload, "mint_op_id")?;
-                if mint != origin.key_tree().credential_issuance_key().as_str() {
+                if payload.len() != 1
+                    || mint != origin.key_tree().credential_issuance_key().as_str()
+                {
                     return Err(WriterError::Invalid("guard mint identity"));
                 }
                 let prepared = super::settlement::prepared(row)?
                     .ok_or(WriterError::Invalid("payable mint reservation"))?;
-                Ok(DebtPayload::Credentials(vec![prepared.target(mint)]))
+                PendingIntent::CredentialRevoke(vec![prepared.target(mint)])
             }
-            CREDENTIAL => Ok(DebtPayload::Credentials(targets(payload)?)),
-            CompensationDebtKind::ChannelUnbind => Ok(DebtPayload::Channels(targets(payload)?)),
+            CREDENTIAL => PendingIntent::CredentialRevoke(targets(payload)?),
+            CompensationDebtKind::ChannelUnbind => PendingIntent::ChannelUnbind(targets(payload)?),
             CompensationDebtKind::HomeStorageRelease => {
-                Ok(DebtPayload::Home(Box::new(decode(payload)?)))
+                PendingIntent::HomeStorageRelease(Box::new(decode(payload)?))
             }
         };
+        return Ok(match intent.validated(origin)? {
+            PendingIntent::CredentialRevoke(targets) => DebtPayload::Credentials(targets),
+            PendingIntent::ChannelUnbind(targets) => DebtPayload::Channels(targets),
+            PendingIntent::HomeStorageRelease(target) => DebtPayload::Home(target),
+        });
     }
     match kind {
         CREDENTIAL => {
@@ -383,37 +385,29 @@ pub(super) fn decode_payload(
     }
 }
 
-fn kind_value(value: &str) -> Result<CompensationDebtKind, WriterError> {
-    match value {
-        "credential_revoke" => Ok(CompensationDebtKind::CredentialRevoke),
+pub(super) fn kind(row: &Document) -> Result<CompensationDebtKind, WriterError> {
+    match string(row, "kind")? {
+        "credential_revoke" => Ok(CREDENTIAL),
         "channel_unbind" => Ok(CompensationDebtKind::ChannelUnbind),
         "home_storage_release" => Ok(CompensationDebtKind::HomeStorageRelease),
-        _ => Err(WriterError::Invalid("inventory kind")),
+        _ => Err(WriterError::Invalid("stored debt kind")),
     }
 }
 
-fn status_value(value: &str) -> Result<OutboxStatus, WriterError> {
-    match value {
-        "guard_pending" => Ok(OutboxStatus::GuardPending),
-        "pending" => Ok(OutboxStatus::Pending),
-        "settled" => Ok(OutboxStatus::Settled),
-        "dead_letter" => Ok(OutboxStatus::DeadLetter),
-        _ => Err(WriterError::Invalid("inventory status")),
-    }
-}
-
-fn normalized_targets<T: Clone + Eq, K: Ord>(
-    targets: &[T],
+fn normalized_targets<T: Eq, K: Ord>(
+    targets: Vec<T>,
     identity: impl Fn(&T) -> Result<K, WriterError>,
 ) -> Result<Vec<T>, WriterError> {
     let mut unique = std::collections::BTreeMap::new();
     for target in targets {
-        let identity = identity(target)?;
-        if unique
-            .insert(identity, target.clone())
-            .is_some_and(|old| old != *target)
-        {
-            return Err(WriterError::Invalid("conflicting targets"));
+        match unique.entry(identity(&target)?) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(target);
+            }
+            std::collections::btree_map::Entry::Occupied(entry) if entry.get() != &target => {
+                return Err(WriterError::Invalid("conflicting targets"));
+            }
+            std::collections::btree_map::Entry::Occupied(_) => {}
         }
     }
     if unique.is_empty() {
@@ -423,17 +417,16 @@ fn normalized_targets<T: Clone + Eq, K: Ord>(
 }
 
 impl PendingIntent {
-    pub(super) fn immutable_payload(
-        &self,
-        origin: &Origin,
-    ) -> Result<(CompensationDebtKind, Document), WriterError> {
-        use CompensationDebtKind::{ChannelUnbind, HomeStorageRelease};
-        let serialize = |value| {
-            mongodb::bson::serialize_to_bson(value).map_err(|_| WriterError::Invalid("target BSON"))
-        };
+    /// The same target invariants govern publication, dispatch, and settlement.
+    pub(super) fn validated(self, origin: &Origin) -> Result<Self, WriterError> {
+        if !matches!(self, Self::ChannelUnbind(_))
+            && !matches!(origin.resource, DebtResource::Sandbox(_))
+        {
+            return Err(WriterError::Invalid("debt kind for origin resource"));
+        }
         Ok(match self {
             Self::CredentialRevoke(targets) => {
-                let targets = normalized_targets(targets, |target| {
+                Self::CredentialRevoke(normalized_targets(targets, |target| {
                     Ok(match target {
                         CredentialTarget::Mint {
                             mint_op_id,
@@ -457,11 +450,10 @@ impl PendingIntent {
                             (1, provider_identity.clone(), provider_key_id.clone())
                         }
                     })
-                })?;
-                (CREDENTIAL, doc! {"targets": serialize(&targets)?})
+                })?)
             }
             Self::ChannelUnbind(targets) => {
-                let targets = normalized_targets(targets, |target| {
+                Self::ChannelUnbind(normalized_targets(targets, |target| {
                     for value in [
                         &target.channel_id,
                         &target.connection_ref,
@@ -478,10 +470,7 @@ impl PendingIntent {
                         target.connection_ref.clone(),
                         target.binding_id.clone(),
                     ))
-                })?;
-                let targets = mongodb::bson::serialize_to_bson(&targets)
-                    .map_err(|_| WriterError::Invalid("target BSON"))?;
-                (ChannelUnbind, doc! {"targets": targets})
+                })?)
             }
             Self::HomeStorageRelease(target) => {
                 nonempty(&target.allocation_id)?;
@@ -495,7 +484,7 @@ impl PendingIntent {
                 if !valid {
                     return Err(WriterError::Invalid("original home authority"));
                 }
-                (HomeStorageRelease, encode(target.as_ref())?)
+                Self::HomeStorageRelease(target)
             }
         })
     }

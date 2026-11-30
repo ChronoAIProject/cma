@@ -9,6 +9,33 @@ impl From<GuardedWriteError> for WriterError {
     }
 }
 
+impl PendingIntent {
+    fn immutable_payload(
+        &self,
+        origin: &Origin,
+    ) -> Result<(CompensationDebtKind, Document), WriterError> {
+        let (kind, targets) = match self.clone().validated(origin)? {
+            Self::CredentialRevoke(targets) => {
+                (CREDENTIAL, mongodb::bson::serialize_to_bson(&targets))
+            }
+            Self::ChannelUnbind(targets) => (
+                CompensationDebtKind::ChannelUnbind,
+                mongodb::bson::serialize_to_bson(&targets),
+            ),
+            Self::HomeStorageRelease(target) => {
+                return Ok((
+                    CompensationDebtKind::HomeStorageRelease,
+                    encode(target.as_ref())?,
+                ));
+            }
+        };
+        Ok((
+            kind,
+            doc! {"targets": targets.map_err(|_| WriterError::Invalid("target BSON"))?},
+        ))
+    }
+}
+
 impl OutboxDebtStore {
     async fn aggregate(
         &self,

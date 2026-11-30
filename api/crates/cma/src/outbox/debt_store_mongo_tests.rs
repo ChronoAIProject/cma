@@ -1073,6 +1073,124 @@ async fn d1_outbox_invalid_payload_isolated_without_blocking_healthy_due_rows() 
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
+async fn d1_outbox_malformed_native_targets_cannot_dispatch_or_close_gates() {
+    let fixture = Fixture::open().await;
+    fixture.migrate().await;
+    let origin = origin("sandbox-invalid-targets", 7);
+    fixture
+        .put_parent(&origin, "retiring", "retire_sandbox")
+        .await;
+    let cases = [
+        (
+            CREDENTIAL,
+            doc! {"targets": [{
+                "kind": "key", "provider_identity": "fixture-provider", "provider_key_id": "",
+            }]},
+        ),
+        (CHANNEL, doc! {"targets": []}),
+        (
+            HOME,
+            doc! {
+                "allocation_id": "fixture-allocation", "allocation_uid": "fixture-uid",
+                "home": {
+                    "volume_id": "fixture-volume", "sandbox_id": "sandbox-other",
+                    "policy": {
+                        "storage_class": "fixture-storage", "capacity_gib": 1,
+                        "template_name": "fixture-template", "template_generation": "fixture-generation",
+                    },
+                },
+            },
+        ),
+    ];
+    for (kind, payload) in cases {
+        let key = origin.debt_key(kind);
+        fixture.rows().insert_one(doc! {
+            "_id": &key, "debt_key": &key, "resource_kind": "sandbox",
+            "resource_id": origin.sandbox_id.as_str(), "sandbox_id": origin.sandbox_id.as_str(),
+            "owner_id": origin.owner_id.as_str(), "op_id": &origin.op_id, "op_fence": 7_i64,
+            "kind": kind.as_str(), "status": "pending", "shard_id": i32::from(origin.shard_id()),
+            "payload": payload, "attempts": 0_i64, "next_attempt_at_ms": 1_i64, "created_at_ms": 1_i64,
+        }).await.unwrap();
+    }
+
+    let candidates = fixture
+        .store
+        .due_in(&[origin.shard_id()], 1, 3)
+        .await
+        .unwrap();
+    assert_eq!(candidates.len(), 3);
+    let now = fixture.server_ms().await;
+    for candidate in candidates {
+        assert_eq!(
+            candidate.payload,
+            DebtPayload::Invalid(AttemptError::InvalidPayload)
+        );
+        assert!(candidate
+            .effect_key("fixture-action", "fixture-target")
+            .is_none());
+        let ClaimOutcome::Claimed(claim) = fixture
+            .store
+            .claim_in(&candidate, "fixture-member", now, now + 60_000)
+            .await
+            .unwrap()
+        else {
+            panic!("invalid payload must be isolatable");
+        };
+        assert!(matches!(
+            fixture
+                .store
+                .finish_claim(
+                    &claim,
+                    AttemptResult::Settled {
+                        evidence_id: "fixture-receipt".into(),
+                    },
+                    now
+                )
+                .await,
+            Err(WriterError::Invalid(_))
+        ));
+    }
+
+    // A malformed historical row can already have an apparent receipt.
+    fixture
+        .rows()
+        .update_many(
+            doc! {},
+            doc! {"$set": {
+                "status": "settled", "settlement": {"at_ms": now, "evidence_id": "fixture-receipt"},
+            }, "$unset": {"claim": ""}},
+        )
+        .await
+        .unwrap();
+    let group = |kind| ExpectedDebtGroup::Debts {
+        debts: vec![debt(&origin, kind)],
+    };
+    let expected = ExpectedDebtGroups {
+        credential: group(CREDENTIAL),
+        channel: group(CHANNEL),
+        home: group(HOME),
+    };
+    let mut session = fixture.tx().await;
+    let retirement = fixture
+        .store
+        .settled_for_fence(&mut session, &origin, &expected)
+        .await
+        .unwrap();
+    let owner = fixture
+        .store
+        .settled_for_owner(&mut session, &origin.owner_id)
+        .await
+        .unwrap();
+    let keys = [CREDENTIAL, CHANNEL, HOME].map(|kind| origin.debt_key(kind));
+    assert_eq!(retirement.unresolved, keys);
+    assert_eq!(owner.unresolved.len(), keys.len());
+    assert!(keys.iter().all(|key| owner.unresolved.contains(key)));
+    session.abort_transaction().await.unwrap();
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
 async fn d1_outbox_malformed_claims_do_not_starve_a_limit_one_page() {
     let fixture = Fixture::open().await;
     let parent = origin("sandbox-claim-metadata", 9);

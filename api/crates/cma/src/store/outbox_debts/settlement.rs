@@ -1,3 +1,4 @@
+use super::worker::kind;
 use super::*;
 
 fn read_payload(row: &Document) -> Result<&Document, WriterError> {
@@ -14,13 +15,16 @@ fn external_settlement_is_valid(row: &Document) -> Result<bool, WriterError> {
     };
     integer(settlement, "at_ms")?;
     string(settlement, "evidence_id")?;
-    Ok(!matches!(
-        super::worker::decode_payload(row, kind(row)?, native_origin(row)?.as_ref())?,
-        DebtPayload::MigratedCredential {
-            unobserved: true,
-            ..
-        }
-    ))
+    let payload = super::worker::decode_payload(row, kind(row)?, native_origin(row)?.as_ref());
+    Ok(payload.is_ok_and(|payload| {
+        !matches!(
+            payload,
+            DebtPayload::MigratedCredential {
+                unobserved: true,
+                ..
+            }
+        )
+    }))
 }
 
 pub(super) fn prepared(row: &Document) -> Result<Option<PreparedMintIdentity>, WriterError> {
@@ -161,15 +165,6 @@ impl OutboxDebtStore {
     }
 }
 
-pub(super) fn kind(row: &Document) -> Result<CompensationDebtKind, WriterError> {
-    match string(row, "kind")? {
-        "credential_revoke" => Ok(CREDENTIAL),
-        "channel_unbind" => Ok(CompensationDebtKind::ChannelUnbind),
-        "home_storage_release" => Ok(CompensationDebtKind::HomeStorageRelease),
-        _ => Err(WriterError::Invalid("stored debt kind")),
-    }
-}
-
 pub(super) fn fence(row: &Document) -> Result<u64, WriterError> {
     u64::try_from(integer(row, "op_fence")?)
         .map_err(|_| WriterError::Invalid("stored origin fence"))
@@ -307,8 +302,8 @@ impl OutboxDebtStore {
         let expected = prepared(source)?
             .ok_or(WriterError::Invalid("transferred mint reservation"))?
             .target(mint_key.as_str());
-        let DebtPayload::Credentials(targets) =
-            super::worker::decode_payload(&successor, CREDENTIAL, Some(&destination))?
+        let Ok(DebtPayload::Credentials(targets)) =
+            super::worker::decode_payload(&successor, CREDENTIAL, Some(&destination))
         else {
             return Ok(false);
         };
