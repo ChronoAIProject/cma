@@ -757,6 +757,8 @@ requires `CMAEG_CUSTOM_DURABLE_EXECUTION_ENABLED`, routed recovery/admission,
 routing authoring, a Custom source and providers configured for response replay.
 Discovery exposes `relay_authoring.custom_durable_execution_enabled` plus
 `response_recovery_providers`; these advertise configuration, not live health.
+`relay_authoring.routed_custom_sync_enabled` advertises the configured replica
+delivery capability for new routed Custom event streams.
 The saved definition carries the immutable marker and default-only routing in
 one definition write. The new default consumer explicitly accepts non-human
 events without changing its binding, credential or reply destinations.
@@ -2090,15 +2092,23 @@ budget expires before this waiter is confirmed, the request returns 202 JSON and
 admission and provider work continue. It does not open an unowned stream that
 could remain empty when a concurrent duplicate is resolved.
 
-For an admitted ordinary stream in replica mode, the original ingress observes
-the primary target once per second while its waiter remains live. A confirmed
-terminal state or lost terminal delivery closes that waiter with a content-free
-`cmaeg.failed` / `sync_delivery_lost` control. Status reads, including access to a
-shared pool of 32 observers, have a two-second bound; failed observation closes
-only the connection with `sync_delivery_observation_unavailable` uncertainty.
-Neither control changes durable delivery evidence or retries the provider or
-answer. Queued and executing work has no new total stream deadline. Explicit
-media-continuation streams retain their existing separate lifetime contract.
+Fresh Custom streams admitted through durable routing or the profile
+compatibility path require replica delivery. Without it, ingress returns 503
+`provider_unavailable` with detail `routed_sync_delivery_unavailable` before new
+execution admission. The same requirement applies to an event that selects the
+synchronous stream without setting the durable Custom channel marker.
+
+For an admitted ordinary routed stream, the original ingress observes the
+primary target once per second while its waiter remains live. If the durable
+target expires before starting, the waiter receives `cmaeg.failed` with detail
+`event_expired_before_start`. Other terminal states without confirmed stream
+delivery close the waiter with `sync_delivery_lost`. Status reads, including
+access to a shared pool of 32 observers, have a two-second bound. A failed
+observation closes the connection with `sync_delivery_observation_unavailable`
+while durable work can continue. These controls preserve durable delivery
+evidence and do not retry provider work or answers. Queued and executing work
+has no new total stream deadline. Media-continuation streams retain their
+existing lifetime contract.
 
 Legacy Custom retries using `cma_codex` read the provider's original admitted event under the
 channel's current credential before starting work. Missing CloudEvent `time`
