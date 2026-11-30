@@ -181,6 +181,10 @@ pub fn command_key_digest(key: &str) -> Result<String, CommandLedgerError> {
 }
 
 impl CommandReservation {
+    pub fn admission_agent_hash(&self) -> String {
+        format!("{:x}", Sha256::digest(self.envelope.agent_id.as_str()))
+    }
+
     pub fn scope(&self) -> String {
         self.envelope
             .authorization
@@ -303,9 +307,19 @@ pub fn validate_command_reservation(
     {
         return Err(CommandLedgerError::NotAdmissible);
     }
-    if request.expected_agent_revision != agent.revision
-        || request.parent != SandboxMutationGuard::capture(parent)
-    {
+    let agent_revision_matches = request.expected_agent_revision == agent.revision;
+    let parent_guard_matches = request.parent == SandboxMutationGuard::capture(parent);
+    if !agent_revision_matches || !parent_guard_matches {
+        tracing::info!(
+            agent_hash = %request.admission_agent_hash(),
+            expected_agent_revision = request.expected_agent_revision,
+            observed_agent_revision = agent.revision,
+            expected_sandbox_revision = request.parent.expected_revision,
+            observed_sandbox_revision = parent.revision,
+            agent_revision_matches,
+            parent_guard_matches,
+            "Command admission snapshot refused"
+        );
         return Err(CommandLedgerError::Conflict);
     }
     if !matches!(
