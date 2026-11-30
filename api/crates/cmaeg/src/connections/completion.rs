@@ -27,85 +27,88 @@ impl ConnectionService {
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 ticker.tick().await;
-                let heads = match service.store.page(None, cursor.as_deref()).await {
+                let _ = service
+                    .completion_step(&mut cursor, launcher.as_ref())
+                    .await;
+            }
+        }))
+    }
+    pub(super) async fn completion_step(
+        &self,
+        cursor: &mut Option<String>,
+        launcher: &dyn TurnLauncher,
+    ) -> Result<(), Error> {
+        let (heads, next) = self.store.discovery_page(None, cursor.as_deref()).await?;
+        *cursor = next;
+        for head in heads {
+            let (mut record, mut version) = match self.store.connection(&head.record_id).await {
+                Ok(v) => v,
+                Err(_) => continue,
+            };
+            if record.channel_id.is_some() || record.webhook_retiring {
+                match super::recovery::reconcile_loaded(&self.management, record.clone(), version)
+                    .await
+                {
+                    Ok(false) => {}
+                    Ok(true) | Err(_) => match self.store.connection(&head.record_id).await {
+                        Ok((current, revision)) => {
+                            record = current;
+                            version = revision;
+                        }
+                        Err(_) => continue,
+                    },
+                }
+            }
+            // Cancellation and claim acquisition are separate CAS
+            // records. Recover a late claim even after either replica
+            // dies or loses the final save response.
+            if matches!(
+                super::service::effective_status(&record),
+                Status::Cancelled | Status::Expired
+            ) {
+                let _ = self.reconcile_terminal_claim(&record).await;
+                continue;
+            }
+            if record.status == Status::AwaitingPlatform
+                && record.requested_manager
+                && record.material.is_some()
+                && record.expires_at > now()
+            {
+                if let Ok((next, next_version)) =
+                    self.refresh_management(record.clone(), version).await
+                {
+                    record = next;
+                    version = next_version;
+                }
+            }
+            if record.status != Status::Ready
+                || record.notified
+                || record.origin.event.expires_at <= now()
+            {
+                continue;
+            }
+            if record.completion_ref.is_none() {
+                let request = match self.completion_request(&record).await {
                     Ok(v) => v,
                     Err(_) => continue,
                 };
-                cursor = if heads.len() == 100 {
-                    heads.last().map(|h| h.record_id.clone())
-                } else {
-                    None
+                record.completion_ref = Some(request.event_ref.as_str().into());
+                version = match self.store.save_connection(&record, Some(version)).await {
+                    Ok(v) => v,
+                    Err(_) => continue,
                 };
-                for head in heads {
-                    let (mut record, mut version) =
-                        match service.store.connection(&head.record_id).await {
-                            Ok(v) => v,
-                            Err(_) => continue,
-                        };
-                    if record.channel_id.is_some() || record.webhook_retiring {
-                        let _ = service
-                            .recover_deleted_channel(record.clone(), version)
-                            .await;
-                        match service.store.connection(&head.record_id).await {
-                            Ok((current, revision)) => {
-                                record = current;
-                                version = revision;
-                            }
-                            Err(_) => continue,
-                        }
-                    }
-                    // Cancellation and claim acquisition are separate CAS
-                    // records. Recover a late claim even after either replica
-                    // dies or loses the final save response.
-                    if matches!(
-                        super::service::effective_status(&record),
-                        Status::Cancelled | Status::Expired
-                    ) {
-                        let _ = service.reconcile_terminal_claim(&record).await;
-                        continue;
-                    }
-                    if record.status == Status::AwaitingPlatform
-                        && record.requested_manager
-                        && record.material.is_some()
-                        && record.expires_at > now()
-                    {
-                        if let Ok((next, next_version)) =
-                            service.refresh_management(record.clone(), version).await
-                        {
-                            record = next;
-                            version = next_version;
-                        }
-                    }
-                    if record.status != Status::Ready
-                        || record.notified
-                        || record.origin.event.expires_at <= now()
-                    {
-                        continue;
-                    }
-                    if record.completion_ref.is_none() {
-                        let request = match service.completion_request(&record).await {
-                            Ok(v) => v,
-                            Err(_) => continue,
-                        };
-                        record.completion_ref = Some(request.event_ref.as_str().into());
-                        version = match service.store.save_connection(&record, Some(version)).await
-                        {
-                            Ok(v) => v,
-                            Err(_) => continue,
-                        };
-                    }
-                    let result = tokio::time::timeout(
-                        Duration::from_secs(10),
-                        service.notify_completion(&record, launcher.as_ref()),
-                    )
-                    .await;
-                    if matches!(result, Ok(Ok(()))) {
-                        record.notified = true;
-                        let _ = service.store.save_connection(&record, Some(version)).await;
-                    }
-                }
             }
-        }))
+            let result = tokio::time::timeout(
+                Duration::from_secs(10),
+                self.notify_completion(&record, launcher),
+            )
+            .await;
+            if matches!(result, Ok(Ok(()))) {
+                record.notified = true;
+                let _ = self.store.save_connection(&record, Some(version)).await;
+            }
+        }
+        Ok(())
     }
     pub async fn refresh_management(
         &self,

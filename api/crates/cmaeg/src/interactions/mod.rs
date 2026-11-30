@@ -107,21 +107,27 @@ impl InteractionStore {
                 _ => Error::Unavailable,
             })
     }
-    pub async fn load(&self, id: &str) -> Result<(Card, u64), Error> {
-        let url = self.records.record_url(id).map_err(|_| Error::Denied)?;
-        let value = self.records.get(url.as_str()).await.map_err(|e| match e {
-            RecordError::NotFound => Error::Denied,
-            _ => Error::Unavailable,
-        })?;
-        let (bytes, consumer_kind) = match open_interaction(&self.keys, id, &value.blob) {
-            Ok(opened) => (opened.payload, false),
-            Err(_) => {
-                let opened = open_consumer_interaction(&self.keys, id, &value.blob)
-                    .map_err(|_| Error::Denied)?;
-                (opened.payload, true)
-            }
-        };
-        let card: Card = serde_json::from_slice(&bytes).map_err(|_| Error::Denied)?;
+    pub(crate) fn open_card_blob(&self, id: &str, blob: &[u8]) -> Result<(Vec<u8>, bool), Error> {
+        if blob.starts_with(b"cmaeg1.in.") {
+            open_interaction(&self.keys, id, blob)
+                .map(|opened| (opened.payload, false))
+                .map_err(|_| Error::Denied)
+        } else if blob.starts_with(b"cmaeg1.ic.") {
+            open_consumer_interaction(&self.keys, id, blob)
+                .map(|opened| (opened.payload, true))
+                .map_err(|_| Error::Denied)
+        } else {
+            Err(Error::Denied)
+        }
+    }
+    pub(crate) fn decode_card(
+        &self,
+        id: &str,
+        bytes: &[u8],
+        consumer_kind: bool,
+        version: u64,
+    ) -> Result<(Card, u64), Error> {
+        let card: Card = serde_json::from_slice(bytes).map_err(|_| Error::Denied)?;
         // The sealed kind and the card's owner must agree: `in` is the
         // default consumer's and `ic` a named non-default consumer's, so a
         // card can never be read as belonging to another consumer.
@@ -162,7 +168,16 @@ impl InteractionStore {
         {
             return Err(Error::Denied);
         }
-        Ok((card, value.version))
+        Ok((card, version))
+    }
+    pub async fn load(&self, id: &str) -> Result<(Card, u64), Error> {
+        let url = self.records.record_url(id).map_err(|_| Error::Denied)?;
+        let value = self.records.get(url.as_str()).await.map_err(|e| match e {
+            RecordError::NotFound => Error::Denied,
+            _ => Error::Unavailable,
+        })?;
+        let (bytes, consumer_kind) = self.open_card_blob(id, &value.blob)?;
+        self.decode_card(id, &bytes, consumer_kind, value.version)
     }
     pub async fn bind(
         &self,
