@@ -49,6 +49,24 @@ pub(in crate::store) async fn observe(
     .await
 }
 
+#[cfg(test)]
+pub(in crate::store) async fn read_fixture_snapshot(
+    store: &MongoSandboxStore,
+    selection: &Selection,
+    observed: u64,
+    session: &mut ClientSession,
+) -> Result<Report> {
+    read(
+        store,
+        selection,
+        selection.bounds(observed)?,
+        observed,
+        session,
+        &mut SampleTiming::new(),
+    )
+    .await
+}
+
 async fn observe_snapshot(
     store: &MongoSandboxStore,
     selection: &Selection,
