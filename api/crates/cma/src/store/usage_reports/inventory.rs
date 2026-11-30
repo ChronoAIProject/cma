@@ -2,7 +2,7 @@ use super::*;
 use futures_util::TryStreamExt;
 use layer2_core::{
     sandbox::Sandbox,
-    sandbox_metrics::{ReportQuery, Scope},
+    sandbox_metrics::{opaque_id, ReportQuery, Scope},
     sandbox_usage::SandboxUsage,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -169,14 +169,24 @@ impl Inventory {
                     .is_some_and(|r| &r.runtime_version == v)
             })
             && (filters.search.is_empty()
-                || self
-                    .state
-                    .name
-                    .trim_start()
-                    .to_lowercase()
-                    .starts_with(&filters.search)
+                || matches_sandbox_name_search(&self.state.name, &filters.search)
                 || matches_sandbox_id_search(self.state.sandbox_id.as_str(), &filters.search))
     }
+}
+
+fn matches_sandbox_name_search(name: &str, search: &str) -> bool {
+    let name = name.trim_start().to_lowercase();
+    if name.starts_with(search) {
+        return true;
+    }
+
+    // Lifecycle-generated names end with a visible operation ID. The stored
+    // usage name lets historical rows match it after the Sandbox is removed.
+    let prefix = search.strip_prefix("sbx_").unwrap_or(search);
+    !prefix.is_empty()
+        && name
+            .rsplit_once(" sandbox ")
+            .is_some_and(|(_, suffix)| opaque_id(suffix, "") && suffix.starts_with(prefix))
 }
 
 fn matches_sandbox_id_search(id: &str, search: &str) -> bool {
