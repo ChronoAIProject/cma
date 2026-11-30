@@ -14,13 +14,13 @@ use mongodb::{
 mod dispatch_audit;
 
 use super::{
-    commit_transaction, durability::majority_collection, member_write_diagnostics::driver_code,
-    sandbox_mongo::start_transaction_with_phase, schema::DOCUMENT_SCHEMA_VERSION,
+    commit_transaction, durability::majority_collection, schema::DOCUMENT_SCHEMA_VERSION,
     settings::SETTINGS, transaction_terminal::GuardedTerminal as _, CommitOutcome,
 };
 
 const KIND: &str = "native_pool_admission";
 mod allocation_retry;
+mod session;
 
 pub(crate) struct MongoNativePoolAdmission {
     rows: Collection<Document>,
@@ -33,11 +33,6 @@ pub(crate) struct MongoNativePoolAdmission {
 struct Intent {
     gate: String,
     prefix: String,
-}
-
-struct SessionStartFailure {
-    phase: &'static str,
-    code: Option<i32>,
 }
 
 impl Intent {
@@ -126,36 +121,6 @@ impl MongoNativePoolAdmission {
             gate,
             prefix: format!("{KIND}:dispatch:{identity}"),
         })
-    }
-
-    pub(super) async fn session(&self) -> layer3_adapter::Result<ClientSession> {
-        self.open_session().await.map_err(|failure| {
-            tracing::info!(
-                phase = failure.phase,
-                driver_code = failure.code,
-                "Native pool admission transaction could not open"
-            );
-            unavailable()
-        })
-    }
-
-    async fn open_session(&self) -> Result<ClientSession, SessionStartFailure> {
-        let mut session = self
-            .database
-            .client()
-            .start_session()
-            .await
-            .map_err(|error| SessionStartFailure {
-                phase: "client_session",
-                code: driver_code(&error),
-            })?;
-        start_transaction_with_phase(&mut session)
-            .await
-            .map_err(|failure| SessionStartFailure {
-                phase: failure.phase,
-                code: driver_code(&failure.error),
-            })?;
-        Ok(session)
     }
 
     /// The target row itself holds retirement once this transaction commits.
