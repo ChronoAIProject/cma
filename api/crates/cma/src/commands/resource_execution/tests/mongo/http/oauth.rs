@@ -95,7 +95,9 @@ async fn oauth_callback_and_revocation_recover_across_http_service_replacement()
     )
     .await;
     let logout = fixture
-        .request(&replacement, Method::GET, "/auth/logout", Some(&owner))
+        .request(&replacement, Method::POST, "/auth/logout", Some(&owner))
+        .header("origin", "https://cma.example.test")
+        .header("x-cma-logout", "1")
         .header("sec-fetch-site", "same-origin")
         .send()
         .await
