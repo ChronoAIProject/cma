@@ -217,6 +217,63 @@ async fn retirement_barrier_confirms_terminating_and_absent_pool_with_retained_d
     assert_eq!(fixture.fixture.state.lock().unwrap().calls.len(), 4);
 }
 
+fn route_not_found() -> serde_json::Value {
+    json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"NotFound", "code":404,
+        "message":"the server could not find the requested resource"})
+}
+
+#[tokio::test]
+async fn retirement_barrier_requires_not_found_details_for_the_exact_pool() {
+    let fixture = upgraded().await;
+    let pool = binding(&fixture);
+    let pool_path = path("sandboxwarmpools", &pool.name);
+    let mut responses = vec![route_not_found()];
+    let matching = json!({"group":API_GROUP,"kind":POOL_RESOURCE,"name":pool.name});
+    for field in ["group", "kind", "name"] {
+        let mut details = matching.clone();
+        details[field] = json!("another");
+        let mut status = route_not_found();
+        status["details"] = details;
+        responses.push(status);
+    }
+    for response in responses {
+        fixture.fixture.state.lock().unwrap().read_replies.extend([
+            (pool_path.clone(), 404, response.clone()),
+            (pool_path.clone(), 404, response),
+        ]);
+        assert!(fixture.fixture.client.begin_retirement(pool).await.is_err());
+        assert!(fixture
+            .fixture
+            .client
+            .retirement_pool_absent(pool)
+            .await
+            .is_err());
+    }
+    fixture.no_writes();
+}
+
+#[tokio::test]
+async fn lost_retirement_patch_requires_authoritative_readback() {
+    let fixture = upgraded().await;
+    let pool = binding(&fixture);
+    let pool_path = path("sandboxwarmpools", &pool.name);
+    let original = fixture.fixture.row("sandboxwarmpools", &pool.name);
+    fixture.fixture.state.lock().unwrap().read_replies.extend([
+        (pool_path.clone(), 200, original),
+        (pool_path, 404, route_not_found()),
+    ]);
+    fixture
+        .fixture
+        .lost("PATCH", &format!("sandboxwarmpools/{}", pool.name));
+    assert!(fixture.fixture.client.begin_retirement(pool).await.is_err());
+    assert_eq!(
+        fixture.fixture.row("sandboxwarmpools", &pool.name)["metadata"]["annotations"][RETIRING],
+        "true"
+    );
+    // A retry can confirm the marker on the original object.
+    fixture.fixture.client.begin_retirement(pool).await.unwrap();
+}
+
 #[tokio::test]
 async fn retirement_barrier_reports_replaced_uid_before_definition_drift_and_leaves_it_untouched() {
     let fixture = upgraded().await;

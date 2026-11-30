@@ -7,8 +7,8 @@ use serde_json::json;
 
 use super::{
     api_error, management, model, rejected, AgentSandboxPools, ColdPoolMutationGuard,
-    NativePoolBinding, NativePoolConfiguration, NativePoolRetirement, Result, API_VERSION,
-    DIGEST_ANNOTATION, OWNER_LABEL,
+    NativePoolBinding, NativePoolConfiguration, NativePoolRetirement, Result, API_GROUP,
+    API_VERSION, DIGEST_ANNOTATION, OWNER_LABEL, POOL_RESOURCE,
 };
 use crate::{AdapterError, HomeVolumeAttachment};
 
@@ -79,8 +79,22 @@ impl AgentSandboxPools {
         {
             return Err(rejected("native retirement binding has another authority"));
         }
-        let Some(pool) = self.pools.get_opt(&binding.name).await.map_err(api_error)? else {
-            return Ok(None);
+        let pool = match self.pools.get(&binding.name).await {
+            Ok(pool) => pool,
+            // A missing API route can also return 404. Require the named
+            // object's GroupResource and name in the Kubernetes status.
+            Err(kube::Error::Api(status))
+                if status.code == 404
+                    && status.reason == "NotFound"
+                    && status.details.as_ref().is_some_and(|details| {
+                        details.group == API_GROUP
+                            && details.kind == POOL_RESOURCE
+                            && details.name == binding.name
+                    }) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(api_error(error)),
         };
         if pool.name_any() != binding.name
             || pool.namespace().as_deref() != Some(self.config.namespace.as_str())

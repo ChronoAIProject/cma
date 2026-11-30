@@ -69,6 +69,7 @@ impl NativeWarmPools {
                     absent.insert(id);
                 }
             }
+            drop(checks);
             (Some(live), absent)
         };
         let ((inventory, absent), runtime_versions) = tokio::join!(inventory, versions);
