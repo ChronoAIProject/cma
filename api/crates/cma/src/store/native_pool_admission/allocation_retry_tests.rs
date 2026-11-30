@@ -92,6 +92,7 @@ impl Fixture {
                 .lock()
                 .unwrap()
                 .record(event.request_id, Err(driver_code(&event.failure))),
+            _ => {}
         }));
         let db = Client::with_options(options).unwrap().database(&app);
         let writer = MongoNativePoolAdmission::open(&db, "fixture", "ns", "deployment").unwrap();
