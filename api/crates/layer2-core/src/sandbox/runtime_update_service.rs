@@ -219,9 +219,7 @@ impl SandboxRuntimeUpdateService {
         self.queue(id, target_version, None).await
     }
 
-    /// Automatic repair is available once per unresolved recovery incident after
-    /// ordinary retries stall or park/fail. Managed recovery uses the current
-    /// release. Custom recovery reuses the validated migration image authority.
+    /// Retry the original image or the target of an already-started update.
     pub async fn recover_failed_unpublished(
         &self,
         id: &SandboxId,
@@ -232,28 +230,35 @@ impl SandboxRuntimeUpdateService {
             .await
             .map_err(store_error)?
             .ok_or(SandboxRuntimeUpdateError::NotFound)?;
-        let release = self.released.snapshot();
-        let latest = sandbox
-            .managed_runtime_lane()
-            .and_then(|lane| lane.version_in(&release))
-            .unwrap_or_default();
         let target = self
-            .automatic_recovery_target(&sandbox, latest)
+            .automatic_recovery_target(&sandbox)
             .ok_or(SandboxRuntimeUpdateError::NotAvailable)?;
-        let released_runtime = sandbox.has_managed_runtime_image().then(|| release.clone());
-        self.recover_unpublished(&sandbox, target, true, released_runtime)
+        self.recover_unpublished(&sandbox, target, true, None)
             .await
             .map_err(store_error)
     }
 
-    pub fn automatic_recovery_target<'a>(
-        &self,
-        sandbox: &'a Sandbox,
-        latest: &'a str,
-    ) -> Option<&'a str> {
-        let target = sandbox.automatic_unpublished_recovery_target_for_release(latest)?;
-        (!sandbox.has_managed_runtime_image() || self.target_is_qualified(sandbox, target))
-            .then_some(target)
+    pub fn automatic_recovery_target<'a>(&self, sandbox: &'a Sandbox) -> Option<&'a str> {
+        let target = sandbox.automatic_unpublished_recovery_target()?;
+        if !sandbox.has_managed_runtime_image() {
+            return sandbox
+                .validate_custom_recovery_target(target)
+                .is_ok()
+                .then_some(target);
+        }
+        if sandbox.requires_retained_runtime_transition()
+            || self.store.managed_runtime_target_is_held(target)
+        {
+            return None;
+        }
+        let source = &sandbox.unpublished_recovery_binding()?.runtime_version;
+        if target == source {
+            // The retained runtime verifier proves the existing image. Lane
+            // qualification is needed for a change to an admitted target.
+            Some(target)
+        } else {
+            self.store.managed_runtime_target(sandbox, target)
+        }
     }
 
     async fn recover_unpublished(
@@ -409,38 +414,6 @@ async fn superseded_release(released: &layer3_adapter::ReleasedRuntime) {
 }
 
 impl Sandbox {
-    /// Discovery and the fresh admission read apply the same image policy.
-    pub(super) fn automatic_unpublished_recovery_target_for_release<'a>(
-        &'a self,
-        latest: &'a str,
-    ) -> Option<&'a str> {
-        if self.lifecycle.unpublished_recovery_attempted
-            || self.lifecycle.unpublished_recovery.is_some()
-        {
-            return None;
-        }
-        let target = self.automatic_unpublished_recovery_target()?;
-        if !self.has_managed_runtime_image() {
-            return self
-                .validate_custom_recovery_target(target)
-                .is_ok()
-                .then_some(target);
-        }
-        if self.can_advance_unpublished_reopen() && !latest.is_empty() {
-            return Some(latest);
-        }
-        (target == latest).then_some(target)
-    }
-
-    pub(super) fn can_advance_unpublished_reopen(&self) -> bool {
-        self.managed_reopen()
-            && !self.requires_retained_runtime_transition()
-            && self.lifecycle.runtime_migration_admission.is_none()
-            && self.runtime_update_request().is_none_or(|request| {
-                request.completed_at.is_some() || request.retained_transition.is_none()
-            })
-    }
-
     fn managed_reopen(&self) -> bool {
         self.managed_runtime_lane().is_some()
             && matches!(
