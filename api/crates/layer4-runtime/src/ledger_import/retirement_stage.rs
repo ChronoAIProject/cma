@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
 use super::inventory::{Inventory, Kind};
 use super::plan_io::Archive as Output;
@@ -66,7 +67,7 @@ pub(super) async fn create_checked(
     output.bytes("observation.json", &snapshot_bytes)?;
     let database = output.database()?;
     let directory = Arc::new(database.0.try_clone().map_err(|_| invalid())?);
-    let archive_id = uuid::Uuid::new_v4().to_string();
+    let archive_id = archive_identity(&input).to_string();
     let archive = Archive::create_anchored(
         directory,
         config.clone(),
@@ -178,6 +179,16 @@ pub(super) async fn create_checked(
     )?;
     summary["ready_sha256"] = ready_sha256.into();
     Ok(summary)
+}
+
+fn archive_identity(input: &Input<'_>) -> Uuid {
+    // Both independent seals are checked before staging. They identify the
+    // exact historical input pair even when it is reopened at another path.
+    let mut identity = Sha256::new();
+    identity.update(b"chrono.runtime.ledger.retirement.archive.v1\0");
+    identity.update(input.plan_sha256);
+    identity.update(input.observation_sha256);
+    Uuid::new_v5(&Uuid::NAMESPACE_OID, &identity.finalize())
 }
 
 fn ordering(inventory: &Inventory, index: usize) -> (u64, u8, &str) {

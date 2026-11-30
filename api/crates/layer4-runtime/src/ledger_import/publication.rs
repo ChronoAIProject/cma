@@ -5,6 +5,8 @@ use std::fs::File;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::PermissionsExt;
 
+use sha2::{Digest, Sha256};
+
 use super::{invalid, plan_io::storage};
 use crate::failure::Result;
 
@@ -30,21 +32,7 @@ pub(super) fn write(
         return Err(invalid());
     }
     let name = CString::new(name).map_err(|_| invalid())?;
-    let temp =
-        CString::new(format!(".publish-{}.tmp", uuid::Uuid::new_v4())).map_err(|_| invalid())?;
-    // SAFETY: both names are single components under the retained descriptor.
-    let fd = unsafe {
-        libc::openat(
-            directory.as_raw_fd(),
-            temp.as_ptr(),
-            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            0o600,
-        )
-    };
-    if fd < 0 {
-        return Err(storage());
-    }
-    let mut file = unsafe { File::from_raw_fd(fd) };
+    let (mut file, temp) = temporary(directory, &name)?;
     let result = (|| {
         write(&mut file)?;
         file.set_permissions(std::fs::Permissions::from_mode(0o400))
@@ -85,6 +73,33 @@ pub(super) fn write(
         return Err(original);
     }
     Ok(())
+}
+
+fn temporary(directory: &File, name: &CString) -> Result<(File, CString)> {
+    // An interrupted writer may leave its inode behind. Exclusive creation
+    // lets a retry use the next deterministic name without touching that file.
+    let digest = Sha256::digest(name.as_bytes());
+    for index in 0..256 {
+        let candidate =
+            CString::new(format!(".publish-{digest:x}-{index}.tmp")).map_err(|_| invalid())?;
+        // SAFETY: the descriptor and one NUL-terminated component are live.
+        let fd = unsafe {
+            libc::openat(
+                directory.as_raw_fd(),
+                candidate.as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                0o600,
+            )
+        };
+        if fd >= 0 {
+            // SAFETY: an exclusive successful open returns a new owned fd.
+            return Ok((unsafe { File::from_raw_fd(fd) }, candidate));
+        }
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(storage());
+        }
+    }
+    Err(storage())
 }
 
 fn rename(directory: &File, from: &CString, to: &CString) -> Result<()> {
