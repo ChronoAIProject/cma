@@ -67,19 +67,13 @@ impl PendingLaunchHomes {
         if dry_run {
             return Ok(result);
         }
-        if observed_pending != observation.pending {
-            return Err(StoreError::RevisionConflict {
-                expected: observed_pending,
-                actual: observation.pending,
-            }
-            .into());
-        }
         if let Some(existing) = self
             .settings
             .find_one(doc! {"_id": id})
             .session(&mut *session)
             .await?
         {
+            require_version(&existing).map_err(StoreError::Malformed)?;
             let stored = existing
                 .get("record")
                 .cloned()
@@ -88,17 +82,28 @@ impl PendingLaunchHomes {
                 .map_err(|_| unavailable("pending home correction evidence malformed"))?;
             if stored.actor != *actor
                 || stored.reason != reason
-                || stored.old_pending_launch_homes != observation.pending
+                || stored.at != now
+                || stored.old_pending_launch_homes != observed_pending
+                || !existing
+                    .get_i64("ledger_fence")
+                    .is_ok_and(|fence| fence > 0)
             {
-                return Err(StoreError::RevisionConflict {
-                    expected: observed_pending,
-                    actual: observation.pending,
-                }
-                .into());
+                return Err(unavailable("pending home correction evidence conflicts").into());
             }
-            result.pending_launch_homes = stored.new_pending_launch_homes;
-            result.corrected = stored.old_pending_launch_homes != stored.new_pending_launch_homes;
-            return Ok(result);
+            return Ok(PendingHomesReconciliation {
+                previous_pending_launch_homes: stored.old_pending_launch_homes,
+                expected_pending_launch_homes: stored.new_pending_launch_homes,
+                pending_launch_homes: stored.new_pending_launch_homes,
+                dry_run: false,
+                corrected: stored.old_pending_launch_homes != stored.new_pending_launch_homes,
+            });
+        }
+        if observed_pending != observation.pending {
+            return Err(StoreError::RevisionConflict {
+                expected: observed_pending,
+                actual: observation.pending,
+            }
+            .into());
         }
         let change = PendingHomesChange {
             at: now,
@@ -107,7 +112,8 @@ impl PendingLaunchHomes {
             old_pending_launch_homes: observation.pending,
             new_pending_launch_homes: observation.expected,
         };
-        let record = change.activity_record()?;
+        let mut record = change.activity_record()?;
+        record.id = layer2_core::ActivityId(id.replacen("pending_launch_homes_change:", "act_", 1));
         let settings = self
             .settings
             .find_one(doc! {"_id": "platform"})
@@ -160,8 +166,13 @@ impl PendingLaunchHomes {
         }
         let evidence = mongodb::bson::serialize_to_bson(&change)
             .map_err(|_| unavailable("serialize pending home correction"))?;
-        self.settings.insert_one(doc! {"_id": id, "document_schema_version": DOCUMENT_SCHEMA_VERSION, "record": evidence})
-            .session(&mut *session).await?;
+        self.settings
+            .insert_one(doc! {
+                "_id": id, "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                "ledger_fence": ledger_fence, "record": evidence,
+            })
+            .session(&mut *session)
+            .await?;
         self.activity
             .insert_one(ActivityDoc::from_record(&record))
             .session(session)
