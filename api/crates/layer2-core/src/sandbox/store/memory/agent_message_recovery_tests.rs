@@ -308,6 +308,7 @@ async fn unrelated_semantic_write_advances_private_anchor_without_public_message
 struct LostCommitReply {
     store: super::super::InMemorySandboxStore,
     fail_next: AtomicBool,
+    publication_error: std::sync::Mutex<Option<SandboxStoreError>>,
     advance_on_read: AtomicBool,
     publish_on_commit: AtomicBool,
 }
@@ -366,6 +367,7 @@ async fn uncertain_checkpoint_and_terminal_retries_recover_exact_original_outcom
     let flaky = Arc::new(LostCommitReply {
         store: store.clone(),
         fail_next: AtomicBool::new(true),
+        publication_error: Default::default(),
         advance_on_read: AtomicBool::new(false),
         publish_on_commit: AtomicBool::new(false),
     });
@@ -455,6 +457,7 @@ async fn semantic_write_after_message_snapshot_retries_without_losing_prefix() {
     let interleaved = Arc::new(LostCommitReply {
         store: store.clone(),
         fail_next: AtomicBool::new(false),
+        publication_error: Default::default(),
         advance_on_read: AtomicBool::new(true),
         publish_on_commit: AtomicBool::new(false),
     });

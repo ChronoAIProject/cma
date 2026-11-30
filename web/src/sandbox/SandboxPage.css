@@ -41,6 +41,15 @@
 .sandbox-page > [data-sandbox-alerts] {
   margin-top: 16px;
 }
+.sandbox-page__status-notice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-4);
+}
+.sandbox-page__status-text {
+  margin: 0;
+}
 /* Why a header action is unavailable, under the header it belongs to (§17). */
 .sandbox-page__reasons {
   margin-top: 8px;

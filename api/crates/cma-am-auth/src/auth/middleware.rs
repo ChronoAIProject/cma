@@ -40,6 +40,20 @@ async fn attach_subject_inner(
     mut request: axum::extract::Request,
     next: Next,
 ) -> Response {
+    let lookup = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .is_some_and(|path| path.as_str() == layer1_public::responses::v2::CONTROL_RECEIPT_PATH);
+    if lookup
+        && (request.headers().contains_key(super::nyxid_proxy::HEADER)
+            || request
+                .headers()
+                .contains_key(super::resource_request::HEADER))
+    {
+        // The current proxy proof contract authorizes only bodyless reads and
+        // cannot establish the replay principal for this body-bound request.
+        return layer1_public::responses::v2::authentication_required();
+    }
     let peer_claim = request
         .extensions_mut()
         .remove::<super::relay::PeerBrowserClaim>();
@@ -100,7 +114,8 @@ async fn attach_subject_inner(
     let resolution = Box::pin(auth.resolve_request_with_proxy_inventory(
         request.headers(),
         personal_inventory,
-        capture_file_preview.then_some(&mut browser_proof),
+        (capture_file_preview || lookup).then_some(&mut browser_proof),
+        lookup,
     ));
     let ((resolved, failure), retry_after) = super::identity_throttle::capture(
         layer2_core::diagnostic_context::DiagnosticContext::current()
@@ -273,7 +288,10 @@ async fn attach_subject_inner(
                 .extensions_mut()
                 .insert(DelegatedCredential::new(value));
         }
-        if let Some(proof) = browser_proof.map(|proof| proof.bind(request.uri())) {
+        if let Some(proof) = browser_proof
+            .take_if(|_| !lookup)
+            .map(|proof| proof.bind(request.uri()))
+        {
             request.extensions_mut().insert(proof);
         }
         request.extensions_mut().insert(resolved.authorization);
@@ -281,6 +299,23 @@ async fn attach_subject_inner(
         request
             .extensions_mut()
             .insert(AuthenticatedSubject(resolved.subject));
+    }
+    if let Some(proof) = browser_proof {
+        let context = request
+            .extensions()
+            .get::<layer2_core::resource_access::CallerContext>()
+            .cloned();
+        let response = next.run(request).await;
+        let Some(context) = context else {
+            return layer1_public::responses::v2::authentication_required();
+        };
+        return match proof.current_for_receipt(&auth, &context).await {
+            Ok(()) => response,
+            Err(StatusCode::SERVICE_UNAVAILABLE) => {
+                layer1_public::responses::v2::control_receipt_unavailable()
+            }
+            Err(_) => layer1_public::responses::v2::authentication_required(),
+        };
     }
     next.run(request).await
 }

@@ -32,7 +32,7 @@ impl MongoSandboxStore {
             // Preserve its lease fields: deletion must wait for it to exit/expire.
             self.warm_sandboxes.update_one(
                 doc! {"_id": &record.id.0,"revision":old.get("revision").cloned(),"state":old.get("state").cloned()},
-                doc! {"$set":update},
+                doc! {"$set":update,"$unset":{super::RETIREMENT_SETTLED_FIELD:""}},
             ).await.map_err(unavailable)?;
         }
         Ok(())

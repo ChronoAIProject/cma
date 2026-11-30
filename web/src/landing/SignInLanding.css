@@ -4,8 +4,8 @@
  * One page that says what CMA is, offers one primary action, and explains the
  * product in two short sections. Colour comes only from alias tokens.
  */
-/* `main.` outranks the generic gate's centring, which loads later. */
-main.sign-in-landing {
+/* Keep the landing layout when the portal supplies the main landmark. */
+:is(main, div).sign-in-landing {
   overflow-y: auto;
   justify-content: flex-start;
   padding: 0;
@@ -85,12 +85,9 @@ main.sign-in-landing {
   background: var(--dsw-alias-interactive-bg-hover-danger);
   color: var(--dsw-alias-label-primary);
 }
-.sign-in-landing .sign-in-landing__brand {
-  position: relative;
-  isolation: isolate;
-  width: 100%;
-  margin: 0;
-  padding: 0;
+.sign-in-landing__brand {
+  display: grid;
+  place-items: center;
 }
 .sign-in-landing__section {
   display: flex;
@@ -174,12 +171,6 @@ main.sign-in-landing {
     min-height: 0;
     gap: 24px;
   }
-  .sign-in-landing .sign-in-landing__brand {
-    position: relative;
-    isolation: isolate;
-    align-items: flex-start;
-    max-width: 280px;
-  }
 }
 @media (max-width: 760px) {
   .sign-in-landing__layout {
@@ -206,7 +197,7 @@ main.sign-in-landing {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  main.sign-in-landing {
+  :is(main, div).sign-in-landing {
     transition: none;
   }
   .sign-in-landing__hero {

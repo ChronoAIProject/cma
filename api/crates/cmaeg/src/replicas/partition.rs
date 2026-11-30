@@ -192,6 +192,7 @@ impl Partitions {
             until_ms: clock.millis + LEASE.as_millis() as i64,
         };
         head.authority = Some(token.clone());
+        self.membership.check_admission()?;
         self.store
             .write(
                 &id,

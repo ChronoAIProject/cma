@@ -1,5 +1,19 @@
-//! Fixed recovery observations. No identity, raw error, or caller span is recorded.
+//! Fixed recovery observations with optional opaque correlation for a selected fixture.
+use std::future::Future;
 use tokio::time::Instant;
+
+tokio::task_local! { static REFUSAL_CORRELATION: String; }
+
+/// Scope a fixture inspection to the HTTP request hash or a generated worker attempt ID.
+pub async fn with_refusal_diagnostics<F: Future>(request_hash: &str, inspection: F) -> F::Output {
+    let correlation =
+        if request_hash.len() == 64 && request_hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            request_hash.to_owned()
+        } else {
+            uuid::Uuid::new_v4().simple().to_string()
+        };
+    REFUSAL_CORRELATION.scope(correlation, inspection).await
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -86,6 +100,17 @@ impl Observation {
         self.completed = true;
     }
 
+    pub(crate) fn provider_refusal(&self, code: impl FnOnce() -> &'static str) {
+        let _ = REFUSAL_CORRELATION.try_with(|correlation| {
+            tracing::info!(parent: None,
+                correlation = correlation.as_str(),
+                elapsed_ms = self.started.elapsed().as_millis() as u64,
+                refusal_code = code(),
+                "Codex recovery inspection refused"
+            );
+        });
+    }
+
     /// Preserve the exact provider error while recording its bounded category.
     pub fn adapter<T>(&mut self, result: crate::Result<T>, refusal: Reason) -> crate::Result<T> {
         self.finish(match &result {
@@ -98,8 +123,12 @@ impl Observation {
 
 impl Drop for Observation {
     fn drop(&mut self) {
+        let correlation = (self.stage == Stage::Proof)
+            .then(|| REFUSAL_CORRELATION.try_with(Clone::clone).ok())
+            .flatten();
         tracing::info!(parent: None,
             stage = ?self.stage, reason = ?self.reason,
+            correlation = correlation.as_deref(),
             elapsed_ms = self.started.elapsed().as_millis() as u64,
             attempted = u64::from(self.attempted), completed = u64::from(self.completed),
             admitted = u64::from(self.stage == Stage::Admission && self.reason == Reason::Success),

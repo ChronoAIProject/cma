@@ -49,6 +49,7 @@ trap 'exit 143' TERM
 bash "$repo_root/.github/scripts/pull-pinned-image.sh" "$mongo_image"
 docker run --detach --name "$contract_name" --label "$contract_label" \
   --publish 127.0.0.1::27017 --memory 2g --memory-swap 2g --cpus 2 --pids-limit 256 \
+  --ulimit nofile=64000:64000 \
   --tmpfs /data/db:rw,size=1073741824 --tmpfs /data/configdb:rw,size=16777216 \
   --env MONGO_INITDB_ROOT_USERNAME --env MONGO_INITDB_ROOT_PASSWORD --env CMA_AUTHENTICATED_REPLICA_KEY \
   --entrypoint sh "$mongo_image" -c 'umask 077; printf "%s" "$CMA_AUTHENTICATED_REPLICA_KEY" > /tmp/replica-key; chown mongodb:mongodb /tmp/replica-key; exec docker-entrypoint.sh mongod --replSet cma-authenticated-contract --keyFile /tmp/replica-key --wiredTigerCacheSizeGB 0.25 --setParameter enableTestCommands=1' >/dev/null

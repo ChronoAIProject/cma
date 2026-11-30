@@ -191,7 +191,7 @@ async fn personal_owner_recovery_fences_relogin_during_provider_verification() {
     gate.release.notify_one();
     assert!(matches!(
         pending.await.unwrap(),
-        Err(CommandAuthorizationError::Unavailable)
+        Err(CommandAuthorizationError::Revoked)
     ));
 }
 

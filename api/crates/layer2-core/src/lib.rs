@@ -89,7 +89,8 @@ pub use platform::{
     CheckpointSettings, InactivitySettings, MarketplaceSettings, PlatformDefaults, PlatformLimits,
     PlatformSettings, RetentionSettings, TriggerSettings, DEFAULT_AGENT_PROFILE_ID,
     DEFAULT_CHECKPOINT_INTERVAL_SECONDS, DEFAULT_PROFILE_REVISION, DEFAULT_SANDBOX_PROFILE_ID,
-    DEFAULT_WORKSPACE_PROFILE_ID, MAX_PAUSE_AFTER_SECONDS, MIN_PAUSE_AFTER_SECONDS,
+    DEFAULT_WORKSPACE_PROFILE_ID, MAX_PAUSE_AFTER_SECONDS, MAX_SANDBOX_LIMIT,
+    MIN_PAUSE_AFTER_SECONDS,
 };
 pub use platform_service::{
     PlatformSettingChange, PlatformSettingChanges, PlatformSettingsService, PlatformSettingsStore,
@@ -105,3 +106,6 @@ pub use sequence::Sequences;
 
 pub mod dependency_diagnostics;
 pub mod event_workers;
+
+// Shared process diagnostics for the adapter, recorder and event transport.
+pub use layer3_adapter::terminal_observation;

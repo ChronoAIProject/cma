@@ -112,7 +112,12 @@ pub(super) async fn receive(
     }
     let destination = match relay.destination(&id).await {
         Ok(destination) if destination.token == verified.owner => destination,
-        Ok(_) => return file_read::refusal(diagnostic.as_ref(), Refusal::AuthorityChanged),
+        Ok(_) => {
+            return file_read::refusal(
+                diagnostic.as_ref(),
+                Refusal::AuthorityChanged(AuthorityCheck::FilePreviewIdentity),
+            )
+        }
         Err(reason @ (Refusal::OwnerMissing | Refusal::OwnerMemberUnavailable)) => {
             return file_read::refusal(diagnostic.as_ref(), reason);
         }
@@ -166,12 +171,15 @@ impl Relay {
         })();
         async move {
             let Some((verified, for_receiver)) = proof else {
-                return Err(StatusCode::FORBIDDEN.into_response());
+                return Err(relay_diagnostics::peer_live_forbidden(
+                    diagnostic.as_deref(),
+                    Refusal::PeerSignature,
+                ));
             };
             if !for_receiver {
                 return Err(http::unavailable_with(
                     diagnostic.as_deref(),
-                    Refusal::AuthorityChanged,
+                    Refusal::AuthorityChanged(AuthorityCheck::SignedReceiver),
                 ));
             }
             let membership = match bounded(self.coordinator.store.membership()).await {
@@ -191,7 +199,7 @@ impl Relay {
                 })
             {
                 if let Some(diagnostic) = diagnostic {
-                    diagnostic.record(Refusal::MembershipUnavailable);
+                    diagnostic.record_status(Refusal::MembershipUnavailable, StatusCode::FORBIDDEN);
                 }
                 return Err(StatusCode::FORBIDDEN.into_response());
             }

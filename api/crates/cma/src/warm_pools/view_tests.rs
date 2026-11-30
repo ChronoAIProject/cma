@@ -258,3 +258,47 @@ fn native_default_pool_keeps_cold_template_authority_at_zero() {
     assert_eq!(inventory.capacity_pools, [Some(original.id), None]);
     assert_eq!(inventory.items[0].ready_replicas, Some(0));
 }
+
+#[test]
+fn pending_retirement_deferrals_stay_pending_instead_of_unavailable_or_drained() {
+    for failure in [
+        super::super::failure::SPARE_DRAIN_PENDING,
+        super::super::failure::DEFINITION_DELETION_PENDING,
+    ] {
+        let mut retiring = target();
+        retiring.retiring = true;
+        retiring.target_replicas = 0;
+        retiring.applied_revision = retiring.revision;
+        let provider = Provider {
+            calls: Arc::default(),
+            original: retiring.plan.clone(),
+            refuse_replaced_uid: AtomicBool::new(false),
+            retired: AtomicBool::new(false),
+        };
+        let live = NativePoolStatus {
+            binding: provider.binding(),
+            desired_replicas: 0,
+            ready_replicas: 0,
+            observed: true,
+        };
+        retiring.binding = Some(live.binding.clone());
+        retiring.error = Some(failure.message.into());
+        retiring.reconciliation_failure =
+            Some(layer1_public::rest::admin::warm_pools::WarmPoolFailure {
+                phase: failure.phase.into(),
+                reason: failure.reason.into(),
+                observed_at_ms: 1,
+                retry_after_ms: 15_001,
+            });
+        for observed in [Some(&live), None] {
+            let view = retiring.view(observed, true);
+            assert_eq!(view.status, "pending", "reason={}", failure.reason);
+            assert_eq!(
+                view.retirement_status.as_deref(),
+                Some("pending"),
+                "reason={}",
+                failure.reason
+            );
+        }
+    }
+}

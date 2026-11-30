@@ -34,7 +34,7 @@ pub(super) async fn measure<T>(
         completed: false,
         succeeded: false,
     };
-    let result = operation.await;
+    let result = crate::reopen_diagnostics::measure(phase, operation).await;
     timing.completed = true;
     timing.succeeded = result.is_ok();
     result

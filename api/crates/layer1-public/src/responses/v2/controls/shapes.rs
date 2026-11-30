@@ -149,6 +149,8 @@ pub struct V2CommandStatus {
     pub observed_cursor: Option<u64>,
     pub delivery: Option<V2CommandDelivery>,
     pub failure: Option<V2CommandFailure>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub review_required: bool,
 }
 
 impl From<CommandStatusView> for V2CommandStatus {
@@ -170,6 +172,7 @@ impl From<CommandStatusView> for V2CommandStatus {
             observed_cursor: value.observed_cursor,
             delivery: value.delivery.map(Into::into),
             failure: value.failure.map(|code| code.legacy_code().into()),
+            review_required: value.review_required,
         }
     }
 }
@@ -261,6 +264,7 @@ mod compatibility_tests {
             CommandFailureCode::SessionCapacityUnavailable,
         ] {
             let retained = CommandStatusView {
+                review_required: false,
                 receipt: CommandReceiptView {
                     command_id: layer2_core::ids::AgentCommandId("cmd_compat".into()),
                     agent_id: layer2_core::AgentId("agt_compat".into()),

@@ -198,6 +198,12 @@ impl Partitions {
 }
 
 impl crate::ingress::routing_store::AdmissionQueue for Partitions {
+    fn check_admission(&self) -> Result<(), crate::ingress::routing_store::AdmissionError> {
+        self.membership
+            .check_admission()
+            .map_err(super::partition_discovery::admission_error)
+    }
+
     fn index_deployment(&self) -> Option<&str> {
         Some(&self.membership.deployment)
     }

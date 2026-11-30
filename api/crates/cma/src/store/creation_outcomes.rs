@@ -38,6 +38,8 @@ pub(crate) struct CreationOutcomes {
     database: Database,
     config: CreationOutcomesConfig,
     records: Collection<Document>,
+    coverage_held: bool,
+    contain_documents: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -69,9 +71,18 @@ enum Evidence {
 }
 
 impl CreationOutcomes {
+    #[cfg(test)]
     pub(crate) async fn open(
         database: Database,
         config: CreationOutcomesConfig,
+    ) -> Result<Self, StoreError> {
+        Self::open_with_containment(database, config, false).await
+    }
+
+    pub(crate) async fn open_with_containment(
+        database: Database,
+        config: CreationOutcomesConfig,
+        contain_documents: bool,
     ) -> Result<Self, StoreError> {
         schema::initialize_collections(&database, &[COLLECTION]).await?;
         let records = majority_collection(&database, COLLECTION);
@@ -101,15 +112,18 @@ impl CreationOutcomes {
             )
             .await
             .map_err(driver)?;
-        let store = Self {
+        let mut store = Self {
             database,
             config,
             records,
+            coverage_held: false,
+            contain_documents,
         };
-        store.initialize_coverage().await?;
+        store.coverage_held = !store.initialize_coverage(contain_documents).await?;
         tracing::info!(
             terminal_settlement_enabled = store.config.terminal_settlement,
-            "Sandbox creation outcome coverage initialized"
+            coverage_held = store.coverage_held,
+            "Sandbox creation outcome store initialized"
         );
         Ok(store)
     }

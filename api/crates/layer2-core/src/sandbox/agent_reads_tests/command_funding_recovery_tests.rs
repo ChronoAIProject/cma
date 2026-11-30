@@ -1,6 +1,7 @@
 use super::*;
 
 enum FirstWrite {
+    ConflictBeforeCommit,
     UnavailableBeforeCommit,
     LoseCommittedReply,
     Delay {
@@ -32,6 +33,7 @@ impl AgentCommandStore for AdmissionStore {
     ) -> Result<CommandReservationResult, CommandLedgerError> {
         let first = self.first.lock().unwrap().take();
         match first {
+            Some(FirstWrite::ConflictBeforeCommit) => return Err(CommandLedgerError::Conflict),
             Some(FirstWrite::UnavailableBeforeCommit) => {
                 return Err(CommandLedgerError::Unavailable)
             }
@@ -76,6 +78,71 @@ impl AgentCommandStore for AdmissionStore {
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
         self.store.get_response_command(id).await
     }
+}
+
+#[tokio::test]
+async fn terminal_authority_refusal_replays_despite_reservation_conflict() {
+    let (store, access, authority, _) = execution_fixture(MAX_MEMBERSHIP_AGE).await;
+    let command_store = Arc::new(AdmissionStore {
+        store: store.clone(),
+        first: Mutex::new(None),
+    });
+    let commands = AgentCommandService::new(command_store.clone(), Arc::new(access), authority);
+    let caller = context("owner");
+    let submit = |request| {
+        commands.admit(
+            &caller,
+            "selected-credential",
+            CommandSubmissionSource::Api,
+            request,
+        )
+    };
+    let request = submission("terminal-authority-refusal");
+    let accepted = submit(request.clone()).await.unwrap();
+    let record = store
+        .get_command(&accepted.receipt.command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .reject_unclaimed_command(
+            &accepted.receipt.command_id,
+            record.revision,
+            CommandFailureCode::AuthorityRevoked,
+            crate::now_rfc3339(),
+        )
+        .await
+        .unwrap();
+    *command_store.first.lock().unwrap() = Some(FirstWrite::ConflictBeforeCommit);
+
+    let receipt = commands
+        .lookup_admitted(
+            &caller,
+            "selected-credential",
+            CommandSubmissionSource::Api,
+            request.clone(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.receipt, accepted.receipt);
+    assert_eq!(receipt.failure, Some(CommandFailureCode::AuthorityRevoked));
+    assert!(receipt.turn_sequence.is_none());
+    assert_eq!(submit(request.clone()).await.unwrap(), receipt);
+    let mut changed = request;
+    changed.command = AgentCommand::message("a different request");
+    *command_store.first.lock().unwrap() = Some(FirstWrite::ConflictBeforeCommit);
+    assert!(matches!(
+        submit(changed).await,
+        Err(CommandAdmissionError::Ledger(
+            CommandLedgerError::IdempotencyConflict
+        ))
+    ));
+    *command_store.first.lock().unwrap() = Some(FirstWrite::ConflictBeforeCommit);
+    assert!(matches!(
+        submit(submission("fresh-input")).await,
+        Err(CommandAdmissionError::Ledger(CommandLedgerError::Conflict))
+    ));
 }
 
 #[tokio::test]

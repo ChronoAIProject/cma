@@ -1,6 +1,6 @@
 import type { AgentStatus, SandboxSummary, WorkspaceDetail } from '../api/types';
 import { sandboxChildrenAvailable, sandboxLifecycleAction } from '../sandbox/lifecycle';
-import { sandboxDeletionReason } from '../sandbox/deletionEligibility';
+import { sandboxDeletionReason, workspaceDeletionReason } from '../sandbox/deletionEligibility';
 import { sandboxHasParkedRuntimeUpdate } from '../sandbox/parkedRuntimeUpdate';
 import {
   IconPauseOutline16,
@@ -73,6 +73,8 @@ export function workspaceActions(
   permissions: TreePermissions,
   busy: boolean,
   runtimeAvailable = true,
+  sandbox?: SandboxSummary,
+  stale = false,
 ): TreeRowAction[] {
   const actions: TreeRowAction[] = [];
   if (permissions.createAgent)
@@ -87,19 +89,26 @@ export function workspaceActions(
           ? 'The Workspace is not ready.'
           : undefined,
     });
-  if (permissions.removeWorkspace)
+  if (permissions.removeWorkspace) {
+    const reason =
+      sandbox !== undefined
+        ? workspaceDeletionReason(sandbox, workspace, { busy, stale })
+        : workspace.status === 'removing'
+          ? 'Deletion is already in progress.'
+          : workspace.status === 'removed'
+            ? 'This Workspace has been deleted.'
+            : busy
+              ? 'Wait for the current Sandbox operation to finish.'
+              : undefined;
     actions.push({
       id: 'remove_workspace',
       label: 'Remove',
       icon: <IconTrashOutline16 />,
       danger: true,
-      disabled: busy || !runtimeAvailable || workspace.status === 'removing',
-      reason: !runtimeAvailable
-        ? 'Available when the Sandbox is active.'
-        : workspace.status === 'removing'
-          ? 'Deletion is already in progress.'
-          : undefined,
+      disabled: reason !== undefined,
+      reason,
     });
+  }
   return actions;
 }
 
