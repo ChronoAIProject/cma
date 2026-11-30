@@ -45,10 +45,16 @@ impl Fixture {
     }
 
     async fn start(&mut self) {
-        let home = self.root.join("home");
-        std::fs::create_dir_all(&home).unwrap();
-        let mut config = RuntimeConfig::for_test(home);
+        let transfer = self.root.join("transfer");
+        let mut config = RuntimeConfig::for_test(self.root.join("home"));
         config.home_identity = Some(HOME.into());
+        config.checkpoint_root = transfer.join("cma-checkpoints");
+        config
+            .process_env
+            .insert("TMPDIR".into(), transfer.to_str().unwrap().into());
+        for path in [&config.home, &config.state_root, &transfer] {
+            std::fs::create_dir_all(path).unwrap();
+        }
         let supervisor = Supervisor::start(config, SupervisorBoundary::default())
             .await
             .unwrap();
