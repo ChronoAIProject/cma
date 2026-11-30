@@ -270,21 +270,6 @@ async fn mark_dispatch(
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dispatch_id_preserves_the_permit_sequence_and_action() {
-        let id = dispatch_id("permit-fence-1", "audit", 1);
-        Uuid::parse_str(&id).unwrap();
-        assert_eq!(id, dispatch_id("permit-fence-1", "audit", 1));
-        assert_ne!(id, dispatch_id("permit-fence-2", "audit", 1));
-        assert_ne!(id, dispatch_id("permit-fence-1", "audit", 2));
-        assert_ne!(id, dispatch_id("permit-fence-1", "marker", 1));
-    }
-}
-
 impl DispatchOutcome {
     pub(super) async fn create(
         &mut self,
@@ -348,5 +333,20 @@ impl DispatchOutcome {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dispatch_id_preserves_the_permit_sequence_and_action() {
+        let id = dispatch_id("permit-fence-1", "audit", 1);
+        Uuid::parse_str(&id).unwrap();
+        assert_eq!(id, dispatch_id("permit-fence-1", "audit", 1));
+        assert_ne!(id, dispatch_id("permit-fence-2", "audit", 1));
+        assert_ne!(id, dispatch_id("permit-fence-1", "audit", 2));
+        assert_ne!(id, dispatch_id("permit-fence-1", "marker", 1));
     }
 }

@@ -7,74 +7,6 @@ use uuid::Uuid;
 
 use super::{rejected, ColdPoolMutationGuard, NativePoolBinding, Result, API_VERSION};
 
-#[cfg(test)]
-mod tests {
-    use super::super::{
-        fixture::{prefix, Fixture},
-        home_tests::{adopted, assigned_spec, MEMBER, VOLUME},
-        NativeHomeVolumes,
-    };
-    use crate::{HomeVolumeMode, HomeVolumeStore};
-
-    #[test]
-    fn cold_pool_audit_id_preserves_the_admitted_key() {
-        let first = "a".repeat(64);
-        let next = "b".repeat(64);
-        let audit = super::audit_id(&first).unwrap();
-        assert_eq!(uuid::Uuid::parse_str(&audit).unwrap().to_string(), audit);
-        assert_eq!(super::audit_id(&first).unwrap(), audit);
-        assert_ne!(super::audit_id(&next).unwrap(), audit);
-        assert!(super::audit_id("unadmitted").is_err());
-    }
-
-    #[tokio::test]
-    async fn v4_home_release_refuses_absence_for_a_replaced_allocation() {
-        let fixture = Fixture::new().await;
-        let mut spec = super::super::tests::spec();
-        spec.home.mode = HomeVolumeMode::NativeVctEmptyV1;
-        spec.home.template_name.clear();
-        spec.home.template_generation.clear();
-        let claim = assigned_spec(&fixture, &spec).await;
-        let home = adopted(&fixture, &claim).await;
-        let store = NativeHomeVolumes::new(
-            fixture.kubernetes.clone(),
-            fixture.client.config.clone(),
-            "fixture",
-        )
-        .unwrap();
-
-        let before = {
-            let mut state = fixture.state.lock().unwrap();
-            let mut replacement = state.rows.remove(MEMBER).unwrap();
-            assert_eq!(replacement["metadata"]["uid"], "member-uid");
-            replacement["metadata"]["uid"] = serde_json::json!("replacement-uid");
-            state.rows.insert(MEMBER.into(), replacement);
-            state
-                .rows
-                .remove(&format!("{}/sandboxclaims/{}", prefix(), claim.name))
-                .unwrap();
-            state.rows.remove(VOLUME).unwrap();
-            state.calls.len()
-        };
-        for _ in 0..2 {
-            assert!(matches!(
-                store.observe_native_home_finality(&home).await,
-                Err(crate::AdapterError::Unavailable(_))
-            ));
-        }
-        fixture.state.lock().unwrap().rows.remove(MEMBER).unwrap();
-        let proof = store.observe_native_home_finality(&home).await.unwrap();
-        assert_eq!(proof.home(), &home);
-        let origin = proof.home().receipt.native_authority.as_deref().unwrap();
-        assert_eq!(origin.sandbox_uid, "member-uid");
-        assert_eq!(origin.claim.uid, claim.uid);
-        assert_eq!(origin.pvc_uid, "pvc-uid");
-        assert!(fixture.state.lock().unwrap().calls[before..]
-            .iter()
-            .all(|(request, _)| request.starts_with("GET ")));
-    }
-}
-
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ColdPoolOperation {
@@ -339,4 +271,72 @@ pub(super) fn classify_response(
         marker_resource_version,
         body_sha256: crate::provider_request_digest(&canonical_body)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        fixture::{prefix, Fixture},
+        home_tests::{adopted, assigned_spec, MEMBER, VOLUME},
+        NativeHomeVolumes,
+    };
+    use crate::{HomeVolumeMode, HomeVolumeStore};
+
+    #[test]
+    fn cold_pool_audit_id_preserves_the_admitted_key() {
+        let first = "a".repeat(64);
+        let next = "b".repeat(64);
+        let audit = super::audit_id(&first).unwrap();
+        assert_eq!(uuid::Uuid::parse_str(&audit).unwrap().to_string(), audit);
+        assert_eq!(super::audit_id(&first).unwrap(), audit);
+        assert_ne!(super::audit_id(&next).unwrap(), audit);
+        assert!(super::audit_id("unadmitted").is_err());
+    }
+
+    #[tokio::test]
+    async fn v4_home_release_refuses_absence_for_a_replaced_allocation() {
+        let fixture = Fixture::new().await;
+        let mut spec = super::super::tests::spec();
+        spec.home.mode = HomeVolumeMode::NativeVctEmptyV1;
+        spec.home.template_name.clear();
+        spec.home.template_generation.clear();
+        let claim = assigned_spec(&fixture, &spec).await;
+        let home = adopted(&fixture, &claim).await;
+        let store = NativeHomeVolumes::new(
+            fixture.kubernetes.clone(),
+            fixture.client.config.clone(),
+            "fixture",
+        )
+        .unwrap();
+
+        let before = {
+            let mut state = fixture.state.lock().unwrap();
+            let mut replacement = state.rows.remove(MEMBER).unwrap();
+            assert_eq!(replacement["metadata"]["uid"], "member-uid");
+            replacement["metadata"]["uid"] = serde_json::json!("replacement-uid");
+            state.rows.insert(MEMBER.into(), replacement);
+            state
+                .rows
+                .remove(&format!("{}/sandboxclaims/{}", prefix(), claim.name))
+                .unwrap();
+            state.rows.remove(VOLUME).unwrap();
+            state.calls.len()
+        };
+        for _ in 0..2 {
+            assert!(matches!(
+                store.observe_native_home_finality(&home).await,
+                Err(crate::AdapterError::Unavailable(_))
+            ));
+        }
+        fixture.state.lock().unwrap().rows.remove(MEMBER).unwrap();
+        let proof = store.observe_native_home_finality(&home).await.unwrap();
+        assert_eq!(proof.home(), &home);
+        let origin = proof.home().receipt.native_authority.as_deref().unwrap();
+        assert_eq!(origin.sandbox_uid, "member-uid");
+        assert_eq!(origin.claim.uid, claim.uid);
+        assert_eq!(origin.pvc_uid, "pvc-uid");
+        assert!(fixture.state.lock().unwrap().calls[before..]
+            .iter()
+            .all(|(request, _)| request.starts_with("GET ")));
+    }
 }
