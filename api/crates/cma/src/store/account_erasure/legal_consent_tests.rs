@@ -11,12 +11,14 @@ use mongodb::{
 const ORIGINAL: &str = "2026-11-10T12:00:00Z";
 const LATEST: &str = "2026-11-13T12:00:00Z";
 
-fn retention_options() -> Options {
+fn retention_options() -> Options<'static> {
     Options {
         billing_enabled: false,
         allocation_rollups_enabled: Some(false),
         agent_shared_observation: Some(false),
         retain_legal_consents: true,
+        sandbox_claims: false,
+        sandbox_claim_operations: None,
         transaction_drain_minimum_secs: 120,
         drain_qualification: Some(TransactionDrainQualification::fixture()),
     }
