@@ -19,7 +19,7 @@ use crate::store::{
 };
 use layer2_core::sandbox::{
     store::{AgentControlStoreError, SandboxStoreError},
-    AgentLogEntry,
+    AgentLogEntry, AgentLogKind,
 };
 use mongodb::{
     bson::{doc, Document, RawDocumentBuf},
@@ -80,7 +80,11 @@ pub(super) async fn record<'session>(
     input: PublicationInput<'_>,
     mut update: AggregateUpdate,
 ) -> Result<(Option<RecordedRestart>, &'session mut ClientSession), ApplyError> {
-    if !input.logs.is_empty() {
+    if input
+        .logs
+        .iter()
+        .any(|entry| matches!(entry.kind, AgentLogKind::TurnInterrupted { .. }))
+    {
         scope
             .settle_owner_stop_budget(store, input.current, &input.operation.appended_at)
             .await
