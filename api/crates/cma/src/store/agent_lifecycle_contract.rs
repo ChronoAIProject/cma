@@ -438,28 +438,21 @@ pub(in crate::store) async fn replay_case(
             assert!(operations.claim(id).await.unwrap().is_none());
         }
         ReplayCase::Mismatch => {
-            let key = "replay-mismatch";
-            assert_eq!(
-                post(facades[0].clone(), key, body).await.0,
-                StatusCode::ACCEPTED
-            );
-            let before = rows
-                .find_one(doc! { "owner": owner.as_str() })
-                .await
-                .unwrap()
-                .unwrap();
-            let changed = r#"{"name":"Changed input"}"#;
-            assert_eq!(
-                post(facades[1].clone(), key, changed).await.0,
-                StatusCode::UNPROCESSABLE_ENTITY,
-            );
-            assert_eq!(
-                rows.find_one(doc! { "owner": owner.as_str() })
-                    .await
-                    .unwrap(),
-                Some(before)
-            );
-            assert_eq!(rows.count_documents(doc! {}).await.unwrap(), 1);
+            for key in ["replay-mismatch", covered_key] {
+                assert_eq!(
+                    post(facades[0].clone(), key, body).await.0,
+                    StatusCode::ACCEPTED
+                );
+                let filter = doc! { "owner": owner.as_str(), "key": key };
+                let before = rows.find_one(filter.clone()).await.unwrap().unwrap();
+                let changed = r#"{"name":"Changed input"}"#;
+                assert_eq!(
+                    post(facades[1].clone(), key, changed).await.0,
+                    StatusCode::UNPROCESSABLE_ENTITY
+                );
+                assert_eq!(rows.find_one(filter).await.unwrap(), Some(before));
+            }
+            assert_eq!(rows.count_documents(doc! {}).await.unwrap(), 2);
         }
         ReplayCase::Terminal => {
             for (key, success) in [("replay-terminal", true), (covered_key, false)] {
@@ -467,17 +460,24 @@ pub(in crate::store) async fn replay_case(
                 assert_eq!(status, StatusCode::ACCEPTED);
                 let created: Value = serde_json::from_slice(&bytes).unwrap();
                 let id = created["id"].as_str().unwrap();
-                let lease = operations
-                    .claim(id)
-                    .await
-                    .unwrap()
-                    .unwrap()
-                    .lease()
-                    .unwrap();
+                let claimed = operations.claim(id).await.unwrap().unwrap();
+                let lease = claimed.lease().unwrap();
                 if success {
                     operations.succeed(&lease, "fixture-agent").await.unwrap();
                 } else {
-                    operations.fail(&lease, "fixture failure").await.unwrap();
+                    use layer1_public::rest::creation_outcomes::RefusalCode;
+                    let fence = claimed.creation_fence.as_ref().unwrap();
+                    assert!(operations
+                        .fail_fenced_creation(
+                            &owner,
+                            &lease,
+                            fence,
+                            "fixture failure",
+                            None,
+                            RefusalCode::CreationFailed,
+                        )
+                        .await
+                        .unwrap());
                 }
                 let record = operations
                     .read_for_owner(&owner, id)
