@@ -44,12 +44,6 @@ impl LaunchWorker {
                 .await?;
                 Ok(())
             }
-            SandboxStatus::Provisioning
-            | SandboxStatus::Installing
-            // Pause owns the transition until there is a settled retained home.
-            | SandboxStatus::Pausing
-            | SandboxStatus::CredentialRotating
-            | SandboxStatus::Rotating => self.defer(launch, now).await,
             SandboxStatus::Failed if reused => {
                 self.create_sandbox(launch, context, true, now).await
             }
@@ -63,6 +57,8 @@ impl LaunchWorker {
                 self.settle_resource_failure(launch, sandbox_terminal(), now)
                     .await
             }
+            // Other in-flight transitions own the Sandbox until they settle.
+            _ => self.defer(launch, now).await,
         }
     }
 
