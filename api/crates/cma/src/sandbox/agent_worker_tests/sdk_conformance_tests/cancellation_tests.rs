@@ -21,22 +21,24 @@ pub(super) async fn submit_cancel(
 ) -> (StatusCode, Value) {
     let response = router
         .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(path)
-                .header("authorization", TEST_BEARER)
-                .header("content-type", "application/json")
-                .header("idempotency-key", "cancel-public-input")
-                .body(Body::from(intent.to_string()))
-                .unwrap(),
-        )
+        .oneshot(cancel_request(path, intent))
         .await
         .unwrap();
     let status = response.status();
     let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
     let value = serde_json::from_slice(&bytes).unwrap();
     (status, value)
+}
+
+pub(super) fn cancel_request(path: &str, intent: &Value) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("authorization", TEST_BEARER)
+        .header("content-type", "application/json")
+        .header("idempotency-key", "cancel-public-input")
+        .body(Body::from(intent.to_string()))
+        .unwrap()
 }
 
 async fn exercise(route: Route) -> Vec<Value> {
