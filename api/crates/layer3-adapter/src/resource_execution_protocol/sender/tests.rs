@@ -1,4 +1,4 @@
-use super::*;
+use super::{sender::*, OpaqueId, ProtocolError, ProtocolResult};
 use crate::resource_execution_protocol::{decode_message, MemberKey};
 use serde_json::{json, Value};
 

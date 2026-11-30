@@ -4,40 +4,22 @@
 
 mod identity;
 mod receipts;
-pub mod sender;
+#[cfg(test)]
+#[path = "resource_execution_protocol/sender/tests.rs"]
+mod sender_tests;
+pub use cma_resource_execution_protocol::{
+    decode_message, sender, version, ProtocolError, ProtocolResult, MAX_MESSAGE_BYTES,
+    PROTOCOL_VERSION,
+};
 pub use identity::*;
 pub use receipts::*;
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 1;
 pub const CONTROL_ROUTE_PREFIX: &str = "/runtime/resource-execution/v1";
-pub const MAX_MESSAGE_BYTES: usize = 32 * 1024;
 pub const MAX_LEASE_MS: u64 = 3_000;
 pub const RENEW_AFTER_MS: u64 = 1_000;
 pub const STOP_BOUND_MS: u64 = 10_000;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum ProtocolError {
-    #[error("resource execution protocol is unsupported")]
-    Unsupported,
-    #[error("invalid resource execution identity")]
-    InvalidIdentity,
-    #[error("resource execution audience does not match")]
-    AudienceMismatch,
-    #[error("resource execution evidence does not match")]
-    EvidenceMismatch,
-    #[error("resource execution lease expired")]
-    Expired,
-    #[error("resource execution capacity reached")]
-    Capacity,
-    #[error("resource execution outcome is unknown")]
-    Unknown,
-    #[error("resource execution transport is unavailable")]
-    Unavailable,
-}
-
-pub type ProtocolResult<T> = Result<T, ProtocolError>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -267,21 +249,6 @@ pub trait RuntimeExecutionControl: Send + Sync {
 #[derive(Debug, Default)]
 pub struct UnsupportedExecutionControl;
 impl RuntimeExecutionControl for UnsupportedExecutionControl {}
-
-pub fn version(value: u32) -> ProtocolResult<()> {
-    if value == PROTOCOL_VERSION {
-        Ok(())
-    } else {
-        Err(ProtocolError::Unsupported)
-    }
-}
-
-pub fn decode_message<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> ProtocolResult<T> {
-    if bytes.len() > MAX_MESSAGE_BYTES {
-        return Err(ProtocolError::Capacity);
-    }
-    serde_json::from_slice(bytes).map_err(|_| ProtocolError::InvalidIdentity)
-}
 
 #[cfg(test)]
 mod tests;

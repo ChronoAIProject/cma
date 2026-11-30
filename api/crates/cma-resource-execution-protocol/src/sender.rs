@@ -6,6 +6,8 @@ use super::{
     ProtocolResult, RevocationKeyV1,
 };
 
+mod original_key;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SenderIdentityV1 {
@@ -151,6 +153,3 @@ impl SenderStopReceiptV1 {
         self == original
     }
 }
-
-#[cfg(test)]
-mod tests;
