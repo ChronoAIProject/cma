@@ -407,3 +407,52 @@ mod tests {
         verify_schema(&db).unwrap();
     }
 }
+
+#[cfg(test)]
+#[tokio::test]
+async fn v4_home_replay_survives_replacement_but_runtime_receipt_does_not() {
+    use super::{MutationEntry, MutationLifetime, MutationOutcome, MutationScope};
+
+    let fixture = super::tests::Fixture::new();
+    let workspace = MutationScope::Workspace {
+        workspace: "workspace".into(),
+    };
+    let ledger = super::Ledger::open(fixture.database(), fixture.config.clone(), true, 32_768)
+        .await
+        .unwrap();
+    let mut home = super::ring_tests::mutation(workspace.clone(), 1, "home");
+    home.lifetime = MutationLifetime::Home;
+    let runtime = super::ring_tests::mutation(workspace, 2, "runtime");
+    let receipt = serde_json::json!({"verified":true});
+    for request in [home.clone(), runtime.clone()] {
+        let permit = ledger.admit_mutation(2, request).await.unwrap().unwrap();
+        ledger.begin_mutation(&permit).await.unwrap().unwrap();
+        ledger
+            .finish_mutation(
+                &permit,
+                MutationOutcome::Completed {
+                    receipt: receipt.clone(),
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    ledger.close().await.unwrap();
+
+    let mut config = fixture.config.clone();
+    config.generation += 1;
+    let ledger = super::Ledger::open(fixture.database(), config, false, 32_768)
+        .await
+        .unwrap();
+    let retained = ledger.admit_mutation(3, home).await.unwrap().unwrap();
+    assert!(matches!(
+        ledger.begin_mutation(&retained).await.unwrap().unwrap(),
+        MutationEntry::Settled(MutationOutcome::Completed { receipt: actual }) if actual == receipt
+    ));
+    assert_eq!(
+        ledger.admit_mutation(3, runtime).await.unwrap_err().code,
+        "runtime_mutation_generation_changed"
+    );
+    ledger.close().await.unwrap();
+}

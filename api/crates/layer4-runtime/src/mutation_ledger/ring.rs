@@ -23,6 +23,7 @@ pub(crate) struct Mutation {
     /// Digest of the normalized immutable payload. Fence and credentials stay outside it.
     pub(crate) fingerprint: [u8; 32],
     pub(crate) descendants: Descendants,
+    pub(crate) lifetime: MutationLifetime,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +31,23 @@ pub(crate) enum Descendants {
     Preserve,
     Invalidate,
     ActivateOnSuccess,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum MutationLifetime {
+    /// The receipt proves a filesystem effect on the exact retained home.
+    Home,
+    /// The receipt also proves an effect on this runtime generation.
+    Runtime,
+}
+
+impl MutationLifetime {
+    fn binding(self, generation: [u8; 8]) -> [u8; 8] {
+        match self {
+            Self::Home => [0; 8],
+            Self::Runtime => generation,
+        }
+    }
 }
 
 /// A permit is scoped to the accepted fence, store incarnation, runtime generation,
@@ -264,6 +282,7 @@ fn admit(
     let stored = identity(db, &mutation.rt_op_id)?;
     let new = stored.is_none();
     let origin = fence::encode(mutation.originating_fence);
+    let binding = mutation.lifetime.binding(generation);
     let rank = if let Some(stored) = stored {
         if stored.scope != scope
             || stored.action != mutation.action
@@ -279,7 +298,7 @@ fn admit(
         if stored.parents != parents {
             return Err(fence::parent_superseded());
         }
-        if stored.generation != generation {
+        if stored.generation != binding {
             return Err(generation_changed());
         }
         stored.rank
@@ -325,7 +344,7 @@ fn admit(
                 (scope,operation,action,origin,fingerprint,sandbox_barrier,workspace_barrier,generation,admission_rank,descendants)
              VALUES (?,?,?,?,?,?,?,?,?,?)",
             params![scope, mutation.rt_op_id, mutation.action, origin.as_slice(), mutation.fingerprint.as_slice(),
-                parents[0], parents[1], generation.as_slice(), current_rank, mutation.descendants.value()],
+                parents[0], parents[1], binding.as_slice(), current_rank, mutation.descendants.value()],
         ).map_err(|_| storage_error())?;
         current_rank
     } else {

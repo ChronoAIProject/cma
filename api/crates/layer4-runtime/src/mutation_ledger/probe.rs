@@ -118,6 +118,11 @@ fn make_operation(
         originating_fence: 1,
         fingerprint: digest.into(),
         descendants,
+        lifetime: if matches!(action, "initialize" | "remove") {
+            MutationLifetime::Home
+        } else {
+            MutationLifetime::Runtime
+        },
     }
 }
 
