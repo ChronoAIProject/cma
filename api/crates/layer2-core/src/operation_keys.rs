@@ -30,12 +30,17 @@ impl DeterministicKeyTree {
         }
     }
 
-    /// Scope a client key to its canonical owner and route.
+    /// Scope a client key to its owner and route.
     ///
-    /// The owner and route are colon-free scope components. The client key is
-    /// the final component and may itself contain colons.
+    /// Colon-free owners and routes retain the v2 ingress digest. A colon in
+    /// either component uses a distinct prefix and length framing to preserve
+    /// field boundaries. The client key may contain colons in both forms.
     pub fn ingress_scope_key(owner_id: &str, route: &str, client_key: &str) -> String {
-        sha256_hex(format!("cma:v2:ing:{owner_id}:{route}:{client_key}").as_bytes())
+        if owner_id.contains(':') || route.contains(':') {
+            framed_sha256_hex(b"cma:v2:ing-framed:", &[owner_id, route, client_key])
+        } else {
+            sha256_hex(format!("cma:v2:ing:{owner_id}:{route}:{client_key}").as_bytes())
+        }
     }
 
     /// Tie issuance and its compensation to the same operation generation.
@@ -98,14 +103,7 @@ pub struct DerivedOpKey(String);
 
 impl DerivedOpKey {
     fn from_parts(parts: &[&str]) -> Self {
-        let mut digest = Sha256::new();
-        digest.update(b"cma:v2:op:");
-        // Length framing preserves part boundaries even when identifiers contain separators.
-        for part in parts {
-            digest.update((part.len() as u64).to_be_bytes());
-            digest.update(part.as_bytes());
-        }
-        Self(format!("{:x}", digest.finalize()))
+        Self(framed_sha256_hex(b"cma:v2:op:", parts))
     }
 
     pub fn as_str(&self) -> &str {
@@ -172,6 +170,16 @@ pub fn ingress_payload_digest(canonical_payload: &[u8]) -> String {
 
 fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
+}
+
+fn framed_sha256_hex(prefix: &[u8], parts: &[&str]) -> String {
+    let mut digest = Sha256::new();
+    digest.update(prefix);
+    for part in parts {
+        digest.update((part.len() as u64).to_be_bytes());
+        digest.update(part.as_bytes());
+    }
+    format!("{:x}", digest.finalize())
 }
 
 #[cfg(test)]

@@ -11,6 +11,30 @@ fn ingress_scope_is_stable_and_scoped_to_all_three_fields() {
 }
 
 #[test]
+fn ingress_scope_preserves_boundaries_for_opaque_owners_and_routes() {
+    let key = DeterministicKeyTree::ingress_scope_key;
+    let owner_with_colon = key("owner:é", "create", "example");
+    let route_with_colon = key("owner", "é:create", "example");
+    let client_key_with_colon = key("owner", "é", "create:example");
+
+    assert_eq!(
+        owner_with_colon,
+        "1337761c11343bb3abd10eb205b06c5d0a1cab9aa62202f72a82be880b9dae88"
+    );
+    assert_eq!(
+        route_with_colon,
+        "437e46705d29fa6064095d1d8e80e43784790842db214a22020140c0bbb0bb28"
+    );
+    assert_eq!(
+        client_key_with_colon,
+        "9a9741ce0e55408a1eb1172683ab2b50e6ad9a60a2553ff45ca37b99a0d616bc"
+    );
+    assert_ne!(owner_with_colon, route_with_colon);
+    assert_ne!(owner_with_colon, client_key_with_colon);
+    assert_ne!(route_with_colon, client_key_with_colon);
+}
+
+#[test]
 fn effect_keys_are_stable_and_include_the_full_operation_identity() {
     let tree = DeterministicKeyTree::new("sandbox-a", "operation-a", 7);
     let credential_key = tree.credential_issuance_key();
