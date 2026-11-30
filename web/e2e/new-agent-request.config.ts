@@ -27,6 +27,7 @@ export default defineConfig({
     'public-journeys.check.ts',
     'home-simplification.check.ts',
     'preparation-simplification.check.ts',
+    'preparation-route-transition.check.ts',
   ],
   workers: 1,
   retries: 0,

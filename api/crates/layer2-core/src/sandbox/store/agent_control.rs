@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
-use crate::sandbox::{Agent, AgentStatus, AgentStopReason, AgentWorkStep};
+use crate::sandbox::{Agent, AgentStatus, AgentStopReason, AgentWorkStep, Sandbox, SandboxStatus};
 
 /// The exact aggregate snapshot an owner-authorized control request observed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +37,24 @@ pub struct AgentStopRequest {
     pub target: AgentControlTarget,
     pub reason: AgentStopReason,
     pub requested_at: String,
+}
+
+impl AgentStopRequest {
+    /// Call after the store has verified the request's full Agent lineage.
+    pub fn replays_retirement_stop(&self, agent: &Agent, sandbox: &Sandbox) -> bool {
+        self.reason == AgentStopReason::Owner
+            && agent.status.is_live()
+            && agent.requested_stop_reason == Some(AgentStopReason::SandboxRetired)
+            && matches!(
+                agent.work.step,
+                AgentWorkStep::FenceInteraction
+                    | AgentWorkStep::CloseProcess
+                    | AgentWorkStep::PublishStopped
+            )
+            && sandbox.status == SandboxStatus::Retiring
+            && sandbox.id == agent.sandbox_id
+            && sandbox.owner == agent.owner
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

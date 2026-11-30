@@ -10,8 +10,8 @@ use layer1_public::{AuthenticatedCaller, DelegatedCredential};
 use layer2_core::profiles::store::InMemoryProfileStore;
 use layer2_core::sandbox::store::{AgentReadQueryStore, Page};
 use layer2_core::sandbox::{
-    Agent, AgentListQuery, AgentReadError, FixedSandboxCredentialPrerequisite,
-    HierarchyReadService, SandboxPolicy, SandboxService, WorkspaceService,
+    AgentListQuery, AgentReadError, FixedSandboxCredentialPrerequisite, HierarchyReadService,
+    SandboxPolicy, SandboxService, WorkspaceService,
 };
 use tower::ServiceExt as _;
 
@@ -47,15 +47,19 @@ impl PersonalAgentInventory for Inventory {
         caller: &Caller,
         query: &AgentListQuery,
         page: &PageRequest,
-    ) -> Result<Page<Agent>, AgentReadError> {
+    ) -> Result<Page<layer2_core::sandbox::AgentInventoryItem>, AgentReadError> {
         caller
             .require(Capability::UseOwnSandboxes)
             .map_err(|_| AgentReadError::Forbidden)?;
-        Ok(self
+        let page = self
             .0
             .list_owned_agents(&caller.subject, query, page)
             .await
-            .unwrap())
+            .unwrap();
+        Ok(layer2_core::sandbox::AgentInventoryItem::page(
+            page,
+            &Default::default(),
+        ))
     }
 }
 

@@ -8,7 +8,7 @@ use crate::{HomeVolumeMode, HomeVolumeRequest};
 use serde_json::json;
 use std::{collections::BTreeMap, time::Duration};
 
-fn spec() -> NativePoolSpec {
+pub(super) fn spec() -> NativePoolSpec {
     let mut spec = super::tests::spec();
     spec.home.mode = HomeVolumeMode::NativeVctEmptyV1;
     spec.home.template_name.clear();
@@ -16,7 +16,9 @@ fn spec() -> NativePoolSpec {
     spec
 }
 
-fn request(spec: &NativePoolSpec) -> (crate::provider::ProviderSandboxRequest, HomeVolumeRequest) {
+pub(super) fn request(
+    spec: &NativePoolSpec,
+) -> (crate::provider::ProviderSandboxRequest, HomeVolumeRequest) {
     let request = crate::hosted::HostedDeployment {
         image: spec.image.clone(),
         ..Default::default()

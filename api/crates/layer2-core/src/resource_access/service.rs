@@ -5,12 +5,14 @@ use std::{collections::BTreeSet, sync::Arc, time::SystemTime};
 
 use crate::{Authorization, SubjectId};
 
-use super::*;
+use super::{agent_projection::AgentProjectionOwner, *};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ResourceAccessError {
     #[error("account deletion is in progress")]
     AccountDeletionInProgress,
+    #[error("the personal Agent's Sandbox is missing")]
+    OwnerAgentSandboxMissing,
     #[error(transparent)]
     Access(#[from] AccessError),
     #[error(transparent)]
@@ -36,6 +38,7 @@ pub struct ResourceAccessService {
     pub(super) organizations: Arc<dyn OrganizationAuthority>,
     pub(super) standing: Arc<dyn crate::account_deletion::AccountStanding>,
     pub(super) directory: Option<Arc<crate::UserDirectory>>,
+    observation_snapshot: bool,
 }
 
 impl ResourceAccessService {
@@ -47,9 +50,30 @@ impl ResourceAccessService {
             store,
             organizations,
             directory: None,
+            observation_snapshot: false,
             standing: Arc::new(crate::account_deletion::AvailableAccounts),
             bindings: None,
             execution: None,
+        }
+    }
+
+    pub(crate) fn for_control_receipt(&self) -> Self {
+        Self {
+            observation_snapshot: true,
+            ..self.clone()
+        }
+    }
+
+    pub(super) async fn read_snapshot(
+        &self,
+        target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
+        if self.observation_snapshot {
+            self.store
+                .resource_access_observation_snapshot(target)
+                .await
+        } else {
+            self.store.resource_access_snapshot(target).await
         }
     }
 
@@ -62,6 +86,38 @@ impl ResourceAccessService {
         target: &ResourceTarget,
         capability: ResourceCapability,
         purpose: AccessPurpose,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
+        self.authorize_initial(context, credential, target, capability, purpose, None)
+            .await
+    }
+
+    pub(crate) async fn authorize_agent_projection(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        runtime: crate::RuntimeCapability,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
+        self.authorize_initial(
+            context,
+            credential,
+            target,
+            capability,
+            AccessPurpose::Read,
+            Some(runtime),
+        )
+        .await
+    }
+
+    async fn authorize_initial(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        purpose: AccessPurpose,
+        runtime: Option<crate::RuntimeCapability>,
     ) -> Result<AuthorizedResource, ResourceAccessError> {
         if !context.validate_principal() {
             return Err(AccessError::NotFound.into());
@@ -77,7 +133,17 @@ impl ResourceAccessService {
         if context.credential_source == CredentialSource::Binding {
             return self.authorize_binding(context, target, capability).await;
         }
-        let snapshot = self.store.resource_access_snapshot(target).await?;
+        let snapshot = self
+            .opening_snapshot(
+                target,
+                runtime.map(|runtime| AgentProjectionOwner {
+                    caller: &context.caller,
+                    context: Some(context),
+                    capability,
+                    runtime,
+                }),
+            )
+            .await?;
         let scope = snapshot.scope(target)?;
         let mut current = context.clone();
         // Admission/stream callers cannot smuggle old evidence into a new check.
@@ -164,7 +230,7 @@ impl ResourceAccessService {
             unavailable = true;
         }
         // Membership IO must not hold a stale grant or retain an old root identity.
-        let mut refreshed = self.store.resource_access_snapshot(target).await?;
+        let mut refreshed = self.read_snapshot(target).await?;
         if let Some(policy) = &self.execution {
             policy
                 .filter_shares(&mut refreshed)

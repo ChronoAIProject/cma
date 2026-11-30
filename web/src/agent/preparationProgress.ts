@@ -1,4 +1,11 @@
-import { useEffect, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+} from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxEvent } from '../api/types';
 import { readSandboxHistory } from '../sandbox/eventHistory';
@@ -25,6 +32,7 @@ interface Options {
   hierarchyChanged: RefObject<(() => void) | undefined>;
   onIdentityChange: (error: unknown) => boolean;
   wake: ReadinessWake;
+  authority?: { readonly viewerId?: string; readonly authEpoch?: number };
 }
 
 export function usePreparationProgress({
@@ -39,7 +47,14 @@ export function usePreparationProgress({
   hierarchyChanged,
   onIdentityChange,
   wake,
+  authority,
 }: Options) {
+  const { viewerId, authEpoch } = authority ?? {};
+  const scope = useMemo(
+    () => ({ client, agentId, viewerId, authEpoch }),
+    [client, agentId, viewerId, authEpoch],
+  );
+  const [lastRead, setLastRead] = useState<{ scope: typeof scope; startedAt: number }>();
   useEffect(() => {
     if (!provisioning || agentId === undefined || pending !== undefined) return;
     let failures = 0;
@@ -47,7 +62,17 @@ export function usePreparationProgress({
     let observedStatus: string | undefined;
     const observer = observeRead(async (signal) => {
       try {
-        const next = await readPreparation(client, agentId, signal, stateRef, setState, wake);
+        const next = await readPreparation(
+          client,
+          agentId,
+          signal,
+          stateRef,
+          setState,
+          wake,
+          scope.viewerId !== undefined && scope.authEpoch !== undefined
+            ? (startedAt) => setLastRead({ scope, startedAt })
+            : undefined,
+        );
         events = await readSandboxHistory(client, next.detail.sandbox.id, signal, events);
         if (signal.aborted) return;
         setState((current) => {
@@ -90,5 +115,7 @@ export function usePreparationProgress({
     hierarchyChanged,
     onIdentityChange,
     wake,
+    scope,
   ]);
+  return provisioning && lastRead?.scope === scope ? lastRead : undefined;
 }

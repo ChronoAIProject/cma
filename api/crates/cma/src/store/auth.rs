@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 
 use layer2_core::{Authorization, StoreError, SubjectId};
 use mongodb::{
-    bson::{doc, spec::BinarySubtype, Binary, DateTime},
+    bson::{doc, spec::BinarySubtype, Binary, DateTime, Document},
     options::IndexOptions,
     Client, Collection, IndexModel,
 };
@@ -54,6 +54,8 @@ mod browser_session;
 mod login_documents;
 #[path = "auth_proxy_grants.rs"]
 mod proxy_grants;
+#[path = "auth_retirement_wake.rs"]
+mod retirement_wake;
 #[path = "auth_subject_documents.rs"]
 mod subject_documents;
 
@@ -97,6 +99,7 @@ pub struct MongoAuthStore {
     browser_logins: Collection<BrowserLoginDoc>,
     login_attempts: Collection<LoginAttemptDoc>,
     subjects: Collection<SubjectDoc>,
+    retirement_wakes: Collection<Document>,
     api_bearers: Collection<api_bearers::ApiBearerDoc>,
     actor_links: Collection<actor_links::ActorLinkDoc>,
     proxy_grants: Collection<proxy_grants::ProxyGrantDoc>,
@@ -117,6 +120,10 @@ impl MongoAuthStore {
             browser_logins: majority_collection(&database, BROWSER_LOGINS),
             login_attempts: majority_collection(&database, LOGIN_ATTEMPTS),
             subjects: majority_collection(&database, SUBJECTS),
+            retirement_wakes: majority_collection(
+                &database,
+                super::sandbox_mongo::SANDBOX_ADMISSIONS,
+            ),
             api_bearers: majority_collection(&database, API_BEARERS),
             actor_links: majority_collection(&database, ACTOR_LINKS),
             proxy_grants: majority_collection(&database, PROXY_GRANTS),
@@ -149,6 +156,12 @@ impl MongoAuthStore {
             .await
             .map_err(|_| StoreError::Unavailable("API bearer custody expiry index".into()))?;
         store.ensure_bearer_subject_index().await?;
+        let wake_index = super::retirement_wake::due_index;
+        store
+            .subjects
+            .create_index(wake_index())
+            .await
+            .map_err(|_| StoreError::Unavailable("retirement wake index".into()))?;
         store
             .actor_links
             .create_index(
@@ -174,6 +187,23 @@ impl MongoAuthStore {
 
 #[async_trait::async_trait]
 impl AuthStore for MongoAuthStore {
+    async fn store_sign_in_with_retirement_wake(
+        &self,
+        previous: cma_am_auth::SignInSubject<'_>,
+        state: SubjectAuthState,
+    ) -> Result<bool, StoreError> {
+        self.sign_in_and_enqueue_retirement(previous, state).await
+    }
+
+    async fn take_service_authorization_with_retirement_wake(
+        &self,
+        id: &SecretDigest,
+        binding: &SecretDigest,
+    ) -> Result<Option<LoginAttempt>, StoreError> {
+        self.take_service_authorization_and_enqueue_retirement(id, binding)
+            .await
+    }
+
     async fn due_actor_wakeups(
         &self,
         due_before: u64,
@@ -245,11 +275,7 @@ impl AuthStore for MongoAuthStore {
         browser_binding: &SecretDigest,
     ) -> Result<Option<LoginAttempt>, StoreError> {
         self.login_attempts
-            .find_one_and_delete(doc! {
-                "_id": binary(*id.as_bytes()),
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "browser_binding": binary(*browser_binding.as_bytes()),
-            })
+            .find_one_and_delete(attempt_filter(id, browser_binding))
             .await
             .map_err(|error| StoreError::Unavailable(format!("take login attempt: {error}")))?
             .map(|document| self.login_from_doc(document))
@@ -316,35 +342,13 @@ impl AuthStore for MongoAuthStore {
     }
 
     async fn insert_subject(&self, state: SubjectAuthState) -> Result<bool, StoreError> {
-        match self.subjects.insert_one(self.subject_to_doc(state)?).await {
-            Ok(_) => Ok(true),
-            Err(error) if super::sandbox_mongo::is_duplicate_key(&error) => Ok(false),
-            Err(error) => Err(StoreError::Unavailable(format!(
-                "insert subject auth: {error}"
-            ))),
-        }
+        self.write_auth_subject(cma_am_auth::SignInSubject::Absent, state)
+            .await
     }
 
     async fn replace_unfenced_subject(&self, state: SubjectAuthState) -> Result<bool, StoreError> {
-        let document = self.subject_to_doc(state)?;
-        let result = self
-            .subjects
-            .replace_one(
-                doc! {
-                    "_id": &document.subject,
-                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                    "incarnation": { "$exists": false },
-                    "revision": { "$exists": false },
-                    "token_generation": { "$exists": false },
-                    "refresh_lease": { "$exists": false },
-                },
-                document,
-            )
+        self.write_auth_subject(cma_am_auth::SignInSubject::Unfenced, state)
             .await
-            .map_err(|error| {
-                StoreError::Unavailable(format!("replace unfenced subject auth: {error}"))
-            })?;
-        Ok(result.matched_count == 1)
     }
 
     async fn replace_subject(
@@ -353,22 +357,14 @@ impl AuthStore for MongoAuthStore {
         expected_revision: u64,
         state: SubjectAuthState,
     ) -> Result<bool, StoreError> {
-        state.validate_replacement(expected_revision)?;
-        let subject = state.subject.0.clone();
-        let result = self.subjects
-            .replace_one(
-                doc! {
-                    "_id": &subject,
-                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                    "incarnation": expected_incarnation,
-                    "revision": i64::try_from(expected_revision)
-                        .map_err(|_| StoreError::Malformed("subject auth revision exceeds BSON".into()))?,
-                },
-                self.subject_to_doc(state)?,
-            )
-            .await
-            .map_err(|error| StoreError::Unavailable(format!("replace subject auth: {error}")))?;
-        Ok(result.matched_count == 1)
+        self.write_auth_subject(
+            cma_am_auth::SignInSubject::Current {
+                incarnation: expected_incarnation,
+                revision: expected_revision,
+            },
+            state,
+        )
+        .await
     }
 
     async fn subject(&self, subject: &SubjectId) -> Result<Option<SubjectAuthState>, StoreError> {
@@ -385,6 +381,14 @@ impl AuthStore for MongoAuthStore {
                 self.subject_from_doc(document)
             })
             .transpose()
+    }
+}
+
+fn attempt_filter(id: &SecretDigest, binding: &SecretDigest) -> Document {
+    doc! {
+        "_id": binary(*id.as_bytes()),
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        "browser_binding": binary(*binding.as_bytes()),
     }
 }
 

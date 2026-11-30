@@ -119,3 +119,95 @@ async fn workspace_wait_claim_expires_for_rediscovery_when_requeue_also_aborts()
     );
     fixture.cleanup().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing to a disposable replica set"]
+async fn workspace_wait_claim_retry_preserves_the_lineage_and_refuses_a_peer_winner() {
+    use crate::sandbox::lifecycle_failure::{LifecycleAttempt, Phase};
+    use layer2_core::sandbox::store::{AgentWorkClaimDetail, AgentWorkerStore};
+
+    for peer_wins in [false, true] {
+        let fixture = Fixture::with_workspace_retry(true).await;
+        let h = &fixture.bootstrap.harness;
+        let waiting = fixture.bootstrap.admit(None).await;
+        fixture.bootstrap.ready().await;
+
+        // Each failed update is the first write in the claim transaction,
+        // which is the Sandbox parent fence in this fixture.
+        fixture.transient(doc! {"times": 5_i32}.into()).await;
+        let now = SystemTime::now();
+        let failed = h
+            .store
+            .claim_agent_work_observed(
+                &waiting.id,
+                "bootstrap-worker",
+                rfc3339_at(now),
+                rfc3339_at(now + Duration::from_secs(15)),
+            )
+            .await
+            .expect_err("the parent fence must exhaust its write conflict budget");
+        fixture.disable().await;
+        assert_eq!(
+            failed.detail,
+            Some(AgentWorkClaimDetail::WorkspaceWaitParentFenceExhausted {
+                revision: waiting.revision,
+            })
+        );
+        assert_eq!(fixture.trace.bodies.load(Ordering::SeqCst), 5);
+        assert_eq!(h.stored(&waiting.id).await, waiting);
+        let history_before = h.store.agent_log(&waiting.id, 0, 100).await.unwrap();
+        let requests_before = h.backend.requests().await.len();
+        let attempt = LifecycleAttempt::new(Phase::Execution, Some(&waiting.id))
+            .with_workspace_wait_revision(waiting.revision);
+
+        if peer_wins {
+            let (peer, _) = fixture.claim(&waiting.id).await;
+            assert!(!h
+                .worker
+                .run_scheduled_observed(&waiting.id, SystemTime::now(), &attempt)
+                .await
+                .unwrap());
+            assert_eq!(h.stored(&waiting.id).await, peer);
+            assert_eq!(h.backend.requests().await.len(), requests_before);
+            assert_eq!(
+                h.store.agent_log(&waiting.id, 0, 100).await.unwrap(),
+                history_before
+            );
+        } else {
+            // Run the exact retry without going through the due-page query.
+            assert!(h
+                .worker
+                .run_scheduled_observed(&waiting.id, SystemTime::now(), &attempt)
+                .await
+                .unwrap());
+            let ready = h.stored(&waiting.id).await;
+            assert_eq!(ready.status, AgentStatus::Ready);
+            assert_eq!(ready.workspace_id, waiting.workspace_id);
+            assert_eq!(ready.worktree_id, waiting.worktree_id);
+            assert_eq!(ready.work.receipts.len(), 3);
+            let log = h.store.agent_log(&waiting.id, 0, 100).await.unwrap();
+            assert_eq!(
+                log.iter()
+                    .filter(|entry| matches!(
+                        entry.kind,
+                        layer2_core::sandbox::AgentLogKind::StatusChanged {
+                            to: AgentStatus::Ready,
+                            ..
+                        }
+                    ))
+                    .count(),
+                1
+            );
+            let replay = LifecycleAttempt::new(Phase::Execution, Some(&waiting.id))
+                .with_workspace_wait_revision(waiting.revision);
+            assert!(!h
+                .worker
+                .run_scheduled_observed(&waiting.id, SystemTime::now(), &replay)
+                .await
+                .unwrap());
+            assert_eq!(h.store.agent_log(&waiting.id, 0, 100).await.unwrap(), log);
+        }
+
+        fixture.cleanup().await;
+    }
+}

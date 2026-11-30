@@ -7,6 +7,39 @@ use layer2_core::sandbox::store::{AgentWorkMutation, AgentWorkPublication, Versi
 use layer2_core::sandbox::{
     AgentStatus, Sandbox, SandboxStatus, Workspace, WorkspaceOrigin, WorkspaceStatus, Worktree,
 };
+use sha2::{Digest, Sha256};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[path = "startup_wait_pacing.rs"]
+mod pacing;
+
+struct DeferredRelease {
+    publication: AgentWorkPublication,
+    deferred_future: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum WorkspaceWaitOutcome {
+    Bound,
+    DeferredDue { next_fence: u64 },
+    DeferredFuture,
+    DeferredAfterConflict,
+    NoLongerClaimed,
+    ParentTerminal,
+}
+
+impl WorkspaceWaitOutcome {
+    pub(super) fn code(self) -> &'static str {
+        match self {
+            Self::Bound => "workspace_bound",
+            Self::DeferredDue { .. } => "workspace_deferred_due",
+            Self::DeferredFuture => "workspace_deferred_future",
+            Self::DeferredAfterConflict => "workspace_deferred_after_conflict",
+            Self::NoLongerClaimed => "workspace_claim_lost",
+            Self::ParentTerminal => "workspace_parent_terminal",
+        }
+    }
+}
 
 impl AgentWorker {
     pub(super) async fn unstarted_lineage(
@@ -33,7 +66,7 @@ impl AgentWorker {
         &self,
         agent: Agent,
         now: SystemTime,
-    ) -> Result<(), SandboxStoreError> {
+    ) -> Result<WorkspaceWaitOutcome, SandboxStoreError> {
         // Parent preparation is expected work. Observe it under this claim for
         // a bounded interval without publishing failure logs or runtime effects.
         let started = tokio::time::Instant::now();
@@ -47,7 +80,7 @@ impl AgentWorker {
             tokio::pin!(changed);
             changed.as_mut().enable();
             let Some(current) = self.dependencies.store.get_agent(&agent.id).await? else {
-                return Ok(());
+                return Ok(WorkspaceWaitOutcome::NoLongerClaimed);
             };
             if !same_publication_claim(
                 &agent,
@@ -55,12 +88,12 @@ impl AgentWorker {
                 &self.config.holder,
                 now + started.elapsed(),
             ) {
-                return Ok(());
+                return Ok(WorkspaceWaitOutcome::NoLongerClaimed);
             }
             let (parent, workspace, worktree) = self.unstarted_lineage(&current).await?;
             let at = now + started.elapsed();
             if !same_publication_claim(&agent, &current, &self.config.holder, at) {
-                return Ok(());
+                return Ok(WorkspaceWaitOutcome::NoLongerClaimed);
             }
             if matches!(
                 parent.status,
@@ -83,7 +116,8 @@ impl AgentWorker {
                             worktree,
                         }),
                     )
-                    .await;
+                    .await
+                    .map(|()| WorkspaceWaitOutcome::ParentTerminal);
             }
             let parents = PublicationParents {
                 sandbox: parent,
@@ -93,20 +127,37 @@ impl AgentWorker {
             let ready = workspace_can_bind(&parents);
             let remaining = budget.saturating_sub(started.elapsed());
             if ready || remaining.is_zero() {
-                let result = if ready {
-                    box_wait_publication(|| {
-                        self.bind_workspace(current.clone(), parents.clone(), at)
-                    })
-                    .await
+                let (result, deferred_future) = if ready {
+                    (
+                        box_wait_publication(|| {
+                            self.bind_workspace(current.clone(), parents.clone(), at)
+                        })
+                        .await,
+                        false,
+                    )
                 } else {
                     // The bounded observation already paced this expected wait.
-                    box_wait_publication(|| {
+                    match box_wait_publication(|| {
                         self.defer_workspace(current.clone(), parents.clone(), at, false)
                     })
                     .await
+                    {
+                        Ok(release) => (Ok(release.publication), release.deferred_future),
+                        Err(error) => (Err(error), false),
+                    }
                 };
                 let known_abort = match result {
-                    Ok(AgentWorkPublication::Published) => return Ok(()),
+                    Ok(AgentWorkPublication::Published) if ready => {
+                        return Ok(WorkspaceWaitOutcome::Bound);
+                    }
+                    Ok(AgentWorkPublication::Published) if deferred_future => {
+                        return Ok(WorkspaceWaitOutcome::DeferredFuture);
+                    }
+                    Ok(AgentWorkPublication::Published) => {
+                        return Ok(WorkspaceWaitOutcome::DeferredDue {
+                            next_fence: current.work.next_fence,
+                        });
+                    }
                     Ok(AgentWorkPublication::KnownAborted) => true,
                     Err(SandboxStoreError::Conflict) => false,
                     Err(error) => return Err(error),
@@ -121,10 +172,15 @@ impl AgentWorker {
                 })
                 .await;
             }
+            let poll_interval = if pacing::blocking_parent_backoff(&parents, at).is_some() {
+                Duration::from_secs(1)
+            } else {
+                Duration::from_millis(250)
+            };
             tokio::select! {
                 _ = &mut changed => {},
                 // Other API replicas have no local notification; keep recovery bounded.
-                _ = tokio::time::sleep(Duration::from_millis(250).min(remaining)) => {},
+                _ = tokio::time::sleep(poll_interval.min(remaining)) => {},
             }
         }
     }
@@ -135,7 +191,7 @@ impl AgentWorker {
         observed: PublicationParents,
         now: SystemTime,
         mut known_abort: bool,
-    ) -> Result<(), SandboxStoreError> {
+    ) -> Result<WorkspaceWaitOutcome, SandboxStoreError> {
         let started = tokio::time::Instant::now();
         let mut requeue_parent = observed.clone();
         let mut tried_binding = workspace_can_bind(&observed);
@@ -144,7 +200,7 @@ impl AgentWorker {
         // publish on different replicas while the original wait is requeued.
         for _ in 0..3 {
             let Some(current) = self.dependencies.store.get_agent(&original.id).await? else {
-                return Ok(());
+                return Ok(WorkspaceWaitOutcome::NoLongerClaimed);
             };
             if !same_publication_claim(
                 &original,
@@ -152,12 +208,12 @@ impl AgentWorker {
                 &self.config.holder,
                 now + started.elapsed(),
             ) {
-                return Ok(());
+                return Ok(WorkspaceWaitOutcome::NoLongerClaimed);
             }
             let (sandbox, workspace, worktree) = self.unstarted_lineage(&current).await?;
             let at = now + started.elapsed();
             if !same_publication_claim(&original, &current, &self.config.holder, at) {
-                return Ok(());
+                return Ok(WorkspaceWaitOutcome::NoLongerClaimed);
             }
             let parents = PublicationParents {
                 sandbox,
@@ -171,7 +227,7 @@ impl AgentWorker {
             {
                 tried_binding = true;
                 match self.bind_workspace(current, parents.clone(), at).await {
-                    Ok(AgentWorkPublication::Published) => return Ok(()),
+                    Ok(AgentWorkPublication::Published) => return Ok(WorkspaceWaitOutcome::Bound),
                     Ok(AgentWorkPublication::KnownAborted) => known_abort = true,
                     Err(SandboxStoreError::Conflict) => {}
                     Err(error) => return Err(error),
@@ -187,7 +243,6 @@ impl AgentWorker {
             {
                 return Err(SandboxStoreError::Conflict);
             }
-            let fence = claimed_fence(&current, &self.config.holder)?;
             // Contention can abort this transaction without changing a parent
             // revision. A fresh compatible snapshot can still release the claim.
             recovering = true;
@@ -195,16 +250,20 @@ impl AgentWorker {
                 .defer_workspace(current, parents.clone(), at, known_abort)
                 .await
             {
-                Ok(AgentWorkPublication::Published) => {
-                    tracing::info!(
-                        agent_id = %original.id,
-                        authority_fence = fence,
-                        known_abort,
-                        "Agent workspace wait claim released after publication conflict"
-                    );
-                    return Ok(());
+                Ok(DeferredRelease {
+                    publication: AgentWorkPublication::Published,
+                    deferred_future,
+                }) => {
+                    return Ok(if known_abort || deferred_future {
+                        WorkspaceWaitOutcome::DeferredFuture
+                    } else {
+                        WorkspaceWaitOutcome::DeferredAfterConflict
+                    });
                 }
-                Ok(AgentWorkPublication::KnownAborted) => known_abort = true,
+                Ok(DeferredRelease {
+                    publication: AgentWorkPublication::KnownAborted,
+                    ..
+                }) => known_abort = true,
                 Err(SandboxStoreError::Conflict) => {}
                 Err(error) => return Err(error),
             }
@@ -219,44 +278,74 @@ impl AgentWorker {
         parents: PublicationParents,
         now: SystemTime,
         publication_aborted: bool,
-    ) -> Result<AgentWorkPublication, SandboxStoreError> {
-        self.try_publish_lifecycle_work(
-            agent,
-            Some(parents),
-            now,
-            |mut agent, at, parents| async move {
-                let expected = agent.revision;
-                let fence = claimed_fence(&agent, &self.config.holder)?;
-                let stamp = rfc3339_at(at);
-                let due = if publication_aborted {
-                    // Repeated contention survives worker restarts without a hot loop.
-                    at + Duration::from_secs(1 << agent.work.attempts.min(4))
-                } else {
-                    at
-                };
-                agent
-                    .work
-                    .retry(&self.config.holder, fence, rfc3339_at(due))
-                    .map_err(|_| SandboxStoreError::Conflict)?;
-                agent.updated_at = stamp.clone();
-                agent.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
-                self.commit_lifecycle_publication(
-                    AgentWorkMutation {
-                        expected_agent_revision: expected,
-                        holder: self.config.holder.clone(),
-                        fence,
-                        agent,
-                        worktree: None,
-                        appended_at: stamp,
-                        sandbox_event: None,
-                        agent_logs: Vec::new(),
-                    },
-                    parents,
-                )
-                .await
-            },
-        )
-        .await
+    ) -> Result<DeferredRelease, SandboxStoreError> {
+        let parent_work = pacing::blocking_parent_work(&parents);
+        let deferred_future = Arc::new(AtomicBool::new(false));
+        let deferred_future_flag = deferred_future.clone();
+        let publication = self
+            .try_publish_lifecycle_work(agent, Some(parents), now, move |mut agent, at, parents| {
+                let parent_work = parent_work.clone();
+                let deferred_future_flag = deferred_future_flag.clone();
+                async move {
+                    let expected = agent.revision;
+                    let fence = claimed_fence(&agent, &self.config.holder)?;
+                    let stamp = rfc3339_at(at);
+                    let due = pacing::defer_due(
+                        at,
+                        agent.work.attempts,
+                        &parent_work,
+                        publication_aborted,
+                    );
+                    let due_stamp = rfc3339_at(due);
+                    deferred_future_flag
+                        .store(due_stamp.as_str() > stamp.as_str(), Ordering::Relaxed);
+                    agent
+                        .work
+                        .retry(&self.config.holder, fence, due_stamp)
+                        .map_err(|_| SandboxStoreError::Conflict)?;
+                    agent.updated_at = stamp.clone();
+                    agent.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
+                    let release =
+                        tracing::enabled!(target: "agent_scheduler_failure", tracing::Level::DEBUG)
+                            .then(|| {
+                                (
+                                    format!("{:x}", Sha256::digest(agent.id.as_str().as_bytes())),
+                                    layer2_core::seconds_from_rfc3339(&agent.work.ready_at),
+                                )
+                            });
+                    let result = self
+                        .commit_lifecycle_publication(
+                            AgentWorkMutation {
+                                expected_agent_revision: expected,
+                                holder: self.config.holder.clone(),
+                                fence,
+                                agent,
+                                worktree: None,
+                                appended_at: stamp,
+                                sandbox_event: None,
+                                agent_logs: Vec::new(),
+                            },
+                            parents,
+                        )
+                        .await?;
+                    if let (
+                        AgentWorkPublication::Published,
+                        Some((agent_hash, ready_at_unix_seconds)),
+                    ) = (result, release)
+                    {
+                        tracing::debug!(target: "agent_scheduler_failure", parent: None,
+                            agent_hash, authority_fence = fence, ready_at_unix_seconds,
+                            publication_aborted, "Agent workspace wait release confirmed"
+                        );
+                    }
+                    Ok(result)
+                }
+            })
+            .await?;
+        Ok(DeferredRelease {
+            publication,
+            deferred_future: deferred_future.load(Ordering::Relaxed),
+        })
     }
 
     async fn bind_workspace(

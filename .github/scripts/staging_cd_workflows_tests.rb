@@ -115,7 +115,10 @@ class StagingWorkflowTest < Minitest::Test
         const cancelled = () => false;
         const cases = JSON.parse(process.argv[1]);
         for (const [name, needs, expected] of cases) {
-          if (Boolean(#{expression}) !== expected) throw new Error(name);
+          for (const hold of ['', 'false', 'true']) {
+            const vars = {CMA_STAGING_AM_PROMOTION_HOLD: hold};
+            if (Boolean(#{expression}) !== (hold !== 'true' && expected)) throw new Error(name + ' hold=' + hold);
+          }
         }
       JS
       inputs = cases.map do |name, am, result, outputs, expected|
@@ -131,6 +134,16 @@ class StagingWorkflowTest < Minitest::Test
       assert status.success?, output
     end
     refute_includes jobs.fetch('promote_contract').fetch('needs'), 'promote_am'
+  end
+
+  def test_am_promotion_hold_covers_only_the_jobs_that_roll_am
+    jobs = workflow('staging-cd').fetch('jobs')
+    guard = "vars.CMA_STAGING_AM_PROMOTION_HOLD != 'true' &&"
+    guarded = jobs.select { |_, job| job.fetch('if', '').include?(guard) }.keys
+    assert_equal %w[promote_am promote_contract promote_runtime promote_runtime_omarchy], guarded.sort
+    flag = '${{ vars.CMA_STAGING_AM_PROMOTION_HOLD }}'
+    assert_equal flag, jobs.fetch('recheck').fetch('steps').last.dig('env', 'CMA_STAGING_AM_PROMOTION_HOLD')
+    assert_equal flag, workflow('staging-cd-catch-up').dig('env', 'CMA_STAGING_AM_PROMOTION_HOLD')
   end
 
   def test_omarchy_releases_check_pinned_signing_keys_before_any_build_work

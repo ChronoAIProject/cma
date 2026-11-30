@@ -1,4 +1,5 @@
 import type { SandboxResourceAvailability } from './sandboxInput';
+import type { PrepareComputerReview } from './environment/ComputerRecoveryActions';
 import { ComputerScreen } from './environment/ComputerScreen';
 import { ComputerLifecycleNotice } from './environment/ComputerLifecycleNotice';
 import { screenApplication } from './screenOperations';
@@ -23,6 +24,7 @@ import {
   EnvironmentAvailability,
   FileAvailability,
   FeatureAvailability,
+  showScreenReconnect,
   useAgentEnvironment,
 } from './environment/availability';
 import {
@@ -60,6 +62,7 @@ export function AgentSidePanel({
   resourceAvailability,
   canManageSandbox = false,
   fullscreenFallback,
+  onPrepareComputerReview,
 }: {
   readonly canManageSandbox?: boolean;
   readonly onStopForControl?: () => Promise<void>;
@@ -81,6 +84,7 @@ export function AgentSidePanel({
   readonly observation?: AgentComputerObservation;
   readonly viewerId?: string;
   readonly fullscreenFallback?: ComputerFullscreenFallback;
+  readonly onPrepareComputerReview?: PrepareComputerReview;
 }) {
   const client = useCmaClient();
   const filesOpen = panel === 'files';
@@ -109,6 +113,8 @@ export function AgentSidePanel({
     computerOpen && !lifecycleHeld,
     subject,
     runtimeVersion,
+    !shared && onPrepareComputerReview !== undefined,
+    observation?.scope.authEpoch,
   );
   const lifecycleNotice = lifecycleHeld ? (
     <ComputerLifecycleNotice
@@ -332,9 +338,7 @@ export function AgentSidePanel({
           <div className="agent-computer__actions">
             {panel === 'browser' &&
             !lifecycleHeld &&
-            ((!shared && detail?.desktop === true) ||
-              !features ||
-              ['available', 'temporarily_unavailable'].includes(features.browser.state)) ? (
+            ((!shared && detail?.desktop === true) || showScreenReconnect(features?.browser)) ? (
               <Button
                 size="sm"
                 icon={<IconRefreshOutline14 />}
@@ -399,6 +403,7 @@ export function AgentSidePanel({
               preserveListing={preserveListing}
               client={client.files}
               agentId={agentId}
+              viewerId={subject}
               readOnly={!mayWrite}
               onClose={onClose}
               onAccessChanged={accessChanged}
@@ -463,6 +468,8 @@ export function AgentSidePanel({
         >
           {lifecycleNotice}
           <ComputerScreen
+            onPrepareComputerReview={onPrepareComputerReview}
+            authEpoch={currentObservation?.scope.authEpoch}
             onReturnToConversation={onReturnToConversation}
             agentId={agentId}
             detail={detail}

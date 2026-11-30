@@ -349,6 +349,18 @@ pub trait AgentWorkerStore: Send + Sync {
             .map_err(Into::into)
     }
 
+    /// Claim only the original, still-due Workspace wait after known-abort exhaustion.
+    async fn retry_workspace_wait_claim(
+        &self,
+        _id: &AgentId,
+        _holder: &str,
+        _now: String,
+        _lease_expires_at: String,
+        _revision: u64,
+    ) -> Result<Option<Agent>, AgentWorkClaimError> {
+        Ok(None)
+    }
+
     /// Publish a skill result under the captured parent environment. Unsupported
     /// stores must refuse rather than discard the parent authority.
     async fn commit_agent_skill_result(
