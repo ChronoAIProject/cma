@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { DocumentPage, DocumentsClient, DocumentView } from '../api/documents';
 import { DocumentRegistry } from './DocumentRegistry';
@@ -29,10 +29,36 @@ function client(
 const advance = async (milliseconds = 0) => {
   await act(() => vi.advanceTimersByTimeAsync(milliseconds));
 };
+const PERSONAL_EMPTY_TITLE = 'A place for your next idea';
+const PERSONAL_EMPTY_DESCRIPTION = 'Create a document, or save something your Agent makes.';
+const SHARED_EMPTY_TITLE = 'No documents have been shared with you yet';
+const SHARED_EMPTY_DESCRIPTION =
+  'When another owner shares a document with your account, it appears here.';
+const SEARCH_EMPTY_TITLE = 'No matching documents';
+const SEARCH_EMPTY_DESCRIPTION = 'Try a different title or search term.';
+
 const scopes = [
-  { scope: 'all', label: 'All', heading: 'Your library' },
-  { scope: 'owned', label: 'Yours', heading: 'Your library' },
-  { scope: 'shared', label: 'Shared with you', heading: 'Shared documents' },
+  {
+    scope: 'all',
+    label: 'All',
+    heading: 'Your library',
+    emptyTitle: PERSONAL_EMPTY_TITLE,
+    emptyDescription: PERSONAL_EMPTY_DESCRIPTION,
+  },
+  {
+    scope: 'owned',
+    label: 'Yours',
+    heading: 'Your library',
+    emptyTitle: PERSONAL_EMPTY_TITLE,
+    emptyDescription: PERSONAL_EMPTY_DESCRIPTION,
+  },
+  {
+    scope: 'shared',
+    label: 'Shared with you',
+    heading: 'Shared documents',
+    emptyTitle: SHARED_EMPTY_TITLE,
+    emptyDescription: SHARED_EMPTY_DESCRIPTION,
+  },
 ] as const;
 
 beforeEach(() => vi.useFakeTimers());
@@ -60,7 +86,7 @@ const mount = (api: DocumentsClient) =>
 for (const populated of [false, true]) {
   it.each(scopes)(
     `keeps normal $scope results for whitespace (populated=${String(populated)})`,
-    async ({ scope, label, heading }) => {
+    async ({ scope, label, heading, emptyTitle, emptyDescription }) => {
       const item = document('a', 'Retained document');
       const api = client(
         vi
@@ -81,10 +107,18 @@ for (const populated of [false, true]) {
           value.replaceAll('\r', '').replaceAll('\n', ''),
         );
         expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(heading);
-        expect(screen.queryByText('No matching documents')).not.toBeInTheDocument();
-        if (populated)
+        expect(screen.queryByText(SEARCH_EMPTY_TITLE)).not.toBeInTheDocument();
+        if (populated) {
           expect(screen.getByRole('link', { name: /Retained document/ })).toBeVisible();
-        else expect(screen.getByText('A place for your next idea')).toBeVisible();
+          expect(screen.queryByText(emptyTitle)).not.toBeInTheDocument();
+        } else {
+          expect(screen.getByText(emptyTitle)).toBeVisible();
+          expect(screen.getByText(emptyDescription)).toBeVisible();
+          if (scope === 'shared') {
+            expect(screen.queryByText(PERSONAL_EMPTY_TITLE)).not.toBeInTheDocument();
+            expect(screen.queryByText(PERSONAL_EMPTY_DESCRIPTION)).not.toBeInTheDocument();
+          }
+        }
         expect(api.list).toHaveBeenCalledTimes(calls);
         expect(api.list).toHaveBeenLastCalledWith(
           expect.objectContaining({ scope, q: undefined, cursor: undefined }),
@@ -244,4 +278,118 @@ it('keeps an empty-query failure and Retry visible through equivalent whitespace
   );
   expect(screen.getByRole('link', { name: /Recovered document/ })).toBeVisible();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it.each(scopes)(
+  'renders scope-specific heading, empty copy, and guidance for $scope without a query',
+  async ({ scope, label, heading, emptyTitle, emptyDescription }) => {
+    const api = client();
+    const { container } = mount(api);
+    await advance();
+    if (scope !== 'all') {
+      fireEvent.click(screen.getByRole('button', { name: label }));
+      await advance();
+    }
+    expect(screen.getByRole('button', { name: label })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(heading);
+    const empty = container.querySelector('.documents-page__empty');
+    expect(empty).not.toBeNull();
+    expect(within(empty as HTMLElement).getByText(emptyTitle)).toBeVisible();
+    expect(within(empty as HTMLElement).getByText(emptyDescription)).toBeVisible();
+    expect(within(empty as HTMLElement).queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByText(SEARCH_EMPTY_TITLE)).not.toBeInTheDocument();
+    expect(screen.queryByText(SEARCH_EMPTY_DESCRIPTION)).not.toBeInTheDocument();
+    if (scope === 'shared') {
+      expect(screen.queryByText(PERSONAL_EMPTY_TITLE)).not.toBeInTheDocument();
+      expect(screen.queryByText(PERSONAL_EMPTY_DESCRIPTION)).not.toBeInTheDocument();
+    } else {
+      expect(screen.queryByText(SHARED_EMPTY_TITLE)).not.toBeInTheDocument();
+      expect(screen.queryByText(SHARED_EMPTY_DESCRIPTION)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Blank document/ })).toBeVisible();
+    }
+    expect(screen.getByRole('button', { name: 'New document' })).toBeVisible();
+  },
+);
+
+it.each(scopes)(
+  'renders query-specific empty copy for $scope with a search query and restores scope copy on clear',
+  async ({ scope, label, heading, emptyTitle, emptyDescription }) => {
+    const api = client();
+    mount(api);
+    await advance();
+    if (scope !== 'all') {
+      fireEvent.click(screen.getByRole('button', { name: label }));
+      await advance();
+    }
+    change('quarterly roadmap');
+    await advance(200);
+    expect(api.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scope, q: 'quarterly roadmap', cursor: undefined }),
+    );
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Search results');
+    expect(screen.getByText(SEARCH_EMPTY_TITLE)).toBeVisible();
+    expect(screen.getByText(SEARCH_EMPTY_DESCRIPTION)).toBeVisible();
+    expect(screen.queryByText(PERSONAL_EMPTY_TITLE)).not.toBeInTheDocument();
+    expect(screen.queryByText(PERSONAL_EMPTY_DESCRIPTION)).not.toBeInTheDocument();
+    expect(screen.queryByText(SHARED_EMPTY_TITLE)).not.toBeInTheDocument();
+    expect(screen.queryByText(SHARED_EMPTY_DESCRIPTION)).not.toBeInTheDocument();
+    change('');
+    await advance();
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(heading);
+    expect(screen.getByText(emptyTitle)).toBeVisible();
+    expect(screen.getByText(emptyDescription)).toBeVisible();
+    expect(screen.queryByText(SEARCH_EMPTY_TITLE)).not.toBeInTheDocument();
+  },
+);
+
+it('updates empty-state guidance cleanly across Yours and Shared with you scope transitions', async () => {
+  const api = client();
+  mount(api);
+  await advance();
+  fireEvent.click(screen.getByRole('button', { name: 'Shared with you' }));
+  await advance();
+  expect(screen.getByRole('button', { name: 'Shared with you' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Shared documents');
+  expect(screen.getByText(SHARED_EMPTY_TITLE)).toBeVisible();
+  expect(screen.getByText(SHARED_EMPTY_DESCRIPTION)).toBeVisible();
+  expect(screen.queryByText(PERSONAL_EMPTY_TITLE)).not.toBeInTheDocument();
+  expect(screen.queryByText(PERSONAL_EMPTY_DESCRIPTION)).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Yours' }));
+  await advance();
+  expect(screen.getByRole('button', { name: 'Yours' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Your library');
+  expect(screen.getByText(PERSONAL_EMPTY_TITLE)).toBeVisible();
+  expect(screen.getByText(PERSONAL_EMPTY_DESCRIPTION)).toBeVisible();
+  expect(screen.queryByText(SHARED_EMPTY_TITLE)).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Shared with you' }));
+  await advance();
+  expect(screen.getByRole('button', { name: 'Shared with you' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Shared documents');
+  expect(screen.getByText(SHARED_EMPTY_TITLE)).toBeVisible();
+  expect(screen.getByText(SHARED_EMPTY_DESCRIPTION)).toBeVisible();
+  expect(screen.queryByText(PERSONAL_EMPTY_TITLE)).not.toBeInTheDocument();
+});
+
+it('suppresses shared empty-state copy when loading Shared with you fails', async () => {
+  const api = client();
+  mount(api);
+  await advance();
+  api.list.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  fireEvent.click(screen.getByRole('button', { name: 'Shared with you' }));
+  await advance();
+  expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Shared documents');
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Couldn’t load Artifacts. Check your connection and try again.',
+  );
+  expect(screen.queryByText(SHARED_EMPTY_TITLE)).not.toBeInTheDocument();
+  expect(screen.queryByText(PERSONAL_EMPTY_TITLE)).not.toBeInTheDocument();
+  expect(screen.queryByText(SEARCH_EMPTY_TITLE)).not.toBeInTheDocument();
 });
