@@ -95,7 +95,7 @@ export function ConsoleContent({
     shared,
     personalAgentId,
     fileDownload,
-  } = useConsoleAgentAccess(client, selectedAgent, user.id, authEpoch);
+  } = useConsoleAgentAccess(client, selectedAgent, user.id, authEpoch, onNavigate, visible);
   const accessUncertain = useIdentityUncertain() || agentAccessUncertain;
   const selectedRetired = personalAgentId && !accessUncertain ? observedRetired : undefined;
   const onAgentIntent = useNavigationOpeningPreparation(client, user.id, navigationScope === '');
