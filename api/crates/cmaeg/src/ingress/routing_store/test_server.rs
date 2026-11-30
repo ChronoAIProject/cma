@@ -42,6 +42,8 @@ pub struct Memory {
     pub unavailable_reads: AtomicUsize,
     pub unavailable_read_id: Mutex<Option<String>>,
     pub hidden_reads: Mutex<Option<(String, usize)>>,
+    pub interaction_reads: Mutex<BTreeMap<String, usize>>,
+    pub flow_reads: Mutex<BTreeMap<String, usize>>,
     pub writes: AtomicUsize,
     pub delay_ms: AtomicUsize,
 }
@@ -83,6 +85,8 @@ impl Server {
             unavailable_reads: AtomicUsize::new(0),
             unavailable_read_id: Mutex::new(None),
             hidden_reads: Mutex::new(None),
+            interaction_reads: Mutex::new(BTreeMap::new()),
+            flow_reads: Mutex::new(BTreeMap::new()),
             writes: AtomicUsize::new(0),
             delay_ms: AtomicUsize::new(0),
         });
@@ -228,6 +232,12 @@ async fn write(
 }
 async fn read(State(state): State<Arc<Memory>>, Path(id): Path<String>) -> Response {
     delay(&state).await;
+    *state
+        .interaction_reads
+        .lock()
+        .unwrap()
+        .entry(id.clone())
+        .or_default() += 1;
     let hidden = {
         let mut hidden = state.hidden_reads.lock().unwrap();
         hidden.as_mut().is_some_and(|(key, remaining)| {
