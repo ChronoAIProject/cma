@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use super::{durability::majority_collection, sandbox_mongo::is_duplicate_key};
 
 mod dependencies;
+mod mutation_mode;
+pub(crate) use mutation_mode::MutationMode;
 
 const COLLECTION: &str = "native_cold_pool_retirements";
 const VERSION: i64 = 1;
@@ -137,13 +139,18 @@ impl MongoColdPoolRetirements {
         &self,
         lease: &SweepLease,
         limit: i64,
+        mode: &MutationMode,
     ) -> Result<Vec<NativePoolBinding>, StoreError> {
+        let Some(mut filter) = mode.due_filter() else {
+            return Ok(Vec::new());
+        };
+        filter.extend(doc! {
+            "_id.deployment": &self.deployment,
+            "phase": {"$ne":"complete"}, "due_at": {"$lte":lease.lease_started_at},
+        });
         let mut cursor = self
             .rows
-            .find(doc! {
-                "_id.deployment": &self.deployment, "_id.pool_uid": {"$exists":true},
-                "phase": {"$ne":"complete"}, "due_at": {"$lte":lease.lease_started_at},
-            })
+            .find(filter)
             .sort(doc! {"due_at":1,"_id":1})
             .limit(limit)
             .await

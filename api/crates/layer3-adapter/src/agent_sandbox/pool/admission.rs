@@ -58,14 +58,14 @@ impl AgentSandboxPools {
     pub(super) async fn close_admission(&self, binding: &NativePoolBinding) -> Result<bool> {
         match &self.admission {
             Some(admission) => admission.close_for_retirement(binding).await,
-            None => Ok(true),
+            None => Ok(false),
         }
     }
 
     pub(super) async fn retirement_admitted(&self, binding: &NativePoolBinding) -> Result<bool> {
         match &self.admission {
             Some(admission) => admission.retirement_closed(binding).await,
-            None => Ok(true),
+            None => Ok(false),
         }
     }
 

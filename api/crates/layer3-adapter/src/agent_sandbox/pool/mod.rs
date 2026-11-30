@@ -52,7 +52,8 @@ pub use admission::{NativePoolAdmissionFence, NativePoolAllocation};
 pub use cleanup::{NativePoolCleanup, NativePoolMember};
 pub use cold_retirement::ColdPoolHold;
 pub use control::{
-    NativePoolControl, NativePoolDrain, NativePoolDrainStatus, NativePoolRetirement,
+    ColdPoolMutationGuard, NativePoolControl, NativePoolDrain, NativePoolDrainStatus,
+    NativePoolRetirement,
 };
 pub use home_origin::NativePoolHomeOrigin;
 pub use management::NativePoolConfiguration;
