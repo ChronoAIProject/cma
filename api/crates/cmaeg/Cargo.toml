@@ -6,6 +6,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+test-support = []
+
 [dependencies]
 cma-runtime-policy = { workspace = true }
 cma-service-migrations = { path = "../cma-service-migrations" }
