@@ -4,9 +4,9 @@ pub(crate) use crate::mutation_ledger::ProcessFilter;
 pub(crate) use ticket::{finish, Ticket};
 
 use crate::config::RuntimeConfig;
-use crate::failure::Result;
+use crate::failure::{Result, RuntimeError};
 use crate::mutation_journal::{self as v1, Operation, Record, Status};
-use crate::mutation_ledger::Ledger;
+use crate::mutation_ledger::{Fenced, Ledger, MutationPermit};
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
 
@@ -75,6 +75,36 @@ impl Store {
             retirement.require_ready().await?;
         }
         Ok(())
+    }
+
+    /// Current wire mutations require a verified persistent home and an indexed ledger.
+    pub(crate) fn mutation_ledger(&self) -> Result<&Ledger> {
+        self.verify()?;
+        let ledger = self.ledger.as_deref().ok_or_else(|| {
+            RuntimeError::unavailable(
+                "runtime_mutation_ledger_required",
+                "fenced runtime mutation requires a published indexed ledger",
+            )
+        })?;
+        require_bound_home(&self.config)?;
+        Ok(ledger)
+    }
+
+    /// Publish a short synchronous effect on the ledger writer, serialized with
+    /// fence changes. Callers hold the runtime operation gate across this call.
+    pub(crate) async fn publish_mutation<T: Send + 'static>(
+        &self,
+        permit: &MutationPermit,
+        publish: impl FnOnce() -> Result<T> + Send + 'static,
+    ) -> Fenced<T> {
+        self.require_serving().await?;
+        let config = self.config.clone();
+        self.mutation_ledger()?
+            .publish_mutation(permit, move || {
+                require_bound_home(&config)?;
+                publish()
+            })
+            .await
     }
     pub(crate) async fn admit(&self, fence: u64, operations: &[Operation]) -> Result<()> {
         self.authorize_retirement(operations).await?;
@@ -275,4 +305,14 @@ impl Store {
         }
         Ok(())
     }
+}
+
+fn require_bound_home(config: &RuntimeConfig) -> Result<()> {
+    crate::persistent_home::verify(config)?.ok_or_else(|| {
+        RuntimeError::rejected(
+            "runtime_mutation_home_required",
+            "fenced runtime mutation requires a bound persistent home",
+        )
+    })?;
+    Ok(())
 }
