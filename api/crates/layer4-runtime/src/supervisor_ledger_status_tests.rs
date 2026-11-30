@@ -155,19 +155,32 @@ async fn observation_is_negotiated_read_only_and_does_not_wait_for_the_effect_ga
             }
         );
         let bytes = response.bytes().await.unwrap();
-        if let Some(observation) =
-            RuntimeLedgerObservation::decode(&bytes, &fixture.request()).unwrap()
-        {
-            assert!(supported);
+        if supported {
+            let observation = RuntimeLedgerObservation::decode(&bytes, &fixture.request())
+                .expect("expected a contract-4 ledger observation");
             let RuntimeLedgerStatus::Indexed { counters } = observation.ledger else {
                 panic!("expected indexed counters")
             };
             assert_eq!(counters.operations, 0);
             assert_eq!(counters.maximum_bytes, 1024 * 1024 * 1024);
-            assert_eq!(counters.emergency_remaining_bytes, 16 * 1024 * 1024);
-            assert_eq!(counters.normal_outstanding_limit, 1024);
+            assert!(counters.allocated_bytes > 0);
+            assert_eq!(counters.receipt_scopes, 0);
+            assert_eq!(counters.terminal, 0);
+            assert_eq!(counters.max_terminal_per_scope, 0);
+            assert_eq!(counters.admitted, 0);
+            assert_eq!(counters.started, 0);
+            assert_eq!(counters.indeterminate, 0);
+            assert_eq!(
+                layer3_adapter::RuntimeLedgerCounters::TERMINAL_RETENTION_PER_SCOPE,
+                256
+            );
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(value["runtime_contract"], "4");
+            for removed in ["emergency_remaining_bytes", "normal_outstanding_limit"] {
+                assert!(value["ledger"]["counters"].get(removed).is_none());
+            }
         } else {
-            assert!(!supported);
+            assert!(RuntimeLedgerObservation::decode(&bytes, &fixture.request()).is_err());
             if let Some(original) = &baseline {
                 assert_eq!(original, &bytes);
             } else {
