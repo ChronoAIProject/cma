@@ -90,7 +90,7 @@ pub(crate) async fn serve(
         (*state.records).clone(),
         state.master_keys.clone(),
     ));
-    let _probes = state.readiness.start_probes(records, replicas.enabled);
+    let _probes = state.readiness.start_probes(records);
     let tracker = turns::TurnTracker::new(state.readiness.clone());
     let drain_control = crate::replicas::drain::Control::new(
         state.master_keys.clone(),
