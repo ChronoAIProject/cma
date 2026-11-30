@@ -1,4 +1,4 @@
-"""Check first-attempt asset availability at the edge during Web prepare."""
+"""Check first-attempt Web asset availability at the edge."""
 
 import argparse
 from collections import Counter
@@ -144,6 +144,41 @@ def watch_prepare(origin, incumbent, prepare, *, incumbent_sha256, prepare_sha25
                     "settle_ns": settle_ns, "in_window_starts": in_window_starts})
 
 
+def verify_prepared(origin, catalog, *, catalog_sha256, deadline, record, fetch=read):
+    """Prove the complete union on an already-serving prepare image.
+
+    The caller owns the deployment, cohort and admission fences. This sweep
+    records only current availability and makes no claim about past overlap.
+    """
+    require(math.isfinite(deadline), "Web prepare availability needs a finite deadline")
+    started_at = time.monotonic()
+    validate_catalog(catalog, catalog_sha256)
+    counts = Counter()
+    passed = False
+    try:
+        remaining(deadline)
+        attempt = partial(probe, origin, deadline=deadline, fetch=fetch, started=Event())
+        with ThreadPoolExecutor(max_workers=8) as requests:
+            futures = [requests.submit(attempt, entry) for entry in catalog.items()]
+            for future in as_completed(futures):
+                row = future.result()
+                if row is None:
+                    continue
+                counts["attempts"] += 1
+                counts["failures"] += row["result"] != "ok"
+                counts["http_404"] += row.get("status") == 404
+                counts["http_503"] += row.get("status") == 503
+                record(row | {"type": "asset", "phase": "prepared"})
+        remaining(deadline)
+        require(counts["attempts"] == len(catalog) and not counts["failures"],
+                "Web prepared asset availability failed")
+        passed = True
+    finally:
+        record({"type": "result", "phase": "prepared", "passed": passed,
+                "expected": len(catalog), "elapsed_ms": round((time.monotonic() - started_at) * 1000),
+                **{key: counts[key] for key in ("attempts", "failures", "http_404", "http_503")}})
+
+
 def read_catalog(path):
     with path.open("rb") as stream:
         payload = stream.read(CATALOG_LIMIT + 1)
@@ -161,9 +196,9 @@ def main():
     parser.add_argument("--ready-file", type=Path, required=True,
                         help="Created by this check when overlap sampling starts. Submit prepare after it appears.")
     parser.add_argument("--submit-file", type=Path, required=True,
-                        help="Create immediately before submitting the prepare mutation.")
+                        help="Write the Unix nanosecond timestamp immediately before the prepare mutation.")
     parser.add_argument("--settled-file", type=Path, required=True,
-                        help="Atomically write 'prepared' after verifying prepare is serving and stock has withdrawn. "
+                        help="Atomically write 'prepared <Unix nanoseconds>' after verifying prepare is serving and stock has withdrawn. "
                              "Write 'rollback' when the rollout is recovered instead.")
     parser.add_argument("--evidence", type=Path, required=True, help="New first-attempt JSONL journal")
     parser.add_argument("--seconds", type=int, required=True, help="Total stock, overlap and prepare time budget")
@@ -174,9 +209,15 @@ def main():
         args.ready_file.touch(exist_ok=False)
         while not args.settled_file.is_file():
             time.sleep(min(0.1, remaining(deadline)))
+        # Filesystem timestamps can precede these operations on filesystems
+        # with a coarse timestamp clock. Use the operator's recorded boundaries.
         with args.settled_file.open("r", encoding="utf-8") as status:
-            require(status.read(16).strip() == "prepared", "Web prepare rollout did not settle")
-        return args.submit_file.stat().st_mtime_ns, args.settled_file.stat().st_mtime_ns
+            settled = status.read(64).strip()
+        require(matches(r"prepared [0-9]{1,20}", settled), "Web prepare rollout did not settle")
+        with args.submit_file.open("r", encoding="utf-8") as submit:
+            submitted = submit.read(64).strip()
+        require(matches(r"[0-9]{1,20}", submitted), "Web prepare submit timestamp is malformed")
+        return int(submitted), int(settled.split()[1])
 
     try:
         handoffs = (args.ready_file, args.submit_file, args.settled_file)

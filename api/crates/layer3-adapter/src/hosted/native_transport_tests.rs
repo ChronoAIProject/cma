@@ -44,6 +44,7 @@ enum Mode {
 
 #[derive(Default)]
 struct State {
+    desktop_readiness: std::sync::Mutex<&'static str>,
     replaced: AtomicBool,
     wrong_owner: AtomicBool,
     restarted: AtomicBool,
@@ -155,6 +156,7 @@ impl Fixture {
                 template_network_policy: None,
                 template_fs_group_change_policy: None,
                 native_claim_guard_enabled: false,
+                native_resume_placement_enabled: false,
                 runtime_startup_breaker_enabled: false,
                 control_key: "fixture".repeat(8),
             },

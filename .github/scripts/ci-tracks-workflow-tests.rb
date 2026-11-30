@@ -348,7 +348,10 @@ mutations = [
 flaky_steps = ->(d) { d['ci-rust']['jobs']['mongo-shards']['steps'] }
 flaky_step = ->(d, id) { flaky_steps.call(d).find { |s| s['id'] == id || s['name'] == id } }
 retain_step = 'Retain the flaky test record for the tracking issue'
+sdk_dependencies = "Install the Web SDK's locked dependencies"
 [->(d) { flaky_step.call(d, 'flaky-retry')['if'] = "github.event_name != 'push'" },
+ ->(d) { flaky_steps.call(d).delete(flaky_step.call(d, sdk_dependencies)) },
+ ->(d) { flaky_step.call(d, sdk_dependencies)['if'] = "matrix.shard != 'isolated'" },
  ->(d) { flaky_step.call(d, 'flaky-retry')['if'] = "github.event_name == 'merge_group'" },
  ->(d) { flaky_step.call(d, 'flaky-retry')['if'] = "github.event_name == 'merge_group' || github.event_name == 'pull_request'" },
  ->(d) { flaky_step.call(d, 'flaky-retry').delete('if') },

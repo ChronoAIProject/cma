@@ -44,6 +44,26 @@ async function toPresentation(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('Trigger publisher flow', () => {
+  it('focuses the invalid title and exposes its error until it is corrected', async () => {
+    const user = userEvent.setup();
+    const { client } = publisherFixture();
+    render(<RoutedPublisher client={client} />);
+    await toPresentation(user);
+    const title = screen.getByRole('textbox', { name: 'title' });
+
+    await next(user);
+    expect(title).toHaveFocus();
+    expect(title).toHaveAttribute('aria-invalid', 'true');
+    expect(title).toHaveAccessibleDescription('Enter a title of 1 to 120 bytes.');
+
+    await next(user);
+    expect(title).toHaveFocus();
+    await user.keyboard('Project notes');
+    expect(title).toHaveValue('Project notes');
+    expect(title).toHaveAttribute('aria-invalid', 'false');
+    expect(title).not.toHaveAccessibleDescription();
+  });
+
   it('opens embed code from a saved published trigger and returns directly after adding a source', async () => {
     const user = userEvent.setup();
     const document = { ...published, placements: [] };
@@ -351,5 +371,58 @@ describe('Trigger publisher flow', () => {
     const calls = vi.mocked(test.client.triggers.retire).mock.calls;
     expect(calls[0]?.[1].idempotencyKey).toBe(calls[1]?.[1].idempotencyKey);
     expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
+  });
+
+  it('exposes aria-current="step" and current-step text exclusively on the active wizard step', async () => {
+    const user = userEvent.setup();
+    const { client } = publisherFixture();
+    render(<RoutedPublisher client={client} />);
+    await screen.findByRole('heading', { name: 'What it opens' });
+
+    const expectedNames = [
+      'What it opens',
+      'When someone clicks again',
+      'What it says',
+      'Where it lives',
+      'Publish',
+    ];
+    const expectCurrentStep = (activeIndex: number) => {
+      const list = screen.getByRole('list', { name: 'Publishing steps' });
+      const items = within(list).getAllByRole('listitem');
+      expect(items).toHaveLength(expectedNames.length);
+      items.forEach((item, index) => {
+        if (index === activeIndex) {
+          expect(item).toHaveAttribute('aria-current', 'step');
+          expect(item).toHaveTextContent(
+            `${String(index + 1)}${expectedNames[index]!} (current step)`,
+          );
+        } else {
+          expect(item).not.toHaveAttribute('aria-current');
+          expect(item).not.toHaveTextContent('current step');
+        }
+      });
+      expect(
+        screen.getByRole('heading', { level: 2, name: expectedNames[activeIndex]! }),
+      ).toBeVisible();
+    };
+
+    expectCurrentStep(0);
+    await next(user);
+    expectCurrentStep(1);
+    await next(user);
+    expectCurrentStep(2);
+    // Validation failure keeps the active step indicator on step 3.
+    await next(user);
+    expectCurrentStep(2);
+    await user.type(screen.getByRole('textbox', { name: 'title' }), 'Wizard step check');
+    await next(user);
+    expectCurrentStep(3);
+    await next(user);
+    expectCurrentStep(4);
+
+    for (let index = 3; index >= 0; index -= 1) {
+      await user.click(screen.getByRole('button', { name: 'Back' }));
+      expectCurrentStep(index);
+    }
   });
 });

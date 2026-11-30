@@ -23,6 +23,7 @@ import {
   type DraftAttachment,
   type UploadAttachment,
 } from './attachments';
+import type { MessageMediaAccess } from './mediaSources';
 import { useComposerAttachments } from './useComposerAttachments';
 import { useComposerResize } from './useComposerResize';
 import { ComposerAttachmentPicker, ComposerAttachments } from './ComposerAttachments';
@@ -31,12 +32,11 @@ import { commandRefusal, type SessionCommand } from './slashCommands';
 import { SteeringModePicker, type SteeringMode } from './SteeringMode';
 import './Composer.css';
 import type { ResponseControlAvailability } from './controlReadiness';
-import { ResponseStop, useResponseStop } from './ResponseStop';
+import { ResponseStop, useResponseStop, type ResponseStopState } from './ResponseStop';
 import {
   ComposerSuggestionEditor,
   type ComposerSuggestionEditorHandle,
 } from './ComposerSuggestionEditor';
-
 interface ComposerProps {
   readonly editorRef?: React.RefObject<ComposerSuggestionEditorHandle | null>;
   readonly suggestionScope?: string;
@@ -54,6 +54,7 @@ interface ComposerProps {
   readonly starting?: boolean;
   readonly controlsUnavailable?: boolean;
   readonly responseControls?: ResponseControlAvailability;
+  readonly responseStopState?: ResponseStopState;
   readonly requestPending?: boolean;
   readonly inputCoolingDown?: boolean;
   readonly acceptedMessage?: string;
@@ -63,6 +64,7 @@ interface ComposerProps {
   readonly busy: boolean;
   readonly quickMessages?: readonly TriggerQuickMessage[];
   readonly uploadAttachment?: UploadAttachment;
+  readonly attachmentMedia?: MessageMediaAccess;
   readonly firstTextSend?: FirstTextSend;
   readonly onSend: (
     content: string,
@@ -73,7 +75,6 @@ interface ComposerProps {
   /** The interrupt request is pending; the active turn remains server-authoritative. */
   readonly stopping?: boolean;
 }
-
 export function Composer({
   editorRef,
   suggestionScope,
@@ -91,6 +92,7 @@ export function Composer({
   starting = false,
   controlsUnavailable = false,
   responseControls,
+  responseStopState,
   requestPending = false,
   inputCoolingDown = false,
   acceptedMessage,
@@ -100,6 +102,7 @@ export function Composer({
   busy,
   quickMessages = [],
   uploadAttachment,
+  attachmentMedia,
   firstTextSend,
   onSend,
   onStop,
@@ -128,6 +131,7 @@ export function Composer({
     availability: responseControls ?? (controlsUnavailable ? 'unbound' : 'available'),
     busy,
     stopping,
+    state: responseStopState,
     onStop,
   });
   const noticeId = useId();
@@ -222,7 +226,12 @@ export function Composer({
       inputRef.current?.focus({ preventScroll: true });
   }, [usable]);
 
-  useComposerResize(inputRef, visibleContent);
+  const inputPlaceholder = preparing
+    ? 'Message Agent'
+    : running && queueWhileRunning
+      ? "Add a follow-up — it'll be queued while the agent works"
+      : placeholder(status, onRestart !== undefined);
+  useComposerResize(inputRef, visibleContent || inputPlaceholder);
   const submit = (quickMessage?: string) => {
     const message = quickMessage ?? messageContent;
     const prepare = quickMessage === undefined && canPrepareFirstSend;
@@ -375,6 +384,7 @@ export function Composer({
         <div className="agent-composer__box">
           <ComposerAttachments
             {...attachments}
+            attachmentMedia={attachmentMedia}
             items={visibleAttachments}
             enabled={attachmentEnabled && uploadAttachment !== undefined}
             locked={submitting || requestPending}
@@ -391,13 +401,7 @@ export function Composer({
             aria-expanded={commands.open}
             aria-controls={commands.open ? commands.id : undefined}
             aria-activedescendant={commands.activeId}
-            placeholder={
-              preparing
-                ? 'Message Agent'
-                : running && queueWhileRunning
-                  ? "Add a follow-up — it'll be queued while the agent works"
-                  : placeholder(status, onRestart !== undefined)
-            }
+            placeholder={inputPlaceholder}
             onChange={(event) => {
               firstTextSend?.cancel();
               editorRef?.current?.discardUndo();

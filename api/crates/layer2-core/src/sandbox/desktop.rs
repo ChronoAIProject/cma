@@ -27,6 +27,8 @@ pub enum DesktopError {
     Unavailable,
     #[error("this Sandbox desktop is already connected")]
     Busy,
+    #[error("the desktop display is starting")]
+    Starting,
     #[error("desktop runtime could not be reached")]
     RuntimeUnavailable,
     #[error(
@@ -104,6 +106,16 @@ impl DesktopConnection {
     }
 }
 
+pub fn has_desktop(agent: &super::Agent, sandbox: &super::Sandbox) -> bool {
+    !agent.profile.content.isolated_agent
+        && sandbox
+            .profile
+            .content
+            .environment_variables
+            .iter()
+            .any(|variable| variable.name == "CMA_MACHINE_INCLUDED" && variable.value == "1")
+}
+
 impl DesktopService {
     pub fn new(reads: Arc<AgentReadService>, adapter: Arc<dyn SandboxAdapter>) -> Self {
         Self {
@@ -139,6 +151,15 @@ impl DesktopService {
         caller: &Caller,
         id: &AgentId,
     ) -> Result<(SandboxId, RuntimeBinding), DesktopError> {
+        let (sandbox, runtime) = self.authorize_sandbox(caller, id).await?;
+        Ok((sandbox.id, runtime))
+    }
+
+    async fn authorize_sandbox(
+        &self,
+        caller: &Caller,
+        id: &AgentId,
+    ) -> Result<(super::Sandbox, RuntimeBinding), DesktopError> {
         if !caller.authorization.allows(Capability::UseOwnSandboxes) {
             return Err(DesktopError::Unavailable);
         }
@@ -155,28 +176,24 @@ impl DesktopService {
                     | AgentStatus::Working
                     | AgentStatus::WaitingApproval
             )
-            || lineage.agent.profile.content.isolated_agent
-            || !lineage
-                .sandbox
-                .profile
-                .content
-                .environment_variables
-                .iter()
-                .any(|variable| variable.name == "CMA_MACHINE_INCLUDED" && variable.value == "1")
+            || !has_desktop(&lineage.agent, &lineage.sandbox)
         {
             return Err(DesktopError::Unavailable);
         }
         let runtime = lineage
             .sandbox
             .runtime
+            .as_ref()
             .filter(|runtime| !runtime.runtime_id.trim().is_empty())
+            .cloned()
             .ok_or(DesktopError::Unavailable)?;
-        Ok((lineage.sandbox.id, runtime))
+        Ok((lineage.sandbox, runtime))
     }
 
     pub async fn available(&self, caller: &Caller, id: &AgentId) -> Result<(), DesktopError> {
         self.require_protected()?;
-        let (sandbox_id, _) = self.authorize(caller, id).await?;
+        let (sandbox, runtime) = self.authorize_sandbox(caller, id).await?;
+        let sandbox_id = &sandbox.id;
         // Discovery makes the old viewer's outstanding lease observable before
         // a new WebSocket hides its refusal headers. Opening still checks atomically.
         let store = self
@@ -185,7 +202,7 @@ impl DesktopService {
             .map_err(|_| DesktopError::AuthorityUnavailable)?;
         let occupied = tokio::time::timeout(
             Duration::from_secs(3),
-            store.has_open_sandbox_session(&sandbox_id, &crate::now_rfc3339()),
+            store.has_open_sandbox_session(sandbox_id, &crate::now_rfc3339()),
         )
         .await
         .map_err(|_| DesktopError::AuthorityUnavailable)?
@@ -193,7 +210,36 @@ impl DesktopService {
         if occupied {
             return Err(DesktopError::Busy);
         }
-        Ok(())
+        let handle = layer3_adapter::RuntimeHandle::new(runtime.runtime_id.clone());
+        let Some(receiver) = self.adapter.desktop_ownership(&handle) else {
+            return Err(DesktopError::RuntimeUnavailable);
+        };
+        let status_request = runtime.provision_generation.and_then(|generation| {
+            let home = sandbox.lifecycle.home.as_ref()?.attachment()?;
+            Some(layer3_adapter::RuntimeStatusRequest {
+                sandbox_id: sandbox_id.0.clone(),
+                generation,
+                home_identity: home.identity().ok()?,
+            })
+        });
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let readiness = receiver
+                .check_readiness(
+                    &handle,
+                    &sandbox_id.0,
+                    runtime.boot_id.as_deref(),
+                    status_request.as_ref(),
+                )
+                .await;
+            if !matches!(self.authorize(caller, id).await, Ok((id, binding))
+                if &id == sandbox_id && binding == runtime)
+            {
+                return Err(DesktopError::RuntimeUnavailable);
+            }
+            readiness.map_err(DesktopError::adapter)
+        })
+        .await
+        .map_err(|_| DesktopError::RuntimeUnavailable)?
     }
 
     pub async fn still_authorized(
@@ -279,11 +325,12 @@ mod lease_tests;
 
 impl DesktopError {
     fn adapter(error: layer3_adapter::AdapterError) -> Self {
-        if matches!(error, layer3_adapter::AdapterError::DesktopFailed) {
-            return Self::RuntimeFailed;
+        match error {
+            layer3_adapter::AdapterError::DesktopStarting => Self::Starting,
+            layer3_adapter::AdapterError::DesktopFailed => Self::RuntimeFailed,
+            _ => super::RuntimeCapacityError::from_adapter(&error)
+                .map(Self::RuntimeCapacity)
+                .unwrap_or(Self::RuntimeUnavailable),
         }
-        super::RuntimeCapacityError::from_adapter(&error)
-            .map(Self::RuntimeCapacity)
-            .unwrap_or(Self::RuntimeUnavailable)
     }
 }

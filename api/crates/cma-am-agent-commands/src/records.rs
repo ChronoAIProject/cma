@@ -137,6 +137,7 @@ fn guarded_input(record: &AdmittedAgentCommand) -> bool {
 
 pub async fn ensure_indexes(
     collection: &Collection<Document>,
+    review_index: IndexModel,
 ) -> Result<(), layer2_core::StoreError> {
     let definitions = [
         (
@@ -213,6 +214,7 @@ pub async fn ensure_indexes(
             )
             .build(),
     );
+    indexes.push(review_index);
     collection
         .create_indexes(indexes)
         .await

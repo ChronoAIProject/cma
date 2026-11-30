@@ -5,9 +5,13 @@ import { input, read, segment, type CommandOptions } from '../resources.js';
 import {
   controlIdentifier,
   v2CommandStatus,
+  v2ControlReceiptObservation,
+  v2ControlReceiptRequest,
   v2ControlRequest,
   v2ResponseControl,
   v2ResponseControls,
+  type V2ControlReceiptRequest,
+  type V2ResponseControl,
   type V2ResponseControlRequest,
 } from './controls-types.js';
 
@@ -41,25 +45,57 @@ export async function submitControl(
   // Parse to a new object before credential/network IO: caller mutation must
   // not change either the sent body or the receipt comparison after awaiting.
   const intent = v2ControlRequest(input(v2ControlRequest, body));
-  const key = options?.idempotencyKey;
-  let headers: Headers;
+  const result = await read(config, route, v2ResponseControl, {
+    ...options,
+    method: 'POST',
+    body: intent,
+    headers: controlKeyHeaders(options?.idempotencyKey),
+    expectedStatus: 202,
+  });
+  requireOriginalTarget(result, agent, response, intent);
+  return result;
+}
+
+export async function lookupControlReceipt(
+  config: ResolvedConfig,
+  agent: string,
+  response: string,
+  body: V2ControlReceiptRequest,
+  options: CommandOptions,
+) {
+  const route = `${path(agent, response)}/lookup`;
+  const intent = v2ControlReceiptRequest(input(v2ControlReceiptRequest, body));
+  const result = await read(config, route, v2ControlReceiptObservation, {
+    ...options,
+    method: 'POST',
+    body: intent,
+    headers: controlKeyHeaders(options?.idempotencyKey),
+    cache: 'no-store',
+  });
+  if (result.state === 'admitted') requireOriginalTarget(result.control, agent, response, intent);
+  return result;
+}
+
+function controlKeyHeaders(value: string | undefined) {
   try {
-    controlIdentifier(key);
-    headers = new Headers({ 'Idempotency-Key': key });
+    const key = controlIdentifier(value);
+    const headers = new Headers({ 'Idempotency-Key': key });
     if (headers.get('Idempotency-Key') !== key) throw new Error('header normalization changed key');
+    return headers;
   } catch (cause) {
     throw new ValidationError(
       'idempotencyKey must be a retained nonblank header of at most 256 bytes, preserved exactly',
       { cause },
     );
   }
-  const result = await read(config, route, v2ResponseControl, {
-    ...options,
-    method: 'POST',
-    body: intent,
-    headers,
-    expectedStatus: 202,
-  });
+}
+
+function requireOriginalTarget(
+  result: V2ResponseControl,
+  agent: string,
+  response: string,
+  intent: V2ResponseControlRequest,
+) {
   if (
     result.control.receipt.agent_id !== agent ||
     result.target.response_id !== response ||
@@ -67,11 +103,13 @@ export async function submitControl(
     result.expected_agent_revision !== intent.expected_agent_revision
   )
     throw new ProtocolError('control receipt did not match the original target and observation');
-  return result;
 }
 export async function readCommand(config: ResolvedConfig, id: string, options: OperationOptions) {
   input(controlIdentifier, id);
-  const result = await read(config, `/api/v2/commands/${segment(id)}`, v2CommandStatus, options);
+  const result = await read(config, `/api/v2/commands/${segment(id)}`, v2CommandStatus, {
+    ...options,
+    cache: 'no-store',
+  });
   if (result.receipt.command_id !== id)
     throw new ProtocolError('command receipt identity did not match the request');
   return result;

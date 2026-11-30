@@ -9,6 +9,8 @@ pub struct TargetedControlReservation {
     pub target: TargetedResponse,
     /// Fresh internal authorization observation, independent of original intent.
     pub observed_agent_revision: u64,
+    /// Only the Responses v2 Cancel admission may bridge pure output revisions.
+    pub allow_cancel_output_advance: bool,
     pub agent_created_at: String,
     /// Request-local retry scheduling budget shared by inspection and admission.
     /// This does not alter credential authority, fingerprints or persisted receipts.
@@ -44,6 +46,16 @@ impl TargetedControlReservation {
         agent: &Agent,
         parent: &Sandbox,
     ) -> Result<(), CommandLedgerError> {
+        self.validate_current_with_output_advance(agent, parent, false)
+    }
+
+    /// The caller must prove any output advance from the authorization snapshot.
+    pub fn validate_current_with_output_advance(
+        &self,
+        agent: &Agent,
+        parent: &Sandbox,
+        observed_output_advanced: bool,
+    ) -> Result<(), CommandLedgerError> {
         self.command.require_current_authority()?;
         let owner = match &self.command.envelope.owner {
             super::super::AgentOwner::Person { subject }
@@ -57,7 +69,10 @@ impl TargetedControlReservation {
         {
             return Err(CommandLedgerError::NotFound);
         }
-        if self.observed_agent_revision != agent.revision
+        if (self.observed_agent_revision != agent.revision
+            && !(self.permits_cancel_output_advance()
+                && observed_output_advanced
+                && self.observed_agent_revision < agent.revision))
             || self.command.parent != SandboxMutationGuard::capture(parent)
         {
             return Err(CommandLedgerError::Conflict);
@@ -120,10 +135,25 @@ impl TargetedControlReservation {
         Ok(())
     }
 
+    pub fn permits_cancel_output_advance(&self) -> bool {
+        self.allow_cancel_output_advance
+            && matches!(self.command.envelope.command, AgentCommand::Interrupt)
+    }
+
     pub fn validate_target(
         &self,
         agent: &Agent,
         response: &AdmittedAgentCommand,
+    ) -> Result<(), CommandLedgerError> {
+        self.validate_target_with_output_advance(agent, response, false)
+    }
+
+    /// The caller must prove any output advance from the submitted revision.
+    pub fn validate_target_with_output_advance(
+        &self,
+        agent: &Agent,
+        response: &AdmittedAgentCommand,
+        output_advanced: bool,
     ) -> Result<(), CommandLedgerError> {
         self.validate_source(agent, response)?;
         if response.status.is_terminal()
@@ -131,7 +161,11 @@ impl TargetedControlReservation {
         {
             return Err(CommandLedgerError::NotAdmissible);
         }
-        if self.command.expected_agent_revision != agent.revision {
+        if self.command.expected_agent_revision != agent.revision
+            && !(self.permits_cancel_output_advance()
+                && output_advanced
+                && self.command.expected_agent_revision < agent.revision)
+        {
             return Err(CommandLedgerError::Conflict);
         }
         Ok(())

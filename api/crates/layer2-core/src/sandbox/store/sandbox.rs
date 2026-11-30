@@ -128,6 +128,10 @@ pub trait SandboxStore: Send + Sync {
         false
     }
 
+    fn machine_runtime_update_scope_allows(&self, _id: &SandboxId) -> bool {
+        true
+    }
+
     fn machine_runtime_target_is_qualified(&self, _id: &SandboxId, _target: &str) -> bool {
         false
     }

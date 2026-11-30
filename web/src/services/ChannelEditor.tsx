@@ -1,4 +1,5 @@
 import { channelResponseMatches } from './channelEvidence';
+import { useDefaultModel } from './channelForm/defaultModel';
 import { useChannelWriteGuard } from './useChannelWriteGuard';
 import { HmacCredentialsScope } from './channelForm/HmacCredentialsScope';
 import { ValidationMessageScope } from './channelForm/ValidationPath';
@@ -10,11 +11,12 @@ import {
   type NewChannelDraft,
 } from './channelForm/newChannelDraft';
 import { validateConnectorFields } from './channelForm/connectorValidation';
+import { hasInvalidProfile, validateProfile } from './channelForm/profileIdentifiers';
 import { channelNameRequired } from './channelForm/ChannelPolicyFields';
 import { validateReplyFields } from './channelForm/replyValidation';
 import { revealInvalidField } from './channelForm/AdvancedFields';
 import { ValidationError } from './channelForm/ValidationError';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { segment, ServiceError, serviceRequest, type Denied } from './client';
 import { useRelayCapabilities } from './RelayCapabilities';
@@ -22,21 +24,26 @@ import { validateRelayAuthoring } from './channelForm/relayAuthoring';
 import { validateAuthoringRules } from './channelForm/authoringRules';
 import { NodeFields, nodeCredentials } from './channelForm/NodeFields';
 import {
+  consumerNameError,
   ConsumerPolicyFields,
   initialRouting,
   RoutingFields,
   routingLimitErrors,
   routingRequest,
+  selectedConsumer,
 } from './channelForm/RoutingFields';
+import { hasInvalidRouting } from './channelForm/routingValidation';
 import {
   channelDraft,
   channelCredentials,
   channelRequest,
   confirmedDraft,
+  newChannelDraft,
   object,
   records,
   selectedDraft,
   text,
+  validChannelModel,
   type EditorSection,
   type Fields,
 } from './channelForm/model';
@@ -63,6 +70,7 @@ export function ChannelEditor({
   ownerSubject = '',
   recoverDraft = false,
   initialDraft,
+  onPendingChange,
   onDone,
   denied,
 }: {
@@ -73,6 +81,7 @@ export function ChannelEditor({
   readonly ownerSubject?: string;
   readonly recoverDraft?: boolean;
   readonly initialDraft?: NewChannelDraft;
+  readonly onPendingChange?: (pending: boolean) => void;
   readonly onDone: (channel?: Channel) => void;
   readonly denied: Denied;
 }) {
@@ -80,7 +89,7 @@ export function ChannelEditor({
   const discovery = useRelayCapabilities();
   const [baseline, setBaseline] = useState(channel);
   const [draft, setDraft] = useState(
-    () => initialDraft?.fields ?? channelDraft(channel, ownerSubject),
+    () => initialDraft?.fields ?? (channel ? channelDraft(channel) : newChannelDraft(ownerSubject)),
   );
   const [routing, setRouting] = useState(() =>
     channel?.definition.routing ? object(channel.definition.routing) : initialRouting(),
@@ -93,7 +102,36 @@ export function ChannelEditor({
   const [edited, setEdited] = useState(false);
   const create = !baseline;
   const canWrite = useChannelWriteGuard(create || writable);
-  useDraftReloadWarning((create && edited) || pending !== undefined);
+  const profile = object(draft.profile);
+  const model = object(profile.model);
+  const provider = object(draft.provider);
+  const target = object(provider.target).type;
+  const defaultModel = useDefaultModel(
+    active &&
+      create &&
+      !initialDraft &&
+      !pending &&
+      provider.slug === 'cma_codex' &&
+      (target === undefined || target === 'profile') &&
+      model.access === 'managed' &&
+      model.model === undefined,
+    ownerSubject,
+    (value) => {
+      if (model.model !== undefined) return;
+      const next = { ...draft, profile: { ...profile, model: { ...model, model: value } } };
+      setDraft(next);
+      if (recoverDraft && edited)
+        writeNewChannelDraft(
+          ownerSubject,
+          next,
+          initialDraft?.privateFields === true || Object.keys(credentials).length > 0,
+        );
+    },
+  );
+  useDraftReloadWarning(active && ((create && edited) || pending !== undefined));
+  useEffect(() => {
+    onPendingChange?.(pending !== undefined);
+  }, [onPendingChange, pending]);
   function editDraft(next: Fields) {
     if (!canWrite() || pending || busy) return;
     setEdited(true);
@@ -113,11 +151,22 @@ export function ChannelEditor({
     setCredentials(next);
     if (create && recoverDraft) writeNewChannelDraft(ownerSubject, draft, true);
   }
+  function editRouting(next: Fields | ((current: Fields) => Fields)) {
+    if (!canWrite() || pending || busy) return;
+    setError(undefined);
+    setRouting(next);
+  }
   const checkingCustomSupport = create && customExecutionWaiting(discovery, draft);
   const additional = section.kind === 'consumer' && section.id !== 'default';
+  const { consumer: activeConsumer, path: activeConsumerPath } = selectedConsumer(routing, section);
+  const editingProfile = create || (section.kind === 'consumer' && section.id === 'default');
+  const invalidProfile = editingProfile && hasInvalidProfile(profile, create);
   const limitErrors = routingLimitErrors(routing);
-  const invalidRoutingLimits =
-    section.kind === 'channel' && Object.values(limitErrors).some(Boolean);
+  const invalidRouting =
+    (section.kind === 'channel' &&
+      (Object.values(limitErrors).some(Boolean) || hasInvalidRouting(routing))) ||
+    (section.kind === 'consumer' &&
+      (!activeConsumer || Boolean(consumerNameError(activeConsumer.name))));
   async function send(request: Pending) {
     if (!canWrite() || busy) return;
     setBusy(true);
@@ -193,7 +242,7 @@ export function ChannelEditor({
       void send(pending);
       return;
     }
-    if (kind === 'routing' && invalidRoutingLimits) return;
+    if (kind === 'routing' && invalidRouting) return;
     try {
       const record = baseline?.record_id ?? crypto.randomUUID();
       let projected = baseline ? selectedDraft(channelDraft(baseline), draft, section) : draft;
@@ -202,10 +251,13 @@ export function ChannelEditor({
         if (!name) throw new Error(`/name: ${channelNameRequired}`);
         projected = { ...projected, name };
       }
+      if (create && kind === 'channel' && !validChannelModel(model.model))
+        throw new Error('/profile/model/model: Enter a model (up to 512 bytes).');
       const selectedCredentials = baseline
         ? nodeCredentials(credentials, section, projected)
         : channelCredentials(credentials, projected, true);
       if (kind === 'channel') {
+        if (editingProfile) validateProfile(projected, create);
         validateConnectorFields(projected);
         validateReplyFields(projected, baseline ? channelDraft(baseline) : undefined);
         validateRelayAuthoring(
@@ -278,12 +330,6 @@ export function ChannelEditor({
       setBusy(false);
     }
   }
-  const activeConsumer =
-    section.kind === 'consumer'
-      ? section.id === 'default'
-        ? object(routing.default_consumer)
-        : records(routing.consumers).find((v) => v.id === section.id)
-      : undefined;
   return (
     <div className="channel-node-editor" ref={editor}>
       {create && initialDraft?.privateFields ? (
@@ -329,11 +375,26 @@ export function ChannelEditor({
               </HmacCredentialsScope>
             </ValidationMessageScope>
           </fieldset>
+          {defaultModel.status === 'loading' ? (
+            <p role="status">Loading deployment default…</p>
+          ) : null}
+          {defaultModel.status === 'missing' || defaultModel.status === 'unavailable' ? (
+            <div>
+              <p role="status">
+                {defaultModel.status === 'missing'
+                  ? 'No deployment default model is configured. Enter a model.'
+                  : 'The deployment default model is unavailable. Enter a model or retry.'}
+              </p>
+              <Button type="button" onClick={defaultModel.retry}>
+                Retry default model
+              </Button>
+            </div>
+          ) : null}
           {!pending ? (
             <Button
               type="submit"
               variant="primary"
-              disabled={!writable || busy || checkingCustomSupport}
+              disabled={!writable || busy || checkingCustomSupport || invalidProfile}
             >
               {checkingCustomSupport
                 ? discovery.status === 'loading'
@@ -362,46 +423,41 @@ export function ChannelEditor({
             className="channel-form-section"
             disabled={!writable || pending !== undefined || busy}
           >
-            {section.kind === 'channel' ? (
-              <RoutingFields value={routing} onChange={setRouting} limitErrors={limitErrors} />
-            ) : activeConsumer ? (
-              <>
-                {additional ? (
-                  <p className="channel-field-hint">
-                    Provider: {String(object(activeConsumer.provider).slug ?? 'unavailable')}. Agent
-                    destination and credentials remain attached to this consumer.
-                  </p>
-                ) : null}
-                <ConsumerPolicyFields
-                  value={activeConsumer}
-                  onChange={(next) =>
-                    setRouting((current) =>
-                      section.id === 'default'
-                        ? { ...current, default_consumer: next }
-                        : {
-                            ...current,
-                            consumers: records(current.consumers).map((v) =>
-                              v.id === section.id ? next : v,
-                            ),
-                          },
-                    )
-                  }
-                />
-              </>
-            ) : (
-              <p>This consumer is no longer attached. Select another node.</p>
-            )}
+            <ValidationMessageScope value={!pending && !busy ? error : undefined}>
+              {section.kind === 'channel' ? (
+                <RoutingFields value={routing} onChange={editRouting} limitErrors={limitErrors} />
+              ) : activeConsumer ? (
+                <>
+                  {additional ? (
+                    <p className="channel-field-hint">
+                      Provider: {String(object(activeConsumer.provider).slug ?? 'unavailable')}.
+                      Agent destination and credentials remain attached to this consumer.
+                    </p>
+                  ) : null}
+                  <ConsumerPolicyFields
+                    path={activeConsumerPath}
+                    value={activeConsumer}
+                    onChange={(next) =>
+                      editRouting((current) =>
+                        section.id === 'default'
+                          ? { ...current, default_consumer: next }
+                          : {
+                              ...current,
+                              consumers: records(current.consumers).map((v) =>
+                                v.id === section.id ? next : v,
+                              ),
+                            },
+                      )
+                    }
+                  />
+                </>
+              ) : (
+                <p>This consumer is no longer attached. Select another node.</p>
+              )}
+            </ValidationMessageScope>
           </fieldset>
           {!pending ? (
-            <Button
-              type="submit"
-              disabled={
-                !writable ||
-                busy ||
-                invalidRoutingLimits ||
-                (section.kind === 'consumer' && !activeConsumer)
-              }
-            >
+            <Button type="submit" disabled={!writable || busy || invalidRouting}>
               {section.kind === 'channel' ? 'Save routing' : 'Save consumer policy'}
             </Button>
           ) : null}

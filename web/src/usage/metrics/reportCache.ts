@@ -193,6 +193,7 @@ export function retainVisible(entry: ReportEntry) {
   entry.visibleSubscribers += 1;
   return () => {
     entry.visibleSubscribers = Math.max(0, entry.visibleSubscribers - 1);
+    if (entry.visibleSubscribers === 0 && entry.initial) entry.initial = undefined;
     abortWhenIdle(entry);
   };
 }
@@ -228,7 +229,13 @@ export function nearestCommittedReport(
       Number(entry.report.expires_at) * 1000 <= Date.now()
     )
       continue;
-    return { report: entry.report, generatedAt: entry.generatedAt, range };
+    return {
+      report: entry.report,
+      generatedAt: entry.generatedAt,
+      initial: entry.initial,
+      initialProjection: entry.initialProjection,
+      range,
+    };
   }
   return undefined;
 }

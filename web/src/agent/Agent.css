@@ -47,6 +47,21 @@
   line-height: 18px;
 }
 
+/* Give history room before allocating the editor's preferred height. */
+.agent-surface[data-active-conversation] {
+  grid-template-rows: auto auto minmax(var(--space-16), 1fr) minmax(0, max-content) auto;
+}
+
+.agent-surface__input {
+  grid-row: 4;
+  min-width: 0;
+}
+[data-active-conversation] > .agent-surface__input {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
 .agent-quick-messages {
   position: relative;
   display: flex;
@@ -154,7 +169,7 @@
   line-height: 18px;
 }
 
-.message__avatar img {
+.message__avatar:not([data-agent]) img {
   display: block;
   width: 100%;
   height: 100%;
@@ -168,14 +183,10 @@
   visibility: hidden;
 }
 
-/* The Agent's mark takes the brand ink on a layer circle, so it follows both appearances. */
 .message__avatar[data-agent] {
-  color: var(--dsw-alias-brand-primary);
-  background: var(--dsw-alias-bg-layer-2);
-}
-
-.message__avatar svg {
-  display: block;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
 }
 
 .message--user > .message__avatar {
@@ -229,17 +240,6 @@
 
 .message--user p {
   line-height: 24px;
-}
-
-.message[data-streaming] .message__body > p::after {
-  display: inline-block;
-  width: 5px;
-  height: 14px;
-  margin-left: 3px;
-  vertical-align: -2px;
-  background: var(--dsw-alias-state-business-primary);
-  content: '';
-  animation: agent-caret 1s steps(1) infinite;
 }
 
 @keyframes agent-caret {
@@ -363,41 +363,6 @@
   font-family: var(--ds-font-family-code);
   font-size: 11px;
   text-align: center;
-}
-
-.agent-loading {
-  grid-row: 3;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  width: min(100% - 48px, 720px);
-  margin: 64px auto;
-}
-
-.agent-surface--error {
-  place-items: center;
-}
-
-.agent-surface--error > div {
-  max-width: 440px;
-  padding: 24px;
-  text-align: center;
-}
-
-.agent-surface--error h1 {
-  margin: 4px 0 8px;
-  font-size: 22px;
-}
-
-.agent-surface--error h1 + p {
-  margin-bottom: 16px;
-  color: var(--dsw-alias-workspace-secondary);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .message[data-streaming] .message__body > p::after {
-    animation: none;
-  }
 }
 
 @media (max-width: 30rem) {

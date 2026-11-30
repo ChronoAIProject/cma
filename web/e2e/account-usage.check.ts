@@ -206,7 +206,7 @@ test('LOCAL account Usage preserves the Agent, owner scope, focus and browser hi
   expect(metrics.creates).toHaveLength(1);
   await dialog.getByRole('button', { name: 'Research Sandbox', exact: true }).click();
   await dialog.getByRole('button', { name: 'Lifecycle history', exact: true }).click();
-  await expect(dialog.getByRole('table', { name: 'Usage intervals' })).toBeVisible();
+  await expect(dialog.getByText('No usage intervals recorded.', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Close usage details' }).click();
   for (const theme of ['light', 'dark', 'system']) {
     await page.emulateMedia({ colorScheme: theme === 'dark' ? 'dark' : 'light' });
@@ -349,17 +349,26 @@ test('LOCAL mobile Usage returns focus to the retained account trigger', async (
   await metrics.session(page, ['use_own_sandboxes', 'read_all_sandboxes']);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/agents/agt_contract');
-  await page.getByRole('button', { name: 'Show navigation', exact: true }).click();
-  const trigger = page.getByRole('button', { name: /Account menu for/ });
+  const opener = page.getByRole('button', { name: 'Show navigation', exact: true });
+  await opener.click();
+  const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true });
+  const trigger = drawer.getByRole('button', { name: /Account menu for/ });
   await trigger.click();
   await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Your usage' });
   await expect(dialog).toBeVisible();
-  await expect(page.getByRole('dialog')).toHaveCount(1);
+  await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(dialog.locator(':focus')).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(dialog).not.toBeVisible();
   await expect(trigger).toBeFocused();
   await expect(trigger).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(drawer).toBeHidden();
+  await expect(opener).toBeFocused();
   if (!measured)
     expect(metrics.reads.filter((url) => url.pathname.endsWith('/series'))).toEqual([]);
   expect(boundary.writes).toEqual([]);

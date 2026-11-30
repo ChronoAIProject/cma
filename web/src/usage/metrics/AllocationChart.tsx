@@ -13,6 +13,7 @@ import { displayQuantity, type Metric } from './model';
 import { sandboxCount } from './sandboxCount';
 import { combineAllocationCoverage, type AllocationCoverageEvidence } from './allocationCoverage';
 import { AllocationCoverageNote, AllocationCoverageStatus } from './AllocationCoverageStatus';
+import { sandboxRowDisambiguators, sandboxRowIdentity } from './sandboxRowIdentity';
 
 const resources = {
   cpu: { label: 'CPU', unit: 'core-hours', field: 'cpu_core_hours' },
@@ -75,6 +76,12 @@ export function AllocationChart({
     [page?.items, metric],
   );
   const plotted = rows.slice(0, 8);
+  const coverageDetail =
+    rows.length > plotted.length
+      ? `Chart coverage includes only the ${plotted.length} Sandboxes with the largest allocation on this page. The data table includes every Sandbox on this page.`
+      : page && BigInt(page.total_count) > BigInt(rows.length)
+        ? 'Chart coverage includes only the Sandboxes on this page.'
+        : undefined;
   const byOwner = admin && group === 'owner';
   if (!rows.length && !admin) return null;
   return (
@@ -84,7 +91,6 @@ export function AllocationChart({
           <h3>Allocation by {group === 'owner' && admin ? 'owner' : 'Sandbox'}</h3>
           <p id={id} hidden={byOwner || !page}>
             {page?.items.length ?? 0} of {sandboxCount(page?.total_count)} on this page.
-            {rows.length > 8 ? ' Largest 8 shown; all page values are in the data table.' : ''}
           </p>
         </div>
         <div className="usage-metric-actions">
@@ -200,6 +206,7 @@ export function AllocationChart({
           <AllocationCoverageNote
             scope="Plotted Sandboxes"
             value={combineAllocationCoverage(plotted.map((row) => row.history))}
+            detail={coverageDetail}
           />
           <details
             className="usage-chart-data"
@@ -216,17 +223,32 @@ export function AllocationChart({
                   { header: 'Coverage' },
                 ]}
               >
-                {rows.map((row) => (
-                  <tr key={row.id}>
-                    <TableCell>
-                      <span title={row.id}>{row.name}</span>
-                    </TableCell>
-                    <TableCell align="end">{displayQuantity(row.value)}</TableCell>
-                    <TableCell>
-                      <AllocationCoverageStatus value={row.history} />
-                    </TableCell>
-                  </tr>
-                ))}
+                {(() => {
+                  const chartDisambiguators = sandboxRowDisambiguators(
+                    rows.map((row) => ({ sandbox_id: row.id, name: row.name })),
+                  );
+                  return rows.map((row) => {
+                    const rowIdentity = sandboxRowIdentity(
+                      { sandbox_id: row.id, name: row.name },
+                      chartDisambiguators.get(row.id),
+                    );
+                    return (
+                      <tr key={row.id}>
+                        <TableCell>
+                          <span title={row.id}>{row.name}</span>
+                        </TableCell>
+                        <TableCell align="end">{displayQuantity(row.value)}</TableCell>
+                        <TableCell>
+                          <AllocationCoverageStatus
+                            value={row.history}
+                            scope="sandbox"
+                            context={`${rowIdentity} (allocation chart)`}
+                          />
+                        </TableCell>
+                      </tr>
+                    );
+                  });
+                })()}
               </Table>
             )}
           </details>

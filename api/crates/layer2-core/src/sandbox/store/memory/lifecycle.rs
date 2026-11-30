@@ -113,6 +113,17 @@ impl SandboxAdmissionStore for InMemorySandboxStore {
 
 #[async_trait]
 impl SandboxWorkerStore for InMemorySandboxStore {
+    async fn admitted_runtime_release(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Option<layer3_adapter::ReleasedRuntime>, SandboxStoreError> {
+        Ok(self
+            .lock()
+            .admitted_runtime_releases
+            .get(&sandbox.id)
+            .cloned())
+    }
+
     async fn due_sandbox_work(
         &self,
         now: &str,
@@ -151,9 +162,10 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             return Ok(None);
         }
         let mut claimed = current.clone();
+        let expires_at = claimed.work.claim_expiry(false, &now, lease_expires_at)?;
         claimed
             .work
-            .claim(holder.to_string(), &now, lease_expires_at)
+            .claim(holder.to_string(), &now, expires_at)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         claimed.revision = claimed
             .revision
@@ -233,7 +245,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             || state
                 .agents
                 .values()
-                .any(|agent| &agent.sandbox_id == id && agent.conversation.turn_timeout.is_some())
+                .any(|agent| &agent.sandbox_id == id && agent.blocks_retired_sandbox_purge())
             || sandbox.revision != expected_revision
             || sandbox.status != SandboxStatus::Retired
             || !sandbox.credential.revoke_debt.is_empty()

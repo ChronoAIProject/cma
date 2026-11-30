@@ -13,6 +13,16 @@ import {
   stoppedProofMissing,
 } from './agent/stopDeletion';
 
+export function deletionStatusTitle(
+  target: string,
+  complete: boolean,
+  observation?: DeletionObservation,
+) {
+  if (complete) return `${target} deleted`;
+  if (observation?.retirementFailed) return `${target} deletion stopped`;
+  return `Deleting ${target}`;
+}
+
 export function DeletionReference({ request }: { readonly request: DeletionRequest }) {
   const [copy, setCopy] = useState<'copied' | 'failed'>();
   return (

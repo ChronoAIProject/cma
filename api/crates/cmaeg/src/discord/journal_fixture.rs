@@ -36,7 +36,9 @@ pub type ChannelGate = (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
 
 pub struct Memory {
     pub rows: Mutex<BTreeMap<String, Row>>,
+    pub record_reads: Mutex<BTreeMap<String, usize>>,
     pub channel: Mutex<Vec<u8>>,
+    pub channel_gets: AtomicUsize,
     pub now: Arc<AtomicI64>,
     pub user: Mutex<Value>,
     pub reaction_users: Mutex<BTreeMap<String, Value>>,
@@ -80,6 +82,7 @@ impl Fixture {
         ));
         let memory = Arc::new(Memory {
             rows: Mutex::new(BTreeMap::new()),
+            record_reads: Mutex::new(BTreeMap::new()),
             channel: Mutex::new(
                 seal_blob(
                     &keys,
@@ -87,6 +90,7 @@ impl Fixture {
                 )
                 .unwrap(),
             ),
+            channel_gets: AtomicUsize::new(0),
             now: now.clone(),
             user: Mutex::new(json!({"id":"77","bot":true})),
             reaction_users: Mutex::default(),
@@ -227,6 +231,7 @@ async fn discord_channel(
     }
 }
 async fn channel(State(state): State<Arc<Memory>>) -> Response {
+    state.channel_gets.fetch_add(1, Ordering::SeqCst);
     let gate = state.channel_gate.lock().unwrap().clone();
     if let Some((entered, held)) = gate {
         entered.notify_one();
@@ -257,6 +262,12 @@ async fn list(State(state): State<Arc<Memory>>, Query(query): Query<PageQuery>) 
     Json(json!({"items":items})).into_response()
 }
 async fn load(State(state): State<Arc<Memory>>, Path(id): Path<String>) -> Response {
+    *state
+        .record_reads
+        .lock()
+        .unwrap()
+        .entry(id.clone())
+        .or_default() += 1;
     let rows = state.rows.lock().unwrap();
     match rows.get(&id).filter(|r| {
         r.expiry

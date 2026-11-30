@@ -251,7 +251,6 @@ jobs:
     with:
       tasks: ${{ fromJSON(needs.allocate.outputs.publications)['web'] }}
       publication_matrix: ${{ toJSON(fromJSON(needs.allocate.outputs.batches)['web']) }}
-      infra_ref: ${{ needs.infrastructure.outputs.revision }}
       file_limit: ${{ fromJSON(vars.CMA_STAGING_WEB_CONTINUITY_FILE_LIMIT || '0') }}
       byte_limit: ${{ fromJSON(vars.CMA_STAGING_WEB_CONTINUITY_BYTE_LIMIT || '0') }}
   release_am:
@@ -414,7 +413,9 @@ jobs:
   promote_am:
     name: Promote am
     needs: [allocate, infrastructure, release_am]
-    if: needs.allocate.outputs.changed == 'true' && needs.release_am.outputs.finalized == 'success' && fromJSON(needs.allocate.outputs.lanes)['am'] == 'am'
+    if: >-
+      vars.CMA_STAGING_AM_PROMOTION_HOLD != 'true' && needs.allocate.outputs.changed == 'true' &&
+      needs.release_am.outputs.finalized == 'success' && fromJSON(needs.allocate.outputs.lanes)['am'] == 'am'
     concurrency:
       group: cma-staging-deploy-set
       queue: max
@@ -461,7 +462,8 @@ jobs:
     # A runtime pin rolls the AM deployment. Let this run's independently
     # selected AM release converge before changing the pin.
     if: >-
-      !cancelled() && needs.allocate.result == 'success' && needs.infrastructure.result == 'success' &&
+      !cancelled() && vars.CMA_STAGING_AM_PROMOTION_HOLD != 'true' &&
+      needs.allocate.result == 'success' && needs.infrastructure.result == 'success' &&
       needs.allocate.outputs.changed == 'true' && needs.release_runtime.result == 'success' &&
       needs.release_runtime.outputs.finalized == 'success' && fromJSON(needs.allocate.outputs.lanes)['runtime'] == 'runtime' &&
       (fromJSON(needs.allocate.outputs.lanes)['am'] != 'am' ||
@@ -491,7 +493,8 @@ jobs:
     name: Promote runtime-omarchy
     needs: [allocate, infrastructure, release_runtime_omarchy, promote_am]
     if: >-
-      !cancelled() && needs.allocate.result == 'success' && needs.infrastructure.result == 'success' &&
+      !cancelled() && vars.CMA_STAGING_AM_PROMOTION_HOLD != 'true' &&
+      needs.allocate.result == 'success' && needs.infrastructure.result == 'success' &&
       needs.allocate.outputs.changed == 'true' && needs.release_runtime_omarchy.result == 'success' &&
       needs.release_runtime_omarchy.outputs.finalized == 'success' && fromJSON(needs.allocate.outputs.lanes)['runtime-omarchy'] == 'runtime-omarchy' &&
       (fromJSON(needs.allocate.outputs.lanes)['am'] != 'am' ||
@@ -521,7 +524,7 @@ jobs:
     name: Promote contract
     needs: [allocate, infrastructure, release_am, release_runtime, release_runtime_omarchy]
     if: >-
-      always() && !cancelled() && needs.allocate.result == 'success' &&
+      always() && !cancelled() && vars.CMA_STAGING_AM_PROMOTION_HOLD != 'true' && needs.allocate.result == 'success' &&
       needs.infrastructure.result == 'success' && needs.allocate.outputs.changed == 'true' && fromJSON(needs.allocate.outputs.batches)['contract'] != null &&
       (fromJSON(needs.allocate.outputs.lanes)['am'] != 'contract' ||
        (needs.release_am.result == 'success' && needs.release_am.outputs.finalized == 'success')) &&
@@ -625,6 +628,7 @@ jobs:
           CD_ALLOCATION_RESULT: ${{ needs.allocate.result }}
           CD_INFRASTRUCTURE_RESULT: ${{ needs.infrastructure.result }}
           CD_LANES: ${{ needs.allocate.outputs.lanes }}
+          CMA_STAGING_AM_PROMOTION_HOLD: ${{ vars.CMA_STAGING_AM_PROMOTION_HOLD }}
           CD_PUBLISH_WEB: ${{ vars.CMA_STAGING_WEB_CONTINUITY == 'true' && (needs.protected_web.outputs.publish_result || needs.protected_web.result) || needs.release_web.result }}
           CD_PUBLISH_AM: ${{ needs.release_am.result }}
           CD_PUBLISH_EG: ${{ needs.release_eg.result }}

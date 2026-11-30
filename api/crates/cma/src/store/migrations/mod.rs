@@ -15,8 +15,9 @@ mod billing_authority;
 mod binding_indexes;
 mod collection_indexes;
 pub(in crate::store) mod command_cohort_index;
+mod command_review_index;
 pub(in crate::store) mod home_backup_catalog;
-mod index_inventory;
+pub(in crate::store) mod index_inventory;
 mod index_plan;
 mod index_toolkit;
 pub(in crate::store) mod measured_batches;
@@ -114,6 +115,9 @@ pub(crate) async fn run_command_line(arguments: &[String]) {
 }
 
 pub(crate) async fn command(arguments: &[String]) -> Result<Value> {
+    if let Some(result) = super::schema::audit_command(arguments).await {
+        return result;
+    }
     if let Some(result) = billing_authority::command(arguments) {
         return result;
     }

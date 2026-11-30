@@ -35,7 +35,7 @@ impl AgentScheduleWork for BoundaryWork {
         id: &AgentId,
         _: SystemTime,
         attempt: &LifecycleAttempt,
-    ) -> Result<bool, LifecycleTaskFailure> {
+    ) -> Result<ScheduleOutcome, LifecycleTaskFailure> {
         self.admitted
             .lock()
             .unwrap()
@@ -49,7 +49,11 @@ impl AgentScheduleWork for BoundaryWork {
             attempt.continuation(if id.as_str() == "private-a" { 6 } else { 2 });
             return Err(attempt.store(Origin::ContinuationRead, SandboxStoreError::Conflict));
         }
-        Ok(id.as_str() == "private-a")
+        Ok(if id.as_str() == "private-a" {
+            ScheduleOutcome::Completed
+        } else {
+            ScheduleOutcome::Idle
+        })
     }
 }
 
@@ -65,7 +69,8 @@ async fn discovery_and_reconciliation_errors_are_projected_at_real_spawn_boundar
             ..Default::default()
         });
         let mut work = ScheduledWork::new(worker, 2, crate::background::BackgroundBudget::new());
-        work.poll(true);
+        work.reconcile();
+        work.discover();
         let expected: Vec<_> = work
             .kinds
             .values()
@@ -77,7 +82,7 @@ async fn discovery_and_reconciliation_errors_are_projected_at_real_spawn_boundar
             })
             .collect();
         while let Some(result) = work.tasks.join_next_with_id().await {
-            work.completed(result);
+            work.completed(result, None);
         }
         let events = output.events();
         assert_eq!(events.len(), 2);
@@ -122,7 +127,7 @@ async fn interleaved_agents_keep_context_and_success_or_claim_loss_emit_no_failu
     work.queued.extend(ids.clone());
     work.fill_slots();
     while let Some(result) = work.tasks.join_next_with_id().await {
-        work.completed(result);
+        work.completed(result, None);
     }
     assert_eq!(output.events().len(), 2);
     for (id, attempt) in worker.admitted.lock().unwrap().iter() {
@@ -149,7 +154,7 @@ async fn interleaved_agents_keep_context_and_success_or_claim_loss_emit_no_failu
     work.queued.extend(ids);
     work.fill_slots();
     while let Some(result) = work.tasks.join_next_with_id().await {
-        work.completed(result);
+        work.completed(result, None);
     }
     assert_eq!(
         output.events().len(),
@@ -168,7 +173,7 @@ async fn missing_task_metadata_has_only_a_safe_uncorrelated_fallback() {
     let task = work.tasks.spawn(std::future::pending::<TaskResult>());
     task.abort();
     let result = work.tasks.join_next_with_id().await.unwrap();
-    work.completed(result);
+    work.completed(result, None);
     let events = output.events();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["fields"]["origin"], "unspecified");

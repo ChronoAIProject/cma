@@ -26,6 +26,7 @@ pub(crate) struct CommandScheduler {
     concurrency: usize,
     drain_timeout: Duration,
     reconcile_pacing: bool,
+    admitted: Option<Arc<Notify>>,
     cancel_wake: Option<Arc<Notify>>,
     turn_terminal: Option<broadcast::Sender<AgentId>>,
 }
@@ -71,6 +72,7 @@ impl CommandScheduler {
             concurrency: 8,
             drain_timeout: Duration::from_secs(25),
             reconcile_pacing: false,
+            admitted: None,
             cancel_wake: None,
             turn_terminal: None,
         }
@@ -83,6 +85,11 @@ impl CommandScheduler {
 
     pub(crate) fn with_cancel_wake(mut self, wake: Option<Arc<Notify>>) -> Self {
         self.cancel_wake = wake;
+        self
+    }
+
+    pub(crate) fn with_idle_discovery_pacing(mut self, admitted: Option<Arc<Notify>>) -> Self {
+        self.admitted = admitted;
         self
     }
 
@@ -106,6 +113,7 @@ impl CommandScheduler {
     ) -> JoinHandle<()> {
         let interval = self.interval;
         let drain_timeout = self.drain_timeout;
+        let admitted = self.admitted;
         let cancel_wake = self.cancel_wake;
         let turn_terminal = self.turn_terminal;
         let work = ScheduledWork::new(self.worker, self.concurrency, self.reconcile_pacing);
@@ -114,6 +122,7 @@ impl CommandScheduler {
             activity,
             shutdown,
             move |work, activity, mut shutdown| {
+                let admitted = admitted.clone();
                 let cancel_wake = cancel_wake.clone();
                 let mut turn_terminal = turn_terminal.as_ref().map(broadcast::Sender::subscribe);
                 Box::pin(async move {
@@ -121,6 +130,7 @@ impl CommandScheduler {
                     let telemetry = crate::telemetry::worker::Worker::start("agent_commands");
                     let mut ticker = tokio::time::interval(interval);
                     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+                    let mut idle_discovery = crate::worker_supervision::idle_discovery_ticker();
                     loop {
                         activity.waiting(
                             interval,
@@ -145,7 +155,12 @@ impl CommandScheduler {
                             result = work.tasks.join_next_with_id(), if !work.tasks.is_empty() => {
                                 if let Some(result) = result { work.completed(result); }
                             }
-                            _ = ticker.tick() => work.poll(),
+                            _ = ticker.tick() => {
+                                if admitted.is_none() || !work.discovery_empty {
+                                    work.poll();
+                                }
+                            }
+                            _ = idle_discovery.tick(), if admitted.is_some() && work.discovery_empty => work.poll(),
                             agent = async {
                                 if let Some(wake) = &mut turn_terminal {
                                     wake.recv().await.ok()
@@ -155,14 +170,18 @@ impl CommandScheduler {
                             } => {
                                 if let Some(agent) = agent {
                                     work.turn_terminal(&agent);
+                                    if let Some(wake) = &admitted {
+                                        wake.notify_one();
+                                    }
                                 }
                             }
                             _ = async {
                                 tokio::time::sleep_until(next_cancel_scan).await;
-                                if let Some(wake) = &cancel_wake {
-                                    wake.notified().await;
+                                tokio::select! {
+                                    _ = notified(&cancel_wake) => {},
+                                    _ = notified(&admitted) => {},
                                 }
-                            }, if cancel_wake.is_some() && work.can_poll() => {
+                            }, if (cancel_wake.is_some() || admitted.is_some()) && work.can_poll() => {
                                 if !*shutdown.borrow() {
                                     work.poll();
                                     work.next_cancel_scan = Instant::now() + CANCEL_WAKE_SPACING;
@@ -198,6 +217,13 @@ impl CommandScheduler {
     }
 }
 
+async fn notified(wake: &Option<Arc<Notify>>) {
+    match wake {
+        Some(wake) => wake.notified().await,
+        None => std::future::pending().await,
+    }
+}
+
 enum TaskKind {
     Discover,
     Command(ScheduledAgentCommand, bool),
@@ -219,6 +245,7 @@ struct ScheduledWork {
     queued: VecDeque<ScheduledAgentCommand>,
     reconciliation: super::reconcile_schedule::ReconcileSchedule,
     polling: bool,
+    discovery_empty: bool,
     cursor: Option<String>,
     next_cancel_scan: Instant,
 }
@@ -240,6 +267,7 @@ impl ScheduledWork {
             queued: VecDeque::new(),
             reconciliation: super::reconcile_schedule::ReconcileSchedule::new(reconcile_pacing),
             polling: false,
+            discovery_empty: false,
             cursor: None,
             next_cancel_scan: Instant::now(),
         }
@@ -273,6 +301,7 @@ impl ScheduledWork {
         });
         self.kinds.insert(task.id(), TaskKind::Discover);
         self.polling = true;
+        self.discovery_empty = false;
     }
 
     fn turn_terminal(&mut self, agent: &AgentId) {
@@ -303,9 +332,16 @@ impl ScheduledWork {
             }
             let worker = self.worker.clone();
             let work_id = id.clone();
-            let task = self
-                .tasks
-                .spawn(async move { worker.run_one(&work_id).await.map(TaskOutput::Completed) });
+            let dispatched = item.dispatched;
+            let task = self.tasks.spawn(async move {
+                let work = worker.run_one(&work_id);
+                let result = if dispatched {
+                    crate::telemetry::command_reconcile::observe_dispatched(&work_id, work).await
+                } else {
+                    work.await
+                };
+                result.map(TaskOutput::Completed)
+            });
             self.kinds.insert(task.id(), TaskKind::Command(item, false));
         }
     }
@@ -341,14 +377,13 @@ impl ScheduledWork {
                     }
                     _ if item.dispatched => {
                         crate::telemetry::command_reconcile::Outcome::Error.record();
-                        let code = match &result {
-                            Ok((_, Err(error))) => error.code(),
-                            _ => "task_terminated",
-                        };
-                        tracing::warn!(
-                            code,
-                            "Dispatched command reconciliation failed; scheduling retry"
-                        );
+                        if result.is_err() {
+                            crate::telemetry::command_reconcile::retry_warning(
+                                &id,
+                                "task_terminated",
+                                None,
+                            );
+                        }
                         self.reconciliation.failed(&id, now)
                     }
                     _ => Duration::ZERO,
@@ -363,6 +398,8 @@ impl ScheduledWork {
         }
         match result {
             Ok((_, Ok(TaskOutput::Discovered(page)))) => {
+                self.discovery_empty =
+                    self.cursor.is_none() && page.next.is_none() && page.items.is_empty();
                 // Advance even when all rows remain blocked. Return to the
                 // beginning only at the end of a successful scan; IO errors
                 // retain the cursor for retry without starving later pages.

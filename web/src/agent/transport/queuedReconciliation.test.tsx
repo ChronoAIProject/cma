@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useQueuedInputs } from './queuedInputsStatus';
 import { json } from './controller.fixture';
@@ -9,6 +9,7 @@ import {
   unavailable,
 } from './queuedReconciliation.fixture';
 import { queuePresentation } from '../queuePresentation';
+import { QueuedInputOutcomes } from '../QueuedInputOutcomes';
 import type { ConversationState } from '../model';
 
 beforeEach(() => {
@@ -105,6 +106,38 @@ it.each(['queued', 'starting'] as const)(
     hook.unmount();
   },
 );
+
+it('shows Needs review for an admitted command and stops automatic status reads', async () => {
+  const h = reconciliationHarness();
+  const conversation: ConversationState = {
+    ...empty,
+    messages: [
+      { id: 'event', commandId: 'cmd_1', role: 'user', content: 'Message 1', status: 'complete' },
+    ],
+  };
+  function View() {
+    const queue = useQueuedInputs(h.session, true, false, '0', identity);
+    const { outcomes } = queuePresentation(conversation, [], queue);
+    return <QueuedInputOutcomes items={outcomes} onRefresh={queue.refresh} />;
+  }
+
+  h.setRows([1]);
+  const view = render(<View />);
+  await advance();
+  expect(screen.queryByText('Needs review')).not.toBeInTheDocument();
+  h.setRows([]);
+  h.command.mockImplementation(async (id) =>
+    json({ ...status(id, 'starting'), review_required: true }),
+  );
+  await advance(4000);
+  expect(screen.getByText('Needs review')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Refresh status' })).toBeVisible();
+  await advance(60000);
+  expect(screen.getByText('Needs review')).toBeVisible();
+  expect(h.command).toHaveBeenCalledTimes(1);
+  expect(h.fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
+  view.unmount();
+});
 
 it('retains and fairly drains restored history beyond the batch bound, with at most two command reads in flight', async () => {
   const h = reconciliationHarness();

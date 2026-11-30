@@ -8,6 +8,7 @@ import { ToolCallRow } from './ToolCallRows';
 import { PlanCard } from './PlanCard';
 import { ApprovalCard } from './ApprovalCard';
 import { UserMessage } from './UserMessage';
+import { presentUserMessage } from './attachments';
 import { visibleUserMessage } from './externalEventMessage';
 import { MessageAvatar, messageIdentity, type MessageUser } from './MessageIdentity';
 import { MessageFooter } from './MessageFooter';
@@ -20,7 +21,10 @@ import type { TaskAcceptance } from '@cma/client';
 import { taskAcceptanceLabel, taskAcceptanceReason } from './taskAcceptance';
 import type { ExternalApprovalReviewPolicy } from './externalApproval';
 
+export type ReplyFooterMode = 'hidden' | 'copy' | 'final';
+
 function StreamEntryView({
+  footerMode = 'copy',
   retained = false,
   entry,
   approvalBusy,
@@ -40,6 +44,7 @@ function StreamEntryView({
   feedback,
   continued = false,
 }: {
+  readonly footerMode?: ReplyFooterMode;
   readonly retained?: boolean;
   readonly entry: Entry;
   readonly approvalBusy: boolean;
@@ -63,21 +68,22 @@ function StreamEntryView({
 }) {
   if (entry.kind === 'message') {
     const message = entry.item;
+    const userMessage =
+      message.role === 'user'
+        ? presentUserMessage(
+            message.retainedPartial ? message.content : visibleUserMessage(message.content),
+          )
+        : undefined;
     const canDeliver =
-      message.role === 'assistant' &&
+      footerMode === 'final' &&
       message.finalAnswer === true &&
       !message.liveOnly &&
       message.status !== 'streaming' &&
       /^event:[1-9]\d*$/.test(message.id);
     const delivery =
-      message.role === 'assistant' && !message.retainedPartial
+      message.role === 'assistant' && !message.retainedPartial && !message.livePrefixUnverified
         ? answerProse(message.content, message.status === 'streaming')
-        : {
-            content: message.retainedPartial
-              ? message.content
-              : visibleUserMessage(message.content),
-            references: 0,
-          };
+        : { content: message.content, references: 0 };
     const identity = messageIdentity(message.role, user, unknownUserName);
     const verdict = canDeliver && verdictOnAnswer ? taskAcceptanceLabel(taskAcceptance) : undefined;
     return (
@@ -93,12 +99,18 @@ function StreamEntryView({
           {message.retainedPartial ? (
             <p className="message__delivery">Retained partial output · Failed turn</p>
           ) : null}
-          {message.role === 'user' ? (
-            <UserMessage content={delivery.content} />
+          {message.livePrefixUnverified ? (
+            <p className="message__delivery" role="status">
+              Partial reply · The beginning may be missing.
+            </p>
+          ) : null}
+          {userMessage !== undefined ? (
+            <UserMessage message={userMessage} />
           ) : (
             <MessageContent
               content={delivery.content}
               streaming={!retained && message.status === 'streaming'}
+              prefixUnverified={message.livePrefixUnverified}
             />
           )}
           {canDeliver && delivery.references ? (
@@ -127,19 +139,21 @@ function StreamEntryView({
               </Button>
             </div>
           ) : null}
-          <MessageFooter
-            id={message.id}
-            showVotes={!retained && message.role === 'assistant' && !message.retainedPartial}
-            canVote={message.role === 'assistant' && message.finalAnswer === true}
-            at={message.at}
-            content={delivery.content}
-            committed={
-              !message.liveOnly &&
-              message.status !== 'streaming' &&
-              /^event:[1-9]\d*$/.test(message.id)
-            }
-            feedback={feedback}
-          />
+          {footerMode === 'hidden' ? null : (
+            <MessageFooter
+              id={message.id}
+              showVotes={!retained && message.role === 'assistant' && !message.retainedPartial}
+              canVote={footerMode === 'final'}
+              at={message.at}
+              content={userMessage?.copyText ?? delivery.content}
+              committed={
+                !message.liveOnly &&
+                message.status !== 'streaming' &&
+                /^event:[1-9]\d*$/.test(message.id)
+              }
+              feedback={feedback}
+            />
+          )}
         </div>
       </article>
     );
@@ -224,6 +238,7 @@ export const StreamEntry = memo(StreamEntryView, (previous, next) => {
     return false;
   if (next.entry.kind === 'message')
     return (
+      previous.footerMode === next.footerMode &&
       previous.user === next.user &&
       previous.unknownUserName === next.unknownUserName &&
       previous.feedback === next.feedback &&

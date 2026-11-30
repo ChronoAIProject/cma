@@ -26,8 +26,17 @@ export const warmPoolView = object({
   retirement_status: optional(enumeration('pending', 'drained')),
   resource_name: nullable(text),
   error: nullable(text),
+  reconciliation_failure: optional(
+    object({
+      phase: text,
+      reason: text,
+      observed_at_ms: integer,
+      retry_after_ms: integer,
+    }),
+  ),
   /** The deployment-seeded shared desktop pool; older servers omit it. */
   machine: optional(boolean),
+  current_runtime: optional(boolean),
 });
 export type WarmPoolView = Output<typeof warmPoolView>;
 export const warmPoolList = object({
@@ -39,6 +48,12 @@ export const warmPoolList = object({
   available: boolean,
   /** Configured shared desktop image; null when none is configured, absent from older servers. */
   machine_image: optional(nullable(text)),
+  machine_config_sha256: optional(nullable(text)),
+  default_claim_pool_id: optional(nullable(text)),
+  machine_claim_pool_id: optional(nullable(text)),
+  default_capacity_pool_id: optional(nullable(text)),
+  machine_capacity_pool_id: optional(nullable(text)),
+  runtime_versions: optional(array(object({ image: text, version: text }))),
 });
 export type WarmPoolList = Output<typeof warmPoolList>;
 export interface ConfigureWarmPoolBody {

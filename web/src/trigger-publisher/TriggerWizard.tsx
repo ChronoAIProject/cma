@@ -63,6 +63,7 @@ export function TriggerWizard({
   const [profileReload, setProfileReload] = useState(0);
   const activeProfile = useRef<AbortController | undefined>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
+  const titleInput = useRef<HTMLInputElement>(null);
   const command = usePublisherCommand<CommandResult>(
     (result) => {
       onChange(result.document);
@@ -141,6 +142,15 @@ export function TriggerWizard({
   useEffect(() => {
     heading.current?.focus();
   }, [step]);
+  const titleValidation =
+    errors['presentation.title'] !== undefined
+      ? errors
+      : command.failure?.field === 'presentation.title'
+        ? command.failure
+        : undefined;
+  useEffect(() => {
+    if (step === 2 && titleValidation !== undefined) titleInput.current?.focus();
+  }, [step, titleValidation]);
   const update = (next: SetStateAction<TriggerContent>) => {
     setContent(next);
     setConfirmed(false);
@@ -240,12 +250,16 @@ export function TriggerWizard({
   return (
     <section className="trigger-wizard" aria-labelledby="trigger-step-heading">
       <ol className="trigger-steps" aria-label="Publishing steps">
-        {STEP_NAMES.map((name, index) => (
-          <li key={name} aria-current={step === index ? 'step' : undefined}>
-            <span>{index + 1}</span>
-            {name}
-          </li>
-        ))}
+        {STEP_NAMES.map((name, index) => {
+          const current = step === index;
+          return (
+            <li key={name} aria-current={current ? 'step' : undefined}>
+              <span className="trigger-steps__number">{index + 1}</span>
+              {name}
+              {current ? <span className="sr-only"> (current step)</span> : null}
+            </li>
+          );
+        })}
       </ol>
       <h2 id="trigger-step-heading" ref={heading} tabIndex={-1}>
         {STEP_NAMES[step]}
@@ -288,6 +302,7 @@ export function TriggerWizard({
         <PresentationStep
           value={content}
           errors={fieldErrors}
+          titleInput={titleInput}
           disabled={locked || unavailable}
           onChange={update}
         />

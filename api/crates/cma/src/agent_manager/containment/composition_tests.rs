@@ -6,6 +6,9 @@ use mongodb::bson::{doc, DateTime, Document};
 mod support;
 use support::{configured, ClassifiedReceiver};
 
+#[path = "composition_transport_tests.rs"]
+mod transport_tests;
+
 #[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn all_flag_combinations_dispatch_only_the_selected_housekeeping_consumer() {
@@ -152,7 +155,7 @@ async fn legacy_supervisor_survives_unavailable_receiver_and_retries_fenced_owne
 
 #[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
-async fn receiver_only_flag_cannot_hide_typed_fatal_results_in_combined_dispatch() {
+async fn terminal_receiver_results_leave_combined_dispatch_and_healthy_peer_serving() {
     for receiver_only in [false, true] {
         for failure in [
             ReceiverSettlementFailure::IncompatibleProtocol,
@@ -163,23 +166,24 @@ async fn receiver_only_flag_cannot_hide_typed_fatal_results_in_combined_dispatch
             let (client, name, manager, id) = configured(true, receiver_only).await;
             manager.coordinator.activate().await.unwrap();
             let old = manager.coordinator.acquire(&id).await.unwrap().unwrap();
+            let healthy = manager
+                .coordinator
+                .acquire(&AgentId("healthy".into()))
+                .await
+                .unwrap()
+                .unwrap();
             let receiver = ClassifiedReceiver::install(&old, Some(failure));
             manager.maintain_receivers(vec![old.clone()]).await.unwrap();
-            let error = manager.maintain_receivers(vec![]).await.unwrap_err();
-            match failure {
-                ReceiverSettlementFailure::IncompatibleProtocol => {
-                    assert_eq!(error, OwnershipError::IncompatibleProtocol)
-                }
-                ReceiverSettlementFailure::AuthorityLost => {
-                    assert_eq!(error, OwnershipError::Stale)
-                }
-                _ => assert!(matches!(error, OwnershipError::Invalid(_))),
-            }
+            manager.maintain_receivers(vec![]).await.unwrap();
+            manager.coordinator.maintain().await.unwrap();
+            assert!(manager.coordinator.is_ready() && healthy.is_current());
+            assert!(!*manager.coordinator.failure_signal().borrow());
+            assert_eq!(healthy.run(async { 42 }).await.unwrap(), 42);
             assert_eq!(manager.contained.pending(), 0);
             assert_eq!(receiver.legacy_calls.load(Ordering::Acquire), 0);
             assert_eq!(receiver.typed_calls.load(Ordering::Acquire), 1);
             assert!(!old.is_current());
-            assert_eq!(manager.coordinator.owned().await.len(), 1);
+            assert_eq!(manager.coordinator.owned().await.len(), 2);
             assert!(manager
                 .coordinator
                 .store
@@ -187,7 +191,18 @@ async fn receiver_only_flag_cannot_hide_typed_fatal_results_in_combined_dispatch
                 .await
                 .unwrap()
                 .is_some());
-            manager.stop_admission();
+            assert!(manager.coordinator.acquire(&id).await.is_err());
+            *receiver.failure.lock().unwrap() = None;
+            manager.maintain_receivers(vec![]).await.unwrap();
+            assert!(manager
+                .coordinator
+                .store
+                .owner(&id)
+                .await
+                .unwrap()
+                .is_none());
+            assert!(healthy.is_current() && manager.coordinator.is_ready());
+            manager.drain().await.unwrap();
             client.database(&name).drop().await.unwrap();
         }
     }

@@ -4,7 +4,7 @@ use kube::{
 };
 
 use super::{
-    api_error, create, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
+    api_error, create_observed, model, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
     NativePoolClaimRequest, Result,
 };
 
@@ -48,6 +48,13 @@ impl AgentSandboxPools {
         } else {
             (observed.await, None)
         };
+        let allocation = super::NativePoolAllocation {
+            sandbox_id: &request.home.sandbox_id,
+            generation: request.runtime_generation,
+            config_sha256: &request.pool.config_sha256,
+        };
+        let mut permit = None;
+        let mut outcome = self.dispatch_outcome(None);
         let actual = match observed.map_err(api_error)? {
             Some(actual) => actual,
             None => {
@@ -56,11 +63,26 @@ impl AgentSandboxPools {
                 } else {
                     binding.await?;
                 }
-                create(&self.claims, &desired).await?
+                permit = self.reserve_allocation(&allocation).await?;
+                outcome = self.dispatch_outcome(permit.as_deref());
+                let created = create_observed(&self.claims, &desired, &mut outcome).await;
+                outcome.seal_audit().await?;
+                created?
             }
         };
         verify_claim(&actual, &desired)?;
-        receipt(request, &actual)
+        let receipt = receipt(request, &actual)?;
+        if let Some(admission) = &self.admission {
+            let confirmed = if outcome.uncertain {
+                None
+            } else {
+                permit.as_deref()
+            };
+            admission
+                .claimed(&allocation, &request.pool, confirmed)
+                .await?;
+        }
+        Ok(receipt)
     }
 
     /// A persisted claim receipt never silently acquires a replacement claim UID.

@@ -39,11 +39,14 @@ pub(super) async fn restored_reopen_with_settings(
     )
     .await
     .unwrap();
+    // Peer reopen tests switch to wall time for their leases. Keep the initial
+    // Agent receipt and its logs at or before that clock.
+    let opened_at = now.min(SystemTime::now());
     // Native history proof requires the provider's UUID conversation format.
     let agent = lifecycle_recovery_tests::prepare_agent_with_conversation(
         &fixture.harness,
         &active,
-        now,
+        opened_at,
         1,
         Some(uuid::Uuid::new_v4().to_string()),
         settings,
@@ -52,7 +55,7 @@ pub(super) async fn restored_reopen_with_settings(
     fixture
         .harness
         .store
-        .create_workspace(lifecycle_recovery_tests::workspace_for(&agent, now))
+        .create_workspace(lifecycle_recovery_tests::workspace_for(&agent, opened_at))
         .await
         .unwrap();
     let paused = if inactivity {
@@ -363,5 +366,34 @@ async fn retained_reopen_replacement_before_each_suffix_phase_never_publishes_ac
             published.conversation.runtime_generation
         );
         assert!(fixture.backend.inputs.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn publisher_fallback_does_not_publish_ready_for_a_replaced_runtime_process() {
+    for enabled in [false, true] {
+        let (mut fixture, parent, before, now) = restored_reopen().await;
+        fixture.publisher_reopen_fallback = enabled;
+        fixture.backend.restart_process().await;
+        fixture
+            .step(&parent.id, now + Duration::from_secs(6), &runtime_image())
+            .await;
+        let child = fixture
+            .harness
+            .store
+            .get_agent(&before.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(child.status, AgentStatus::Paused);
+        assert_eq!(child.conversation, before.conversation);
+        let after = fixture.harness.stored(&parent.id).await;
+        assert!(matches!(
+            after.lifecycle.operation,
+            Some(SandboxLifecycleOperation::Revive {
+                phase: SandboxRevivePhase::ConversationReopen,
+                ..
+            })
+        ));
     }
 }

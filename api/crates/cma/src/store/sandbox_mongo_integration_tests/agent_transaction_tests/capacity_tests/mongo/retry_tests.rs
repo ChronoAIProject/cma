@@ -89,6 +89,7 @@ async fn cleanup_capacity_retries_preserve_reserve_until_runtime_recovers() {
         if attempt == 1 {
             let mut receipt = crate::store::agent_worker_transaction::PublicationReceipt {
                 segmented: None,
+                retirement_woken: false,
                 agent: retry.agent.clone(),
                 worktree: None,
                 logs: vec![],

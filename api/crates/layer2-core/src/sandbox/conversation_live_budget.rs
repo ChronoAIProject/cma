@@ -9,6 +9,7 @@ use layer3_adapter::ingress_budget::{
 use tokio::sync::Semaphore;
 
 use super::live::AgentLiveFragment;
+use super::live_fragment::LiveFragmentRef;
 use crate::{
     agent_ownership::{Authority, OwnershipToken},
     AgentId,
@@ -39,7 +40,7 @@ impl LiveBudget {
 
     pub(super) fn copy_chunk(
         &self,
-        source: &AgentLiveFragment,
+        source: LiveFragmentRef<'_>,
         chunk: &str,
     ) -> Option<AgentLiveDelivery> {
         let bytes = budgeted_bytes(source, chunk)?;
@@ -58,19 +59,20 @@ impl LiveBudget {
     }
 }
 
-fn copy_fragment(source: &AgentLiveFragment, chunk: &str) -> AgentLiveFragment {
+pub(super) fn copy_fragment(source: LiveFragmentRef<'_>, chunk: &str) -> AgentLiveFragment {
     AgentLiveFragment {
         agent_id: AgentId(Box::<str>::from(source.agent_id.0.as_str()).into_string()),
         runtime_generation: source.runtime_generation,
         turn_sequence: source.turn_sequence,
         after_seq: source.after_seq,
-        message_id: Box::<str>::from(source.message_id.as_str()).into_string(),
+        message_id: Box::<str>::from(source.message_id).into_string(),
         kind: source.kind,
         delta: Box::<str>::from(chunk).into_string(),
     }
 }
 
-fn budgeted_bytes(source: &AgentLiveFragment, chunk: &str) -> Option<usize> {
+fn budgeted_bytes<'a>(source: impl Into<LiveFragmentRef<'a>>, chunk: &str) -> Option<usize> {
+    let source = source.into();
     let bytes = component_shared_owner_bytes::<AgentLiveFragment>()
         .ok()?
         .checked_add(source.agent_id.0.len())?
@@ -177,3 +179,6 @@ impl AgentLiveDelivery {
 #[cfg(test)]
 #[path = "conversation_live_budget_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+pub(super) use tests::requested_bytes;

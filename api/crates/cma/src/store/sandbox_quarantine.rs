@@ -7,6 +7,7 @@ use mongodb::{
 };
 use sha2::{Digest, Sha256};
 
+use super::account_erasure::sandbox_claims;
 use super::sandbox_mongo::{
     commit_transaction, is_transient, start_transaction, CommitOutcome, TRANSACTION_ATTEMPTS,
 };
@@ -39,6 +40,8 @@ pub(super) async fn retained(
         .get("_id")
         .ok_or("retained Sandbox is missing its Mongo identity")?;
     let identity = doc! {"_id": {"$eq": id}};
+    let quarantine_filter = sandbox_claims::without_claim(exclude(identity.clone()));
+    let identity_hash = format!("{:x}", Sha256::digest(id.to_string().as_bytes()));
     let marker =
         doc! {"reason": "invalid_retained_sandbox", "detected_at": layer2_core::now_rfc3339()};
     let update = doc! {"$set": { (FIELD): marker }};
@@ -69,32 +72,53 @@ pub(super) async fn retained(
                 return Err("cannot recheck retained Sandbox before quarantine".into());
             }
         };
-        match current.as_ref().map(super::sandboxes::read_sandbox) {
-            None => {
-                let _ = session.abort_guarded().await;
-                return Ok(None);
-            }
-            Some(Ok(sandbox)) => {
-                let _ = session.abort_guarded().await;
-                return Ok(Some(sandbox));
-            }
-            Some(Err(_)) => {}
+        let Some(current) = current else {
+            let _ = session.abort_guarded().await;
+            return Ok(None);
+        };
+        // An older reader cannot establish corruption in an unknown envelope.
+        if super::work_schema::require(&current).is_err() {
+            let _ = session.abort_guarded().await;
+            super::schema::log_held_document("sandboxes", Some(id));
+            return Ok(None);
         }
-        if let Err(error) = rows
-            .update_one(exclude(identity.clone()), update.clone())
+        if let Ok(sandbox) = super::sandboxes::read_sandbox(&current) {
+            let _ = session.abort_guarded().await;
+            return Ok(Some(sandbox));
+        }
+        if current.contains_key(sandbox_claims::FIELD) {
+            let _ = session.abort_guarded().await;
+            // A claimed hierarchy may already have lost descendants. Leave
+            // the operation intact and report this as a distinct repair case.
+            tracing::error!(
+                alert = "CmaClaimedSandboxQuarantineDeferred",
+                sandbox_identity_sha256 = %identity_hash,
+                "retained Sandbox needs repair during account erasure"
+            );
+            metrics::counter!("cma_claimed_sandbox_quarantine_deferred_total").increment(1);
+            return Ok(None);
+        }
+        match rows
+            .update_one(quarantine_filter.clone(), update.clone())
             .session(&mut session)
             .await
         {
-            let _ = session.abort_guarded().await;
-            if is_transient(&error) {
+            Ok(result) if result.matched_count == 1 => {}
+            Ok(_) => {
+                let _ = session.abort_guarded().await;
                 continue;
             }
-            return Err("cannot quarantine retained Sandbox".into());
+            Err(error) => {
+                let _ = session.abort_guarded().await;
+                if is_transient(&error) {
+                    continue;
+                }
+                return Err("cannot quarantine retained Sandbox".into());
+            }
         }
         match commit_transaction(&mut session).await {
             CommitOutcome::Committed => {
                 // Never put the original BSON, owner, or decoder output into telemetry.
-                let identity_hash = format!("{:x}", Sha256::digest(id.to_string().as_bytes()));
                 tracing::error!(
                     alert = "CmaRetainedSandboxQuarantined",
                     sandbox_identity_sha256 = %identity_hash,

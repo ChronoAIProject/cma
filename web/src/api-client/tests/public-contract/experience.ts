@@ -1,5 +1,7 @@
 import type { Dispatch } from './context.js';
 import { TransportError } from '../../errors.js';
+import { requestVoid } from '../../http.js';
+import { segment } from '../../resources.js';
 
 async function captureLegacyStream(prefix: boolean | undefined, run: () => Promise<unknown>) {
   try {
@@ -38,6 +40,15 @@ export const experienceDispatch: Record<string, Dispatch> = {
           ([name]) => name.toLowerCase() === 'idempotency-key',
         )?.[1] ?? '',
     }),
+  'POST /api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup': ({
+    client,
+    param,
+    body,
+    fixture,
+  }) =>
+    client.responsesV2.lookupControlReceipt(param('agent_id'), param('response_id'), body, {
+      idempotencyKey: new Headers(fixture.request.headers).get('idempotency-key') ?? '',
+    }),
   'GET /api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation': ({
     client,
     param,
@@ -68,6 +79,10 @@ export const experienceDispatch: Record<string, Dispatch> = {
           ([name]) => name.toLowerCase() === 'idempotency-key',
         )?.[1] ?? '',
     }),
+  'GET /api/v2/agents/{agent_id}/command-reviews': ({ client, param, query }) =>
+    client.responsesV2.listCommandReviews(param('agent_id'), {
+      after: query.get('after') ?? undefined,
+    }),
   'GET /api/v2/commands/{command_id}': ({ client, param }) =>
     client.responsesV2.readCommand(param('command_id')),
   'GET /api/v2': ({ client }) => client.responsesV2.readCapabilities(),
@@ -77,6 +92,10 @@ export const experienceDispatch: Record<string, Dispatch> = {
     client.responsesV2.listConversationItems(param('conversation_id'), options),
   'GET /api/v2/responses/{response_id}': ({ client, param }) =>
     client.responsesV2.read(param('response_id')),
+  'POST /api/v2/responses/{response_id}/cancel': ({ client, param }) =>
+    requestVoid(client.config, `/api/v2/responses/${segment(param('response_id'))}/cancel`, {
+      method: 'POST',
+    }),
   'GET /api/v2/responses/{response_id}/retained-output': ({ client, param, query }) =>
     client.responsesV2.retainedOutput(param('response_id'), {
       availability: { available: true },

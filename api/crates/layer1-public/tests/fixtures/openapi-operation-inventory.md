@@ -548,6 +548,7 @@ All report, row, chart and owner-search reads reauthorize current access.
 | `POST /api/v2/agents/{agent_id}/responses` | CreateV2ResponseRequest | - | 200 SSE |
 | `POST /api/v2/agents/{agent_id}/responses/receipt` | CreateV2ResponseRequest / required Idempotency-Key | - | 200 V2CommandStatus or null |
 | `GET /api/v2/responses/{response_id}` | - | - | 200 V2ResponseObject |
+| `POST /api/v2/responses/{response_id}/cancel` | - | - | 422 `response_cancel_unsupported` for readable responses |
 | `GET /api/v2/responses/{response_id}/events` | - | starting_after | 200 SSE |
 | `GET /api/v2/responses/{response_id}/output` | - | after | 200 JSON output page |
 | `GET /api/v2/responses/{response_id}/retained-output` | - | cursor | 200 RetainedOutputPageView |
@@ -555,6 +556,7 @@ All report, row, chart and owner-search reads reauthorize current access.
 | `GET /api/v2/conversations/{conversation_id}/items` | - | after, before, limit, order | 200 JSON items |
 | `GET /api/v2/agents/{agent_id}/responses/{response_id}/controls` | - | - | 200 V2ResponseControls |
 | `POST /api/v2/agents/{agent_id}/responses/{response_id}/controls` | V2ResponseControlRequest / required Idempotency-Key | - | 202 V2ResponseControl |
+| `POST /api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup` | V2ResponseControlRequest (cancel only) / required original Idempotency-Key | - | 200 V2ControlReceiptObservation (admitted or unknown) |
 | `POST /api/v2/agents/{agent_id}/responses/{response_id}/interrupt` | V2InterruptRequest / required Idempotency-Key | - | 202 V2Interruption; atomic cancellation and distinct replacement response |
 | `GET /api/v2/agents/{agent_id}/queued-inputs` | - | after, limit (1–4; default 4) | 200 V2QueuedInputPage |
 | `POST /api/v2/agents/{agent_id}/responses/{response_id}/queued-input` | V2QueuedInputRequest / required Idempotency-Key | - | 200 V2QueuedInput |

@@ -5,6 +5,11 @@ use cma_am_mongo_primitives::{record_bson, require_version, signed};
 
 use crate::DOCUMENT_SCHEMA_VERSION;
 
+pub fn invalid_counters(document: &Document) -> bool {
+    document.get_i64("last_order").is_ok_and(|order| order < 1)
+        || document.get_i64("next_fence").is_ok_and(|fence| fence < 1)
+}
+
 pub fn read(document: &Document, agent_id: &str) -> Result<CommandLane, CommandLedgerError> {
     require_version(document, DOCUMENT_SCHEMA_VERSION).map_err(|_| CommandLedgerError::Corrupt)?;
     if document.get_str("_id").ok() != Some(agent_id) {

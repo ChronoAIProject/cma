@@ -262,6 +262,24 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn run_due(
     .expect("parent becomes eligible for the next guarded attempt");
 }
 
+pub(crate) async fn restart_retirement_fixture(
+    store: Arc<MongoSandboxStore>,
+    terminating: Option<&Sandbox>,
+    enabled: bool,
+    finality_proved: bool,
+) -> Arc<SandboxWorker> {
+    let mut f = super::super::super::Fixture::new().await;
+    f.retirement_admission.store(enabled, Ordering::SeqCst);
+    f.backend
+        .hold_finality
+        .store(!finality_proved, Ordering::SeqCst);
+    if let Some(sandbox) = terminating {
+        f.backend.observe_terminating(sandbox).await;
+    }
+    f.harness.adapter = f.adapter(&runtime_image());
+    parent_worker(&f, store, "restart-retirement", None)
+}
+
 pub(in crate::sandbox::worker_tests::native_suspension_tests) fn parent_worker(
     f: &super::super::super::Fixture,
     store: Arc<MongoSandboxStore>,
@@ -313,9 +331,17 @@ pub(super) fn child_worker(
     coordinator: Arc<OwnershipCoordinator>,
     delivery: CaptureDelivery,
 ) -> Arc<AgentWorker> {
+    let config = AgentWorkerConfig::new("child-owner", "test").with_ownership(Some(coordinator));
+    configured_child_worker(f, store, delivery, config)
+}
+
+pub(super) fn configured_child_worker(
+    f: &super::super::super::Fixture,
+    store: Arc<MongoSandboxStore>,
+    delivery: CaptureDelivery,
+    mut config: AgentWorkerConfig,
+) -> Arc<AgentWorker> {
     let registry = Arc::new(LiveAgentRegistry::default());
-    let mut config =
-        AgentWorkerConfig::new("child-owner", "test").with_ownership(Some(coordinator));
     config.capture_delivery = Some(delivery);
     AgentWorker::new(
         AgentWorkerDependencies {

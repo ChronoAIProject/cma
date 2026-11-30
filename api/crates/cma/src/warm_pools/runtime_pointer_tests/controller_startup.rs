@@ -372,3 +372,119 @@ async fn concurrent_pointer_startups_share_one_legacy_machine_selection() {
     );
     fixture.database.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires disposable CHRONO_TEST_MONGODB_URI with test commands enabled"]
+async fn startup_document_containment_holds_one_activated_pool_during_pointer_bootstrap() {
+    use layer1_public::rest::admin::warm_pools::WarmPoolError;
+
+    let mut fixture = Fixture::new().await;
+    let seed = fixture.replica().await;
+    seed.seed_defaults().await;
+    let agent = seed
+        .target_for(&fixture.plan(Lane::Agent, 'a', capacity()))
+        .await;
+    let machine = seed
+        .target_for(&fixture.plan(Lane::Machine, '1', capacity()))
+        .await;
+    let rows = fixture
+        .database
+        .collection::<Document>("native_warm_pool_targets");
+    let key = doc! {"_id": &agent.id};
+    rows.update_one(key.clone(), doc! {"$set":{"target_replicas": "invalid"}})
+        .await
+        .unwrap();
+    let original = rows.find_one(key.clone()).await.unwrap();
+
+    fixture.contain_documents = true;
+    let replica = fixture.replica().await;
+    let pointer = bind_controller(&replica, |_| panic!("startup only reads MongoDB"), true).await;
+    pointer.controller.register_boot().await.unwrap();
+    assert!(matches!(
+        pointer_pool_startup(&pointer.controller, None)
+            .await
+            .unwrap(),
+        WarmPoolStartup::ConfigurationDrift
+    ));
+    assert!(pointer.pools.default_held(false));
+    assert!(!pointer.pools.default_held(true));
+    assert!(replica.store.find(&machine.id).await.unwrap().is_some());
+    assert_eq!(rows.find_one(key).await.unwrap(), original);
+
+    let admin = fixture.database.client().database("admin");
+    admin.run_command(doc! {
+        "configureFailPoint": "failCommand", "mode": "alwaysOn",
+        "data": {"failCommands": ["find"], "appName": &replica.mongo_app_name, "closeConnection": true},
+    }).await.unwrap();
+    let held = replica
+        .store
+        .startup_bootstrap_held(false, &agent.plan.spec.image.uri)
+        .await;
+    admin
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+        .await
+        .unwrap();
+    assert!(matches!(held, Err(WarmPoolError::Unavailable)));
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable CHRONO_TEST_MONGODB_URI"]
+async fn startup_document_containment_holds_a_malformed_competing_image() {
+    let mut fixture = Fixture::new().await;
+    let seed = fixture.replica().await;
+    seed.seed_defaults().await;
+    let agent = seed
+        .target_for(&fixture.plan(Lane::Agent, 'a', capacity()))
+        .await;
+    let mut competitor = agent.clone();
+    competitor.id = "competing-agent-image".into();
+    competitor.plan = fixture.plan(Lane::Agent, 'b', capacity());
+    competitor.agent_plan_activated_at = None;
+    competitor.binding = None;
+    assert!(agent.agent_plan_activated_at.is_some());
+    seed.store.insert(competitor.clone()).await.unwrap();
+    let rows = fixture
+        .database
+        .collection::<Document>("native_warm_pool_targets");
+    let selected = doc! {"_id": &agent.id};
+    let competing = doc! {"_id": &competitor.id};
+    rows.update_one(
+        competing.clone(),
+        doc! {"$set": {"target_replicas": "invalid"}},
+    )
+    .await
+    .unwrap();
+    let before_selected = rows.find_one(selected.clone()).await.unwrap().unwrap();
+    let before_competing = rows.find_one(competing.clone()).await.unwrap().unwrap();
+
+    fixture.contain_documents = true;
+    let replica = fixture.replica().await;
+    let pointer = bind_controller(&replica, |_| panic!("startup only reads MongoDB"), true).await;
+    pointer.controller.register_boot().await.unwrap();
+    assert!(matches!(
+        pointer_pool_startup(&pointer.controller, None)
+            .await
+            .unwrap(),
+        WarmPoolStartup::ConfigurationDrift
+    ));
+    assert!(pointer.pools.default_held(false));
+    assert!(!pointer.pools.default_held(true));
+    assert!(pointer
+        .controller
+        .release
+        .lanes
+        .load(ReleasedLane::Agent)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        rows.find_one(selected).await.unwrap(),
+        Some(before_selected)
+    );
+    assert_eq!(
+        rows.find_one(competing).await.unwrap(),
+        Some(before_competing)
+    );
+    fixture.database.drop().await.unwrap();
+}

@@ -67,6 +67,41 @@ pub(in crate::store) use cma_am_agent_log::{
     FORMAT, MAX_BYTES, MAX_ENTRIES, MAX_SEQUENCE, MIGRATION, READER,
 };
 
+pub(in crate::store) async fn verify_startup(
+    database: &mongodb::Database,
+) -> Result<(), layer2_core::StoreError> {
+    use crate::store::schema::floor_indexes::{any, Index};
+    use layer2_core::StoreError;
+    use mongodb::bson::doc;
+
+    // Keep the original migration source byte-identical so deployed receipts
+    // remain valid. Only the startup path needs the indexed legacy witness.
+    let names = database
+        .list_collection_names()
+        .await
+        .map_err(|error| StoreError::Unavailable(format!("Agent log segment schema: {error}")))?;
+    let present = COLLECTIONS
+        .iter()
+        .filter(|name| names.iter().any(|n| n == **name))
+        .count();
+    let compatible = if present == 0 {
+        !any(
+            database,
+            "agents",
+            doc! {"document_schema_version": 2_i64},
+            Index::Versions,
+        )
+        .await?
+    } else {
+        present == COLLECTIONS.len() && schema::pending_count(database).await? == 0
+    };
+    if compatible {
+        Ok(())
+    } else {
+        Err(StoreError::Malformed("Agent log segment DDL is absent, partial or incompatible; run the reviewed additive migration".into()))
+    }
+}
+
 #[cfg(test)]
 pub(in crate::store) mod mongo_tests;
 

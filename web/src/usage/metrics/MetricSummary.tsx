@@ -2,6 +2,7 @@ import type { UsageMetricReport, UsageMetricRow, UsageMetricQuantity } from '@cm
 import { AllocatedResources } from './AllocatedResources';
 import { AllocationHistory } from './AllocationHistory';
 import { Button } from '../../ui/Button';
+import { formatCoverageNotices, formatSourceHealth } from './coverageNotices';
 import { displayQuantity, metricLabels, metricTime, metricValue, type Metric } from './model';
 
 type Measurement = UsageMetricRow['measured'][Metric];
@@ -113,7 +114,7 @@ export function AllocatedPeriod({ value }: { readonly value: UsageMetricRow['all
           <dd>{displayQuantity(value.disk_gib_hours)}</dd>
         </div>
       </dl>
-      <AllocationHistory value={value} />
+      <AllocationHistory value={value} scope="sandbox" />
     </section>
   );
 }
@@ -131,19 +132,18 @@ export function MetricSummary({
 }) {
   const summary = report.summary;
   if (!summary) return null;
+  const coverageNotices = formatCoverageNotices(report.warnings);
   return (
     <>
       {measured && (
         <>
           <p>
-            Measured through {metricTime(report.measurement_cutoff)}. Source health:{' '}
-            {report.source_health}. Tracking started {metricTime(report.tracking_started_at)};
-            measurements available from {metricTime(report.available_from)}.
+            {`Measured through ${metricTime(report.measurement_cutoff)}. Source health: ${formatSourceHealth(report.source_health)}. Tracking started ${metricTime(report.tracking_started_at)}; measurements available from ${metricTime(report.available_from)}.`}
           </p>
-          {report.warnings.length > 0 && (
+          {coverageNotices.length > 0 && (
             <ul aria-label="Usage report coverage notices">
-              {report.warnings.map((warning) => (
-                <li key={warning}>{warning}</li>
+              {coverageNotices.map((notice) => (
+                <li key={notice}>{notice}</li>
               ))}
             </ul>
           )}
@@ -193,8 +193,7 @@ export function MetricSummary({
         <details>
           <summary>Infrastructure diagnostics (excluded from owner totals)</summary>
           <p>
-            {summary.infrastructure.state}; {displayQuantity(summary.infrastructure.unproven_count)}{' '}
-            identities unproven. Observed {metricTime(summary.infrastructure.observed_at)}.
+            {`${formatSourceHealth(summary.infrastructure.state)}; ${displayQuantity(summary.infrastructure.unproven_count)} identities unproven. Observed ${metricTime(summary.infrastructure.observed_at)}.`}
           </p>
           {(['cpu', 'memory', 'disk'] as const).map((metric, index) => (
             <p key={metric}>

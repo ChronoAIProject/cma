@@ -331,7 +331,17 @@ async fn quarantine_defers_startup_retirement_without_masking_unresolved_effects
     let sandbox_id = doc! {"_id": marked.get("_id").unwrap()};
     sandboxes.insert_one(&marked).await.unwrap();
 
-    let boot = || async {
+    let peer_client =
+        mongodb::Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+            .await
+            .unwrap();
+    let peer_store = MongoNativeWarmPools::open(&peer_client.database(db.name()), "test")
+        .await
+        .unwrap();
+    let peer = resize::deployment(Arc::new(peer_store), planner.clone(), &image, None)
+        .with_empty_pool_startup(true);
+
+    let boot = async |pools: &NativeWarmPools| {
         pools
             .await_default_ready_by(
                 Some(&Admission::new()),
@@ -341,7 +351,7 @@ async fn quarantine_defers_startup_retirement_without_masking_unresolved_effects
             .await
     };
     assert!(matches!(
-        boot().await.unwrap(),
+        boot(&pools).await.unwrap(),
         WarmPoolStartup::CapacityDeferred(proof) if proof.desired() == current.target_replicas
     ));
     let held = store.find(&old.id).await.unwrap().unwrap();
@@ -351,6 +361,19 @@ async fn quarantine_defers_startup_retirement_without_masking_unresolved_effects
     assert_eq!(held.target_replicas, old.target_replicas);
     assert_eq!(held.binding, old.binding);
     assert!(planner.retirement_calls.lock().unwrap().is_empty());
+
+    // Keep the peer from claiming the target throughout its warmup.
+    targets
+        .update_one(
+            doc! {"_id": &old.id},
+            doc! {"$set": {"reconcile_after": DateTime::from_millis(i64::MAX)}},
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        boot(&peer).await.unwrap(),
+        WarmPoolStartup::CapacityDeferred(_)
+    ));
 
     targets
         .update_one(
@@ -362,13 +385,39 @@ async fn quarantine_defers_startup_retirement_without_masking_unresolved_effects
         )
         .await
         .unwrap();
-    assert!(matches!(boot().await, Err(WarmPoolError::Unavailable)));
+    assert!(matches!(
+        boot(&pools).await,
+        Err(WarmPoolError::Unavailable)
+    ));
     let unresolved = store.find(&old.id).await.unwrap().unwrap();
     assert_eq!(
         unresolved.error.as_deref(),
         Some("previous provider effect not confirmed")
     );
     assert!(unresolved.reconcile_after > DateTime::from_millis(0));
+
+    targets
+        .update_one(
+            doc! {"_id": &old.id},
+            doc! {"$set": {"reconcile_after": DateTime::from_millis(i64::MAX)}},
+        )
+        .await
+        .unwrap();
+    assert!(matches!(boot(&peer).await, Err(WarmPoolError::Unavailable)));
+
+    targets
+        .update_one(
+            doc! {"_id": &old.id},
+            doc! {"$set": {
+                "error": mongodb::bson::Bson::Null,
+                "reconcile_after": DateTime::from_millis(0),
+            }},
+        )
+        .await
+        .unwrap();
+    let leased = store.claim_retirement(&old.id).await.unwrap().unwrap();
+    assert!(matches!(boot(&peer).await, Err(WarmPoolError::Unavailable)));
+    store.defer_quarantined_retirement(&leased).await.unwrap();
     assert!(planner.retirement_calls.lock().unwrap().is_empty());
     let retained = sandboxes
         .find_one(sandbox_id.clone())
@@ -389,7 +438,7 @@ async fn quarantine_defers_startup_retirement_without_masking_unresolved_effects
         .await
         .unwrap();
     assert!(matches!(
-        boot().await.unwrap(),
+        boot(&pools).await.unwrap(),
         WarmPoolStartup::CapacityDeferred(_)
     ));
     let retiring = store.find(&old.id).await.unwrap().unwrap();
@@ -406,7 +455,7 @@ async fn quarantine_defers_startup_retirement_without_masking_unresolved_effects
                 uid,
                 NativePoolDrain {
                     homes: vec![home],
-                    claims: vec![]
+                    ..Default::default()
                 }
             ),
         ]
@@ -421,5 +470,73 @@ async fn quarantine_defers_startup_retirement_without_masking_unresolved_effects
             .unwrap(),
         repaired.to_vec().unwrap()
     );
+    db.drop().await.unwrap();
+}
+
+#[path = "mongo_tests/pool_rollout.rs"]
+mod pool_rollout;
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn operator_watermark_authority_is_bound_to_the_resize_revision_and_original_uids() {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let db = client.database(&format!("warm_resize_{}", uuid::Uuid::new_v4().simple()));
+    let store = MongoNativeWarmPools::open(&db, "test").await.unwrap();
+    for machine in [false, true] {
+        let mut original = target();
+        original.id = format!("wp_{machine}");
+        original.machine = machine;
+        original.document_schema_version = if machine { 2 } else { 1 };
+        original.plan.config_sha256 = if machine {
+            "b".repeat(64)
+        } else {
+            "a".repeat(64)
+        };
+        original.lease = None;
+        original.lease_until = DateTime::from_millis(0);
+        let binding = NativePoolBinding {
+            spec: original.plan.spec.clone(),
+            pod_policy: original.plan.pod_policy.clone(),
+            name: "original-pool".into(),
+            uid: "pool-uid".into(),
+            template_name: "original-template".into(),
+            template_uid: "template-uid".into(),
+            config_sha256: original.plan.config_sha256.clone(),
+        };
+        original.binding = Some(binding.clone());
+        store.insert(original.clone()).await.unwrap();
+        let resized = store
+            .resize(
+                &original.id,
+                &ResizeWarmPoolBody {
+                    expected_revision: 1,
+                    target_replicas: 0,
+                },
+                machine,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            resized.operator_resize,
+            Some(OperatorResize {
+                revision: 2,
+                pool_uid: binding.uid.clone(),
+                template_uid: binding.template_uid.clone(),
+            })
+        );
+        let claimed = store.claim_target(&original.id).await.unwrap().unwrap();
+        assert!(claimed.operator_resize_applies(&binding));
+        let mut automatic_successor = claimed.clone();
+        automatic_successor.revision += 1;
+        assert!(!automatic_successor.operator_resize_applies(&binding));
+        let mut changed_binding = binding.clone();
+        changed_binding.template_uid = "replaced-template".into();
+        assert!(!claimed.operator_resize_applies(&changed_binding));
+        store.finish(&claimed, true).await.unwrap();
+        let finished = store.find(&original.id).await.unwrap().unwrap();
+        assert_eq!(finished.applied_revision, 2);
+        assert!(finished.operator_resize.is_none());
+    }
     db.drop().await.unwrap();
 }

@@ -22,7 +22,7 @@ fn fixture(blocks: &[bool]) -> (Memory, Provider) {
 
 async fn reconcile(store: &Memory, provider: &Provider) {
     let original = store.target.lock().unwrap().clone();
-    super::super::retirement::retire_claimed(store, provider, "current", original)
+    super::super::retirement::retire_claimed(store, provider, "current", original, None)
         .await
         .unwrap();
 }
@@ -37,7 +37,6 @@ async fn late_allocation_after_provider_marker_prevents_drain_and_definition_rem
             "drain-scan",
             "persist-retiring",
             "mark-provider",
-            "scan",
             "drain-scan",
             "finish:false"
         ]
@@ -66,7 +65,6 @@ async fn retirement_drains_before_removal_and_replays_without_recreating_definit
             "drain-scan",
             "persist-retiring",
             "mark-provider",
-            "scan",
             "drain-scan",
             "prove-retirement",
             "prove-drain",
@@ -83,7 +81,6 @@ async fn retirement_drains_before_removal_and_replays_without_recreating_definit
             "drain-scan",
             "persist-retiring",
             "mark-provider",
-            "scan",
             "drain-scan",
             "prove-retirement",
             "remove-target"
@@ -116,7 +113,11 @@ async fn actual_reconciler_drains_obsolete_zero_and_positive_targets_while_retai
 ) {
     for explicit_zero in [false, true] {
         let (store, provider) = fixture(&[]);
-        store.retirement_block.lock().unwrap().extend([true, true]);
+        store
+            .retirement_block
+            .lock()
+            .unwrap()
+            .extend([true, true, true, true]);
         let original = store.target.lock().unwrap().clone();
         let store = Arc::new(store);
         let service = service(store.clone(), provider);
@@ -153,7 +154,6 @@ async fn actual_reconciler_drains_obsolete_zero_and_positive_targets_while_retai
                     "drain-scan",
                     "persist-retiring",
                     "mark-provider",
-                    "scan",
                     "drain-scan",
                     "prove-drain",
                     "resize:0",
@@ -175,7 +175,7 @@ async fn actual_reconciler_drains_obsolete_zero_and_positive_targets_while_retai
 async fn actual_reconciler_keeps_replaced_uid_failure_unapplied_and_preserves_original_binding() {
     let (store, provider) = fixture(&[]);
     provider.refuse_replaced_uid.store(true, Ordering::SeqCst);
-    store.retirement_block.lock().unwrap().push_back(true);
+    store.retirement_block.lock().unwrap().extend([true, true]);
     let original = store.target.lock().unwrap().clone();
     let store = Arc::new(store);
     let service = service(store.clone(), provider);
@@ -186,7 +186,6 @@ async fn actual_reconciler_keeps_replaced_uid_failure_unapplied_and_preserves_or
             "drain-scan",
             "persist-retiring",
             "mark-provider",
-            "scan",
             "drain-scan",
             "prove-drain",
             "resize:0",
@@ -222,7 +221,7 @@ async fn lost_binding_ack_preserves_retirement_marker_and_reuses_binding() {
     assert_eq!(interrupted.binding, Some(provider.binding()));
 
     store.calls.lock().unwrap().clear();
-    store.retirement_block.lock().unwrap().push_back(true);
+    store.retirement_block.lock().unwrap().extend([true, true]);
     reconcile(&store, &provider).await;
     assert_eq!(
         *store.calls.lock().unwrap(),
@@ -230,7 +229,6 @@ async fn lost_binding_ack_preserves_retirement_marker_and_reuses_binding() {
             "drain-scan",
             "persist-retiring",
             "mark-provider",
-            "scan",
             "drain-scan",
             "prove-drain",
             "resize:0",
@@ -309,3 +307,122 @@ async fn startup_wait_retires_superseded(already_retiring: bool) {
         .iter()
         .any(|call| call.starts_with("claim:") || call == "configure:0"));
 }
+
+#[tokio::test]
+async fn pending_foreground_gc_defers_pending_without_calling_request_spare_drain() {
+    struct PendingDeletionProvider {
+        calls: Arc<Mutex<Vec<String>>>,
+        inner: Provider,
+    }
+    #[async_trait]
+    impl NativePoolControl for PendingDeletionProvider {
+        async fn begin_retirement(
+            &self,
+            binding: &NativePoolBinding,
+        ) -> layer3_adapter::Result<()> {
+            self.inner.begin_retirement(binding).await
+        }
+        async fn retire_pool(
+            &self,
+            _: &NativePoolBinding,
+            _: &[layer3_adapter::HomeVolumeAttachment],
+        ) -> layer3_adapter::Result<bool> {
+            Ok(false)
+        }
+        async fn retire_pool_outcome(
+            &self,
+            _: &NativePoolBinding,
+            _: &[layer3_adapter::HomeVolumeAttachment],
+        ) -> layer3_adapter::Result<layer3_adapter::agent_sandbox::NativePoolRetirement> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push("prove-retirement-pending-gc".into());
+            Ok(layer3_adapter::agent_sandbox::NativePoolRetirement::PendingDeletion)
+        }
+        async fn request_spare_drain(
+            &self,
+            _: &NativePoolBinding,
+            _: &NativePoolDrain,
+        ) -> layer3_adapter::Result<layer3_adapter::agent_sandbox::NativePoolDrainStatus> {
+            panic!("pending foreground GC must not fall through to request_spare_drain");
+        }
+        fn plan(&self, spec: &NativePoolSpec) -> layer3_adapter::Result<NativePoolConfiguration> {
+            self.inner.plan(spec)
+        }
+        async fn configure_planned(
+            &self,
+            plan: &NativePoolConfiguration,
+            replicas: u32,
+        ) -> layer3_adapter::Result<NativePoolStatus> {
+            self.inner.configure_planned(plan, replicas).await
+        }
+        async fn inventory(&self) -> layer3_adapter::Result<Vec<NativePoolStatus>> {
+            self.inner.inventory().await
+        }
+        async fn resize(
+            &self,
+            binding: &NativePoolBinding,
+            replicas: u32,
+        ) -> layer3_adapter::Result<NativePoolStatus> {
+            self.inner.resize(binding, replicas).await
+        }
+        async fn claim(
+            &self,
+            request: &NativePoolClaimRequest,
+        ) -> layer3_adapter::Result<NativePoolClaim> {
+            self.inner.claim(request).await
+        }
+        async fn observe_claim(
+            &self,
+            original: &NativePoolClaim,
+        ) -> layer3_adapter::Result<NativePoolClaim> {
+            self.inner.observe_claim(original).await
+        }
+        async fn adopt_home(
+            &self,
+            original: &NativePoolClaim,
+        ) -> layer3_adapter::Result<layer3_adapter::HomeVolumeAttachment> {
+            self.inner.adopt_home(original).await
+        }
+        async fn plan_cleanup(
+            &self,
+            original: &NativePoolCleanup,
+        ) -> layer3_adapter::Result<NativePoolCleanup> {
+            self.inner.plan_cleanup(original).await
+        }
+        async fn cleanup(&self, original: &NativePoolCleanup) -> layer3_adapter::Result<()> {
+            self.inner.cleanup(original).await
+        }
+    }
+
+    let (store, inner) = fixture(&[]);
+    let provider = PendingDeletionProvider {
+        calls: store.calls.clone(),
+        inner,
+    };
+    let original = store.target.lock().unwrap().clone();
+    super::super::retirement::retire_claimed(&store, &provider, "current", original.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        *store.calls.lock().unwrap(),
+        [
+            "drain-scan",
+            "persist-retiring",
+            "mark-provider",
+            "drain-scan",
+            "prove-retirement-pending-gc",
+            "finish:false",
+        ]
+    );
+    let after = store.target.lock().unwrap().clone();
+    assert_eq!(after.applied_revision, original.applied_revision);
+    assert!(after.error.is_some());
+}
+
+#[path = "retirement_binding_tests.rs"]
+mod retirement_binding_tests;
+
+#[path = "standard_size_tests.rs"]
+mod standard_size_tests;

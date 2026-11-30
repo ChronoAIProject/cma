@@ -8,7 +8,6 @@ import {
   type ConversationState,
 } from './conversation';
 import { mergeTranscriptSnapshot } from './chronology';
-import { agentClient } from '../test/agent';
 import { externalApprovalFixture } from './externalApproval.fixture';
 
 const startedAt = '2026-09-14T00:00:00Z';
@@ -35,29 +34,9 @@ const draw = (conversation: ConversationState) => (
 );
 afterEach(() => vi.useRealTimers());
 
-it('keeps one current-turn picture through tools, approval, deadline and verified completion', () => {
+it('gives approval its own card and still announces normal completion', () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-01-01T00:04:59.000Z'));
-  const client = agentClient();
-  const acceptance = {
-    task_id: 'task',
-    turn_sequence: 1,
-    verdict: { status: 'succeeded' as const },
-    unconfirmed_outputs: [],
-  };
-  const branded = (
-    conversation: ConversationState,
-    taskAcceptance?: typeof acceptance,
-    authEpoch = 1,
-  ) => (
-    <MessageStream
-      conversation={conversation}
-      retainedOutput={{ client, agentId: 'agent', viewerId: 'viewer' }}
-      turnPresentation={{ status: 'ready', authEpoch }}
-      taskAcceptance={taskAcceptance}
-      onApproval={vi.fn()}
-    />
-  );
   const reason = live(start(), 'REASONING_MESSAGE_CONTENT', {
     messageId: 'idea',
     delta: 'Inspecting',
@@ -71,26 +50,21 @@ it('keeps one current-turn picture through tools, approval, deadline and verifie
     latestTurnId: '1',
     turnOutcomes: { 1: 'completed' as const },
   };
-  const { container, rerender } = render(branded(reason));
-  const progress = () => within(container.querySelector<HTMLElement>('.turn-activity')!);
-  const art = container.querySelector('.turn-activity .agent-mascot__artwork');
-  expect(progress().getByText('Thinking')).toBeVisible();
-  rerender(branded({ ...working, approvals: [oldApproval] }, acceptance));
-  expect(progress().getByText('Running a tool')).toBeVisible();
-  rerender(branded(waiting, acceptance));
-  expect(progress().getByText('Waiting for approval')).toBeVisible();
-  act(() => vi.advanceTimersByTime(1000));
-  expect(
-    progress().getByText('Waiting for the server to confirm the approval outcome'),
-  ).toBeVisible();
+  const { container, rerender } = render(draw(reason));
+  expect(screen.getByText('Thinking')).toBeVisible();
+  rerender(draw({ ...working, approvals: [oldApproval] }));
+  expect(screen.getByText('Running a tool')).toBeVisible();
+  expect(container.querySelector('.active-thinking .agent-mascot')).toBeNull();
+  rerender(draw(waiting));
+  expect(screen.queryByRole('button', { name: 'View activity' })).not.toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Waiting for your approval' })).toBeVisible();
-  rerender(branded(ended));
-  expect(progress().getByText('Turn ended')).toBeVisible();
-  rerender(branded(ended, acceptance));
-  expect(progress().getByText('Task complete')).toBeVisible();
-  expect(container.querySelector('.turn-activity .agent-mascot__artwork')).toBe(art);
-  rerender(branded({ ...working, activeRunId: '2', latestTurnId: '2' }, acceptance, 2));
-  expect(progress().getByText('Waiting for a response')).toBeVisible();
+  const completion = Array.from(container.querySelectorAll('.sr-only[role="status"]')).at(-1);
+  expect(completion).toBeEmptyDOMElement();
+  rerender(draw(ended));
+  expect(completion).toHaveTextContent('Turn completed.');
+  expect(screen.queryByText('Turn ended', { exact: true })).not.toBeInTheDocument();
+  rerender(draw({ ...working, activeRunId: '2', latestTurnId: '2' }));
+  expect(screen.getByText('Working')).toBeVisible();
 });
 
 it('keeps Thinking below new text and moves concurrent tools into separate completion-ordered cards', () => {
@@ -106,9 +80,10 @@ it('keeps Thinking below new text and moves concurrent tools into separate compl
   expect(toggle).toHaveTextContent('View activity');
   expect(toggle).not.toHaveTextContent('Turn input unavailable');
   expect(toggle).not.toHaveTextContent('Inspecting dependencies');
-  // Pending tools put the turn's character to work (§28).
-  const logo = () => document.querySelector('.thinking__logo');
-  expect(logo()).toHaveAttribute('aria-hidden', 'true');
+  expect(
+    screen.getByRole('region', { name: 'What the agent is working through' }),
+  ).toHaveTextContent('Running a tool');
+  expect(document.querySelector('.active-thinking .agent-mascot')).toBeNull();
   fireEvent.click(toggle);
   const dock = screen.getByRole('region', { name: 'What the agent is working through' });
   expect(within(dock).getByText('Inspecting dependencies')).toBeInTheDocument();
@@ -145,8 +120,7 @@ it('keeps Thinking below new text and moves concurrent tools into separate compl
     result: 'One assertion failed',
   });
   rerender(draw(state));
-  // With no tool left pending and reply text streaming, the character replies.
-  expect(logo()).toHaveAttribute('aria-hidden', 'true');
+  expect(document.querySelector('.active-thinking .agent-mascot')).toBeNull();
   const cards = screen.getAllByRole('article', { name: /^Tool call:/ });
   expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual([
     'Tool call: Read package',
@@ -185,8 +159,8 @@ it('shows exactly one transient row before the first reply and before queued fol
   expect(thinking.closest('.message-stream')).not.toBeNull();
   expect(thinking.closest('article')).toBeNull();
   expect(container.querySelectorAll('.active-thinking')).toHaveLength(1);
-  // Before any tool or reply, the character thinks.
-  expect(thinking.querySelector('.thinking__logo')).toHaveAttribute('aria-hidden', 'true');
+  expect(within(thinking).getByText('Working')).toBeVisible();
+  expect(thinking.querySelector('.agent-mascot')).toBeNull();
   expect(
     thinking.compareDocumentPosition(screen.getByText('Next question')) &
       Node.DOCUMENT_POSITION_FOLLOWING,

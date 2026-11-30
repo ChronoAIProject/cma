@@ -115,7 +115,10 @@ class StagingWorkflowTest < Minitest::Test
         const cancelled = () => false;
         const cases = JSON.parse(process.argv[1]);
         for (const [name, needs, expected] of cases) {
-          if (Boolean(#{expression}) !== expected) throw new Error(name);
+          for (const hold of ['', 'false', 'true']) {
+            const vars = {CMA_STAGING_AM_PROMOTION_HOLD: hold};
+            if (Boolean(#{expression}) !== (hold !== 'true' && expected)) throw new Error(name + ' hold=' + hold);
+          }
         }
       JS
       inputs = cases.map do |name, am, result, outputs, expected|
@@ -131,6 +134,16 @@ class StagingWorkflowTest < Minitest::Test
       assert status.success?, output
     end
     refute_includes jobs.fetch('promote_contract').fetch('needs'), 'promote_am'
+  end
+
+  def test_am_promotion_hold_covers_only_the_jobs_that_roll_am
+    jobs = workflow('staging-cd').fetch('jobs')
+    guard = "vars.CMA_STAGING_AM_PROMOTION_HOLD != 'true' &&"
+    guarded = jobs.select { |_, job| job.fetch('if', '').include?(guard) }.keys
+    assert_equal %w[promote_am promote_contract promote_runtime promote_runtime_omarchy], guarded.sort
+    flag = '${{ vars.CMA_STAGING_AM_PROMOTION_HOLD }}'
+    assert_equal flag, jobs.fetch('recheck').fetch('steps').last.dig('env', 'CMA_STAGING_AM_PROMOTION_HOLD')
+    assert_equal flag, workflow('staging-cd-catch-up').dig('env', 'CMA_STAGING_AM_PROMOTION_HOLD')
   end
 
   def test_omarchy_releases_check_pinned_signing_keys_before_any_build_work
@@ -327,7 +340,7 @@ class StagingWorkflowTest < Minitest::Test
     assert_equal 'cma-staging-web-release', raw.dig('concurrency', 'group')
     refute raw.key?('secrets')
     refute raw.key?('environment')
-    assert_equal 'raw', protected_job['needs']
+    assert_equal %w[raw verify_controller], protected_job['needs']
     assert_equal 'cma-staging-deploy-set', protected_job.dig('concurrency', 'group')
     assert_equal '${{ needs.raw.outputs.artifact }}', protected_job.dig('with', 'archive')
     assert epoch.fetch('jobs').values.none? { |job| job.key?('concurrency') }
@@ -353,6 +366,32 @@ class StagingWorkflowTest < Minitest::Test
     %w[release_web promote_web].each do |job|
       assert_match(/\Avars\.CMA_STAGING_WEB_CONTINUITY != 'true' && /, staging.fetch(job)['if'])
     end
+  end
+
+  def test_prepared_web_retry_uses_the_checked_controller
+    staging = workflow('staging-cd').fetch('jobs')
+    web = workflow('staging-web-continuity').fetch('jobs')
+    check = web.fetch('verify_controller')
+    assert_equal 'verify_controller', web.dig('raw', 'needs')
+    assert_includes web.fetch('protected').fetch('needs'), 'verify_controller'
+    assert_equal '${{ needs.verify_controller.outputs.revision }}', web.dig('protected', 'with', 'infra_ref')
+    assert_equal ['CMA_INFRA_APP_PRIVATE_KEY'], check.fetch('secrets').keys
+    %w[am eg].each do |component|
+      assert_equal '${{ needs.infrastructure.outputs.revision }}',
+                   staging.fetch("promote_#{component}").dig('with', 'infra_ref')
+    end
+    verifier = workflow('staging-web-retry-controller')
+    events = verifier.fetch('on', verifier[true])
+    assert_equal ['develop'], events.dig('push', 'branches')
+    assert_equal %w[push workflow_call], events.keys
+    assert_equal '${{ jobs.verify.outputs.revision }}', events.dig('workflow_call', 'outputs', 'revision', 'value')
+    job = verifier.dig('jobs', 'verify')
+    assert_equal 'chrono-ai-staging', job['environment']
+    assert_equal '${{ steps.controller.outputs.revision }}', job.dig('outputs', 'revision')
+    assert_equal({ 'contents' => 'read' }, verifier.fetch('permissions'))
+    refute_includes job.to_s, 'CD_NYXID_CLIENT'
+    step = job.fetch('steps').find { |entry| entry['id'] == 'controller' }
+    assert_match(/\A[0-9a-f]{40}\z/, step.dig('env', 'CD_INFRA_REF'))
   end
 
   def test_protected_web_callers_forward_oidc_to_deployment_only
@@ -1050,7 +1089,8 @@ class StagingWorkflowTest < Minitest::Test
     'staging-deploy' => { 'deploy' => %w[infra-token infra-checkout], 'report' => %w[evidence] },
     'staging-publication-plan' => { 'publication_plan' => %w[infra-token infra-checkout] },
     'staging-release' => { 'publish' => %w[web-archive receipts], 'finalize' => %w[receipts-download] },
-    'staging-web-continuity-epoch' => { 'observe' => %w[infra-token infra-checkout] }
+    'staging-web-continuity-epoch' => { 'observe' => %w[infra-token infra-checkout] },
+    'staging-web-retry-controller' => { 'verify' => %w[infra-token] }
   }.freeze
   # Optional steps whose failure only costs time; publication decides the outcome later.
   OPTIONAL = ['Expose cache runtime to the Buildx client', 'Check release ownership',
@@ -1087,7 +1127,7 @@ class StagingWorkflowTest < Minitest::Test
         end
       end
     end
-    assert_equal 12, optional.size
+    assert_equal 13, optional.size
     # A job is never repeated or made optional, and no other step may hide its failure.
     REPEATED.each_key do |name|
       workflow(name)['jobs'].each do |job_id, job|

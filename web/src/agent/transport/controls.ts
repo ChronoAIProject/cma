@@ -3,6 +3,7 @@ import type { ConversationState } from '../model';
 import type { AgentV2Session } from './client';
 import type { ControlRecord } from './controlRecord';
 import type { RequestRecovery } from './requestRecovery';
+import { isIdentityChanged } from './identity';
 
 export async function submitV2Control(
   session: AgentV2Session,
@@ -64,6 +65,8 @@ async function submitV2ControlAttempt(
       throw new Error(
         'This response is no longer active. Its recorded outcome is available in the conversation.',
       );
+    if (command.type === 'cancel' && !observed.runtime_support.cancel)
+      throw new Error('This Agent’s runtime does not support stopping this response.');
     intent = session.journal.retainControl({
       key,
       responseId: target.responseId,
@@ -166,6 +169,12 @@ function isDefinitiveRefusal(error: unknown): error is ApiError {
   );
 }
 
+function busyResponseControl(error: unknown): boolean {
+  return (
+    error instanceof ApiError && error.status === 503 && error.code === 'response_control_busy'
+  );
+}
+
 async function send(
   session: AgentV2Session,
   intent: ControlRecord,
@@ -173,6 +182,9 @@ async function send(
   clearDefinitiveRefusal = true,
 ) {
   const signal = recovery.signal;
+  const observe =
+    intent.body.command.type === 'cancel' ? session.stopRetry.begin(intent.key) : undefined;
+  let busy = false;
   let accepted: V2ResponseControl | undefined;
   const requireRetained = () => {
     const retained = session.journal.readControl();
@@ -188,6 +200,7 @@ async function send(
       await authorize(session, intent.body.command, signal);
       recovery.checkDeadline();
       requireRetained();
+      if (busy) observe?.({ phase: 'retrying' });
       try {
         accepted = await session.responses.submitControl(
           session.journal.agentId,
@@ -196,6 +209,7 @@ async function send(
           { idempotencyKey: intent.key, signal, timeoutMs: recovery.timeoutMs },
         );
       } catch (error) {
+        busy ||= observe !== undefined && busyResponseControl(error);
         // Generic conflicts can hide an already-admitted receipt behind a fresh
         // authority/revision fence, including browser transport retries. Only a
         // definitive no-admission code or invalid body permits replacement.
@@ -210,12 +224,23 @@ async function send(
     // Admission or delivery does not end the displayed turn. Only durable replay does.
     return accepted;
   };
-  return recovery.retry(
-    sendAttempt,
-    (error) =>
-      intent.body.command.type === 'cancel' &&
-      error instanceof ApiError &&
-      error.status === 503 &&
-      error.code === 'response_control_busy',
-  );
+  try {
+    const result = await recovery.retry(
+      sendAttempt,
+      (error) => intent.body.command.type === 'cancel' && busyResponseControl(error),
+      (retryAt) => {
+        if (busy) observe?.({ phase: 'waiting-to-retry', retryAt });
+      },
+    );
+    observe?.();
+    return result;
+  } catch (error) {
+    const failure = signal.aborted ? signal.reason : error;
+    // The action owner must close the view before React rereads an invalidated journal.
+    if (isIdentityChanged(failure)) throw error;
+    if (busy && !(failure instanceof ApiError && [401, 403].includes(failure.status))) {
+      observe?.({ phase: 'needs-recovery', automaticRetryEnded: true }, failure);
+    } else observe?.();
+    throw error;
+  }
 }

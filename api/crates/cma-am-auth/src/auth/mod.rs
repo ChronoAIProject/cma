@@ -62,6 +62,7 @@ mod sandbox_prerequisite;
 pub mod service_authorization;
 pub mod service_portal;
 pub mod session_routes;
+mod sign_in_subject;
 mod signup_options;
 mod silent_preference;
 #[cfg(any(test, feature = "test-support"))]
@@ -73,6 +74,7 @@ mod usage_reporting;
 pub mod verification_diagnostics;
 pub use crate::provider::verification_error;
 mod worker_credentials;
+pub use worker_credentials::VerifiedAuditWriter;
 
 pub use flow::account_router;
 pub use flow::router;
@@ -80,7 +82,7 @@ pub use middleware::attach_subject;
 pub use records::SignInRecords;
 pub use tokens::ProviderMetadata;
 
-use persistence::{AuthStore, DurableSubjectTokens, SecretDigest, SubjectAuthState};
+use persistence::{AuthStore, SecretDigest, SubjectAuthState};
 use profile::Profile;
 
 pub const AUTH_COOKIE: &str = "cma_session";
@@ -148,6 +150,7 @@ pub struct AuthState {
     pub(super) legal_terms: Option<layer2_core::legal_consent::LegalTerms>,
     browser_session_join_enabled: bool,
     service_authorization: Option<Arc<dyn service_authorization::GrantAuthority>>,
+    retirement_wake: Option<Arc<dyn service_authorization::RetirementWake>>,
     #[cfg(test)]
     preference_clock: fn() -> SystemTime,
     identity_proxy: Option<nyxid_proxy::jwt::Verifier>,
@@ -217,6 +220,7 @@ impl AuthState {
             legal_terms: None,
             browser_session_join_enabled: false,
             service_authorization: None,
+            retirement_wake: None,
             #[cfg(test)]
             preference_clock: SystemTime::now,
             identity_proxy: None,
@@ -298,7 +302,7 @@ impl AuthState {
         &self,
         headers: &HeaderMap,
     ) -> Result<Option<RequestAuth>, StoreError> {
-        self.resolve_request_with_proxy_inventory(headers, false, None)
+        self.resolve_request_with_proxy_inventory(headers, false, None, false)
             .await
     }
 
@@ -307,6 +311,7 @@ impl AuthState {
         headers: &HeaderMap,
         personal_inventory: bool,
         browser_proof: Option<&mut Option<relay::BrowserRelayProof>>,
+        read_only: bool,
     ) -> Result<Option<RequestAuth>, StoreError> {
         if self.rejects_unverified_proxy_headers(headers) {
             return Ok(None);
@@ -328,6 +333,16 @@ impl AuthState {
                     }
                 }
                 if self.agent_key_service_id.is_none() {
+                    use verification_diagnostics::{record, Endpoint, Reason, Stage};
+                    record(
+                        Endpoint::AgentKey,
+                        Stage::Configuration,
+                        Reason::MissingConfiguration,
+                        None,
+                        &verification_error::ProviderVerificationError::Rejected(
+                            "agent key service verification is not configured".into(),
+                        ),
+                    );
                     return Ok(None);
                 }
                 return identity::request_for_bearer(self, token).await;
@@ -347,7 +362,7 @@ impl AuthState {
                     let id = SecretDigest::identify(AUTH_COOKIE_DOMAIN, cookie);
                     if let Some((login, state)) = self.read_browser_session(&id).await? {
                         return self
-                            .resolve_browser_session(id, login, state, browser_proof)
+                            .resolve_browser_session(id, login, state, browser_proof, read_only)
                             .await;
                     }
                 }
@@ -357,48 +372,6 @@ impl AuthState {
                 identity::request_for_bearer(self, token).await
             }
         }
-    }
-
-    pub async fn store_sign_in(
-        &self,
-        subject: SubjectId,
-        tokens: DurableSubjectTokens,
-        authorization: Authorization,
-        profile: Profile,
-    ) -> Result<(), StoreError> {
-        self.identity_store.clear();
-        for _ in 0..32 {
-            let mut next = SubjectAuthState::new(
-                subject.clone(),
-                authorization.clone(),
-                profile.clone(),
-                Some(tokens.clone()),
-            );
-            let current = match self.store.subject(&subject).await {
-                Ok(current) => current,
-                Err(error) => {
-                    if self.store.replace_unfenced_subject(next).await? {
-                        return Ok(());
-                    }
-                    return Err(error);
-                }
-            };
-            let stored = if let Some(current) = current {
-                next.revision = persistence::next_auth_counter(current.revision)?;
-                next.token_generation = persistence::next_auth_counter(current.token_generation)?;
-                self.store
-                    .replace_subject(&current.incarnation, current.revision, next)
-                    .await?
-            } else {
-                self.store.insert_subject(next).await?
-            };
-            if stored {
-                return Ok(());
-            }
-        }
-        Err(StoreError::Unavailable(
-            "subject sign-in remained contended".into(),
-        ))
     }
 }
 

@@ -91,7 +91,7 @@ async fn retained_cold_adoption_ignores_incomplete_or_nonqualifying_history() {
         let home = adopted(&bound.fixture, &bound.claim).await;
         let restarts = if case == "below_threshold" { 2 } else { 4 };
         let elapsed = match case {
-            "long" => 60,
+            "long" => 120,
             "zero_duration" => 0,
             _ => 2,
         };

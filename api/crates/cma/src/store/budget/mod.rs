@@ -21,6 +21,7 @@ mod counter_accounting;
 mod counter_tests;
 mod counters;
 pub(crate) mod inventory;
+mod parent_view;
 mod period;
 mod period_storage;
 mod requests;

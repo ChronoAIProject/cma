@@ -6,13 +6,17 @@ use crate::{
     turns::routed::scheduler::RecoverySource,
 };
 use futures_util::future::BoxFuture;
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use tokio::sync::Mutex;
 
 pub(crate) struct Recovery {
     frontier: Arc<dyn RecoverySource>,
     effects: Arc<dyn EffectExecutor>,
     cursor: Mutex<Option<String>>,
+    pending_repair: AtomicBool,
     logs: std::sync::Mutex<LogLimit>,
 }
 
@@ -22,6 +26,7 @@ impl Recovery {
             frontier,
             effects,
             cursor: Mutex::new(None),
+            pending_repair: AtomicBool::new(false),
             logs: Default::default(),
         }
     }
@@ -30,6 +35,10 @@ impl Recovery {
 impl RecoverySource for Recovery {
     fn start_measurement(&self) -> Option<crate::telemetry::provider_start::Measurement> {
         self.frontier.start_measurement()
+    }
+
+    fn has_pending_repair(&self) -> bool {
+        self.pending_repair.load(Ordering::Acquire) || self.frontier.has_pending_repair()
     }
 
     fn page<'a>(
@@ -42,10 +51,11 @@ impl RecoverySource for Recovery {
             let mut cursor = self.cursor.lock().await;
             let result =
                 tokio::time::timeout(STORE_TIMEOUT, self.effects.recover(cursor.as_deref())).await;
-            let outcome = match result {
+            let (outcome, pending) = match result {
                 Ok(Ok(next)) => {
+                    let has_more = next.is_some();
                     *cursor = next;
-                    "repaired"
+                    ("repaired", has_more)
                 }
                 Ok(Err(error)) => {
                     ScanError::new(
@@ -54,14 +64,15 @@ impl RecoverySource for Recovery {
                         None,
                     )
                     .report_scan(&mut self.logs.lock().unwrap_or_else(|e| e.into_inner()));
-                    "unavailable"
+                    ("unavailable", true)
                 }
                 Err(_) => {
                     ScanError::new(super::Error::Unavailable, Stage::Effect, None)
                         .report_scan(&mut self.logs.lock().unwrap_or_else(|e| e.into_inner()));
-                    "deadline"
+                    ("deadline", true)
                 }
             };
+            self.pending_repair.store(pending, Ordering::Release);
             metrics::counter!("cmaeg_replica_effect_recovery_total", "outcome" => outcome)
                 .increment(1);
             drop(cursor);

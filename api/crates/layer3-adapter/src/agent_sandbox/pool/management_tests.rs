@@ -219,13 +219,18 @@ async fn discovery_refuses_metadata_spec_readiness_or_template_identity_drift() 
             "target" => row["spec"]["replicas"] = json!(1001),
             _ => row["status"]["readyReplicas"] = json!(-1),
         }
+        let dynamic: kube::api::DynamicObject = serde_json::from_value(row.clone()).unwrap();
+        assert!(fixture.client.discover(&dynamic).await.is_err(), "{change}");
         fixture
             .state
             .lock()
             .unwrap()
             .list_replies
             .push_back((200, page(vec![row], None, "1")));
-        assert!(fixture.client.inventory().await.is_err(), "{change}");
+        assert!(
+            fixture.client.inventory().await.unwrap().is_empty(),
+            "{change}"
+        );
     }
 }
 
@@ -293,10 +298,9 @@ async fn pool_drift_observation_preserves_uid_retirement_and_healthy_plan_author
     fixture.edit("sandboxtemplates", &first.template_name, |row| {
         row["spec"]["podTemplate"]["spec"]["containers"][0]["image"] = json!("drift");
     });
-    assert_eq!(
-        fixture.client.inventory().await.unwrap_err(),
-        crate::AdapterError::NativePoolConfigurationDrift
-    );
+    let listed = fixture.client.inventory().await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].binding, second);
     assert_eq!(
         fixture
             .client
@@ -347,21 +351,21 @@ async fn pool_drift_observation_preserves_uid_retirement_and_healthy_plan_author
     });
     assert!(matches!(
         fixture.client.resize_fenced(&first, &resize).await,
-        Err(crate::AdapterError::Rejected(_))
+        Err(crate::AdapterError::NativePoolTargetSuperseded)
     ));
     assert!(matches!(
         fixture
             .client
             .observe_admitting_pool(&first, &resize, true)
             .await,
-        Err(crate::AdapterError::Rejected(_))
+        Err(crate::AdapterError::NativePoolTargetSuperseded)
     ));
     assert!(matches!(
         fixture
             .client
             .observe_planned_pool(&plan_first, &resize, true)
             .await,
-        Err(crate::AdapterError::Rejected(_))
+        Err(crate::AdapterError::NativePoolTargetSuperseded)
     ));
     fixture.edit("sandboxwarmpools", &first.name, |row| {
         row["metadata"]["annotations"]
@@ -416,7 +420,7 @@ async fn pool_drift_observation_preserves_uid_retirement_and_healthy_plan_author
             .client
             .observe_admitting_pool(&first, &target, true)
             .await,
-        Err(crate::AdapterError::Rejected(_))
+        Err(crate::AdapterError::NativePoolBindingUidMismatch)
     ));
     fixture.edit("sandboxwarmpools", &first.name, |row| {
         row["metadata"]["uid"] = json!(first.uid);
@@ -480,7 +484,7 @@ async fn recorded_pool_definition_absence_checks_surviving_identity() {
         };
         assert!(matches!(
             fixture.client.bound_resources(&binding).await,
-            Err(crate::AdapterError::Rejected(_))
+            Err(crate::AdapterError::NativePoolBindingUidMismatch)
         ));
         {
             let mut state = fixture.state.lock().unwrap();

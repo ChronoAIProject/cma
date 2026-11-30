@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useId, useMemo } from 'react';
 import {
   ApiError,
   type AccessibleSandboxSummary,
@@ -10,7 +10,7 @@ import { stateMeta } from '../shell/treePresentation';
 import { IconAgentPresetOutline16, IconDataOutline16, IconFolderOpenOutline16 } from '../ui/icons';
 import { resourceCount } from '../vocabulary/count';
 import type { ResourceViewsClient } from './client';
-import type { AccessSummary } from './accessSummary';
+import type { AccessSummaryState } from './accessSummary';
 import { ResourceAccessSummary } from './ResourceAccessSummary';
 import { loadSandbox, loadWorkspace } from './loadHierarchy';
 import { useAuthorizedRead } from './useAuthorizedRead';
@@ -50,8 +50,9 @@ export function SandboxBranch({
   onAccessChanged,
 }: BranchProps & {
   readonly sandbox: AccessibleSandboxSummary;
-  readonly accessSummary?: AccessSummary;
+  readonly accessSummary?: AccessSummaryState;
 }) {
+  const childrenId = useId();
   const node = `sandbox:${sandbox.id}`;
   const { status } = sandboxStatusPresentation(sandbox);
   const open = !expansion.collapsed.has(node);
@@ -70,6 +71,7 @@ export function SandboxBranch({
         route={{ kind: 'sandbox', sandboxId: sandbox.id }}
         selected={route.kind === 'sandbox' && route.sandboxId === sandbox.id}
         expanded={open}
+        controlsId={childrenId}
         reviving={status === 'reviving'}
         meta={stateMeta(
           status,
@@ -81,16 +83,18 @@ export function SandboxBranch({
         onNavigate={onNavigate}
         onToggle={() => expansion.toggle(node)}
       />
-      {open ? (
-        <SandboxChildren
-          client={client}
-          sandbox={sandbox}
-          route={route}
-          onNavigate={onNavigate}
-          onAccessChanged={accessChanged}
-          expansion={expansion}
-        />
-      ) : null}
+      <div id={childrenId} hidden={!open}>
+        {open ? (
+          <SandboxChildren
+            client={client}
+            sandbox={sandbox}
+            route={route}
+            onNavigate={onNavigate}
+            onAccessChanged={accessChanged}
+            expansion={expansion}
+          />
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -169,6 +173,7 @@ function WorkspaceTreeBranch({
   readonly name: string;
   readonly status: AccessibleWorkspaceSummary['status'];
 }) {
+  const childrenId = useId();
   const node = `workspace:${id}`;
   const open = !expansion.collapsed.has(node);
   const collapse = expansion.collapse;
@@ -187,20 +192,23 @@ function WorkspaceTreeBranch({
         route={{ kind: 'workspace', workspaceId: id }}
         selected={route.kind === 'workspace' && route.workspaceId === id}
         expanded={open}
+        controlsId={childrenId}
         meta={stateMeta(sandboxChildStatus(sandbox, status))}
         onNavigate={onNavigate}
         onToggle={() => expansion.toggle(node)}
       />
-      {open ? (
-        <WorkspaceChildren
-          client={client}
-          id={id}
-          sandbox={sandbox}
-          route={route}
-          onNavigate={onNavigate}
-          onAccessChanged={accessChanged}
-        />
-      ) : null}
+      <div id={childrenId} hidden={!open}>
+        {open ? (
+          <WorkspaceChildren
+            client={client}
+            id={id}
+            sandbox={sandbox}
+            route={route}
+            onNavigate={onNavigate}
+            onAccessChanged={accessChanged}
+          />
+        ) : null}
+      </div>
     </div>
   );
 }

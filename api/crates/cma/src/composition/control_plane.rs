@@ -140,7 +140,13 @@ impl ControlPlaneComposition {
         let hierarchy = HierarchyReadService::new(stores.sandbox_model.clone())
             .with_detail_timings(config.features.sandbox_detail_timings)
             .with_resource_access(resource_access.clone());
-        let runtime = runtime::RuntimeServices::new(config, &stores, adapter.clone())?;
+        let runtime = runtime::RuntimeServices::new(
+            config,
+            &stores,
+            adapter.clone(),
+            sandbox_policy.clone(),
+            adapters.pool_admission,
+        )?;
         let native_warm_pools = runtime.warm_pools.clone();
         let admin = runtime_inventory::admin_state(
             config.features,
@@ -213,6 +219,9 @@ impl ControlPlaneComposition {
             manager.register_retirement_capture(capture)?;
         }
         sandbox_lifecycle.register_inline_lifecycle(lifecycle_drain);
+        if auth.retirement_wake_enabled() {
+            sandbox_lifecycle.enable_retirement_wakes(stores.sandbox_model.clone());
+        }
         let (admin, binding_diagnostics) = binding_diagnostics::compose(
             config,
             &agent_manager,
@@ -275,6 +284,7 @@ impl ControlPlaneComposition {
             adapters.model_funding.clone(),
         )?
         .with_cancel_wake(cancel_wake.clone())
+        .with_idle_discovery_pacing(stores.sandbox_model.agent_command_admitted.clone())
         .with_turn_terminal_wake(stores.sandbox_model.agent_turn_terminal.clone());
         let (sandbox_control_scheduler, sandbox_control_service) = access::sandbox_control(
             &stores,
@@ -308,6 +318,8 @@ impl ControlPlaneComposition {
                 task_experience: config.task_experience.clone(),
                 github_connection_approval: config.features.github_connection_approval,
                 runtime_adapter: adapter.clone(),
+                computer_recovery_enabled: config.features.computer_recovery_enabled,
+                recovery_desktop_admitted: config.agent_manager_replicas.is_some(),
             },
         );
         let projections = projections.with_commands(agent_access.commands.clone());
@@ -423,7 +435,10 @@ impl ControlPlaneComposition {
             auth.clone(),
             recorder,
             (limits, config),
-            (routes::health(&stores, &workers, config)?, tool_routes),
+            (
+                routes::health(&stores, &workers, config).await?,
+                tool_routes,
+            ),
             relay.as_ref(),
         );
         let router = binding_diagnostics::router(binding_diagnostics, router);

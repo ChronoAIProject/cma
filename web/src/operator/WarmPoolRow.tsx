@@ -9,7 +9,10 @@ import type { StatusTone } from '../vocabulary/status';
 import type { OperatorClient } from './client';
 import { operatorFailure, type OperatorFailure } from './failure';
 import { FailureNotice } from './records';
+import { isDrainedHistoricalPool, WarmPoolDiagnostics } from './WarmPoolDiagnostics';
 import { validPoolNumber } from './WarmPoolFields';
+import { WarmPoolImage } from './WarmPoolImage';
+import { warmPoolIdentity, warmPoolImageContext, warmPoolSizeLabel } from './warmPoolLabels';
 
 const STATUS = {
   pending: { label: 'Pending', tone: 'active' },
@@ -27,6 +30,7 @@ export function warmPoolColumns(previousRuntime: boolean) {
     { header: 'Status' },
     { header: 'Desired', align: 'end' as const },
     { header: 'Ready', align: 'end' as const },
+    { header: 'Provider target', align: 'end' as const },
     { header: 'Pending', align: 'end' as const },
     // A previous runtime is never prewarmed again, so it has no target to edit.
     ...(previousRuntime ? [] : [{ header: 'Target' }]),
@@ -45,12 +49,20 @@ export function WarmPoolRow({
   pool,
   previousRuntime = false,
   currentDefault = false,
+  defaultConfiguration = false,
+  matchingSize = false,
+  runtimeVersion,
+  disambiguator,
   onChanged,
 }: {
   readonly client: OperatorClient;
   readonly pool: WarmPoolView;
   readonly previousRuntime?: boolean;
   readonly currentDefault?: boolean;
+  readonly defaultConfiguration?: boolean;
+  readonly matchingSize?: boolean;
+  readonly runtimeVersion?: string | undefined;
+  readonly disambiguator?: string | undefined;
   readonly onChanged: (pool: WarmPoolView) => void;
 }) {
   const [target, setTarget] = useState(String(pool.target_replicas));
@@ -113,24 +125,41 @@ export function WarmPoolRow({
   }
   const ready = pool.observed ? pool.ready_replicas : null;
   const pending = ready === null ? null : Math.max(0, pool.target_replicas - ready);
-  const label = `${String(pool.cpu_millis)} millicores / ${String(pool.memory_mib)} MiB`;
+  const label = warmPoolSizeLabel(pool);
+  const poolLabel = warmPoolIdentity(pool, runtimeVersion, disambiguator);
+  const imageContext = warmPoolImageContext(pool, disambiguator);
   const status = STATUS[pool.status];
+  const retiringAtZero = previousRuntime && pool.target_replicas === 0;
   const note =
-    !pool.observed || pool.error !== null || failure !== undefined || needsReview || saved;
+    !pool.observed ||
+    pool.error !== null ||
+    pool.reconciliation_failure !== undefined ||
+    failure !== undefined ||
+    needsReview ||
+    saved;
   return (
     <Fragment>
       <tr aria-label={`Warm pool ${label}`}>
         <TableCell>
           <span className="warm-pool-size">{label}</span>
-          {previousRuntime ? <code className="warm-pool-reference">{pool.image}</code> : null}
-          {currentDefault ? (
-            <span className="warm-pool-tag">Current default configuration</span>
+          {previousRuntime ? (
+            <WarmPoolImage image={pool.image} version={runtimeVersion} context={imageContext} />
           ) : null}
+          {currentDefault ? (
+            <span className="warm-pool-tag">Used for new default-size Agents</span>
+          ) : null}
+          {!currentDefault && defaultConfiguration ? (
+            <span className="warm-pool-tag">Default configuration</span>
+          ) : null}
+          {matchingSize ? <span className="warm-pool-tag">For matching size</span> : null}
           {pool.config_sha256 ? (
             <details className="warm-pool-config">
-              <summary>Pool configuration</summary>
+              <summary aria-label={`Pool configuration — ${poolLabel}`}>Pool configuration</summary>
               <code className="warm-pool-reference">{pool.config_sha256}</code>
             </details>
+          ) : null}
+          {pool.reconciliation_failure === undefined ? (
+            <WarmPoolDiagnostics pool={pool} poolLabel={poolLabel} />
           ) : null}
         </TableCell>
         <TableCell>
@@ -138,6 +167,7 @@ export function WarmPoolRow({
         </TableCell>
         <TableCell align="end">{pool.target_replicas}</TableCell>
         <TableCell align="end">{ready ?? 'Unknown'}</TableCell>
+        <TableCell align="end">{pool.provider_target_replicas ?? 'Unknown'}</TableCell>
         <TableCell align="end">{pending ?? 'Unknown'}</TableCell>
         {previousRuntime ? null : (
           <TableCell>
@@ -178,16 +208,24 @@ export function WarmPoolRow({
           </TableCell>
         )}
         <TableActions>
-          <Button
-            size="sm"
-            disabled={busy || needsReview || disableRequested || pool.target_replicas === 0}
-            onClick={() => {
-              disableConfirmation.current = true;
-              setDisableRequested(true);
-            }}
-          >
-            Disable pool
-          </Button>
+          {retiringAtZero ? (
+            <span className="warm-pool-action-status">
+              {pool.retirement_status === 'drained' || isDrainedHistoricalPool(pool)
+                ? 'Drained'
+                : 'Retiring'}
+            </span>
+          ) : (
+            <Button
+              size="sm"
+              disabled={busy || needsReview || disableRequested || pool.target_replicas === 0}
+              onClick={() => {
+                disableConfirmation.current = true;
+                setDisableRequested(true);
+              }}
+            >
+              Disable pool
+            </Button>
+          )}
         </TableActions>
       </tr>
       {note ? (
@@ -198,6 +236,9 @@ export function WarmPoolRow({
               <p className="operator-failure" role="alert">
                 {pool.error}
               </p>
+            ) : null}
+            {pool.reconciliation_failure !== undefined ? (
+              <WarmPoolDiagnostics pool={pool} poolLabel={poolLabel} defaultOpen />
             ) : null}
             <FailureNotice failure={failure} />
             {needsReview ? (

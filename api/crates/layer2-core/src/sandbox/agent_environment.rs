@@ -1,3 +1,6 @@
+#[path = "computer_recovery.rs"]
+pub mod computer_recovery;
+
 pub use layer3_adapter::{BrowserFrame, BrowserObservation, BrowserState};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -18,7 +21,7 @@ pub struct BrowserObservationView {
     pub observation: BrowserObservation,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EnvironmentAvailability {
     Available,

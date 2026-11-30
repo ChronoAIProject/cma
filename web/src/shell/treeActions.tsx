@@ -1,6 +1,6 @@
 import type { AgentStatus, SandboxSummary, WorkspaceDetail } from '../api/types';
 import { sandboxChildrenAvailable, sandboxLifecycleAction } from '../sandbox/lifecycle';
-import { sandboxDeletionReason } from '../sandbox/deletionEligibility';
+import { sandboxDeletionReason, workspaceDeletionReason } from '../sandbox/deletionEligibility';
 import { sandboxHasParkedRuntimeUpdate } from '../sandbox/parkedRuntimeUpdate';
 import {
   IconPauseOutline16,
@@ -73,6 +73,8 @@ export function workspaceActions(
   permissions: TreePermissions,
   busy: boolean,
   runtimeAvailable = true,
+  sandbox?: SandboxSummary,
+  stale = false,
 ): TreeRowAction[] {
   const actions: TreeRowAction[] = [];
   if (permissions.createAgent)
@@ -87,19 +89,26 @@ export function workspaceActions(
           ? 'The Workspace is not ready.'
           : undefined,
     });
-  if (permissions.removeWorkspace)
+  if (permissions.removeWorkspace) {
+    const reason =
+      sandbox !== undefined
+        ? workspaceDeletionReason(sandbox, workspace, { busy, stale })
+        : workspace.status === 'removing'
+          ? 'Deletion is already in progress.'
+          : workspace.status === 'removed'
+            ? 'This Workspace has been deleted.'
+            : busy
+              ? 'Wait for the current Sandbox operation to finish.'
+              : undefined;
     actions.push({
       id: 'remove_workspace',
       label: 'Remove',
       icon: <IconTrashOutline16 />,
       danger: true,
-      disabled: busy || !runtimeAvailable || workspace.status === 'removing',
-      reason: !runtimeAvailable
-        ? 'Available when the Sandbox is active.'
-        : workspace.status === 'removing'
-          ? 'Deletion is already in progress.'
-          : undefined,
+      disabled: reason !== undefined,
+      reason,
     });
+  }
   return actions;
 }
 
@@ -182,29 +191,39 @@ export function agentActions(
             : undefined),
     });
   if (permissions.deleteAgent) {
+    const guidanceEnabled = import.meta.env.VITE_PAUSED_AGENT_DELETE_GUIDANCE_ENABLED === 'true';
     const terminal = status === 'stopped' || status === 'failed';
-    const paused = terminal && sandbox?.status === 'paused' && !sandbox.lifecycle?.operation;
+    const paused = sandbox?.status === 'paused' && !sandbox.lifecycle?.operation;
+    const canOpenSandbox =
+      paused &&
+      sandbox.lifecycle !== undefined &&
+      !stale &&
+      !busy &&
+      viewerId !== undefined &&
+      sandbox.owner === viewerId &&
+      (!guidanceEnabled || !canReviewUpdate);
+    const needsResume =
+      paused && (terminal || (guidanceEnabled && status === 'paused' && canOpenSandbox));
     const reason =
       agentDeletionBlock(context) ??
       recoveryReason ??
-      (paused
+      (needsResume
         ? 'Resume the Sandbox before deleting this Agent and its Worktree.'
         : !runtimeAvailable
           ? REQUIRES_ACTIVE_SANDBOX
           : agentDeletionReason(status, permissions, sandbox!, viewerId));
-    if (
-      paused &&
-      sandbox.lifecycle &&
-      !stale &&
-      !busy &&
-      viewerId !== undefined &&
-      sandbox.owner === viewerId
-    )
+    if (needsResume && canOpenSandbox)
       actions.push({
         id: OPEN_SANDBOX_TO_RESUME,
         label: 'Open Sandbox to resume',
         icon: <IconDataOutline16 />,
         route: { kind: 'sandbox', sandboxId: sandbox.id },
+        reason:
+          guidanceEnabled &&
+          permissions.deleteSandbox &&
+          sandboxDeletionReason(sandbox) === undefined
+            ? 'To delete the Sandbox and all its Workspaces and Agents, open its page and choose Delete Sandbox.'
+            : undefined,
       });
     actions.push({
       id: 'delete_agent',

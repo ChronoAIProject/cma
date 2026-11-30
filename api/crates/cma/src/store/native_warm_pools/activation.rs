@@ -150,35 +150,44 @@ impl MongoNativeWarmPools {
     }
 
     pub(super) async fn activate_agent(&self, candidate: &PoolTarget) -> Result<(), WarmPoolError> {
-        let mut session = self.ordered_activation_session(false).await?;
-        let result = self.activate_agent_in(candidate, &mut session).await;
-        if let Err(error) = result {
-            if let Err(abort) = session.abort_guarded().await {
-                tracing::warn!(%abort, "Agent runtime activation abort was not acknowledged");
-            }
-            return Err(error);
+        if candidate.agent_plan_activated_at.is_some() {
+            return Ok(());
         }
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Ok(()),
-            CommitOutcome::Retry(_) => Err(WarmPoolError::Conflict),
-            CommitOutcome::Unknown(error) => {
-                tracing::warn!(%error, "Agent runtime activation commit is uncertain; checking durable target");
-                if self.find(&candidate.id).await?.is_some_and(|row| {
-                    row.plan == candidate.plan
-                        && !row.retiring
-                        && !row.retired
-                        && row.activated_at.is_some()
-                }) {
-                    Ok(())
-                } else {
-                    Err(WarmPoolError::Unavailable)
+        for attempt in 0..ATTEMPTS {
+            if attempt > 0 {
+                tokio::time::sleep(Duration::from_millis(1 << attempt)).await;
+            }
+            let mut session = self.ordered_activation_session(false).await?;
+            let result = self.activate_agent_in(candidate, &mut session).await;
+            if let Err(error) = result {
+                if let Err(abort) = session.abort_guarded().await {
+                    tracing::warn!(%abort, "Agent runtime activation abort was not acknowledged");
+                }
+                return Err(error);
+            }
+            match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => return Ok(()),
+                CommitOutcome::Retry(_) => continue,
+                CommitOutcome::Unknown(error) => {
+                    tracing::warn!(%error, "Agent runtime activation commit is uncertain; checking durable target");
+                    if self.find(&candidate.id).await?.is_some_and(|row| {
+                        row.plan == candidate.plan
+                            && !row.retiring
+                            && !row.retired
+                            && row.activated_at.is_some()
+                            && row.agent_plan_activated_at.is_some()
+                    }) {
+                        return Ok(());
+                    }
+                    return Err(WarmPoolError::Unavailable);
+                }
+                CommitOutcome::Failed(error) => {
+                    tracing::warn!(%error, "Agent runtime activation commit failed");
+                    return Err(WarmPoolError::Unavailable);
                 }
             }
-            CommitOutcome::Failed(error) => {
-                tracing::warn!(%error, "Agent runtime activation commit failed");
-                Err(WarmPoolError::Unavailable)
-            }
         }
+        Err(WarmPoolError::Conflict)
     }
 
     async fn activate_agent_in(
@@ -200,11 +209,43 @@ impl MongoNativeWarmPools {
         if row.plan != candidate.plan || row.machine {
             return Err(WarmPoolError::Conflict);
         }
-        if row.activated_at.is_some() {
+        if row.agent_plan_activated_at.is_some() {
             return Ok(());
         }
         let mut historical = retirement::release_scope(self, false);
         historical.extend(doc! {"plan.spec.image.uri": image, "activated_at":{"$type":"date"}});
+        let mut selected = historical.clone();
+        selected.insert("agent_plan_activated_at", doc! {"$type":"date"});
+        let previously_selected = self
+            .targets
+            .find_one(selected)
+            .sort(doc! {"agent_plan_activated_at": -1})
+            .session(&mut *session)
+            .await
+            .map_err(|_| WarmPoolError::Unavailable)?
+            .and_then(|row| row.agent_plan_activated_at);
+        if let Some(at) = row.activated_at {
+            if previously_selected.is_some() {
+                return Ok(());
+            }
+            // Never stamp a fresh plan generation onto an already-activated
+            // target whose image is superseded or tied by another image.
+            let mut superseded = retirement::release_scope(self, false);
+            superseded.extend(doc! {
+                "activated_at": {"$gte": at},
+                "plan.spec.image.uri": {"$ne": image},
+            });
+            if self
+                .targets
+                .find_one(superseded)
+                .session(&mut *session)
+                .await
+                .map_err(|_| WarmPoolError::Unavailable)?
+                .is_some()
+            {
+                return Err(WarmPoolError::Conflict);
+            }
+        }
         let previous = self
             .targets
             .find_one(historical)
@@ -213,15 +254,31 @@ impl MongoNativeWarmPools {
             .await
             .map_err(|_| WarmPoolError::Unavailable)?
             .and_then(|row| row.activated_at);
-        // A resized or reconfigured plan keeps its image's first release order.
-        let update = match previous {
-            Some(at) => doc! {"$set":{"activated_at":at}},
-            None => doc! {"$currentDate":{"activated_at":true}},
-        };
-        filter.insert("activated_at", mongodb::bson::Bson::Null);
+        // Preserve the image's first release order while giving each immutable
+        // Standard policy plan a strictly monotonic selection timestamp.
+        let mut fields = doc! {"agent_plan_activated_at": "$$NOW"};
+        if let Some(at) = previously_selected {
+            let next = DateTime::from_millis(
+                at.timestamp_millis()
+                    .checked_add(1)
+                    .ok_or(WarmPoolError::Unavailable)?,
+            );
+            fields.insert("agent_plan_activated_at", doc! {"$max": ["$$NOW", next]});
+        }
+        if row.activated_at.is_none() {
+            match previous {
+                Some(at) => {
+                    fields.insert("activated_at", at);
+                }
+                None => {
+                    fields.insert("activated_at", "$$NOW");
+                }
+            }
+        }
+        filter.insert("agent_plan_activated_at", mongodb::bson::Bson::Null);
         self.check_fenced_write(
             self.targets
-                .update_one(filter, update)
+                .update_one(filter, vec![doc! {"$set": fields}])
                 .session(session)
                 .await,
         )

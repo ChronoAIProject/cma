@@ -312,3 +312,207 @@ async fn expired_control_does_not_poll_work_and_wrong_duration_is_unsupported() 
     let control = control::Control::new(transport, capture, owner(), Instant::now());
     assert!(control.ownership_challenge().await.is_err());
 }
+
+#[tokio::test]
+async fn control_exchange_classifies_exact_terminal_desktop_failure_only() {
+    for (status, headers, terminal) in [
+        (503, vec![DESKTOP_STATE_FAILED], true),
+        (503, vec![], false),
+        (503, vec!["restarting"], false),
+        (503, vec![DESKTOP_STATE_FAILED, DESKTOP_STATE_FAILED], false),
+        (404, vec![], false),
+        (404, vec![DESKTOP_STATE_FAILED], false),
+    ] {
+        let listener = listener().await;
+        let address = listener.local_addr().unwrap();
+        let transport = ProviderHostedControlTransport::for_retained_opensandbox(
+            SandboxClient::new("http://unused.invalid", uuid::Uuid::new_v4().to_string()),
+        )
+        .unwrap();
+        let capture = captured(&transport, &format!("http://{address}")).await;
+        let request = DesktopChallengeRequest {
+            sandbox_id: "logical-sandbox".into(),
+            runtime_id: "runtime-handle".into(),
+            previous: None,
+        };
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let raw = request_text(read_request(&mut stream).await);
+            assert!(raw.starts_with("POST /runtime/desktop/ownership/challenge "));
+            let mut response = format!("HTTP/1.1 {status} Refused\r\nContent-Length: 0\r\n");
+            for state in headers {
+                response.push_str(&format!("{DESKTOP_STATE_HEADER}: {state}\r\n"));
+            }
+            response.push_str("\r\n");
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+        let error = capture
+            .exchange::<_, DesktopOwnershipChallenge>(&transport, "challenge", &request)
+            .await
+            .err()
+            .expect("refused challenge must fail");
+        assert_eq!(
+            error,
+            if terminal {
+                AdapterError::DesktopFailed
+            } else {
+                refused()
+            }
+        );
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn unavailable_readiness_response_cannot_report_a_terminal_display() {
+    let listener = listener().await;
+    let address = listener.local_addr().unwrap();
+    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+        "http://unused.invalid",
+        uuid::Uuid::new_v4().to_string(),
+    ))
+    .unwrap();
+    let capture = captured(&transport, &format!("http://{address}")).await;
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let raw = request_text(read_request(&mut stream).await);
+        assert!(raw.starts_with("GET /readyz "));
+        stream.write_all(
+            b"HTTP/1.1 503 Service Unavailable\r\nx-cma-desktop-state: failed\r\nContent-Length: 0\r\n\r\n"
+        ).await.unwrap();
+    });
+    assert!(matches!(
+        capture
+            .readiness(&transport, Some("expected-boot"), None)
+            .await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn open_fenced_revokes_after_handshake_failure_and_marks_released_only_when_acknowledged() {
+    for (terminal, revoke_ok) in [(false, true), (true, true), (true, false)] {
+        let listener = listener().await;
+        let address = listener.local_addr().unwrap();
+        let transport = ProviderHostedControlTransport::for_retained_opensandbox(
+            SandboxClient::new("http://unused.invalid", uuid::Uuid::new_v4().to_string()),
+        )
+        .unwrap();
+        let capture = captured(&transport, &format!("http://{address}")).await;
+        let challenge = DesktopOwnershipChallenge {
+            nonce: "handshake-fail-nonce".into(),
+            valid_for_ms: 10_000,
+        };
+        let ownership = owner();
+        transport.state.lock().await.desktop_challenges.insert(
+            challenge.nonce.clone(),
+            Pending {
+                captured: capture.clone(),
+                challenge: challenge.clone(),
+                deadline: Instant::now() + Duration::from_secs(10),
+            },
+        );
+        let expected = ownership.clone();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let raw = request_text(read_request(&mut stream).await);
+            assert!(raw.starts_with("POST /runtime/desktop/ownership/confirm "));
+            let ack = serde_json::to_value(DesktopAcknowledgement {
+                ownership: expected.clone(),
+            })
+            .unwrap();
+            stream.write_all(&json_response(&ack)).await.unwrap();
+
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let raw = request_text(read_request(&mut stream).await);
+            assert!(raw.starts_with("GET /runtime/desktop HTTP/1.1"));
+            let response = if terminal {
+                format!(
+                    "HTTP/1.1 503 Unavailable\r\n{DESKTOP_STATE_HEADER}: {DESKTOP_STATE_FAILED}\r\nContent-Length: 0\r\n\r\n"
+                )
+            } else {
+                "HTTP/1.1 503 Unavailable\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n".into()
+            };
+            stream.write_all(response.as_bytes()).await.unwrap();
+
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let raw = request_text(read_request(&mut stream).await);
+            assert!(raw.starts_with("POST /runtime/desktop/ownership/revoke "));
+            if revoke_ok {
+                let ack = serde_json::to_value(DesktopAcknowledgement {
+                    ownership: expected,
+                })
+                .unwrap();
+                stream.write_all(&json_response(&ack)).await.unwrap();
+            } else {
+                drop(stream);
+            }
+        });
+        let failure =
+            DesktopOwnedRuntime::open_fenced(&transport, &capture.handle, &ownership, &challenge)
+                .await
+                .err()
+                .expect("handshake refusal must fail open");
+        assert_eq!(
+            failure.error,
+            if terminal {
+                AdapterError::DesktopFailed
+            } else {
+                refused()
+            }
+        );
+        assert_eq!(failure.claim_released(), revoke_ok);
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn open_fenced_retains_claim_on_lost_confirm_ack_and_releases_on_pre_confirm_refusal() {
+    let listener = listener().await;
+    let address = listener.local_addr().unwrap();
+    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+        "http://unused.invalid",
+        uuid::Uuid::new_v4().to_string(),
+    ))
+    .unwrap();
+    let capture = captured(&transport, &format!("http://{address}")).await;
+    let missing = DesktopOwnedRuntime::open_fenced(
+        &transport,
+        &capture.handle,
+        &owner(),
+        &DesktopOwnershipChallenge {
+            nonce: "unknown".into(),
+            valid_for_ms: 10_000,
+        },
+    )
+    .await
+    .err()
+    .expect("missing challenge must fail");
+    assert!(missing.claim_released());
+
+    let challenge = DesktopOwnershipChallenge {
+        nonce: "lost-confirm".into(),
+        valid_for_ms: 10_000,
+    };
+    transport.state.lock().await.desktop_challenges.insert(
+        challenge.nonce.clone(),
+        Pending {
+            captured: capture.clone(),
+            challenge: challenge.clone(),
+            deadline: Instant::now() + Duration::from_secs(10),
+        },
+    );
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let raw = request_text(read_request(&mut stream).await);
+        assert!(raw.starts_with("POST /runtime/desktop/ownership/confirm "));
+        drop(stream);
+    });
+    let lost = DesktopOwnedRuntime::open_fenced(&transport, &capture.handle, &owner(), &challenge)
+        .await
+        .err()
+        .expect("lost confirm ACK must fail");
+    assert!(!lost.claim_released());
+    server.await.unwrap();
+}

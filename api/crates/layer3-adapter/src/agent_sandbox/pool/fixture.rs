@@ -5,7 +5,7 @@ use std::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use super::*;
+use super::{read_fixture::not_found, *};
 
 #[path = "fixture_connection_tests.rs"]
 mod connection_tests;
@@ -17,7 +17,9 @@ pub(super) struct State {
     pub rows: BTreeMap<String, Value>,
     pub calls: Vec<(String, Value)>,
     pub lose: Vec<String>,
+    pub timeout_after_write: Vec<String>,
     pub conflict: Vec<String>,
+    pub precondition_failed: Vec<String>,
     pub list_replies: VecDeque<(u16, Value)>,
     pub read_replies: VecDeque<(String, u16, Value)>,
     pub list_queries: Vec<String>,
@@ -27,6 +29,10 @@ pub(super) struct State {
     pub inspections: usize,
     pub exec_mutations: Vec<(String, String, Value)>,
     pub native_annotation_generation: bool,
+    pub relay_outcomes: VecDeque<super::fixture_exec::RelayOutcome>,
+    pub relay_opens: usize,
+    pub relay_requests: usize,
+    pub relay_first_marker: Option<tokio::time::Instant>,
     pub response_gates: VecDeque<ResponseGate>,
     version: u64,
 }
@@ -85,9 +91,18 @@ impl Fixture {
                 };
                 let head = String::from_utf8_lossy(&input[..end]);
                 if head.lines().next().unwrap().contains("/exec?") {
+                    let relay = head.lines().next().unwrap().contains("command=-u");
                     let (reader, writer) = socket.into_split();
                     let reader = std::io::Cursor::new(input).chain(reader);
-                    super::fixture_exec::serve(tokio::io::join(reader, writer), &owned).await;
+                    let socket = tokio::io::join(reader, writer);
+                    if relay {
+                        let state = owned.clone();
+                        tokio::spawn(async move {
+                            super::fixture_exec::serve_relay(socket, &state).await
+                        });
+                    } else {
+                        super::fixture_exec::serve(socket, &owned).await;
+                    }
                     continue;
                 }
                 let length = head
@@ -154,10 +169,8 @@ impl Fixture {
                 }
             }
         });
-        let kubernetes = kube::Client::try_from(kube::Config::new(
-            format!("http://{address}").parse().unwrap(),
-        ))
-        .unwrap();
+        let config = kube::Config::new(format!("http://{address}").parse().unwrap());
+        let kubernetes = super::super::connection::standard_client(config).unwrap();
         let client = AgentSandboxPools::new(kubernetes.clone(), super::super::tests::config());
         Self {
             client,
@@ -235,12 +248,12 @@ pub(super) fn respond(
         state.lose.remove(index);
     }
     let success = json!({"apiVersion":"v1","kind":"Status","status":"Success"});
-    let missing = json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"NotFound","message":"missing","code":404});
     let conflict = json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Conflict","message":"conflict","code":409});
     let (status, result) = match method {
         "GET"
             if path == format!("{}/sandboxwarmpools", prefix())
-                || path == format!("{}/sandboxclaims", prefix()) =>
+                || path == format!("{}/sandboxclaims", prefix())
+                || path == format!("{}/sandboxtemplates", prefix()) =>
         {
             state
                 .list_queries
@@ -270,7 +283,7 @@ pub(super) fn respond(
                 .collect();
             (
                 200,
-                json!({"apiVersion":API_VERSION,"kind":if path.ends_with("/sandboxclaims") {"SandboxClaimList"} else {"SandboxWarmPoolList"},
+                json!({"apiVersion":API_VERSION,"kind":match path.rsplit('/').next() { Some("sandboxclaims") => "SandboxClaimList", Some("sandboxtemplates") => "SandboxTemplateList", _ => "SandboxWarmPoolList" },
                 "metadata":{"resourceVersion":state.version.to_string()},"items":items}),
             )
         }
@@ -358,8 +371,8 @@ pub(super) fn respond(
             .rows
             .get(path)
             .cloned()
-            .map(|v| (200, v))
-            .unwrap_or((404, missing)),
+            .map(|row| (200, row))
+            .unwrap_or_else(|| (404, not_found(path))),
         "POST" => {
             let key = format!("{path}/{}", body["metadata"]["name"].as_str().unwrap());
             if state.rows.contains_key(&key) {
@@ -412,14 +425,42 @@ pub(super) fn respond(
             (200, next)
         }
         "DELETE" => {
-            let current = state.rows.get(path).unwrap();
-            assert_eq!(body["preconditions"]["uid"], current["metadata"]["uid"]);
-            assert_eq!(
-                body["preconditions"]["resourceVersion"],
-                current["metadata"]["resourceVersion"]
+            let Some(current) = state.rows.get(path) else {
+                return (404, not_found(path), lost.is_some());
+            };
+            assert!(
+                !body["preconditions"]["uid"].is_null()
+                    && !body["preconditions"]["resourceVersion"].is_null(),
+                "DELETE requires UID and resourceVersion preconditions"
             );
-            if path.starts_with(prefix()) {
+            if path.starts_with(&format!("{}/sandboxwarmpools/", prefix())) {
+                assert!(matches!(
+                    body["propagationPolicy"].as_str(),
+                    Some("Foreground" | "Orphan")
+                ));
+            } else if path.starts_with(prefix()) {
                 assert_eq!(body["propagationPolicy"], "Foreground");
+            }
+            if let Some(index) = state
+                .precondition_failed
+                .iter()
+                .position(|pending| pending == &call)
+            {
+                state.precondition_failed.remove(index);
+                state.version += 1;
+                let version = state.version.to_string();
+                state.rows.get_mut(path).unwrap()["metadata"]["resourceVersion"] = json!(version);
+                return (
+                    412,
+                    json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"PreconditionFailed","message":"precondition failed","code":412}),
+                    false,
+                );
+            }
+            if body["preconditions"]["uid"] != current["metadata"]["uid"]
+                || body["preconditions"]["resourceVersion"]
+                    != current["metadata"]["resourceVersion"]
+            {
+                return (409, conflict, false);
             }
             if let Some(index) = state.conflict.iter().position(|pending| pending == &call) {
                 state.conflict.remove(index);
@@ -433,13 +474,17 @@ pub(super) fn respond(
         }
         _ => panic!("unexpected fixture HTTP method"),
     };
-    (status, result, lost.is_some())
+    super::read_fixture::after_write_reply(&mut state, &call, (status, result), lost.is_some())
 }
 
 fn merge(actual: &mut Value, patch: &Value) {
     if let Some(fields) = patch.as_object() {
         for (key, value) in fields {
-            merge(&mut actual[key], value);
+            if value.is_null() {
+                actual.as_object_mut().map(|fields| fields.remove(key));
+            } else {
+                merge(&mut actual[key], value);
+            }
         }
     } else {
         *actual = patch.clone();

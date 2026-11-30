@@ -170,6 +170,7 @@ pub struct Config {
     /// Published terms and privacy notice; `None` records no consent.
     pub(crate) legal_terms: Option<layer2_core::legal_consent::LegalTerms>,
     pub(crate) retain_legal_consents: bool,
+    pub(crate) account_erasure_sandbox_claims: bool,
     pub(crate) account_erasure_transaction_drain_seconds: u64,
     pub(crate) global_sandbox_limit: u16,
     pub(crate) public_owner_sandbox_limit: Option<std::num::NonZeroU16>,
@@ -196,6 +197,7 @@ pub struct Config {
     pub(crate) public_stream_limit: usize,
     pub(crate) relay_capacity: RelayCapacityConfig,
     pub(crate) observation_open_trace: bool,
+    pub(crate) terminal_observation: bool,
     pub trusted_proxies: TrustedProxyConfig,
     pub mongodb_uri: String,
     pub mongodb_database: String,
@@ -212,6 +214,8 @@ pub struct Config {
     pub lifecycle_failure_metadata_enabled: bool,
     pub activity_async_enabled: bool,
     pub activity_operational_read_sampling_enabled: bool,
+    pub activity_ingress_audit_enabled: bool,
+    pub activity_gateway_audit_subject: Option<layer2_core::SubjectId>,
     pub default_profiles: DefaultProfileConfig,
     pub agent_manager_sandbox_capacity: layer3_adapter::SandboxCapacity,
     pub desktop_verified_runtime_image: Option<String>,
@@ -327,7 +331,6 @@ impl Config {
         let legal_terms = legal_terms::from_lookup(&mut lookup)?;
         let creation_outcomes = CreationOutcomesConfig::from_lookup(&mut lookup)?;
         let creation_writer_epoch = CreationOutcomesConfig::writer_epoch(&mut lookup)?;
-        let retain_legal_consents = account_deletion::retain_legal_consents(&mut lookup)?;
         let account_erasure_transaction_drain_seconds =
             account_deletion::transaction_drain(&mut lookup)?;
         let global_sandbox_limit = global_admission::from_lookup(&mut lookup)?;
@@ -377,6 +380,11 @@ impl Config {
             );
         }
         let agent_manager_replicas = AgentManagerReplicas::from_lookup(&mut lookup)?;
+        if runtime.pool_rollout.fixed_prewarm_generation.is_some()
+            && agent_manager_replicas.is_none()
+        {
+            return Err("fixed-pin prewarm requires CHRONO_AGENT_MANAGER_REPLICAS_ENABLED for provider target fencing".into());
+        }
         if features.agent_shared_observation && agent_manager_replicas.is_none() {
             return Err("CHRONO_AGENT_SHARED_OBSERVATION_ENABLED requires CHRONO_AGENT_MANAGER_REPLICAS_ENABLED".into());
         }
@@ -387,7 +395,8 @@ impl Config {
             legal_terms,
             creation_outcomes,
             creation_writer_epoch,
-            retain_legal_consents,
+            retain_legal_consents: account_deletion::retain_legal_consents(&mut lookup)?,
+            account_erasure_sandbox_claims: account_deletion::sandbox_claims(&mut lookup)?,
             account_erasure_transaction_drain_seconds,
             bind,
             http_connection_max_age: http_connections::max_age(&mut lookup)?,
@@ -396,6 +405,10 @@ impl Config {
             public_stream_limit: public_streams::from_lookup(&mut lookup)?,
             relay_capacity: RelayCapacityConfig::from_lookup(&mut lookup)?,
             observation_open_trace: features::flag(&mut lookup, OBSERVATION_OPEN_TRACE_ENABLED)?,
+            terminal_observation: features::flag(
+                &mut lookup,
+                "CHRONO_TERMINAL_OBSERVATION_ENABLED",
+            )?,
             public_url,
             agent_access_retained_origins,
             agent_access_transport_migration,
@@ -429,6 +442,8 @@ impl Config {
             lifecycle_failure_metadata_enabled: lifecycle_failure::enabled(&mut lookup)?,
             activity_async_enabled: activity::enabled(&mut lookup)?,
             activity_operational_read_sampling_enabled: activity::sampling_enabled(&mut lookup)?,
+            activity_ingress_audit_enabled: activity::ingress_audit_enabled(&mut lookup)?,
+            activity_gateway_audit_subject: activity::gateway_audit_subject(&mut lookup)?,
             default_profiles,
             agent_manager_sandbox_capacity,
             desktop_verified_runtime_image: lookup("CHRONO_DESKTOP_VERIFIED_RUNTIME_IMAGE")?
@@ -471,7 +486,13 @@ use validation::{
 };
 
 #[cfg(test)]
+mod interface_feature_tests;
+#[cfg(test)]
+pub(crate) mod test_fixture;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use test_fixture::configured as configured_fixture;
 #[cfg(test)]
 pub(crate) use tests::{desktop_canary_config, retained_runtime_config};
 

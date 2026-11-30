@@ -2,6 +2,7 @@ use super::*;
 use crate::resource_access::{
     AuthorizedResource, CallerContext, ResourceAccessSnapshot, ResourceAccessStoreError,
 };
+use crate::sandbox::agent_event_read_diagnostics as diagnostics;
 use std::{future::Future, time::Duration};
 
 const IO_BOUND: Duration = Duration::from_secs(15);
@@ -69,18 +70,24 @@ impl AgentEventStreamAuthorization {
             .map_err(|error| authorized::access_error(error.into()))
     }
 
+    pub fn read_deadline(&self) -> tokio::time::Instant {
+        let deadline = tokio::time::Instant::now() + IO_BOUND;
+        self.revalidation_deadline()
+            .map_or(deadline, |expires| expires.min(deadline))
+    }
+
     pub(in crate::sandbox) async fn bounded<T>(
         &self,
         operation: impl Future<Output = Result<T, AgentReadError>>,
     ) -> Result<T, AgentReadError> {
         self.require()?;
-        let deadline = tokio::time::Instant::now() + IO_BOUND;
-        let deadline = self
-            .revalidation_deadline()
-            .map_or(deadline, |expires| expires.min(deadline));
+        let deadline = self.read_deadline();
         let result = tokio::time::timeout_at(deadline, operation).await;
         self.require()?;
-        result.map_err(|_| AgentReadError::Unavailable("event read timed out".into()))?
+        result.map_err(|_| {
+            diagnostics::deadline();
+            AgentReadError::Unavailable("event read timed out".into())
+        })?
     }
 }
 
@@ -134,10 +141,12 @@ impl AgentReadService {
         &self,
         authorization: &AgentEventStreamAuthorization,
     ) -> Result<(), AgentReadError> {
+        diagnostics::phase("authorization_recheck");
         authorization
             .bounded(self.current_event_stream_snapshot(authorization))
             .await
             .map(|_| ())
+            .inspect_err(diagnostics::failed)
     }
 
     /// A live batch retains its existing policy observation, while account

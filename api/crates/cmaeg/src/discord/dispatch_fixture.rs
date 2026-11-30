@@ -99,6 +99,7 @@ impl Setup {
             discovery_enabled: discovery,
             rich_content_enabled: false,
             forwards_enabled: false,
+            authority_refused_backoff_enabled: false,
             records: selected.clone(),
         });
         let routing = RoutedIngress::new(

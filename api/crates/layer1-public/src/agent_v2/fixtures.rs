@@ -49,6 +49,15 @@ impl Fixture {
 
 pub(crate) async fn fixture(bound: bool, flag: bool) -> Fixture {
     let original = crate::responses::v2::controls::fixtures::fixture(bound).await;
+    compose(original, flag)
+}
+
+pub(crate) async fn fixture_with_control_receipt() -> Fixture {
+    let original = crate::responses::v2::controls::fixtures::fixture_with_receipt().await;
+    compose(original, false)
+}
+
+fn compose(original: crate::responses::v2::controls::fixtures::Fixture, flag: bool) -> Fixture {
     let reads = AgentReadService::new(original.store.clone(), Arc::new(NoResources))
         .with_resource_access(original.access.clone());
     let commands = AgentCommandService::new(

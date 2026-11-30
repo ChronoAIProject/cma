@@ -1,7 +1,9 @@
 //! Real transaction roots must retain known-aborted WorkAuthority driver errors.
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_mongo_integration_tests::{
-    sandbox_lifecycle_tests::{checkpoint_for_agents, checkpoint_mutation, claimed_pause_fixture},
+    sandbox_lifecycle_tests::{
+        checkpoint_for_agents_at, checkpoint_mutation_at, claimed_pause_fixture_at,
+    },
     work_lease_deadline,
 };
 use layer2_core::sandbox::store::{
@@ -203,7 +205,7 @@ async fn superseded_work_authority_is_refused_without_retrying_or_publishing_chi
             let id = claimed.id.clone();
             tokio::spawn(async move {
                 successor
-                    .claim_sandbox_work(&id, "successor", MINUTE.into(), work_lease_deadline())
+                    .claim_sandbox_work(&id, "successor", now(), work_lease_deadline())
                     .await
             })
             .await
@@ -242,8 +244,7 @@ async fn superseded_work_authority_is_refused_without_retrying_or_publishing_chi
 
 async fn checkpoint_publication_retries_only_aborted_authority_fence_case(scoped: bool) {
     let f = Fixture::new().await;
-    let (claimed, agents) = claimed_pause_fixture(&f.independent, "checkpoint_fence").await;
-    let mutation = checkpoint_mutation(&claimed, &agents, checkpoint_for_agents(&agents, 1));
+    let (claimed, agents, mutation) = f.claimed_checkpoint("checkpoint_fence").await;
     let result = WorkAuthority::new(
         ClaimedWork::Sandbox(Box::new(claimed.clone())),
         Instant::now(),

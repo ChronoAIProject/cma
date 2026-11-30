@@ -11,6 +11,35 @@ import { Modal } from '../ui/Modal';
 import { SkeletonRows } from '../ui/Skeleton';
 import { IconPlusOutline16, IconListPenOutline16 } from '../ui/icons';
 
+type DocumentScope = 'all' | 'owned' | 'shared';
+
+function emptyState(scope: DocumentScope, normalizedQuery: string) {
+  if (normalizedQuery) {
+    return {
+      title: 'No matching documents',
+      description: 'Try a different title or search term.',
+    };
+  }
+  if (scope === 'shared') {
+    return {
+      title: 'No documents have been shared with you yet',
+      description: 'When another owner shares a document with your account, it appears here.',
+    };
+  }
+  return {
+    title: 'A place for your next idea',
+    description: 'Create a document, or save something your Agent makes.',
+  };
+}
+
+function searchStatusMessage(count: number, hasMore: boolean): string {
+  if (count === 0) return '0 documents found';
+  const noun = count === 1 ? 'document' : 'documents';
+  return hasMore
+    ? `${String(count)} ${noun} shown, more available`
+    : `${String(count)} ${noun} found`;
+}
+
 export function DocumentRegistry({
   client,
   viewer,
@@ -22,7 +51,7 @@ export function DocumentRegistry({
   readonly canCreate: boolean;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const [scope, setScope] = useState<'all' | 'owned' | 'shared'>('all');
+  const [scope, setScope] = useState<DocumentScope>('all');
   const [query, setQuery] = useState('');
   const normalizedQuery = query.trim();
   const [cursor, setCursor] = useState<string>();
@@ -61,15 +90,17 @@ export function DocumentRegistry({
               );
               setNext(page.next);
               setError(undefined);
+              setLoading(false);
             },
             (cause) => {
-              if (!request.signal.aborted)
-                setError(cause instanceof Error ? cause.message : 'Artifacts could not be loaded.');
+              if (request.signal.aborted) return;
+              console.warn('Artifact list read failed.', {
+                status: cause instanceof DocumentError ? cause.status : undefined,
+              });
+              setError('Couldn’t load Artifacts. Check your connection and try again.');
+              setLoading(false);
             },
-          )
-          .finally(() => {
-            if (!request.signal.aborted) setLoading(false);
-          });
+          );
       },
       normalizedQuery ? 200 : 0,
     );
@@ -144,6 +175,9 @@ export function DocumentRegistry({
       mutation.current = undefined;
     }
   };
+  const empty = emptyState(scope, normalizedQuery);
+  const searchStatus =
+    normalizedQuery && !loading && !error ? searchStatusMessage(items.length, next !== null) : '';
   return (
     <section className="documents-page" aria-label="Artifacts">
       <header className="documents-page__header">
@@ -216,6 +250,9 @@ export function DocumentRegistry({
             ? 'Shared documents'
             : 'Your library'}
       </h2>
+      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {searchStatus}
+      </p>
       {error ? (
         <Alert
           tone="error"
@@ -260,14 +297,8 @@ export function DocumentRegistry({
       ) : items.length === 0 && !error ? (
         <div className="documents-page__empty">
           <IconListPenOutline16 size={24} />
-          <strong>
-            {normalizedQuery ? 'No matching documents' : 'A place for your next idea'}
-          </strong>
-          <p>
-            {normalizedQuery
-              ? 'Try a different title or search term.'
-              : 'Create a document, or save something your Agent makes.'}
-          </p>
+          <strong>{empty.title}</strong>
+          <p>{empty.description}</p>
         </div>
       ) : null}
       {next ? (
@@ -308,7 +339,11 @@ export function DocumentRegistry({
               value={title}
               maxLength={240}
               disabled={busy || intent !== undefined}
+              data-initial-focus="true"
               aria-describedby={intent ? 'creation-title-help' : undefined}
+              onFocus={(event) => {
+                if (event.currentTarget.value === 'Untitled') event.currentTarget.select();
+              }}
               onChange={(event) => setTitle(event.target.value)}
             />
           </label>
