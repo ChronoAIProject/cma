@@ -17,12 +17,14 @@ export function Alert({
   title,
   children,
   actions,
+  live = true,
   ...rest
 }: {
   readonly tone: AlertTone;
   readonly title?: ReactNode;
   readonly children?: ReactNode;
   readonly actions?: ReactNode;
+  readonly live?: boolean;
 } & Omit<HTMLAttributes<HTMLDivElement>, 'title' | 'role' | 'className' | 'children'>) {
   // Rest carries an id and the attributes a parent such as Presence adds.
   return (
@@ -30,7 +32,7 @@ export function Alert({
       {...rest}
       className="alert"
       data-tone={tone}
-      role={tone === 'warning' || tone === 'error' ? 'alert' : 'status'}
+      role={live ? (tone === 'warning' || tone === 'error' ? 'alert' : 'status') : undefined}
     >
       <span className="alert__icon" aria-hidden="true">
         {tone === 'success' ? (
