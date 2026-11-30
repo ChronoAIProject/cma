@@ -197,10 +197,10 @@ async fn message_selection_is_snapshot_consistent_bounded_and_keeps_bad_rows() {
     let raced = read(
         &store,
         &selection,
-        from,
-        from + 86400,
+        (from, from + 86400),
         from + 100000,
         &mut session,
+        &mut SampleTiming::new(),
     )
     .await
     .unwrap();
@@ -269,7 +269,15 @@ async fn dropping_a_qualified_collection_fails_sampling_and_retains_last_good() 
         .unwrap()
         .as_secs();
     commands.drop().await.unwrap();
-    let result = observe_snapshot(&store, &selection, observed, &db, &identity).await;
+    let result = observe_snapshot(
+        &store,
+        &selection,
+        observed,
+        &db,
+        &identity,
+        &mut SampleTiming::new(),
+    )
+    .await;
     assert!(matches!(result, Err("database")));
     cache.update(result.map(|report| report.metrics()));
     let failed = cache.render();
@@ -278,7 +286,15 @@ async fn dropping_a_qualified_collection_fails_sampling_and_retains_last_good() 
 
     commands.create_index(index).await.unwrap();
     assert!(matches!(
-        observe_snapshot(&store, &selection, observed, &db, &identity).await,
+        observe_snapshot(
+            &store,
+            &selection,
+            observed,
+            &db,
+            &identity,
+            &mut SampleTiming::new(),
+        )
+        .await,
         Err("invalid_snapshot")
     ));
     assert_eq!(observe(&store, &selection).await.unwrap().accepted, 0);

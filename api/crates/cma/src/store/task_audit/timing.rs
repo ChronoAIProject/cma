@@ -24,7 +24,7 @@ pub(super) struct SampleTiming {
 }
 
 impl SampleTiming {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let now = Instant::now();
         Self {
             started: now,
