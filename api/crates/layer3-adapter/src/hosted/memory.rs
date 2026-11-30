@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use tokio::sync::{mpsc, Mutex};
 
 use super::deployment::provider_request_identity;
-use super::{HostedAgentOpenSettings, HostedBackend};
+use super::{HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt};
 use crate::provider::ProviderSandboxRequest;
 use crate::wire::v4 as lifecycle;
 use crate::wire::{RequestFrame, ResponseFrame, WireFailure, WireOperation};
@@ -82,6 +82,14 @@ pub struct InMemoryHostedBackend {
 
 #[async_trait::async_trait]
 impl HostedBackend for InMemoryHostedBackend {
+    async fn exchange_mutation(
+        &self,
+        handle: &RuntimeHandle,
+        request: &HostedMutation,
+    ) -> crate::Result<HostedMutationReceipt> {
+        self.dispatch_mutation(handle, request).await
+    }
+
     fn startup_binding_headroom(&self, _handles: &[RuntimeHandle]) -> Option<usize> {
         // This backend retains all runtime entries; adoption has no eviction cache.
         Some(usize::MAX)
