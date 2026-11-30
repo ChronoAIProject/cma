@@ -36,6 +36,10 @@ export function UsageInventoryRow({
           </Button>
           <StatusBadge status={row.status} />
         </div>
+        <div className="usage-inventory-id">
+          <span className="usage-metric-id">Sandbox ID</span>
+          <UsageIdentity label="Sandbox ID" value={row.sandbox_id} />
+        </div>
         <div className="usage-inventory-secondary">
           {admin && (
             <span className="usage-metric-id" title={row.owner.subject}>
@@ -52,7 +56,6 @@ export function UsageInventoryRow({
             </summary>
             {metadataOpen && (
               <>
-                <UsageIdentity label="Sandbox ID" value={row.sandbox_id} />
                 {admin && <UsageIdentity label="Owner ID" value={row.owner.subject} />}
                 <span className="usage-metric-id">Runtime image</span>
                 {row.runtime_version ? (

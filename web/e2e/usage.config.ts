@@ -24,6 +24,7 @@ export default defineConfig({
     'usage-ranges.check.ts',
     'usage-sign-in.check.ts',
     'usage-initial.check.ts',
+    'usage-search.check.ts',
     'usage-legal-consent.check.ts',
     'spend-controls.check.ts',
   ],
