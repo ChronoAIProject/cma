@@ -393,7 +393,7 @@ export function errorFromBody(
   );
 }
 
-async function readText(response: Response, signal?: AbortSignal): Promise<string> {
+export async function readText(response: Response, signal?: AbortSignal): Promise<string> {
   const bytes = await readBytes(response, signal);
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);

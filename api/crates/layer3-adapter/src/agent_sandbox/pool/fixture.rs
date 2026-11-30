@@ -5,7 +5,7 @@ use std::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use super::*;
+use super::{read_fixture::not_found, *};
 
 #[path = "fixture_connection_tests.rs"]
 mod connection_tests;
@@ -248,7 +248,6 @@ pub(super) fn respond(
         state.lose.remove(index);
     }
     let success = json!({"apiVersion":"v1","kind":"Status","status":"Success"});
-    let missing = json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"NotFound","message":"missing","code":404});
     let conflict = json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Conflict","message":"conflict","code":409});
     let (status, result) = match method {
         "GET"
@@ -372,8 +371,8 @@ pub(super) fn respond(
             .rows
             .get(path)
             .cloned()
-            .map(|v| (200, v))
-            .unwrap_or((404, missing)),
+            .map(|row| (200, row))
+            .unwrap_or_else(|| (404, not_found(path))),
         "POST" => {
             let key = format!("{path}/{}", body["metadata"]["name"].as_str().unwrap());
             if state.rows.contains_key(&key) {
@@ -427,7 +426,7 @@ pub(super) fn respond(
         }
         "DELETE" => {
             let Some(current) = state.rows.get(path) else {
-                return (404, missing, lost.is_some());
+                return (404, not_found(path), lost.is_some());
             };
             assert!(
                 !body["preconditions"]["uid"].is_null()

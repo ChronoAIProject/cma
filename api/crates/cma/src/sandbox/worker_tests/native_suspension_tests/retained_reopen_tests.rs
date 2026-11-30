@@ -368,3 +368,32 @@ async fn retained_reopen_replacement_before_each_suffix_phase_never_publishes_ac
         assert!(fixture.backend.inputs.lock().unwrap().is_empty());
     }
 }
+
+#[tokio::test]
+async fn publisher_fallback_does_not_publish_ready_for_a_replaced_runtime_process() {
+    for enabled in [false, true] {
+        let (mut fixture, parent, before, now) = restored_reopen().await;
+        fixture.publisher_reopen_fallback = enabled;
+        fixture.backend.restart_process().await;
+        fixture
+            .step(&parent.id, now + Duration::from_secs(6), &runtime_image())
+            .await;
+        let child = fixture
+            .harness
+            .store
+            .get_agent(&before.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(child.status, AgentStatus::Paused);
+        assert_eq!(child.conversation, before.conversation);
+        let after = fixture.harness.stored(&parent.id).await;
+        assert!(matches!(
+            after.lifecycle.operation,
+            Some(SandboxLifecycleOperation::Revive {
+                phase: SandboxRevivePhase::ConversationReopen,
+                ..
+            })
+        ));
+    }
+}

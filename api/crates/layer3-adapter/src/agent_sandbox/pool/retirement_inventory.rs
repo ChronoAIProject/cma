@@ -8,11 +8,11 @@ use kube::{api::DynamicObject, ResourceExt};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct RetirementInventory {
-    claims: Vec<DynamicObject>,
-    members: Vec<DynamicObject>,
-    pods: Vec<DynamicObject>,
-    volumes: Vec<k8s_openapi::api::core::v1::PersistentVolumeClaim>,
-    pools: Vec<DynamicObject>,
+    pub(super) claims: Vec<DynamicObject>,
+    pub(super) members: Vec<DynamicObject>,
+    pub(super) pods: Vec<DynamicObject>,
+    pub(super) volumes: Vec<k8s_openapi::api::core::v1::PersistentVolumeClaim>,
+    pub(super) pools: Vec<DynamicObject>,
 }
 
 impl AgentSandboxPools {
