@@ -118,6 +118,7 @@ export function AddressedChannel({
       >
         {editable ? (
           <ChannelEditor
+            active={active && inspecting}
             writable={writable}
             channel={current}
             section={selected.kind === 'toolsets' ? editorSelection : selected}
