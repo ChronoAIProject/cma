@@ -1,7 +1,10 @@
 use super::{invalid, SandboxCustomRuntimeMigration, SandboxCustomRuntimeState};
+use crate::sandbox::lifecycle::{
+    admit, AdmissionDecision, AdmissionRequest, AdmissionState, SandboxStatus,
+};
 use crate::sandbox::{
     Sandbox, SandboxModelError, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState,
-    SandboxStatus, SandboxWorkStep,
+    SandboxStatus as StoredSandboxStatus, SandboxWorkStep,
 };
 use crate::seconds_from_rfc3339;
 
@@ -57,9 +60,20 @@ impl Sandbox {
                 return Err(invalid());
             }
         }
+        let status = match self.status {
+            StoredSandboxStatus::Active => SandboxStatus::Active,
+            StoredSandboxStatus::Paused => SandboxStatus::Paused,
+            _ => return Err(invalid()),
+        };
+        let admission = admit(
+            AdmissionState::new(status),
+            AdmissionRequest::Update {
+                target_image: &request.target_image,
+            },
+        );
         if self.revision != request.expected_revision
             || self.effective_custom_runtime_image() != Some(request.expected_image.as_str())
-            || !matches!(self.status, SandboxStatus::Active | SandboxStatus::Paused)
+            || admission != AdmissionDecision::Admit
             || self.lifecycle.operation.is_some()
             || self.lifecycle.checkpoint_capture.is_some()
             || self.lifecycle.runtime_provision.is_some()
