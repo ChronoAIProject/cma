@@ -132,7 +132,7 @@ pub(super) async fn apply(
     };
     let (agents, logs) = measure(
         "agent_writes",
-        publish_agents(store, rows, &mutation.agents, request, session),
+        publish_agents(store, &current, rows, &mutation.agents, request, session),
     )
     .await?;
     persist_sandbox(

@@ -81,8 +81,8 @@ describe('warm pool runtime sections', () => {
     );
     expect(oldStandard.getByText('cma-runtime · 1.2.3')).toBeVisible();
     expect(oldDesktop.getByText('cma-runtime-omarchy · 2.3.3')).toBeVisible();
-    expect(oldStandard.queryByRole('button', { name: 'Update target' })).toBeNull();
-    expect(oldDesktop.queryByRole('button', { name: 'Update target' })).toBeNull();
+    expect(oldStandard.queryByRole('button', { name: /^Update target/ })).toBeNull();
+    expect(oldDesktop.queryByRole('button', { name: /^Update target/ })).toBeNull();
   });
 
   it('keeps default readiness unknown on an older response with a matching configuration', async () => {

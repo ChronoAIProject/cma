@@ -943,7 +943,7 @@ new binding negotiation. `definition.secrets` contains only `agent_key_hash`.
 | `POST /v1/channels/{channel_id}/partition/resets` | Required `Idempotency-Key` and owner reset body below | 200 reserved successor receipt; no-store | 409 disabled, ineligible target, changed mapping or reused key; uncertain failures require exact retry |
 | `POST /v1/channels/{channel_id}/profile-revisions/baseline` | Channel owner's `expected_version` | 200 profile revision receipt; no-store | Stale version or incomplete baseline evidence is refused |
 | `PUT /v1/channels/{channel_id}/profile-revisions` | Channel owner's `expected_version`, complete `profile` and `agent_key` | 200 profile revision receipt; no-store | Stale version or unqualified profile publication is refused |
-| `PUT /v1/channels/{channel_id}` | Complete create policy plus required `expected_version`; optional credential patch | 200 channel response with incremented version | 409 stale version |
+| `PUT /v1/channels/{channel_id}` | Complete create policy plus required `expected_version`, optional credential patch and `Idempotency-Key` | 200 channel response with committed version | 409 stale version or changed intent with a retained key |
 | `DELETE /v1/channels/{channel_id}?expected_version=N` | Required unsigned version query; no body | 204, empty body | 400 missing/unknown/invalid query; 409 stale version; 409 `provider_rejected` when the provider refuses to release the binding |
 | `POST /v1/channels/{channel_id}/test` | No body | 200 `{"accepted_after_ms":42,"first_text":"...","level":"l1"}` | Provider refusal, timeout or no usable result |
 | `POST /v1/channels/{channel_id}/rekey` | CMA service bearer; no body | 200 `{"kid":1}` | 401 service authentication failure |
@@ -959,10 +959,18 @@ PUT replaces policy, not a merge patch. Omitted/null `credentials` retains all
 credentials. A supplied patch has optional `agent_key`, `channel_key` and
 `hmac_secrets`; omitted/null fields retain prior values, while a supplied HMAC
 list replaces the list. Referenced secrets must still exist. Update cannot change the provider slug and preserves
-channel identity and enforces the optimistic record version. Every successful PUT
-reconciles the provider binding, including when credentials are retained. This
-repairs a previous update that changed the provider but failed to save the record;
-a GET alone does not establish the provider's credential state.
+channel identity and enforces the optimistic record version. A new PUT
+reconciles the provider binding, including when credentials are retained.
+A GET alone cannot establish the provider's credential state.
+
+When durable update receipts are enabled, an authorized retry with the original
+`Idempotency-Key`, body and `expected_version` returns the committed response
+for ten minutes without another provider call. The response describes that
+update and can have an older version than the current channel. Reusing a
+retained key with changed input or using an unrelated key with a stale version
+returns 409. Each channel retains up to eight receipts, each with a result of
+at most 12 KiB, within the existing channel record limit. A keyed update that
+needs more capacity is refused before contacting the provider.
 Delete unbinds the provider before removing the record; an unbind failure
 preserves the record and is returned to the caller. A definite provider refusal
 other than 404 returns 409 `provider_rejected` naming the provider's HTTP status;

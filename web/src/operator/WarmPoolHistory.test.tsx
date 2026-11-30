@@ -121,7 +121,8 @@ describe('warm pool previous history separation and diagnostics', () => {
     ).toBeVisible();
 
     const row = within(retainedTable).getByRole('row', { name: /Warm pool/ });
-    expect(within(row).queryByRole('button', { name: 'Disable pool' })).toBeNull();
+    expect(within(row).queryByRole('button', { name: /^Disable pool/ })).toBeNull();
+    expect(within(row).queryByRole('button', { name: /^Retry now/ })).toBeNull();
     expect(within(cell(row, 'Actions')).getByText('Drained')).toBeVisible();
 
     await user.click(within(row).getByText('Pool diagnostics'));
@@ -194,8 +195,9 @@ describe('warm pool previous history separation and diagnostics', () => {
     const stuckRow = within(previousTable).getByRole('row', {
       name: 'Warm pool 1000 millicores / 2048 MiB',
     });
-    expect(within(stuckRow).queryByRole('button', { name: 'Disable pool' })).toBeNull();
+    expect(within(stuckRow).queryByRole('button', { name: /^Disable pool/ })).toBeNull();
     expect(within(stuckRow).getByText('Retiring')).toBeVisible();
+    expect(within(stuckRow).getByRole('button', { name: /^Retry now/ })).toBeEnabled();
 
     const noteRow = stuckRow.nextElementSibling as HTMLElement;
     expect(noteRow).toHaveClass('table__note');
@@ -221,7 +223,7 @@ describe('warm pool previous history separation and diagnostics', () => {
       name: 'Warm pool 500 millicores / 1024 MiB',
     });
     expect(unknownTr).toBeVisible();
-    expect(within(unknownTr).queryByRole('button', { name: 'Disable pool' })).toBeNull();
+    expect(within(unknownTr).queryByRole('button', { name: /^Disable pool/ })).toBeNull();
 
     const retainedSummary = screen.getByText('Retained previous templates (1)');
     expect(retainedSummary.closest('details')).not.toHaveAttribute('open');
@@ -324,12 +326,12 @@ describe('warm pool previous history separation and diagnostics', () => {
 
     render(<WarmPools client={client} />);
     const standardCurrent = await screen.findByRole('table', { name: 'Current runtime pools' });
-    expect(within(standardCurrent).getByRole('button', { name: 'Disable pool' })).toBeDisabled();
+    expect(within(standardCurrent).getByRole('button', { name: /^Disable pool/ })).toBeDisabled();
 
     const standardPrevious = screen.getByRole('table', {
       name: 'Standard runtime previous pools',
     });
-    await user.click(within(standardPrevious).getByRole('button', { name: 'Disable pool' }));
+    await user.click(within(standardPrevious).getByRole('button', { name: /^Disable pool/ }));
     expect(screen.getByRole('dialog', { name: 'Disable warm pool' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
 

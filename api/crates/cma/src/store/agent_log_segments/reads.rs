@@ -15,6 +15,7 @@ use crate::store::{
     agent_log_integrity::{TransactionLogError, QUARANTINE_FIELD},
     durability::majority_collection,
     sandbox_mongo::{MongoSandboxStore, AGENT_LOG},
+    task_audit::{measure_evidence_read, EvidenceRead},
 };
 
 type Result<T> = std::result::Result<T, TransactionLogError>;
@@ -63,15 +64,16 @@ where
         .min(range.after.saturating_add(u64::from(range.limit)));
     let leaves =
         if store.active_log_proofs && (end >= head.active_start_seq as u64 || range.after == end) {
-            let row = crate::store::stale_turns::find_with_proof_budget(
+            let query = crate::store::stale_turns::find_with_proof_budget(
                 &store.agents,
                 doc! {"_id":&head.agent_id},
                 session,
                 snapshot,
-            )
-            .await
-            .map_err(TransactionLogError::Driver)?
-            .ok_or_else(corrupt)?;
+            );
+            let row = measure_evidence_read(EvidenceRead::Agent, query)
+                .await
+                .map_err(TransactionLogError::Driver)?
+                .ok_or_else(corrupt)?;
             let agent = crate::store::agents::read_agent(&row)?;
             if read_format(&row)? != Some((head.incarnation.as_str(), head.revision))
                 || agent.conversation.last_seq != head.last_seq as u64

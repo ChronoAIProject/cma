@@ -86,6 +86,7 @@ pub struct ManagementState {
     pub native_discord: crate::discord::selection::Selection,
     pub native_discord_admission_enabled: bool,
     pub outbound_messages_writes_enabled: bool,
+    pub channel_update_receipts_enabled: bool,
     pub outbound_relay: Option<crate::delivery::relay_client::RelayClient>,
     /// Receives every record head management writes or deletes; a no-op
     /// unless the console is on.
@@ -256,6 +257,7 @@ impl ManagementState {
             native_discord: Default::default(),
             native_discord_admission_enabled: false,
             outbound_messages_writes_enabled: false,
+            channel_update_receipts_enabled: false,
             outbound_relay: None,
             index,
             idempotency: Arc::new(Mutex::new(BTreeMap::new())),
