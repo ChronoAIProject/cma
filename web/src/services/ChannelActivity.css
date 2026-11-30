@@ -220,3 +220,13 @@
 .channel-activity-preview__receipt ul {
   gap: 4px 8px;
 }
+
+.channel-partition-recovery {
+  display: grid;
+  gap: 8px;
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+}
+.channel-activity__consumer .button {
+  margin-top: 8px;
+}

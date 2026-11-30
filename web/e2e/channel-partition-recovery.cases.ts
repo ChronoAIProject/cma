@@ -1,0 +1,123 @@
+import { expect, test } from '@playwright/test';
+import type { ActivityConsumer } from '../src/services/useChannelActivity';
+import { activityPage, setupActivity } from './redesign-channel.fixture';
+
+const consumers: ActivityConsumer[] = [
+  {
+    consumer_id: 'default',
+    display_name: 'CMA Agent',
+    state: 'refused',
+    refusal_code: 'partition_agent_unavailable',
+    deliveries: [],
+  },
+  {
+    consumer_id: 'csm_aaaaaaaaaaaa',
+    display_name: 'Other Agent',
+    state: 'refused',
+    refusal_code: 'partition_agent_missing',
+    deliveries: [],
+  },
+  {
+    consumer_id: 'csm_bbbbbbbbbbbb',
+    display_name: 'External Agent',
+    state: 'refused',
+    refusal_code: 'provider_unavailable',
+    deliveries: [],
+  },
+];
+
+export function registerChannelPartitionRecoveryCases() {
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of [390, 1600]) {
+      test(`LOCAL partition recovery ${width}px ${theme}`, async ({ page, baseURL }, info) => {
+        await page.setViewportSize({ width, height: 900 });
+        const { view, state, boundary, browserErrors } = await setupActivity(
+          page,
+          baseURL!,
+          theme,
+          activityPage(consumers),
+        );
+        const calls: string[] = [];
+        await page.route('**/api/event-gateway/v1/channels/channel-local/partition?*', (route) => {
+          calls.push(route.request().method());
+          expect(new URL(route.request().url()).searchParams.get('partition_key')).toBe('demo');
+          return route.fulfill({
+            json: {
+              consumer_id: 'default',
+              transport_conversation_id: 'example-transport',
+              mapping: {
+                binding_id: 'binding-local',
+                generation: 1,
+                conversation_id: 'example-previous',
+                agent_id: 'example-deleted-agent',
+                state: 'ready',
+                agent_status: 'deleted',
+              },
+            },
+          });
+        });
+        await page.route(
+          '**/api/event-gateway/v1/channels/channel-local/partition/resets',
+          (route) => {
+            calls.push(route.request().method());
+            expect(route.request().headers()['idempotency-key']).toBeTruthy();
+            expect(route.request().postDataJSON()).toEqual({
+              partition_key: 'demo',
+              expected_version: 3,
+              expected_agent_id: 'example-deleted-agent',
+            });
+            return route.fulfill({
+              json: {
+                consumer_id: 'default',
+                transport_conversation_id: 'example-transport',
+                reset: {
+                  binding_id: 'binding-local',
+                  generation: 1,
+                  conversation_id: 'example-successor',
+                  previous_conversation_id: 'example-previous',
+                  previous_agent_id: 'example-deleted-agent',
+                  successor_agent_id: 'example-next-agent',
+                  state: 'reserved',
+                  incarnation: 1,
+                },
+              },
+            });
+          },
+        );
+        await expect(view.getByText(/cannot accept input/)).toBeVisible();
+        await expect(view.getByText(/could not be found/)).toBeVisible();
+        await expect(view.getByText(/provider could not be reached/)).toBeVisible();
+        if (theme === 'dark')
+          await expect(page.locator('body')).toHaveAttribute('data-ds-dark-theme');
+        else await expect(page.locator('body')).not.toHaveAttribute('data-ds-dark-theme');
+        const reason = view.getByRole('region', { name: 'Response and delivery for CMA Agent' });
+        await reason.getByRole('button', { name: 'Inspect partition' }).press('Enter');
+        await expect(view.getByText('Partition recovery', { exact: true })).toBeFocused();
+        await expect(view.getByRole('button', { name: 'Reset deleted partition' })).toHaveCount(0);
+        await view.getByRole('textbox', { name: 'Exact partition key' }).fill('demo');
+        await view
+          .locator('.channel-partition-recovery')
+          .getByRole('button', { name: 'Inspect partition' })
+          .press('Enter');
+        await expect(view.getByText(/mapped Agent is deleted/)).toBeVisible();
+        expect(calls).toEqual(['GET']);
+        const reset = view.getByRole('button', { name: 'Reset deleted partition' });
+        await reset.scrollIntoViewIfNeeded();
+        await expect(reset).toBeInViewport();
+        await expect
+          .poll(() => view.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+          .toBe(true);
+        await page.screenshot({
+          path: info.outputPath('partition-recovery.png'),
+          animations: 'disabled',
+        });
+        await reset.press('Enter');
+        await expect(view.getByText(/successor Agent is reserved/)).toBeVisible();
+        expect(calls).toEqual(['GET', 'POST']);
+        expect(state.writes).toEqual([]);
+        expect(boundary.unexpected).toEqual([]);
+        expect(browserErrors).toEqual([]);
+      });
+    }
+  }
+}

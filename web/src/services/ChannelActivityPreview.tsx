@@ -7,6 +7,7 @@ import {
 } from './ChannelActivityStatus';
 import type { ChannelActivityFeed } from './useChannelActivity';
 import { activityActor, activityLabel } from './channelActivityLabels';
+import { partitionRefusal } from './partitionRecovery';
 import './ChannelActivity.css';
 
 export function ChannelActivityPreview({ feed }: { readonly feed: ChannelActivityFeed }) {
@@ -33,12 +34,19 @@ export function ChannelActivityPreview({ feed }: { readonly feed: ChannelActivit
               <QuotedContextSummary context={event.quoted_context} />
               {event.consumers.length ? (
                 <ul aria-label="Reported consumer states">
-                  {event.consumers.map((consumer) => (
-                    <li key={consumer.consumer_id}>
-                      {consumer.display_name ?? consumer.consumer_id} ·{' '}
-                      {activityStateLabels[consumer.state] ?? consumer.state}
-                    </li>
-                  ))}
+                  {event.consumers.map((consumer) => {
+                    const refusal =
+                      consumer.state === 'refused'
+                        ? partitionRefusal(consumer.refusal_code)
+                        : undefined;
+                    return (
+                      <li key={consumer.consumer_id}>
+                        {consumer.display_name ?? consumer.consumer_id} ·{' '}
+                        {activityStateLabels[consumer.state] ?? consumer.state}
+                        {refusal ? <div>{refusal}</div> : null}
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : (
                 <p>Received</p>
