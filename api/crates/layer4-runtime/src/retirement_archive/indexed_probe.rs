@@ -38,9 +38,12 @@ pub(super) async fn run(path: &Path) -> Result<()> {
 }
 
 async fn qualify(path: &Path, config: &RuntimeConfig, id: &str, collected: bool) -> Result<()> {
-    let ledger =
-        Ledger::create_historical_sample(path.with_extension("source"), config.clone(), 16_384)
-            .await?;
+    let (ledger, reopen) = Ledger::create_historical_sample_with_reopen(
+        path.with_extension("source"),
+        config.clone(),
+        16_384,
+    )
+    .await?;
     let name = if collected {
         "indexed-collection-probe"
     } else {
@@ -172,6 +175,7 @@ async fn qualify(path: &Path, config: &RuntimeConfig, id: &str, collected: bool)
     }
     expect_refused(&archive, &operation).await?;
     let observation = observation(config, &operation)?;
+    let store_id = ledger.store_id().await?;
     let first = if collected {
         super::super::deactivate_collected_held(archive, ledger, proof.clone(), collection()?, ())
             .await?
@@ -188,17 +192,32 @@ async fn qualify(path: &Path, config: &RuntimeConfig, id: &str, collected: bool)
         Version::Indexed,
     )
     .await?;
+    let ledger = Ledger::reopen_historical_sample(&reopen).await?;
+    let after = ledger.snapshot().await?;
     if first.operations != before.operations as u64
         || first.authority != before.authority as u64
         || first.before_revision != before.revision as u64
         || first.after_revision != first.before_revision + 1
+        || ledger.store_id().await? != store_id
+        || after.revision as u64 != first.after_revision
+        || after.operations != 0
+        || after.authority != 0
+        || after.terminal != 0
+        || after.reserved_bytes != 0
         || archive.require_ready().await.is_ok()
         || archive.verify_indexed(proof.clone()).await? != receipt
     {
         return Err(invalid());
     }
     expect_refused(&archive, &operation).await?;
-    archive.close().await?;
+    let retry = if collected {
+        super::super::deactivate_collected_held(archive, ledger, proof, collection()?, ()).await?
+    } else {
+        super::super::deactivate_held(archive, ledger, proof, observation, ()).await?
+    };
+    if retry != first {
+        return Err(invalid());
+    }
     Ok(())
 }
 

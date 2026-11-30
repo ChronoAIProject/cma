@@ -6,7 +6,9 @@ use layer3_adapter::runtime_ledger_collection::CollectionGroup;
 use layer3_adapter::{AgentHomeRemoveRequest, AgentSlot};
 use sha2::{Digest, Sha256};
 
-use super::{invalid, Archive, BoundedReceiptReference, GroupProof, Version};
+use super::{
+    invalid, Archive, BoundedReceiptReference, GroupProof, PreparedBoundedReceipt, Version,
+};
 use crate::mutation_journal::Operation;
 use crate::mutation_ledger::{
     Descendants, Ledger, Mutation, MutationEntry, MutationLifetime, MutationOutcome, MutationScope,
@@ -16,13 +18,18 @@ use crate::{config::RuntimeConfig, failure::Result, ledger_reclamation::Collecti
 pub(super) async fn run(path: &Path, config: &RuntimeConfig) -> Result<()> {
     let id = uuid::Uuid::new_v4().to_string();
     let mut original = None;
+    let (mut source, reopen) = Ledger::create_historical_sample_with_reopen(
+        path.with_extension("source"),
+        config.clone(),
+        16_384,
+    )
+    .await?;
+    let original_store = source.store_id().await?;
+    let mut previous_revision = 0;
     for (index, name) in ["collection-first", "collection-later"]
         .into_iter()
         .enumerate()
     {
-        let source =
-            Ledger::create_historical_sample(path.with_extension("source"), config.clone(), 16_384)
-                .await?;
         let operation = Operation::remove_agent_home(&AgentHomeRemoveRequest::new(
             format!("agent:{name}:home:remove:v1"),
             AgentSlot::new(name),
@@ -49,6 +56,9 @@ pub(super) async fn run(path: &Path, config: &RuntimeConfig) -> Result<()> {
             }
         }
         let context = context.ok_or_else(invalid)?;
+        if context.revision()? <= previous_revision {
+            return Err(invalid());
+        }
         let key = super::group_key(&operation);
         let (binding, bytes) = super::collection_probe::artifacts(
             config,
@@ -106,7 +116,18 @@ pub(super) async fn run(path: &Path, config: &RuntimeConfig) -> Result<()> {
             (),
         )
         .await?;
-        std::fs::remove_dir_all(path.with_extension("source")).map_err(|_| invalid())?;
+        source = Ledger::reopen_historical_sample(&reopen).await?;
+        let after = source.snapshot().await?;
+        if source.store_id().await? != original_store
+            || after.revision as u64 != completed.after_revision
+            || after.operations != 0
+            || after.authority != 0
+            || after.terminal != 0
+            || after.reserved_bytes != 0
+        {
+            return Err(invalid());
+        }
+        previous_revision = completed.after_revision;
         if index == 0 {
             original = Some((binding, reference, proof, completed));
         }
@@ -125,6 +146,9 @@ pub(super) async fn run(path: &Path, config: &RuntimeConfig) -> Result<()> {
         }
         archive.close().await?;
     }
+    source.close().await?;
+    drop(reopen);
+    std::fs::remove_dir_all(path.with_extension("source")).map_err(|_| invalid())?;
     // Read the first cold acknowledgement after another collection has
     // completed. Its exact receipt must remain available from the archive.
     let (binding, reference, proof, expected) = original.ok_or_else(invalid)?;
@@ -221,7 +245,7 @@ async fn qualify_bounded(path: &Path, config: &RuntimeConfig) -> Result<()> {
         )
         .await?
         .map_err(|_| invalid())?;
-    let prepared = archive
+    let prepared: PreparedBoundedReceipt = archive
         .prepare_bounded_retirement_evidence(&source, store_id, mutation.clone())
         .await?;
     let reference: BoundedReceiptReference = prepared.reference().clone();

@@ -16,7 +16,7 @@ mod probe_sources;
 mod transfer;
 pub(crate) use transfer::Direction;
 mod indexed;
-pub(crate) use indexed::BoundedReceiptReference;
+pub(crate) use indexed::{BoundedReceiptReference, PreparedBoundedReceipt};
 mod indexed_deactivation;
 pub(crate) use indexed_deactivation::{deactivate_collected_held, deactivate_held};
 mod record;
