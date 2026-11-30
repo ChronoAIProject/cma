@@ -243,6 +243,7 @@ async fn outbox_failure_rolls_back_facts_sequence_and_projection_cursor() {
         .await
         .unwrap()
         .unwrap();
+    fixture.commands.lock().unwrap().clear();
     fixture.db.run_command(doc! {"collMod":OUTBOX,"validator":{"reject_new_event":true},"validationLevel":"strict"}).await.unwrap();
     assert!(capture.project_one(&id, now()).await.is_err());
     assert_eq!(fixture.count(EVIDENCE).await, 0);
@@ -265,6 +266,21 @@ async fn outbox_failure_rolls_back_facts_sequence_and_projection_cursor() {
     assert!(capture.project_one(&id, now()).await.unwrap());
     assert_eq!(fixture.count(EVIDENCE).await, 1);
     assert_eq!(fixture.count(OUTBOX).await, 3);
+    for collection in [EVIDENCE, OUTBOX] {
+        let writes: Vec<_> = fixture
+            .commands
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|command| command.get_str("insert").ok() == Some(collection))
+            .map(|command| command.get_array("documents").unwrap()[0].clone())
+            .collect();
+        assert!(
+            writes.len() >= 2,
+            "expected a failed and a successful insert into {collection}"
+        );
+        assert!(writes.windows(2).all(|attempts| attempts[0] == attempts[1]));
+    }
     fixture.db.drop().await.unwrap();
 }
 
