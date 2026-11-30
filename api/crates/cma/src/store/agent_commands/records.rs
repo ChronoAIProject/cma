@@ -31,6 +31,11 @@ pub(super) fn dispatched_status_filter() -> Document {
     doc! { "$in": [RUNNING, LEGACY_RUNNING, WAITING_ACTION] }
 }
 
+pub(super) fn claimable_status_filter() -> Document {
+    // Legacy waiting rows still require the command-level eligibility check.
+    doc! { "$in": ["queued", WAITING_ACTION] }
+}
+
 pub(super) fn guard_error(error: GuardedWriteError) -> ApplyError {
     match error {
         GuardedWriteError::Mongo(error) => ApplyError::Driver(error),

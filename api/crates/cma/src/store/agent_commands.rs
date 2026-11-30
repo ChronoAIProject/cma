@@ -125,7 +125,12 @@ impl AgentCommandStore for MongoSandboxStore {
         agent_id: &layer2_core::AgentId,
     ) -> Result<Vec<AdmittedAgentCommand>, CommandLedgerError> {
         use futures_util::TryStreamExt;
-        let mut cursor = self.agent_commands.find(doc! { "agent_id": agent_id.as_str(), "status": { "$in": ["queued", "waiting_action"] } }).sort(doc! { "agent_order": 1 }).await.map_err(|_| CommandLedgerError::Unavailable)?;
+        let mut cursor = self
+            .agent_commands
+            .find(doc! { "agent_id": agent_id.as_str(), "status": records::claimable_status_filter() })
+            .sort(doc! { "agent_order": 1 })
+            .await
+            .map_err(|_| CommandLedgerError::Unavailable)?;
         let mut result = Vec::new();
         while let Some(document) = cursor
             .try_next()
