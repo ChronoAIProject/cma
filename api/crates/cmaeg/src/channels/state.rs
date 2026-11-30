@@ -48,6 +48,7 @@ pub struct ManagementState {
     pub media_enabled: bool,
     /// Writer gate only; retained opt-ins continue through the durable reader.
     pub custom_durable_execution_enabled: bool,
+    pub routed_custom_sync_enabled: bool,
     /// Providers whose existing-Agent original-media continuation path is ready.
     pub custom_existing_agent_media_providers: BTreeSet<String>,
     pub profile_revisions_enabled: bool,
@@ -196,6 +197,7 @@ impl ManagementState {
             thread_contract_writes_enabled: false,
             media_enabled: false,
             custom_durable_execution_enabled: false,
+            routed_custom_sync_enabled: false,
             custom_existing_agent_media_providers: BTreeSet::new(),
             profile_revisions_enabled: false,
             relay_raw_verification_writes_enabled: false,

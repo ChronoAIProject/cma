@@ -9,6 +9,7 @@ use crate::{
     ingress::routing_store::{
         AdmissionError, AdmittedPlan, EventIdentity, PlanStore, StoredTarget,
     },
+    telemetry::external_outcome::{Observation, Scope, Stage},
 };
 use std::sync::Arc;
 
@@ -16,6 +17,8 @@ pub use super::execution_port::{ExecutionPort, StartResult};
 
 #[path = "dispatcher_preparation.rs"]
 mod preparation;
+#[path = "dispatcher_provider_start.rs"]
+mod provider_start;
 #[path = "readiness_acknowledgement.rs"]
 mod readiness_acknowledgement;
 #[cfg(test)]
@@ -243,6 +246,12 @@ impl Dispatcher {
             )));
         }
         let support = self.port.support(&target.launch.provider);
+        let outcome_scope = Scope {
+            stage: Stage::ProviderStart,
+            operation: &target.id,
+            target: &target.id,
+            admitted_at: plan.admitted_at,
+        };
         if let Phase::Accepted {
             response_id,
             durable_cursor,
@@ -254,10 +263,13 @@ impl Dispatcher {
             if !support.response_replay {
                 return Err(ExecutionError::Unsupported);
             }
+            let body = self.journal.body(lease).await?;
+            self.journal
+                .observe_external(&outcome_scope, Observation::Accepted, None);
             return Ok(RunResult::Replay {
                 response_id: response_id.clone(),
                 durable_cursor: *durable_cursor,
-                body: Box::new(self.journal.body(lease).await?),
+                body: Box::new(body),
             });
         }
         if lease.state.event_expires_at <= (self.journal.clock)() {
@@ -267,10 +279,11 @@ impl Dispatcher {
             return Err(ExecutionError::Unsupported);
         }
         let current = self.current(plan, target).await?;
-        if matches!(lease.state.phase, Phase::Starting | Phase::Unknown)
-            && !support.exact_body_idempotency
-        {
+        let recovering = matches!(lease.state.phase, Phase::Starting | Phase::Unknown);
+        if recovering && !support.exact_body_idempotency {
             self.journal.transition(lease, Phase::Unknown).await?;
+            self.journal
+                .observe_external(&outcome_scope, Observation::NoIdempotency, None);
             return Ok(RunResult::Done(DispatchOutcome::Unknown));
         }
         // Pending has no prepared body or durable start marker. A Prepared
@@ -330,98 +343,64 @@ impl Dispatcher {
         let timing = attempt.clone().map(|a| {
             crate::telemetry::timing::IngressTiming::with_provider_start("routed", Some(a))
         });
+        let mut submitted = false;
+        let on_submit = (recovering && self.journal.external_outcomes.is_some()).then(|| {
+            Box::new(|| {
+                submitted = true;
+                self.journal
+                    .observe_external(&outcome_scope, Observation::ReplayingRequest, None);
+            }) as Box<dyn FnOnce() + Send>
+        });
         let started = scope
             .run(
                 "provider_acceptance",
-                self.port
-                    .start_observed(&body, &target.launch.provider, credential, timing),
+                self.port.start_observed(
+                    &body,
+                    &target.launch.provider,
+                    credential,
+                    timing,
+                    on_submit,
+                ),
             )
-            .await?;
-        *lease = scope.execution();
-        match started {
-            StartResult::Accepted { response_id } if valid_response(&response_id) => {
-                if let Some(attempt) = &attempt {
-                    attempt.accepted();
-                }
-                self.journal
-                    .transition(
-                        lease,
-                        Phase::Accepted {
-                            response_id: response_id.clone(),
-                            durable_cursor: None,
-                        },
-                    )
-                    .await?;
-                self.journal
-                    .observe(
-                        &plan.identity,
-                        crate::activity::Change::state(
-                            target.launch.consumer.as_str(),
-                            crate::activity::ConsumerState::Accepted,
-                            Some(response_id.clone()),
-                        ),
-                    )
-                    .await;
-                if support.response_replay {
-                    Ok(RunResult::Replay {
-                        body: Box::new(body),
-                        response_id,
-                        durable_cursor: None,
-                    })
-                } else {
-                    Err(ExecutionError::Unsupported)
-                }
-            }
-            StartResult::NotAccepted => {
-                self.journal.transition(lease, Phase::Prepared).await?;
-                Ok(RunResult::Done(DispatchOutcome::Retry))
-            }
-            StartResult::NotAcceptedWithCode { code } => {
-                self.journal.record_non_admission(lease, &code).await?;
-                if code == "conversation_not_ready" {
-                    self.acknowledge_readiness_wait(plan, target, lease, current, &body)
-                        .await;
-                }
-                let mut change = crate::activity::Change::state(
-                    target.launch.consumer.as_str(),
-                    crate::activity::ConsumerState::Queued,
-                    None,
-                );
-                change.last_non_admission_code = Some(code);
-                self.journal.observe(&plan.identity, change).await;
-                self.journal.transition(lease, Phase::Prepared).await?;
-                Ok(RunResult::Done(DispatchOutcome::Retry))
-            }
-            StartResult::Rejected { code } if !code.is_empty() && code.len() <= 128 => {
-                let phase = Phase::Refused { code };
-                self.journal.transition(lease, phase.clone()).await?;
-                self.journal
-                    .observe(
-                        &plan.identity,
-                        crate::activity::Change::state(
-                            target.launch.consumer.as_str(),
-                            crate::activity::ConsumerState::Refused,
-                            None,
-                        ),
-                    )
-                    .await;
-                Ok(RunResult::Done(DispatchOutcome::Terminal(phase)))
-            }
-            _ => {
-                self.journal.transition(lease, Phase::Unknown).await?;
-                self.journal
-                    .observe(
-                        &plan.identity,
-                        crate::activity::Change::state(
-                            target.launch.consumer.as_str(),
-                            crate::activity::ConsumerState::Unknown,
-                            None,
-                        ),
-                    )
-                    .await;
-                Ok(RunResult::Done(DispatchOutcome::Unknown))
-            }
+            .await;
+        let provider_returned = started.is_ok();
+        let accepted = matches!(
+            &started,
+            Ok(StartResult::Accepted { response_id }) if valid_response(response_id)
+        );
+        if let (true, Some(attempt)) = (accepted, &attempt) {
+            attempt.accepted();
         }
+        let result = match started {
+            Ok(started) => {
+                *lease = scope.execution();
+                self.finish_provider_start(plan, target, lease, body, current, started)
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        if recovering {
+            if submitted {
+                self.observe_provider_recovery(&outcome_scope, &result, provider_returned);
+            }
+        } else if accepted
+            && matches!(
+                result,
+                Err(ExecutionError::Unavailable | ExecutionError::Uncertain)
+            )
+        {
+            self.journal
+                .observe_external(&outcome_scope, Observation::WriteUnconfirmed, None);
+        } else if matches!(result, Ok(RunResult::Done(DispatchOutcome::Unknown))) {
+            let observation = if support.exact_body_idempotency {
+                Observation::ProviderUncertain
+            } else {
+                Observation::NoIdempotency
+            };
+            self.journal
+                .observe_external(&outcome_scope, observation, None);
+        }
+        result
     }
 }
 enum RunResult {

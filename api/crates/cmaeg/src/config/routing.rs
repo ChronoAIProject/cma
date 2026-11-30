@@ -33,6 +33,7 @@ pub struct RoutingConfig {
     pub legacy_recovery_pacing_enabled: bool,
     /// Collect bounded first-write observations for routed events.
     pub provider_start_measurement_enabled: bool,
+    pub external_outcome_observation_enabled: bool,
     /// Reader-first writer gate for immutable self-service Custom selection.
     pub custom_durable_execution_enabled: bool,
     /// Keep the generation reader active after any binding migrates.
@@ -86,6 +87,9 @@ pub(super) fn config_from_env(providers: &ProviderRegistry) -> Result<RoutingCon
         recovery_enabled: write_flag(CMAEG_ROUTED_RECOVERY_ENABLED)?,
         legacy_recovery_pacing_enabled: write_flag("CMAEG_LEGACY_ROUTED_RECOVERY_PACING_ENABLED")?,
         provider_start_measurement_enabled: write_flag("CMAEG_PROVIDER_START_MEASUREMENT_ENABLED")?,
+        external_outcome_observation_enabled: write_flag(
+            "CMAEG_EXTERNAL_OUTCOME_OBSERVATION_ENABLED",
+        )?,
         admission_enabled: write_flag(CMAEG_ROUTED_ADMISSION_ENABLED)?,
         execution_records: execution_records(
             env::var(CMAEG_ROUTED_CHANNEL_RECORDS)
@@ -120,6 +124,7 @@ impl RoutingConfig {
                 || self.admission_enabled
                 || self.legacy_recovery_pacing_enabled
                 || self.provider_start_measurement_enabled
+                || self.external_outcome_observation_enabled
                 || self.quoted_context_enabled
                 || self.media_continuations_enabled
                 || self.accepted_answer_receipts_enabled
@@ -250,15 +255,15 @@ fn default_set(registry: &ProviderRegistry) -> BTreeSet<String> {
 pub(super) fn telegram_received_reactions() -> Result<bool, super::ConfigError> {
     write_flag("CMAEG_NATIVE_TELEGRAM_RECEIVED_REACTIONS_ENABLED")
 }
-pub(super) fn discord_received_reactions() -> Result<bool, super::ConfigError> {
-    write_flag("CMAEG_NATIVE_DISCORD_RECEIVED_REACTIONS_ENABLED")
-}
-
 /// Reader-first authoring gate. Unset is off unless the gate has graduated
 /// (see `super::graduated`); an explicit `false` always turns it off.
 pub(super) fn write_flag(name: &str) -> Result<bool, super::ConfigError> {
     super::graduated::flag(name, &mut |key| std::env::var(key))
 }
+
+#[cfg(test)]
+#[path = "routing_external_outcome_tests.rs"]
+mod external_outcome_tests;
 
 #[cfg(test)]
 mod tests {
