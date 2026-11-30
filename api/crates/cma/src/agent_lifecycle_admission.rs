@@ -31,6 +31,7 @@ impl InlineAgentLifecycle {
     pub(super) async fn replay_receipt(
         &self,
         caller: &Caller,
+        actor: Option<&layer2_core::resource_access::ResourceActor>,
         request: &AgentLifecycleCreateRequest,
         key: &str,
         submission: Option<&layer1_public::rest::creation_outcomes::Submission>,
@@ -43,6 +44,8 @@ impl InlineAgentLifecycle {
         else {
             return Ok(None);
         };
+        self.authorize_contextual_replay(caller, actor, request, record.sandbox_id.as_deref())
+            .await?;
         if layer1_public::rest::creation_outcomes::is_covered_key(key) {
             let submission = submission.ok_or(AgentLifecycleProvisioningError::Unavailable)?;
             if submission
@@ -70,6 +73,38 @@ impl InlineAgentLifecycle {
             terminal,
             shard_id,
         )))
+    }
+
+    pub(super) async fn authorize_contextual_replay(
+        &self,
+        caller: &Caller,
+        actor: Option<&layer2_core::resource_access::ResourceActor>,
+        request: &AgentLifecycleCreateRequest,
+        recorded_parent: Option<&str>,
+    ) -> Result<(), AgentLifecycleProvisioningError> {
+        if request.workspace_id.is_none() && request.sandbox_id.is_none() {
+            return Ok(());
+        }
+        if actor.is_some_and(|actor| actor.ordinary_subject() != Some(&caller.subject)) {
+            return Err(AgentLifecycleProvisioningError::Forbidden);
+        }
+        let parent = if let Some(workspace_id) = &request.workspace_id {
+            self.workspaces
+                .read(caller, &layer2_core::WorkspaceId(workspace_id.clone()))
+                .await
+                .map_err(workspace_error)?
+                .sandbox_id
+        } else {
+            SandboxId(request.sandbox_id.clone().expect("contextual Sandbox ID"))
+        };
+        if recorded_parent.is_some_and(|recorded| recorded != parent.as_str()) {
+            return Err(AgentLifecycleProvisioningError::Forbidden);
+        }
+        self.sandbox
+            .read(caller, &parent)
+            .await
+            .map_err(sandbox_error)?;
+        Ok(())
     }
 
     pub(super) fn project_replay(
@@ -108,7 +143,7 @@ impl InlineAgentLifecycle {
         }
         // Another caller with this exact intent may have committed during the read.
         if let Some(receipt) = self
-            .replay_receipt(caller, request, key, submission)
+            .replay_receipt(caller, None, request, key, submission)
             .await?
         {
             return Ok(Some(receipt));

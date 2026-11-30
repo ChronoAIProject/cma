@@ -95,8 +95,15 @@ impl InlineAgentLifecycle {
         if request.machine_included {
             self.require_task_experience(caller, &request)?;
         }
+        let actor = context.map(|context| &context.actor);
         if let Some(receipt) = self
-            .replay_receipt(caller, &request, idempotency_key, submission.as_ref())
+            .replay_receipt(
+                caller,
+                actor,
+                &request,
+                idempotency_key,
+                submission.as_ref(),
+            )
             .await?
         {
             return Ok(receipt);
@@ -118,7 +125,6 @@ impl InlineAgentLifecycle {
                 "A selected GitHub connection or operation requires managed repository setup in a new Sandbox.".into(),
             ).into());
         }
-        let actor = context.map(|context| &context.actor);
         let parent = if request.sandbox_id.is_some() {
             Some(self.contextual_sandbox(caller, actor, &request).await?.id)
         } else if request.workspace_id.is_some() {
@@ -170,6 +176,13 @@ impl InlineAgentLifecycle {
                 Ok(self.in_flight(id, "queued".into(), shard_id))
             }
             CreateResult::Existing(record) => {
+                self.authorize_contextual_replay(
+                    caller,
+                    actor,
+                    &record.input.request,
+                    record.sandbox_id.as_deref(),
+                )
+                .await?;
                 let terminal = record
                     .terminal_receipt()
                     .map_err(admission::ingress_replay_error)?;
