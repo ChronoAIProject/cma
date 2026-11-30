@@ -35,7 +35,9 @@ async fn warm_install_precedes_credentials_and_admission_reuses_exact_runtime() 
     candidate.name.push_str("-warm");
     let mut ready = prepare(&harness, &candidate).await;
     let id = ready.id.clone();
-    let handle = RuntimeHandle::new(&ready.runtime.as_ref().unwrap().runtime_id);
+    let owner = candidate.owner.clone();
+    let prepared_runtime = ready.runtime.clone().expect("prepared runtime");
+    let handle = RuntimeHandle::new(&prepared_runtime.runtime_id);
     assert!(
         !harness
             .backend
@@ -57,7 +59,15 @@ async fn warm_install_precedes_credentials_and_admission_reuses_exact_runtime() 
     let active = harness
         .drive_active(&id, SystemTime::now() + Duration::from_secs(1))
         .await;
-    assert_eq!(active.runtime.as_ref().unwrap().runtime_id, handle.as_str());
+    assert_eq!(active.id, id);
+    assert_eq!(active.owner, owner);
+    let runtime = active.runtime.as_ref().expect("transferred runtime");
+    assert_eq!(runtime.runtime_id, prepared_runtime.runtime_id);
+    assert_eq!(runtime.runtime_version, prepared_runtime.runtime_version);
+    assert_eq!(
+        runtime.provision_generation,
+        prepared_runtime.provision_generation
+    );
     assert_eq!(harness.adapter.runtime_inventory().await.unwrap().len(), 1);
     assert!(
         harness
@@ -129,6 +139,10 @@ async fn lost_warm_runtime_is_replaced_before_any_user_credential_is_delivered()
     assert_eq!(active.id, id);
     let binding = active.runtime.as_ref().unwrap();
     assert_ne!(binding.runtime_id, old.handle.as_str());
+    assert_eq!(
+        binding.runtime_version,
+        ready.runtime.as_ref().unwrap().runtime_version
+    );
     assert_eq!(binding.provision_generation, Some(2));
     assert_eq!(harness.adapter.runtime_inventory().await.unwrap().len(), 1);
     assert!(active.work.prepared_installation_digest.is_none());
