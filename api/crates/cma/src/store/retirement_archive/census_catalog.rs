@@ -12,14 +12,13 @@ pub(super) enum Policy {
     Empty,
 }
 use crate::store::native_cold_pool_retirements::COLLECTION as COLD_POOL_RETIREMENTS;
+use cma_service_migrations::lifecycle_v2 as migration;
+use std::sync::LazyLock;
 use Policy::*;
 
 // Operational recovery authority is checked in the census snapshot and has
 // no archive payload. Leaving it out of the descriptor preserves old receipts.
-pub(super) const OPERATIONAL_ONLY: &[&str] = &[
-    cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS,
-    cma_service_migrations::lifecycle_v2::LEDGER,
-];
+pub(super) const OPERATIONAL_ONLY: &[&str] = &[migration::OUTBOX_DEBTS, migration::LEDGER];
 
 pub(super) async fn require_settled_debt(
     db: &mongodb::Database,
@@ -29,7 +28,7 @@ pub(super) async fn require_settled_debt(
     use mongodb::bson::{doc, Document};
 
     let unsettled = db
-        .collection::<Document>(cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS)
+        .collection::<Document>(migration::OUTBOX_DEBTS)
         .find_one(doc! {
             "status": {"$ne": "settled"},
             "$or": [{"sandbox_id": sandbox}, {"sandbox_id": {"$not": {"$type": "string"}}}, {"sandbox_id": ""}],
@@ -53,18 +52,29 @@ pub(super) const DEPLOYMENT_ONLY: &[&str] = &[
     COLD_POOL_RETIREMENTS,
 ];
 
-// Detached custody and disposable report projections have no Sandbox archive entry.
-pub(super) const OUTSIDE_MANIFEST: &[&str] = &[
-    super::super::retained_consents::COLLECTION,
-    crate::store::migrations::measured_custody::COLLECTION,
-    crate::store::migrations::usage_projections::COLLECTION,
-    crate::store::migrations::measured_batches::COLLECTION,
-    crate::store::migrations::measured_index::PROJECTIONS,
-    crate::store::migrations::measured_index::MANIFESTS,
-    crate::store::migrations::measured_index::BATCHES,
-    // Reconstructible proof over segmented source bytes. Segmented heads already refuse legacy archives.
-    crate::store::agent_log_segments::active_proof::COLLECTION,
-];
+// Detached custody, report projections, and declared operational recovery
+// collections have no Sandbox archive entry.
+pub(super) static OUTSIDE_MANIFEST: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    [
+        super::super::retained_consents::COLLECTION,
+        crate::store::migrations::measured_custody::COLLECTION,
+        crate::store::migrations::usage_projections::COLLECTION,
+        crate::store::migrations::measured_batches::COLLECTION,
+        crate::store::migrations::measured_index::PROJECTIONS,
+        crate::store::migrations::measured_index::MANIFESTS,
+        crate::store::migrations::measured_index::BATCHES,
+        // Reconstructible proof over segmented source bytes. Segmented heads already refuse legacy archives.
+        crate::store::agent_log_segments::active_proof::COLLECTION,
+    ]
+    .into_iter()
+    .chain(
+        OPERATIONAL_ONLY
+            .iter()
+            .copied()
+            .filter(|namespace| super::super::isolation::COLLECTIONS.contains(namespace)),
+    )
+    .collect()
+});
 pub(super) const AUDIT: &[(&str, Policy)] = &[
     ("account_deletions", Independent),
     ("account_deletion_events", Independent),

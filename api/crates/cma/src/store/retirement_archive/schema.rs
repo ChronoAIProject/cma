@@ -1,6 +1,6 @@
 //! Exact archive census versions. Compatibility never means an arbitrary subset.
 use super::{
-    census_catalog::{AUDIT, DEPLOYMENT_ONLY, OPERATIONAL_ONLY, OUTSIDE_MANIFEST},
+    census_catalog::{AUDIT, DEPLOYMENT_ONLY, OUTSIDE_MANIFEST},
     *,
 };
 use crate::retirement_archive::Manifest;
@@ -58,7 +58,6 @@ pub(crate) fn manifest_collections() -> &'static [&'static str] {
                 *name != CREATION_PROOFS
                     && !OUTSIDE_MANIFEST.contains(name)
                     && !DEPLOYMENT_ONLY.contains(name)
-                    && !OPERATIONAL_ONLY.contains(name)
             })
             .collect()
     });
