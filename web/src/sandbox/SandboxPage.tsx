@@ -305,7 +305,7 @@ export function SandboxPage({
           client={client}
           sandboxId={sandboxId}
           ownerId={viewerId}
-          revision={sandbox.revision}
+          observation={{ revision: sandbox.revision, observedAt: state.observedAt }}
           update={sandbox.runtimeUpdate}
           sandboxStatus={sandbox.status}
           sandboxLifecycle={sandbox.lifecycle}

@@ -53,12 +53,16 @@ pub(super) async fn classify_agent(
     };
     match command_evidence::read_source(store, &agent, &row, session).await {
         Ok(Some(source)) => {
-            for (index, command) in commands {
-                entries[*index].result = match command_evidence::read_from_source(
-                    store, &source, command, session,
-                )
-                .await
-                {
+            let evidence = command_evidence::read_for_audit(
+                store,
+                &source,
+                commands.iter().map(|(_, command)| command),
+                session,
+            )
+            .await
+            .map_err(|_| "database")?;
+            for ((index, command), result) in commands.iter().zip(evidence) {
+                entries[*index].result = match result {
                     Ok(evidence) => classify(&evidence, command, &agent),
                     Err(error) => failure(error)?,
                 };

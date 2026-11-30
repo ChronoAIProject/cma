@@ -1,8 +1,16 @@
 use super::*;
 use crate::sandbox::{
-    AgentOperationDelivery, AgentOperationIntent, AgentStatus, AgentWorkStep, ConversationState,
-    SandboxStatus,
+    Agent, AgentOperationDelivery, AgentOperationIntent, AgentStatus, AgentWorkStep,
+    ConversationState, Sandbox, SandboxStatus,
 };
+
+macro_rules! changed_fields {
+    ($fields:expr, $previous:expr, $next:expr, $prefix:literal; $($field:ident),+ $(,)?) => {
+        $(if $previous.$field != $next.$field {
+            $fields.push(concat!($prefix, stringify!($field)));
+        })+
+    };
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum RevisionRefresh {
@@ -69,32 +77,161 @@ impl RevisionRefresh {
         }
     }
 
-    pub(super) fn matches(
+    pub(super) fn target_mismatches(
         self,
         previous: &AuthorizedResource,
         next: &AuthorizedResource,
         fresh: &CommandReservation,
-    ) -> bool {
+    ) -> Vec<&'static str> {
         match self {
-            Self::Disabled => false,
-            Self::Creation => true,
-            Self::Retained => fresh.binding.is_none() && same_retained_target(previous, next),
+            Self::Disabled => vec!["refresh_disabled"],
+            Self::Creation => Vec::new(),
+            Self::Retained if fresh.binding.is_some() => vec!["binding"],
+            Self::Retained => retained_target_mismatches(previous, next),
         }
     }
 }
 
-fn same_retained_target(previous: &AuthorizedResource, next: &AuthorizedResource) -> bool {
+/// Only the exact first, bound setup dispatch can move an idle append target
+/// to an active turn. Reconstruct the single publication from the previous
+/// snapshot, then prove its command dispatch through the permanent ledger.
+pub(super) fn onboarding_setup_transition<'a>(
+    previous: &AuthorizedResource,
+    next: &'a AuthorizedResource,
+) -> Option<(
+    &'a Agent,
+    &'a TriggerFirstMessageBinding,
+    &'a crate::sandbox::AgentOperationRecord,
+)> {
+    use crate::sandbox::{AgentOperationRecord, FirstMessageDelivery};
     let previous = &previous.snapshot.lineage;
     let next = &next.snapshot.lineage;
-    let (Some(agent), Some(updated_agent)) = (&previous.agent, &next.agent) else {
-        return false;
-    };
-    if updated_agent.revision < agent.revision
-        || next.sandbox.revision < previous.sandbox.revision
+    if previous.sandbox != next.sandbox
         || previous.workspace != next.workspace
         || previous.worktree != next.worktree
     {
+        return None;
+    }
+    let (agent, updated) = (previous.agent.as_ref()?, next.agent.as_ref()?);
+    let first = agent.conversation.first_message.as_ref()?;
+    let binding = updated
+        .conversation
+        .first_message
+        .as_ref()?
+        .common_binding
+        .as_ref()?;
+    let operation = updated.conversation.operation.as_ref()?;
+    if agent.status != AgentStatus::Ready
+        || updated.status != AgentStatus::Working
+        || agent.work.step != AgentWorkStep::None
+        || agent.conversation.active_turn.is_some()
+        || agent.conversation.operation.is_some()
+        || first.state != FirstMessageDelivery::Queued
+        || first.common_binding.as_ref() != Some(binding)
+        || !binding.is_onboarding_setup()
+        || binding.require_agent(agent).is_err()
+        || binding.require_agent(updated).is_err()
+    {
+        return None;
+    }
+    let mut projected = agent.clone();
+    let sequence = agent.conversation.last_seq.checked_add(1)?;
+    let turn = sequence.checked_add(1)?;
+    let generation = agent.conversation.runtime_generation?;
+    let at = operation.dispatch_fenced_at.clone();
+    let expected_operation = AgentOperationRecord::new(
+        sequence,
+        generation,
+        turn,
+        AgentOperationIntent::send_message(&first.text),
+        at.clone(),
+    )
+    .ok()?;
+    let dispatch = updated.conversation.first_message.as_ref()?;
+    projected
+        .conversation
+        .first_message
+        .as_mut()?
+        .fence_dispatch_for(turn, sequence, dispatch.dispatch_generation, at.clone())
+        .ok()?;
+    projected.conversation.operation = Some(expected_operation);
+    projected.conversation.active_turn = Some(turn);
+    // Operation, turn start, owner message, status and first-message receipt.
+    projected.conversation.last_seq = agent.conversation.last_seq.checked_add(5)?;
+    projected.transition(AgentStatus::Working, at, None).ok()?;
+    if operation.state == AgentOperationDelivery::WriteConfirmed {
+        let confirmed_at = operation.write_confirmed_at.clone()?;
+        projected
+            .conversation
+            .operation
+            .as_mut()?
+            .mark_write_confirmed(confirmed_at.clone())
+            .ok()?;
+        projected
+            .conversation
+            .first_message
+            .as_mut()?
+            .mark_write_confirmed(confirmed_at.clone())
+            .ok()?;
+        projected.conversation.last_seq = projected.conversation.last_seq.checked_add(2)?;
+        projected.revision = projected.revision.checked_add(1)?;
+        projected.updated_at = confirmed_at;
+    }
+    (&projected == updated).then_some((updated, binding, operation))
+}
+
+pub(super) fn onboarding_setup_command_matches(
+    binding: &TriggerFirstMessageBinding,
+    operation: &crate::sandbox::AgentOperationRecord,
+    agent: &Agent,
+    command: &AdmittedAgentCommand,
+) -> bool {
+    let Some(first) = agent.conversation.first_message.as_ref() else {
         return false;
+    };
+    binding.require_command(command).is_ok()
+        && command.status == AgentResponseStatus::InProgress
+        && command.work.dispatch.as_ref().is_some_and(|dispatch| {
+            dispatch.claim.agent_id == agent.id
+                && dispatch.claim.command_id == binding.receipt().envelope.command_id
+                && dispatch.claim.fence == first.dispatch_generation
+                && dispatch.operation_sequence == operation.sequence
+                && dispatch.turn_sequence == operation.turn_sequence
+                && dispatch.runtime_generation == operation.runtime_generation
+                && dispatch.fenced_at == operation.dispatch_fenced_at
+                && matches!(
+                    dispatch.delivery,
+                    AgentOperationDelivery::DispatchFenced | AgentOperationDelivery::WriteConfirmed
+                )
+                && command.work.observation.as_ref().is_none_or(|observation| {
+                    matches!(
+                        observation.delivery,
+                        AgentOperationDelivery::DispatchFenced
+                            | AgentOperationDelivery::WriteConfirmed
+                    ) && observation.event_cursor >= dispatch.operation_sequence
+                })
+        })
+}
+
+fn retained_target_mismatches(
+    previous: &AuthorizedResource,
+    next: &AuthorizedResource,
+) -> Vec<&'static str> {
+    let previous = &previous.snapshot.lineage;
+    let next = &next.snapshot.lineage;
+    let (Some(agent), Some(updated_agent)) = (&previous.agent, &next.agent) else {
+        return vec!["agent_missing"];
+    };
+    let mut fields = Vec::new();
+    if updated_agent.revision < agent.revision {
+        fields.push("agent.revision_regressed");
+    }
+    if next.sandbox.revision < previous.sandbox.revision {
+        fields.push("sandbox.revision_regressed");
+    }
+    changed_fields!(fields, previous, next, ""; workspace, worktree);
+    if !fields.is_empty() {
+        return fields;
     }
     let mut comparable_agent = updated_agent.clone();
     comparable_agent.revision = agent.revision;
@@ -188,7 +325,56 @@ fn same_retained_target(previous: &AuthorizedResource, next: &AuthorizedResource
     comparable_sandbox
         .updated_at
         .clone_from(&previous.sandbox.updated_at);
-    &comparable_agent == agent && comparable_sandbox == previous.sandbox
+    if &comparable_agent != agent {
+        record_agent_fields(&mut fields, agent, &comparable_agent);
+        if fields.is_empty() {
+            fields.push("agent.other");
+        }
+    }
+    if comparable_sandbox != previous.sandbox {
+        let before = fields.len();
+        record_sandbox_fields(&mut fields, &previous.sandbox, &comparable_sandbox);
+        if fields.len() == before {
+            fields.push("sandbox.other");
+        }
+    }
+    fields
+}
+
+fn record_agent_fields(fields: &mut Vec<&'static str>, previous: &Agent, next: &Agent) {
+    changed_fields!(fields, previous, next, "agent.";
+        id, worktree_id, workspace_id, sandbox_id, owner, creation_key, creation_fingerprint,
+        profile, capabilities, status, failure, title, created_at, ready_at, stopped_at,
+        requested_stop_reason, stop_reason, deleted_at, origin);
+    let (previous_work, next_work) = (&previous.work, &next.work);
+    let before = fields.len();
+    changed_fields!(fields, previous_work, next_work, "agent.work.";
+        worktree_recoveries, live_skills, warm_conversation_id, step, ready_at, next_fence,
+        pre_restart_command_order, attempts, lease, receipts, cleanup_debt, cleanup_not_before,
+        resolved_skills);
+    if fields.len() == before && previous_work != next_work {
+        fields.push("agent.work.other");
+    }
+    let (previous_conversation, next_conversation) = (&previous.conversation, &next.conversation);
+    let before = fields.len();
+    changed_fields!(fields, previous_conversation, next_conversation, "agent.conversation.";
+        settings, preferences, managed_guidance_revision, conversation_id, runtime_generation,
+        last_seq, first_message, active_turn, turn_timeout, operation, queued_messages);
+    let (previous_observations, next_observations) = (
+        &previous_conversation.observations,
+        &next_conversation.observations,
+    );
+    changed_fields!(fields, previous_observations, next_observations, "agent.conversation.observations.";
+        metadata, usage, task_acceptance);
+    if fields.len() == before && previous_conversation != next_conversation {
+        fields.push("agent.conversation.other");
+    }
+}
+
+fn record_sandbox_fields(fields: &mut Vec<&'static str>, previous: &Sandbox, next: &Sandbox) {
+    changed_fields!(fields, previous, next, "sandbox.";
+        id, owner, name, origin, profile, status, failure, runtime, credential, work, limits,
+        lifecycle, last_activity_at, created_at, retired_at, purge_after);
 }
 
 fn observes_confirmed_send(previous: &ConversationState, next: &ConversationState) -> bool {
@@ -208,4 +394,28 @@ fn observes_confirmed_send(previous: &ConversationState, next: &ConversationStat
     };
     let mut expected = operation.clone();
     expected.mark_execution_observed(at.clone()).is_ok() && &expected == observed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retained_target_diagnostics_name_changed_fields_without_values() {
+        let previous = crate::sandbox::tests::agent();
+        let mut next = previous.clone();
+        next.title = Some("example title".into());
+        next.conversation.last_seq += 1;
+        next.conversation.observations.metadata.description = Some("example description".into());
+        let mut fields = Vec::new();
+        record_agent_fields(&mut fields, &previous, &next);
+        assert_eq!(
+            fields,
+            [
+                "agent.title",
+                "agent.conversation.last_seq",
+                "agent.conversation.observations.metadata"
+            ]
+        );
+    }
 }

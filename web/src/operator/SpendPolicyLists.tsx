@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { Button } from '../ui/Button';
 import { OwnerPolicyFields } from './OwnerPolicyFields';
 import { SpendField } from './SpendField';
@@ -12,14 +13,59 @@ type Props = {
   readonly onChange: (budget: SpendBudget) => void;
 };
 
+type PendingFocus = { readonly kind: 'row'; readonly index: number } | { readonly kind: 'add' };
+
+function useListRowFocus(rowCount: number) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  const pendingFocus = useRef<PendingFocus | null>(null);
+
+  useLayoutEffect(() => {
+    const target = pendingFocus.current;
+    if (!target) return;
+    pendingFocus.current = null;
+    if (target.kind === 'row') {
+      const rows = Array.from(containerRef.current?.children ?? []).filter(
+        (element) => element.getAttribute('role') === 'group',
+      );
+      const control = rows[target.index]?.querySelector<HTMLElement>(
+        'input:not(:disabled), button:not(:disabled)',
+      );
+      if (control) {
+        control.focus();
+        return;
+      }
+    }
+    addButtonRef.current?.focus();
+  }, [rowCount]);
+
+  return {
+    containerRef,
+    addButtonRef,
+    focusAfterAdd: () => {
+      pendingFocus.current = { kind: 'row', index: rowCount };
+    },
+    focusAfterRemove: (removedIndex: number) => {
+      const nextCount = rowCount - 1;
+      pendingFocus.current =
+        nextCount > 0
+          ? { kind: 'row', index: Math.min(removedIndex, nextCount - 1) }
+          : { kind: 'add' };
+    },
+  };
+}
+
 export function OwnerOverridesEditor({
   budget,
   disabled,
   errors,
   onChange,
 }: Omit<Props, 'requestWritesAvailable'>) {
+  const { containerRef, addButtonRef, focusAfterAdd, focusAfterRemove } = useListRowFocus(
+    budget.owners.length,
+  );
   return (
-    <>
+    <div ref={containerRef}>
       {errors.owners ? (
         <p role="alert" className="operator-failure">
           {errors.owners}
@@ -52,9 +98,10 @@ export function OwnerOverridesEditor({
             />
             <Button
               disabled={disabled}
-              onClick={() =>
-                onChange({ ...budget, owners: budget.owners.filter((_, i) => i !== index) })
-              }
+              onClick={() => {
+                focusAfterRemove(index);
+                onChange({ ...budget, owners: budget.owners.filter((_, i) => i !== index) });
+              }}
             >
               Remove owner override {index + 1}
             </Button>
@@ -62,14 +109,16 @@ export function OwnerOverridesEditor({
         );
       })}
       <Button
+        ref={addButtonRef}
         disabled={disabled || budget.owners.length >= 1024}
-        onClick={() =>
-          onChange({ ...budget, owners: [...budget.owners, { owner: '', policy: blankOwner() }] })
-        }
+        onClick={() => {
+          focusAfterAdd();
+          onChange({ ...budget, owners: [...budget.owners, { owner: '', policy: blankOwner() }] });
+        }}
       >
         Add owner override
       </Button>
-    </>
+    </div>
   );
 }
 
@@ -82,8 +131,11 @@ export function RequestModelsEditor({
 }: Props) {
   const models = budget.request_models ?? [];
   const requestDisabled = disabled || !requestWritesAvailable;
+  const { containerRef, addButtonRef, focusAfterAdd, focusAfterRemove } = useListRowFocus(
+    models.length,
+  );
   return (
-    <>
+    <div ref={containerRef}>
       {errors.request_models ? (
         <p role="alert" className="operator-failure">
           {errors.request_models}
@@ -117,9 +169,10 @@ export function RequestModelsEditor({
             </div>
             <Button
               disabled={requestDisabled}
-              onClick={() =>
-                onChange({ ...budget, request_models: models.filter((_, i) => i !== index) })
-              }
+              onClick={() => {
+                focusAfterRemove(index);
+                onChange({ ...budget, request_models: models.filter((_, i) => i !== index) });
+              }}
             >
               Remove request model {index + 1}
             </Button>
@@ -127,16 +180,18 @@ export function RequestModelsEditor({
         );
       })}
       <Button
+        ref={addButtonRef}
         disabled={requestDisabled || models.length >= 64}
-        onClick={() =>
+        onClick={() => {
+          focusAfterAdd();
           onChange({
             ...budget,
             request_models: [...models, { model: '', input_overhead_tokens: '' }],
-          })
-        }
+          });
+        }}
       >
         Add request model
       </Button>
-    </>
+    </div>
   );
 }

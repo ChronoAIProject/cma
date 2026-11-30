@@ -5,9 +5,11 @@ import { LocalAgentV2, binding } from './agent-v2.fixture';
 import { LocalSandboxFilters } from './sandbox-status-filter.fixture';
 import { insideViewport, rail, routeHead, routePolicy, settleShell } from './shell-layout.fixture';
 import { registerNavigationFocusCases } from './shell-navigation-focus.cases';
+import { registerNewAgentAccessibilityCases } from './shell-new-agent-a11y.cases';
 import './shell-skip-navigation.cases';
 
 registerNavigationFocusCases();
+registerNewAgentAccessibilityCases();
 for (const width of [390, 360, 320]) {
   for (const running of [false, true]) {
     test(`LOCAL cold ${width}px shell keeps ${running ? 'active' : 'idle'} conversation controls usable`, async ({
@@ -340,11 +342,11 @@ for (const authenticated of [false, true]) {
       await expect(
         page.getByRole('heading', { name: /^Good (morning|afternoon|evening)\.$/ }),
       ).toBeVisible();
-      await expect(
-        page
-          .getByRole('complementary', { name: 'Application navigation' })
-          .getByRole('button', { name: 'New agent', exact: true }),
-      ).toHaveAttribute('aria-current', 'page');
+      const newAgent = page
+        .getByRole('complementary', { name: 'Application navigation' })
+        .getByRole('button', { name: 'New agent', exact: true });
+      await expect(newAgent).not.toHaveAttribute('aria-current');
+      await expect(newAgent).toHaveClass(/\bsidebar__new--active\b/);
       await page.getByLabel('Your task').fill('Retain this Home draft across screen sizes.');
       await page.getByRole('button', { name: 'Hide navigation', exact: true }).click();
     } else await expect(page.getByRole('button', { name: 'Get Started' })).toBeVisible();

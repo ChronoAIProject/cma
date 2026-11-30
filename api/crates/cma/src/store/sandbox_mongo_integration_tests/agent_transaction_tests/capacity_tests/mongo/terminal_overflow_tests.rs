@@ -165,7 +165,7 @@ async fn overflow(bytes: bool, refused: bool) {
             &full.id,
             1,
             &mut AgentMessageAssembly::default(),
-            update,
+            &update,
             MINUTE.into()
         )
         .await

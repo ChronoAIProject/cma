@@ -37,7 +37,7 @@ impl AgentUpdateRecorder for StartupRecorder {
         _id: &AgentId,
         _generation: u64,
         assembly: &mut AgentMessageAssembly,
-        _update: ConversationUpdate,
+        _update: &ConversationUpdate,
         _at: String,
     ) -> Result<AgentUpdateOutcome, AgentConversationError> {
         assert!(!assembly.is_empty(), "restore must precede native updates");
@@ -131,7 +131,7 @@ impl AgentUpdateRecorder for CommitGateRecorder {
         _id: &AgentId,
         _generation: u64,
         _assembly: &mut AgentMessageAssembly,
-        _update: ConversationUpdate,
+        _update: &ConversationUpdate,
         _at: String,
     ) -> Result<AgentUpdateOutcome, AgentConversationError> {
         self.entered.notify_one();
@@ -216,20 +216,21 @@ impl AgentUpdateRecorder for RetryOwnershipRecorder {
         _id: &AgentId,
         _generation: u64,
         _assembly: &mut AgentMessageAssembly,
-        update: ConversationUpdate,
+        update: &ConversationUpdate,
         _at: String,
     ) -> Result<AgentUpdateOutcome, AgentConversationError> {
         let ConversationUpdate::RuntimeOutput {
             update: Some(effect),
             ..
-        } = update
+        } = update.effect()
         else {
             panic!("retry must preserve the retained effect")
         };
         assert_eq!(effect.is_shared(), self.shared);
+        // Borrowed retries never clone the update for either shared or owned payloads.
         assert_eq!(
-            (&*effect as *const ConversationUpdate as usize) == self.original,
-            self.shared
+            &**effect as *const ConversationUpdate as usize,
+            self.original
         );
         if self
             .attempts
@@ -288,4 +289,65 @@ async fn durable_retry_keeps_shared_effect_and_acknowledges_once_after_success()
         assert_eq!(receiver.recv().await, Some(source));
         assert_eq!(receiver.recv().await, None);
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn admitted_retained_effect_retries_without_cloning_and_acks_matching_receipt() {
+    use layer3_adapter::ingress_budget::{
+        AllocationPlan, ClassBounds, IngressBudget, IngressClass, IngressOwnershipPolicy,
+    };
+    use layer3_adapter::{RuntimeOutputReceipt, RuntimeOutputSource, RuntimeOutputUpdate};
+
+    let root = IngressBudget::new(64 * 1024);
+    let plan = |n| AllocationPlan::new("admitted retry test", &[n]).unwrap();
+    let policy = IngressOwnershipPolicy::new(
+        root,
+        ClassBounds::new(64 * 1024, plan(8192), plan(8192)).unwrap(),
+    )
+    .unwrap();
+    let effect = RuntimeOutputUpdate::new(
+        ConversationUpdate::Failed {
+            message: "admitted retry payload".repeat(256),
+            capability: None,
+        },
+        true,
+    );
+    let recorder = RetryOwnershipRecorder {
+        original: &*effect as *const ConversationUpdate as usize,
+        shared: true,
+        attempts: std::sync::atomic::AtomicUsize::new(0),
+    };
+    let (sender, mut receiver) = mpsc::channel(1);
+    let source = RuntimeOutputSource {
+        stream_id: "d99003d1-0c3c-46cd-aa47-9bbdbed50b12".into(),
+        cursor: 9,
+        native_conversation_id: "test-conversation".into(),
+        payload_sha256: "b".repeat(64),
+    };
+    let admitted = ConversationUpdate::RetainedEffect(RuntimeOutputUpdate::from_admitted(
+        policy
+            .reserve(IngressClass::Data, plan(4096))
+            .unwrap()
+            .initialize(|| ConversationUpdate::RuntimeOutput {
+                receipt: RuntimeOutputReceipt::new(source.clone(), sender),
+                update: Some(effect),
+            }),
+    ));
+    let mut pending = None;
+    record_received(
+        &recorder,
+        &AgentId("agt_admitted_retry".into()),
+        1,
+        &mut AgentMessageAssembly::default(),
+        admitted,
+        &mut pending,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        recorder.attempts.load(std::sync::atomic::Ordering::SeqCst),
+        3
+    );
+    assert_eq!(receiver.recv().await, Some(source));
+    assert!(pending.is_none());
 }

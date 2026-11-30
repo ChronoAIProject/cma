@@ -115,6 +115,36 @@
   font-weight: 500;
   white-space: nowrap;
 }
+.warm-pool-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.warm-pool-watermark-recovery {
+  display: grid;
+  gap: 8px;
+}
+.warm-pool-watermark-choices {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+}
+.warm-pool-watermark-choices legend {
+  padding-inline: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary);
+}
+.warm-pool-watermark-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
 .warm-pool-table table th {
   height: auto;
   min-height: 40px;

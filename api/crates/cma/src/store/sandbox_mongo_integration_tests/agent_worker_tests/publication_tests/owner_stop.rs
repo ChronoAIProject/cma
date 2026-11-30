@@ -195,7 +195,7 @@ async fn check_owner_stop_fences(
                 &agent.id,
                 1,
                 &mut AgentMessageAssembly::default(),
-                ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(ContentChunk::new(
                     ContentBlock::from("partial response"),
                 ))),
                 layer2_core::now_rfc3339(),

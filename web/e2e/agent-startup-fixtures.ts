@@ -34,6 +34,7 @@ export class LocalStartup {
   unexpected: string[] = [];
   errors: string[] = [];
   loseCreationResponse = false;
+  fileRename = false;
   private creation?: unknown;
   private createdWorkspace?: WorkspaceDetail;
   private readBodies?: WeakMap<Request, string>;
@@ -219,6 +220,7 @@ export class LocalStartup {
             policy_revision: 1,
             runtime_incarnation: null,
             revalidate_at: null,
+            ...(this.fileRename ? { file_rename: true } : {}),
             files: {
               state: 'available',
               reason: 'authorized_mounted_home',
