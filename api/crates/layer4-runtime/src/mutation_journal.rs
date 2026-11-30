@@ -21,6 +21,8 @@ pub(crate) mod process_history;
 #[path = "mutation_journal_validation.rs"]
 mod validation;
 pub(crate) use operation::{ActiveAgent, Operation, Subject};
+#[cfg(test)]
+pub(crate) use validation::{HistoricalAgentHome, HistoricalAgentOpen, HistoricalAgentRemoval};
 
 const JOURNAL_VERSION: u32 = 1;
 pub(super) const MAX_JOURNAL_BYTES: u64 = 1024 * 1024;
