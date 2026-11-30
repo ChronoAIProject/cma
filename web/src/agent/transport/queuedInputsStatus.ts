@@ -7,7 +7,8 @@ import { recoverQueuedCancellation } from './queuedCancellation';
 import { observeRead } from './readObserver';
 import { QueuedCommandTracker } from './queuedCommandTracker';
 import type { QueuedInputOutcome } from './queuedCommandOutcomes';
-import type { ConversationMessage } from '../model';
+import { useActiveCommandReview } from './activeCommandReview';
+import type { ConversationMessage, ConversationState } from '../model';
 
 export interface QueuedInputRow {
   readonly responseId: string;
@@ -40,7 +41,9 @@ export function useQueuedInputs(
   onIdentityChange: (error: unknown) => boolean,
   requestRevision = 0,
   messages?: readonly ConversationMessage[],
+  binding?: ConversationState['responseBinding'],
 ): QueuedInputsControl {
+  const review = useActiveCommandReview(enabled ? session : undefined, binding, onIdentityChange);
   const tracker = useMemo(
     () => (session && enabled ? new QueuedCommandTracker(session) : undefined),
     [session, enabled],
@@ -262,9 +265,12 @@ export function useQueuedInputs(
       }
     }
   };
+  const outcomes = current?.outcomes ?? [];
   return {
     managedCommandIds: enabled ? (current?.managedCommandIds ?? new Set()) : new Set(),
-    outcomes: enabled ? (current?.outcomes ?? []) : [],
+    outcomes: review
+      ? [...outcomes.filter((outcome) => outcome.commandId !== review.commandId), review]
+      : outcomes,
     items: enabled
       ? items.map((item) => {
           const stale = unappliedByResponse.get(item.responseId);
