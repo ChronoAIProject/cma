@@ -305,6 +305,7 @@ export function ActiveAgentSurface({
           />
           <AgentSurfaceIssue
             issue={issue}
+            restoreFocus={issue !== undefined && issue === controller.actionError}
             unconfirmed={controller.pendingMessage !== undefined || controller.pendingControl}
             historyIncomplete={recoveryNotice}
             onRetry={connectionError && !readOnly ? connection.retry : undefined}
