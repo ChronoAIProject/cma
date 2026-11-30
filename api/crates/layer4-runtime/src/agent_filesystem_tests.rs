@@ -1,4 +1,5 @@
 use super::*;
+use layer3_adapter::{AgentFileRenameReceipt, AgentFileRenameRequest};
 use std::os::unix::fs::{symlink, PermissionsExt as _};
 
 #[cfg(target_os = "linux")]
@@ -89,6 +90,20 @@ impl Fixture {
                 boot_id: "a".repeat(32),
                 path: path.into(),
                 recursive,
+            },
+        )
+    }
+    fn rename(&self, path: &str, new_path: &str) -> Result<AgentFileRenameReceipt> {
+        crate::agent_filesystem::rename_file(
+            &self.0,
+            AgentFileRenameRequest {
+                owner_access: true,
+                protected_paths: Vec::new(),
+                sandbox_id: self.0.sandbox_id.clone(),
+                runtime_generation: self.0.generation,
+                boot_id: "a".repeat(32),
+                path: path.into(),
+                new_path: new_path.into(),
             },
         )
     }
@@ -202,6 +217,44 @@ fn large_files_are_bounded_and_directory_lists_do_not_read_content() {
         "file_too_large"
     );
     assert!(fixture.read("large.bin", MAX_AGENT_FILE_BYTES + 1).is_err());
+}
+
+#[test]
+fn rename_preserves_contents_and_refuses_an_existing_destination() {
+    let fixture = Fixture::new();
+    fixture.write("notes.txt", b"keep this", None).unwrap();
+    fixture.write("already.txt", b"leave this", None).unwrap();
+
+    let receipt = fixture.rename("notes.txt", "notes-old.txt").unwrap();
+    assert_eq!(receipt.path, "notes.txt");
+    assert_eq!(receipt.new_path, "notes-old.txt");
+    assert_eq!(
+        fixture
+            .read("notes-old.txt", 1024)
+            .unwrap()
+            .content()
+            .unwrap(),
+        b"keep this"
+    );
+    assert_eq!(
+        fixture.read("notes.txt", 1024).unwrap_err().code,
+        "file_not_found"
+    );
+    assert_eq!(
+        fixture
+            .rename("notes-old.txt", "already.txt")
+            .unwrap_err()
+            .code,
+        "file_name_taken"
+    );
+    assert_eq!(
+        fixture
+            .read("notes-old.txt", 1024)
+            .unwrap()
+            .content()
+            .unwrap(),
+        b"keep this"
+    );
 }
 
 #[test]

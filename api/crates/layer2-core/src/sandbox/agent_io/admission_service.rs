@@ -256,7 +256,7 @@ impl AgentCommandService {
                         retry_deadline,
                     )? {
                         recovery::RefreshDecision::Retry => {
-                            tracing::info!(agent_id = %submission.agent_id, attempt = attempt + 2,
+                            tracing::info!(agent_hash = %expected.admission_agent_hash(), attempt = attempt + 2,
                                 reason = refresh.code(), "Refreshing uncommitted command admission");
                             authorized = fresh_authorized;
                             request = fresh;

@@ -25,6 +25,7 @@ pub(super) use scoped::apply_scoped;
 
 #[derive(Debug)]
 pub(super) enum ApplyError {
+    EventSequenceConflict,
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
 }
@@ -132,7 +133,7 @@ pub(super) async fn apply(
     };
     let (agents, logs) = measure(
         "agent_writes",
-        publish_agents(store, rows, &mutation.agents, request, session),
+        publish_agents(store, &current, rows, &mutation.agents, request, session),
     )
     .await?;
     persist_sandbox(
@@ -157,7 +158,13 @@ async fn persist_sandbox(
         "event_validation",
         validate_in_transaction(store, &current.id, last_seq, session),
     )
-    .await?;
+    .await
+    .map_err(|error| match error {
+        TransactionEventError::Domain(SandboxStoreError::SequenceConflict) => {
+            ApplyError::EventSequenceConflict
+        }
+        other => other.into(),
+    })?;
     measure("sandbox_writes", async {
         let retirement_filter = match retirement {
             Some(action) => record_bson(action)

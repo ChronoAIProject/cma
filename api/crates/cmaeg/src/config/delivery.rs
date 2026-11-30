@@ -25,7 +25,6 @@ pub const CMAEG_WHATSAPP_TEMPLATES_ENABLED: &str = "CMAEG_WHATSAPP_TEMPLATES_ENA
 pub const CMAEG_LARK_CARDS_ENABLED: &str = "CMAEG_LARK_CARDS_ENABLED";
 pub const CMAEG_DISCORD_MESSAGE_EVENTS_ENABLED: &str = "CMAEG_DISCORD_MESSAGE_EVENTS_ENABLED";
 pub const CMAEG_DISCORD_FORMS_ENABLED: &str = "CMAEG_DISCORD_FORMS_ENABLED";
-pub const CMAEG_LARK_FORMS_ENABLED: &str = "CMAEG_LARK_FORMS_ENABLED";
 pub const CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED: &str = "CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED";
 pub const CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED: &str = "CMAEG_TELEGRAM_MEDIA_EFFECTS_ENABLED";
 pub const CMAEG_ACK_TEXT: &str = "CMAEG_ACK_TEXT";
@@ -171,9 +170,6 @@ pub(crate) fn discord_message_events_from_env() -> Result<bool, ConfigError> {
 }
 pub(crate) fn discord_forms_from_env() -> Result<bool, ConfigError> {
     super::routing::write_flag(CMAEG_DISCORD_FORMS_ENABLED)
-}
-pub(crate) fn lark_forms_from_env() -> Result<bool, ConfigError> {
-    super::routing::write_flag(CMAEG_LARK_FORMS_ENABLED)
 }
 pub(crate) fn telegram_message_effects_from_env() -> Result<bool, ConfigError> {
     telegram_effects(env::var(CMAEG_TELEGRAM_MESSAGE_EFFECTS_ENABLED))
