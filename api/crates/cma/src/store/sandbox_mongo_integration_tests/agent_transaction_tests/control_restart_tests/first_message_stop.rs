@@ -120,8 +120,6 @@ async fn check_repair(segmented: bool, stale: bool) {
         cancellation::adopt_with_entry(&client, &name, &store, &stopped, stop, MINUTE.into()).await;
         stopped = store.get_agent(&stopped.id).await.unwrap().unwrap();
     } else {
-        crate::store::migrations::agent_log_source_keys::prepare_for_test(&client.database(&name))
-            .await;
         for (seq, kind) in [
             (
                 1,
@@ -153,18 +151,8 @@ async fn check_repair(segmented: bool, stale: bool) {
                 .await
                 .unwrap();
         }
-        use crate::store::agent_log_segments::publication::request_digest;
-        use layer2_core::sandbox::store::AgentLogPublicationIdentity;
         store
-            .append_agent_log_keyed(
-                &stopped.id,
-                &AgentLogPublicationIdentity {
-                    key: "historical-owner-stop".into(),
-                    appended_at: MINUTE.into(),
-                    fingerprint: request_digest(&stop).unwrap().bytes.try_into().unwrap(),
-                },
-                stop,
-            )
+            .append_agent_log(&stopped.id, MINUTE.into(), stop)
             .await
             .unwrap();
         stopped = store.get_agent(&stopped.id).await.unwrap().unwrap();

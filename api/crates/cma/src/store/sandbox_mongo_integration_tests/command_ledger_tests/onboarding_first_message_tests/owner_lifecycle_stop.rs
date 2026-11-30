@@ -10,9 +10,8 @@ use crate::store::sandbox_mongo_integration_tests::{
     replace_agent_fixture,
 };
 use layer2_core::sandbox::store::{
-    AgentControlStore, AgentControlTarget, AgentLogPublicationIdentity, AgentStopRequest,
-    AgentWorkMutation, AgentWorkPublication, AgentWorkPublicationLineage,
-    AgentWorkPublicationParents,
+    AgentControlStore, AgentControlTarget, AgentStopRequest, AgentWorkMutation,
+    AgentWorkPublication, AgentWorkPublicationLineage, AgentWorkPublicationParents,
 };
 use layer2_core::sandbox::{
     AgentLogKind, AgentOperationDelivery, AgentRestartControl, AgentStopReason, AgentWorkReceipt,
@@ -49,7 +48,6 @@ async fn owner_stop_first_message_common_bound_outcomes() {
 }
 
 async fn check_owner_interruption(historical: bool, prior: PriorOutcome) {
-    use crate::store::agent_log_segments::publication::request_digest;
     use PriorOutcome::*;
     let runtime_lost = matches!(
         prior,
@@ -57,25 +55,13 @@ async fn check_owner_interruption(historical: bool, prior: PriorOutcome) {
     );
     let accepted = matches!(prior, InProgress | Cancelled | RuntimeLost);
     let f = Fixture::new(FirstMessagePurpose::Setup, false, runtime_lost).await;
-    crate::store::migrations::agent_log_source_keys::prepare_for_test(
-        &f.client.database(&f.database),
-    )
-    .await;
     let opened_at = layer2_core::now_rfc3339();
     let opened = AgentLogKind::ConversationOpened {
         conversation_id: f.agent.conversation.conversation_id.clone().unwrap(),
         runtime_generation: 1,
     };
     f.store
-        .append_agent_log_keyed(
-            &f.agent.id,
-            &AgentLogPublicationIdentity {
-                key: "common-first-message-open".into(),
-                appended_at: opened_at.clone(),
-                fingerprint: request_digest(&opened).unwrap().bytes.try_into().unwrap(),
-            },
-            opened,
-        )
+        .append_agent_log(&f.agent.id, opened_at.clone(), opened)
         .await
         .unwrap();
     let id = &f.source.receipt.envelope.command_id;
