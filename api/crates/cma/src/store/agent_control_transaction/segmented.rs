@@ -80,7 +80,18 @@ async fn apply(
     let current = crate::store::agents::read_agent(&row)
         .map_err(store_error)
         .map_err(ApplyError::Domain)?;
-    let planned = match operation.request.plan(current.clone()) {
+    let plan = if operation
+        .request
+        .can_release_unused_worktree_claim(&row, &current)
+    {
+        let snapshot = scope
+            .control_snapshot(store, operation.request.target())
+            .await?;
+        operation.request.plan_with_lineage(&snapshot)
+    } else {
+        operation.request.plan(current.clone())
+    };
+    let planned = match plan {
         Ok(planned) => planned,
         // Only the mismatched stop reason needs the verified parent state.
         Err(AgentControlStoreError::StopReasonConflict) => {

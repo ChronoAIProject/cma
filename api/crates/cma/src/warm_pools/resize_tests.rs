@@ -5,7 +5,8 @@ use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
 mod planner;
 #[path = "resize_tests/targets.rs"]
 mod targets;
-pub(super) use planner::{Planner, PoolBackend, RetirementCall};
+pub(in crate::warm_pools) use planner::PoolBackend;
+pub(super) use planner::{Planner, RetirementCall};
 pub(super) use targets::Targets;
 
 pub(super) fn service(

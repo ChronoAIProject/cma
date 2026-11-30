@@ -268,6 +268,7 @@ impl ControlPlaneComposition {
             adapters.model_funding.clone(),
         )?
         .with_cancel_wake(cancel_wake.clone())
+        .with_idle_discovery_pacing(stores.sandbox_model.agent_command_admitted.clone())
         .with_turn_terminal_wake(stores.sandbox_model.agent_turn_terminal.clone());
         let (sandbox_control_scheduler, sandbox_control_service) = access::sandbox_control(
             &stores,

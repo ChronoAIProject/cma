@@ -50,10 +50,13 @@ impl Fixture {
             }
         }));
         let client = Client::with_options(options).unwrap();
+        let reuse =
+            std::env::var("CHRONO_TEST_WORKSPACE_RENEWAL_FENCE_REUSE").as_deref() == Ok("true");
         let store = MongoSandboxStore::open(&client, &name)
             .await
             .unwrap()
-            .with_renewable_work(true);
+            .with_renewable_work(true)
+            .with_workspace_renewal_fence_reuse(reuse);
         let independent = MongoSandboxStore::open(&admin, &name)
             .await
             .unwrap()

@@ -38,18 +38,36 @@ impl MongoColdPoolRetirements {
         lease: &SweepLease,
         binding: &NativePoolBinding,
     ) -> Result<Option<Hold>, StoreError> {
-        let lanes = MongoReleasedRuntimes::open(&self.database, &self.deployment)
+        if let Some(hold) = self.release_evidence_hold(lease, binding).await? {
+            return Ok(Some(hold));
+        }
+        self.reference_hold(binding).await
+    }
+
+    pub(crate) async fn release_evidence_hold(
+        &self,
+        lease: &SweepLease,
+        binding: &NativePoolBinding,
+    ) -> Result<Option<Hold>, StoreError> {
+        let lanes = match MongoReleasedRuntimes::open(&self.database, &self.deployment)
             .observation()
             .await
-            .map_err(|_| unavailable("read both released runtime lanes"))?;
-        let Some(machine) = lanes.1 else {
-            return Ok(Some(Hold::ReleaseUnsettled));
+        {
+            Ok((agent, Some(machine))) => (agent, machine),
+            Ok((_, None)) | Err(layer2_core::sandbox::SandboxStoreError::NotFound) => {
+                return Ok(Some(Hold::ReleaseUnsettled));
+            }
+            Err(_) => return Err(unavailable("read both released runtime lanes")),
         };
         let release_cutoff = lease.lease_started_at.timestamp_millis() / 1000
             - crate::warm_pools::RELEASE_SETTLE.as_secs() as i64;
-        if let Some(hold) = release_hold([&lanes.0, &machine], binding, release_cutoff) {
-            return Ok(Some(hold));
-        }
+        Ok(release_hold([&lanes.0, &lanes.1], binding, release_cutoff))
+    }
+
+    pub(crate) async fn reference_hold(
+        &self,
+        binding: &NativePoolBinding,
+    ) -> Result<Option<Hold>, StoreError> {
         let target = majority_collection::<Document>(&self.database, native_warm_pools::COLLECTION)
             .find_one(doc! {"plan.deployment": &self.deployment, "$or": [
                 {"plan.config_sha256": &binding.config_sha256},
@@ -159,7 +177,7 @@ fn release_hold(
     None
 }
 
-fn same_image(left: &str, right: &str) -> bool {
+pub(crate) fn same_image(left: &str, right: &str) -> bool {
     left == right
         || canary_admission::image_digest(left)
             .zip(canary_admission::image_digest(right))

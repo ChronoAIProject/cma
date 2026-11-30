@@ -63,13 +63,16 @@ impl MongoNativePoolAdmission {
             code: None,
             retryable: false,
         })?;
-        let mut session = self.session().await.map_err(|error| AttemptFailure {
-            error,
-            phase: "start",
-            outcome: "unavailable",
-            code: None,
-            retryable: false,
-        })?;
+        let mut session = self
+            .open_session()
+            .await
+            .map_err(|failure| AttemptFailure {
+                error: unavailable(),
+                phase: failure.phase,
+                outcome: "unavailable",
+                code: failure.code,
+                retryable: false,
+            })?;
         if let Err(error) = self.register(intent, permit, &mut session).await {
             return Err(settle_body_failure(&mut session, error).await);
         }

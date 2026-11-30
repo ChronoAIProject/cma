@@ -88,7 +88,7 @@ for (const theme of ['light', 'dark', 'system']) {
     await page.getByRole('button', { name: 'Research Sandbox', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Sandbox usage details' })).toBeVisible();
     await page.getByRole('button', { name: 'Lifecycle history', exact: true }).click();
-    await expect(page.getByRole('table', { name: 'Usage intervals' })).toBeVisible();
+    await expect(page.getByText('No usage intervals recorded.', { exact: true })).toBeVisible();
     for (const width of [768, 390, 320]) {
       await page.setViewportSize({ width, height: 1000 });
       expect(

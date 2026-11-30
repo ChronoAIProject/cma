@@ -39,6 +39,7 @@ pub(crate) struct AgentScheduler {
     ownership_acquired: Arc<Notify>,
     event_driven_reconciliation: bool,
     pace_idle_reconciliation: bool,
+    pace_idle_discovery: bool,
     resume_reconciliation: bool,
 }
 
@@ -119,6 +120,7 @@ impl AgentScheduler {
             ownership_acquired: Arc::new(Notify::new()),
             event_driven_reconciliation: false,
             pace_idle_reconciliation: false,
+            pace_idle_discovery: false,
             resume_reconciliation: false,
         }
     }
@@ -140,6 +142,11 @@ impl AgentScheduler {
 
     pub(crate) fn with_idle_reconciliation_pacing(mut self, enabled: bool) -> Self {
         self.pace_idle_reconciliation = enabled;
+        self
+    }
+
+    pub(crate) fn with_idle_discovery_pacing(mut self, enabled: bool) -> Self {
+        self.pace_idle_discovery = enabled;
         self
     }
 
@@ -166,6 +173,7 @@ impl AgentScheduler {
         let admitted = self.admitted;
         let parent_ready = self.parent_ready;
         let ownership_acquired = self.ownership_acquired;
+        let pace_idle_discovery = self.pace_idle_discovery;
         let separate_reconciliation =
             self.event_driven_reconciliation || self.pace_idle_reconciliation;
         let reconciliation_interval = if self.event_driven_reconciliation {
@@ -190,6 +198,7 @@ impl AgentScheduler {
                     let telemetry = crate::telemetry::worker::Worker::start("agents");
                     let mut ticker = tokio::time::interval(interval);
                     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+                    let mut idle_discovery = crate::worker_supervision::idle_discovery_ticker();
                     let mut reconciliation_ticker = tokio::time::interval(reconciliation_interval);
                     reconciliation_ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
                     loop {
@@ -224,7 +233,16 @@ impl AgentScheduler {
                                     work.completed(result, (!*shutdown.borrow()).then_some(admitted.as_ref()));
                                 }
                             }
-                            _ = ticker.tick() => work.poll(!separate_reconciliation),
+                            _ = ticker.tick() => {
+                                if !separate_reconciliation {
+                                    work.reconcile();
+                                }
+                                if !pace_idle_discovery || !work.discovery_empty {
+                                    work.discover();
+                                }
+                                work.reap_claim_retries();
+                            }
+                            _ = idle_discovery.tick(), if pace_idle_discovery && work.discovery_empty => work.discover(),
                             _ = reconciliation_ticker.tick(), if separate_reconciliation => {
                                 work.reconcile();
                             }
@@ -337,6 +355,7 @@ struct ScheduledWork {
     pending_rediscovery: Option<RediscoveryHint>,
     claim_retries: claim_retry::ClaimRetries,
     polling: bool,
+    discovery_empty: bool,
     reconciling: bool,
 }
 
@@ -367,16 +386,9 @@ impl ScheduledWork {
             pending_rediscovery: None,
             claim_retries: claim_retry::ClaimRetries::default(),
             polling: false,
+            discovery_empty: false,
             reconciling: false,
         }
-    }
-
-    fn poll(&mut self, reconcile: bool) {
-        if reconcile {
-            self.reconcile();
-        }
-        self.discover();
-        self.reap_claim_retries();
     }
 
     fn reconcile(&mut self) {
@@ -455,6 +467,7 @@ impl ScheduledWork {
                 }));
             self.kinds.insert(task.id(), metadata);
             self.polling = true;
+            self.discovery_empty = false;
         }
     }
 }

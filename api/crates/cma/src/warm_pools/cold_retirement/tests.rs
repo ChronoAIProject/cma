@@ -19,10 +19,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 struct Provider {
     database: Database,
     after_mark: AfterMark,
-    marks: AtomicUsize,
-    removals: AtomicUsize,
+    marks: Arc<AtomicUsize>,
+    removals: Arc<AtomicUsize>,
     revoke_after_pool: Option<HomeVolumeScope>,
-    template_removals: AtomicUsize,
+    template_removals: Arc<AtomicUsize>,
+    inventory: Vec<NativePoolStatus>,
+    discoveries: Arc<std::sync::Mutex<Vec<NativePoolBinding>>>,
+    discovery_only: bool,
 }
 
 enum AfterMark {
@@ -31,8 +34,33 @@ enum AfterMark {
     ReleasedHome(Document),
 }
 
+impl Provider {
+    fn new(database: Database) -> Self {
+        Self {
+            database,
+            after_mark: AfterMark::None,
+            marks: Arc::default(),
+            removals: Arc::default(),
+            revoke_after_pool: None,
+            template_removals: Arc::default(),
+            inventory: Vec::new(),
+            discoveries: Arc::default(),
+            discovery_only: false,
+        }
+    }
+}
+
 #[async_trait::async_trait]
 impl NativePoolControl for Provider {
+    async fn cold_pool_discovery(
+        &self,
+        bindings: &[NativePoolBinding],
+        _: i64,
+    ) -> layer3_adapter::Result<Vec<Option<ColdPoolHold>>> {
+        self.discoveries.lock().unwrap().extend_from_slice(bindings);
+        Ok(vec![None; bindings.len()])
+    }
+
     async fn cold_pool_hold(
         &self,
         _: &NativePoolBinding,
@@ -48,6 +76,10 @@ impl NativePoolControl for Provider {
         _: i64,
         guard: &dyn ColdPoolMutationGuard,
     ) -> layer3_adapter::Result<bool> {
+        assert!(
+            !self.discovery_only,
+            "fixed-pin sweep dispatched a pool mark"
+        );
         if !guard.allows(binding).await? {
             return Ok(false);
         }
@@ -79,6 +111,10 @@ impl NativePoolControl for Provider {
         binding: &NativePoolBinding,
         guard: &dyn ColdPoolMutationGuard,
     ) -> layer3_adapter::Result<NativePoolRetirement> {
+        assert!(
+            !self.discovery_only,
+            "fixed-pin sweep dispatched a definition delete"
+        );
         if !guard.allows(binding).await? {
             return Ok(NativePoolRetirement::PendingDrain);
         }
@@ -104,7 +140,7 @@ impl NativePoolControl for Provider {
         unreachable!()
     }
     async fn inventory(&self) -> layer3_adapter::Result<Vec<NativePoolStatus>> {
-        unreachable!()
+        Ok(self.inventory.clone())
     }
     async fn resize(
         &self,
@@ -149,6 +185,7 @@ async fn worker(database: &Database) -> Worker {
         store: MongoColdPoolRetirements::open(database, "test"),
         canaries: Catalog::default(),
         mutation_scope: Some(scope),
+        fixed_release: None,
     }
 }
 
@@ -164,6 +201,160 @@ async fn authorize(database: &Database, scope: &HomeVolumeScope, authorization: 
     .upsert(true)
     .await
     .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn cold_retirement_fixed_pin_startup_advances_discovery_with_mutations_authorized() {
+    use crate::store::{native_pool_admission::MongoNativePoolAdmission, RetiredCheckpointStorage};
+    use layer2_core::sandbox::SandboxPolicy;
+    use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
+    use mongodb::bson::DateTime;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable replica set required");
+    let client = mongodb::Client::with_uri_str(uri).await.unwrap();
+    let db = client.database(&format!("cma_fixed_cold_{}", uuid::Uuid::new_v4().simple()));
+    let pinned_image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let overrides = [
+        ("CHRONO_DEPLOYMENT_ID", "test"),
+        ("CHRONO_SANDBOX_IMAGE", &pinned_image),
+    ];
+    let mut config = crate::config::configured_fixture(&overrides).unwrap();
+    let stores = crate::store::MongoStores::open(
+        client,
+        db.name(),
+        &config.deployment_id,
+        &config.auth_encryption_key,
+        config.activity_retention,
+        Arc::new(RetiredCheckpointStorage),
+        (&config.runtime.sandbox_image, None),
+    )
+    .await
+    .unwrap();
+    assert!(stores.runtime_pointer.is_none());
+    let admission = Arc::new(
+        MongoNativePoolAdmission::for_sandbox_store(
+            &stores.sandbox_model,
+            "fixture",
+            "fixture",
+            "test",
+        )
+        .unwrap(),
+    );
+
+    let binding = binding();
+    let seeded = worker(&db).await;
+    authorize(
+        &db,
+        &admission.cold_pool_scope(),
+        doc! {"mode":"one_pair", "config_sha256":&binding.config_sha256,
+        "pool_uid":&binding.uid, "template_uid":&binding.template_uid},
+    )
+    .await;
+    let lease = seeded.store.claim_sweep().await.unwrap().unwrap();
+    assert_eq!(
+        seeded.store.durable_hold(&lease, &binding).await.unwrap(),
+        None
+    );
+    seeded
+        .store
+        .claim_retirement(&lease, &binding)
+        .await
+        .unwrap()
+        .unwrap();
+    let rows = db.collection::<Document>("native_cold_pool_retirements");
+    let leader = doc! {"_id":{"deployment":"test","leader":true}};
+    let retirement = doc! {"_id.pool_uid": &binding.uid};
+    let original = rows.find_one(retirement.clone()).await.unwrap().unwrap();
+    rows.update_one(
+        leader.clone(),
+        doc! {"$set":{
+            "lease_until":DateTime::from_millis(0), "due_at":DateTime::from_millis(0),
+        }},
+    )
+    .await
+    .unwrap();
+
+    let mut provider = Provider {
+        discovery_only: true,
+        ..Provider::new(db.clone())
+    };
+    provider.inventory.push(NativePoolStatus {
+        binding: binding.clone(),
+        desired_replicas: 0,
+        ready_replicas: 0,
+        observed: true,
+    });
+    for index in 1..=DISCOVERY_BATCH {
+        let mut other = binding.clone();
+        other.name = format!("pool-fixture-{index}");
+        other.uid = format!("pool-uid-{index}");
+        provider.inventory.push(NativePoolStatus {
+            binding: other,
+            desired_replicas: u32::from(index == DISCOVERY_BATCH),
+            ready_replicas: 0,
+            observed: true,
+        });
+    }
+    let marks = provider.marks.clone();
+    let removals = provider.removals.clone();
+    let template_removals = provider.template_removals.clone();
+    let discoveries = provider.discoveries.clone();
+    let adapter = Arc::new(CodexAdapter::with_backend(
+        crate::warm_pools::tests::PoolBackend(provider),
+        CodexSandboxSpec::default(),
+    ));
+    let (shutdown, signal) = watch::channel(false);
+    let compose = |config: &crate::config::Config| {
+        crate::composition::RuntimeServices::new(
+            config,
+            &stores,
+            adapter.clone(),
+            Arc::new(SandboxPolicy::default()),
+            Some(admission.clone()),
+        )
+        .unwrap()
+    };
+    assert!(!config.features.fixed_pin_cold_pool_discovery);
+    assert!(compose(&config)
+        .warm_pools
+        .spawn_cold_pool_discovery(signal.clone())
+        .is_none());
+
+    let enabled = [
+        overrides[0],
+        overrides[1],
+        ("CHRONO_FIXED_PIN_COLD_POOL_DISCOVERY_ENABLED", "true"),
+    ];
+    config = crate::config::configured_fixture(&enabled).unwrap();
+    let runtime = compose(&config);
+    assert!(runtime.pointer.is_none());
+    let worker = runtime
+        .warm_pools
+        .spawn_cold_pool_discovery(signal)
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let row = rows.find_one(leader.clone()).await.unwrap().unwrap();
+            if row.get_str("after_pool").is_ok() {
+                assert_eq!(row.get_str("after_pool").unwrap(), "pool-fixture-7");
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the fixed-pin worker should advance the shared cursor");
+    shutdown.send(true).unwrap();
+    worker.await.unwrap();
+    let discovered = discoveries.lock().unwrap().clone();
+    assert_eq!(discovered.len(), DISCOVERY_BATCH);
+    assert!(discovered.contains(&binding));
+    assert_eq!(marks.load(Ordering::Relaxed), 0);
+    assert_eq!(removals.load(Ordering::Relaxed), 0);
+    assert_eq!(template_removals.load(Ordering::Relaxed), 0);
+    assert_eq!(rows.find_one(retirement).await.unwrap().unwrap(), original);
+    db.drop().await.unwrap();
 }
 
 #[tokio::test]
@@ -184,12 +375,8 @@ async fn cold_retirement_worker_rechecks_durable_targets_after_marking() {
         )
         .await;
         let provider = Provider {
-            database: db.clone(),
             after_mark,
-            marks: AtomicUsize::new(0),
-            removals: AtomicUsize::new(0),
-            revoke_after_pool: None,
-            template_removals: AtomicUsize::new(0),
+            ..Provider::new(db.clone())
         };
         let lease = worker.store.claim_sweep().await.unwrap().unwrap();
         let binding = binding();
@@ -238,12 +425,8 @@ async fn cold_retirement_worker_holds_released_claim_disagreement_before_and_aft
         )
         .await;
         let provider = Provider {
-            database: db.clone(),
             after_mark,
-            marks: AtomicUsize::new(0),
-            removals: AtomicUsize::new(0),
-            revoke_after_pool: None,
-            template_removals: AtomicUsize::new(0),
+            ..Provider::new(db.clone())
         };
         let lease = worker.store.claim_sweep().await.unwrap().unwrap();
         worker.retire(&provider, &lease, &binding).await.unwrap();
@@ -265,12 +448,8 @@ async fn cold_retirement_worker_defaults_off_and_rechecks_switch_between_deletes
     let worker = worker(&db).await;
     let scope = worker.mutation_scope.as_ref().unwrap();
     let provider = Provider {
-        database: db.clone(),
-        after_mark: AfterMark::None,
-        marks: AtomicUsize::new(0),
-        removals: AtomicUsize::new(0),
         revoke_after_pool: Some(scope.clone()),
-        template_removals: AtomicUsize::new(0),
+        ..Provider::new(db.clone())
     };
     let lease = worker.store.claim_sweep().await.unwrap().unwrap();
     let binding = binding();

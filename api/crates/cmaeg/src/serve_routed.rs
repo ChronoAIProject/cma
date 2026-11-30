@@ -230,7 +230,7 @@ pub(crate) async fn compose(
     } else {
         (recovery, executor, axum::Router::new())
     };
-    let (scheduler, schedule) = Scheduler::new(
+    let (mut scheduler, schedule) = Scheduler::new(
         recovery,
         executor,
         ScheduleConfig {
@@ -243,6 +243,11 @@ pub(crate) async fn compose(
             ..Default::default()
         },
     )?;
+    if let Some(partitions) = &deps.partitions {
+        scheduler = scheduler
+            .with_idle_sweep_max(std::time::Duration::from_secs(1))
+            .with_wake(partitions.discovery_wake());
+    }
     let replay_providers = config
         .providers
         .iter()

@@ -44,6 +44,7 @@ export default defineConfig({
     'agent-receipt-error.check.ts',
     'agent-history-export.check.ts',
     'agent-reading-position.check.ts',
+    'agent-partial-reply.check.ts',
     'agent-short-viewport.check.ts',
     'agent-recovery-consistency.check.ts',
     'file-preview.check.ts',

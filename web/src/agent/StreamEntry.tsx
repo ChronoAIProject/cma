@@ -81,7 +81,7 @@ function StreamEntryView({
       message.status !== 'streaming' &&
       /^event:[1-9]\d*$/.test(message.id);
     const delivery =
-      message.role === 'assistant' && !message.retainedPartial
+      message.role === 'assistant' && !message.retainedPartial && !message.livePrefixUnverified
         ? answerProse(message.content, message.status === 'streaming')
         : { content: message.content, references: 0 };
     const identity = messageIdentity(message.role, user, unknownUserName);
@@ -99,12 +99,18 @@ function StreamEntryView({
           {message.retainedPartial ? (
             <p className="message__delivery">Retained partial output · Failed turn</p>
           ) : null}
+          {message.livePrefixUnverified ? (
+            <p className="message__delivery" role="status">
+              Partial reply · The beginning may be missing.
+            </p>
+          ) : null}
           {userMessage !== undefined ? (
             <UserMessage message={userMessage} />
           ) : (
             <MessageContent
               content={delivery.content}
               streaming={!retained && message.status === 'streaming'}
+              prefixUnverified={message.livePrefixUnverified}
             />
           )}
           {canDeliver && delivery.references ? (
