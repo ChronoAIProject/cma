@@ -32,6 +32,81 @@ pub(crate) fn current() -> Option<Uuid> {
     ATTEMPT.try_with(|attempt| attempt.id).ok()
 }
 
+struct ChallengePost {
+    attempt_id: Uuid,
+    started: Cell<Option<Instant>>,
+    response: Cell<Option<ChallengeResponse>>,
+}
+
+#[derive(Clone, Copy)]
+struct ChallengeResponse {
+    received: Instant,
+    status: u16,
+    desktop_failed: bool,
+    retry_after_seconds: Option<u32>,
+}
+
+tokio::task_local! { static CHALLENGE_POST: ChallengePost; }
+
+pub async fn scope_receiver_challenge<F: Future>(attempt_id: Uuid, operation: F) -> F::Output {
+    CHALLENGE_POST
+        .scope(
+            ChallengePost {
+                attempt_id,
+                started: Cell::new(None),
+                response: Cell::new(None),
+            },
+            operation,
+        )
+        .await
+}
+
+pub(crate) fn challenge_post_started() {
+    let _ = CHALLENGE_POST.try_with(|post| post.started.set(Some(Instant::now())));
+}
+
+pub(crate) fn challenge_post_response(status: http::StatusCode, headers: &HeaderMap) {
+    let _ = CHALLENGE_POST.try_with(|post| {
+        post.response.set(Some(ChallengeResponse {
+            received: Instant::now(),
+            status: status.as_u16(),
+            desktop_failed: status == http::StatusCode::SERVICE_UNAVAILABLE
+                && super::wire::is_failed_desktop_header(headers),
+            retry_after_seconds: headers
+                .get(http::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok()?.parse().ok()),
+        }));
+    });
+}
+
+impl Drop for ChallengePost {
+    fn drop(&mut self) {
+        let response = self.response.get();
+        let started = self.started.get();
+        let post_state = match (started, response) {
+            (_, Some(_)) => "response_received",
+            (Some(_), None) => "no_http_response",
+            (None, None) => "not_started",
+        };
+        tracing::info!(
+            target: "cma::desktop::connect",
+            parent: None,
+            attempt_id = %self.attempt_id,
+            post_state,
+            post_elapsed_ms = started.map(|start| {
+                let end = response.map_or_else(Instant::now, |value| value.received);
+                (end - start).as_secs_f64() * 1000.0
+            }),
+            runtime_http_status = response.map(|value| value.status),
+            desktop_state = response
+                .filter(|value| value.desktop_failed)
+                .map(|_| super::wire::DESKTOP_STATE_FAILED),
+            retry_after_seconds = response.and_then(|value| value.retry_after_seconds),
+            "desktop receiver challenge POST completed"
+        );
+    }
+}
+
 pub fn from_headers(headers: &HeaderMap) -> Option<Uuid> {
     let mut values = headers.get_all(ATTEMPT_HEADER).iter();
     let value = values.next()?.to_str().ok()?;

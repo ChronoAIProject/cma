@@ -340,6 +340,8 @@ impl ProviderHostedControlTransport {
         limit: usize,
         mut lease: NativeLease,
     ) -> crate::Result<NativeHttpResponse> {
+        let is_challenge = method == http::Method::POST
+            && url.path().ends_with("/runtime/desktop/ownership/challenge");
         let (name, token) = self.auth_header(endpoint);
         let mut token = http::HeaderValue::from_str(token).map_err(|_| {
             NativeHttpObservation::record_origin(SettlementFailure::Invalid);
@@ -382,6 +384,9 @@ impl ProviderHostedControlTransport {
         // One attempt to this fenced Pod. An ambiguous response must never cause
         // an implicit second mutation, or rediscovery/replay on a replacement Pod.
         let _ = HTTP_OBSERVATION.try_with(|observation| observation.record_request_started());
+        if is_challenge {
+            crate::desktop_ownership::diagnostics::challenge_post_started();
+        }
         let response = lease
             .connection
             .as_mut()
@@ -395,6 +400,12 @@ impl ProviderHostedControlTransport {
                 unavailable("runtime HTTP exchange over Kubernetes failed")
             })?;
         let status = response.status();
+        if is_challenge {
+            crate::desktop_ownership::diagnostics::challenge_post_response(
+                status,
+                response.headers(),
+            );
+        }
         let _ = HTTP_OBSERVATION.try_with(|observation| observation.record_status(status.as_u16()));
         if !status.is_success() {
             let desktop_failed = status == http::StatusCode::SERVICE_UNAVAILABLE

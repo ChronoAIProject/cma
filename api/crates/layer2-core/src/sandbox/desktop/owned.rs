@@ -137,16 +137,9 @@ impl DesktopService {
         };
         let handle = RuntimeHandle::new(request.runtime.runtime_id.clone());
         let started = Instant::now();
-        let challenge = timing::observe("receiver_challenge", async {
-            tokio::time::timeout(
-                Duration::from_secs(3),
-                self.adapter.desktop_ownership_challenge(&handle),
-            )
-            .await
-            .map_err(|_| DesktopError::RuntimeUnavailable)?
-            .map_err(DesktopError::adapter)
-        })
-        .await?;
+        let challenge =
+            timing::observe_receiver_challenge(self.adapter.desktop_ownership_challenge(&handle))
+                .await?;
         let deadline = deadline(started, &challenge)?;
         let authority = timing::observe("durable_claim", async {
             tokio::time::timeout_at(deadline, store.acquire_exclusive_sandbox_session(&request))

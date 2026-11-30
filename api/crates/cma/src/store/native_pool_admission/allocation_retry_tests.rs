@@ -1,6 +1,7 @@
 use super::*;
 use mongodb::{event::command::CommandEvent, event::EventHandler, options::ClientOptions, Client};
 use std::sync::Mutex;
+use tracing::instrument::WithSubscriber;
 
 struct Fixture {
     admin: Database,
@@ -17,13 +18,14 @@ impl Fixture {
         let admin = Client::with_uri_str(&uri).await.unwrap().database("admin");
         let mut options = ClientOptions::parse(&uri).await.unwrap();
         options.app_name = Some(app.clone());
+        crate::store::transaction_barrier::bind(&mut options, &app);
         let inserts = Arc::new(Mutex::new(Vec::new()));
         let captured = inserts.clone();
         options.command_event_handler = Some(EventHandler::callback(move |event| {
             let CommandEvent::Started(event) = event else {
                 return;
             };
-            if event.command_name == "insert" {
+            if matches!(event.command.get_str("insert"), Ok(name) if name == SETTINGS) {
                 for row in event.command.get_array("documents").unwrap() {
                     let id = row.as_document().unwrap().get_str("_id").unwrap();
                     captured.lock().unwrap().push(id.to_owned());
@@ -74,6 +76,102 @@ impl Fixture {
             active as u64
         );
     }
+}
+
+#[derive(Clone, Default)]
+struct LogOutput(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogOutput {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set with failpoints"]
+async fn native_pool_allocation_logs_sanitized_snapshot_and_fence_failures() {
+    let fixture = Fixture::new().await;
+    let store = crate::store::MongoSandboxStore::open(fixture.db.client(), fixture.db.name())
+        .await
+        .unwrap()
+        .with_renewable_work(true);
+    let claimed = claim_provisioning(&store).await;
+    let binding = binding();
+    let allocation = NativePoolAllocation {
+        sandbox_id: claimed.id.as_str(),
+        ..allocation(&binding)
+    };
+    let output = LogOutput::default();
+    let captured = output.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || captured.clone())
+        .finish();
+
+    async {
+        fixture
+            .fail(&["aggregate"], 1, 50, "TransientTransactionError")
+            .await;
+        let snapshot = fixture.writer.reserve(&allocation).await;
+        assert!(fixture.disable().await.is_empty());
+        assert!(matches!(snapshot, Err(AdapterError::Unavailable(_))));
+
+        let authority = WorkAuthority::new(
+            ClaimedWork::Sandbox(Box::new(claimed.clone())),
+            tokio::time::Instant::now(),
+        );
+        crate::store::work_publication::scope(
+            &store,
+            authority.run(
+                async {
+                    fixture
+                        .fail(&["update"], 1, 112, "TransientTransactionError")
+                        .await;
+                    let fence = fixture.writer.reserve(&allocation).await;
+                    assert!(fixture.disable().await.is_empty());
+                    assert!(matches!(fence, Err(AdapterError::Unavailable(_))));
+                    Ok::<_, SandboxStoreError>(())
+                },
+                || async {
+                    store
+                        .renew_sandbox_authority(
+                            &claimed,
+                            &layer2_core::now_rfc3339(),
+                            &work_lease_deadline(),
+                        )
+                        .await
+                },
+            ),
+        )
+        .await
+        .unwrap();
+    }
+    .with_subscriber(subscriber)
+    .await;
+
+    let logs = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+    let warnings = logs
+        .lines()
+        .filter(|line| line.contains("Native pool allocation reservation failed"))
+        .collect::<Vec<_>>();
+    assert_eq!(warnings.len(), 2, "{logs}");
+    for (line, phase, code) in [
+        (warnings[0], "snapshot_barrier", 50),
+        (warnings[1], "work_fence", 112),
+    ] {
+        assert!(line.contains(&format!("phase=\"{phase}\"")), "{line}");
+        assert!(line.contains(&format!("driver_code={code}")), "{line}");
+        assert!(line.contains("retry=false"), "{line}");
+    }
+    assert!(!logs.contains("failCommand failpoint"), "{logs}");
+    assert!(!logs.contains(fixture.db.name()), "{logs}");
+    fixture.assert_gate(allocation.config_sha256, 0).await;
+    fixture.db.drop().await.unwrap();
 }
 
 #[tokio::test]

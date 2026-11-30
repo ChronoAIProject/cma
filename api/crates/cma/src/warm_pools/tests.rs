@@ -483,6 +483,7 @@ mod image_contract_tests;
 
 #[path = "resize_tests.rs"]
 mod resize;
+pub(super) use resize::PoolBackend;
 
 #[path = "retirement_tests.rs"]
 mod retirement_tests;
