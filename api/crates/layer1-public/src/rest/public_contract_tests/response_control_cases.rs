@@ -1,13 +1,33 @@
-use axum::Extension;
-use layer2_core::{sandbox::store::AgentStore, AgentId, RuntimeCapabilities, RuntimeCapability};
+use std::sync::Arc;
+
+use axum::{Extension, Router};
+use layer2_core::{
+    ids::{AgentCommandId, AgentResponseId},
+    sandbox::{
+        agent_io::{
+            AdmittedAgentCommand, AgentCommandService, AgentCommandStore, CommandLedgerError,
+            CommandReservation, CommandReservationResult, MAX_COMMAND_REVIEW_PAGE,
+        },
+        store::{AgentStore, Page},
+        AgentReadService,
+    },
+    AgentId, RuntimeCapabilities, RuntimeCapability, SubjectId,
+};
 
 use super::Scenario;
-use crate::responses::v2::controls::fixtures::{context, fixture, fixture_with_receipt};
+use crate::{
+    conversation::command_test_support::Authority,
+    responses::v2::{
+        controls::fixtures::{context, fixture, fixture_with_receipt, Fixture, SOURCE},
+        ResponsesV2State,
+    },
+};
 
 pub(super) async fn scenario(name: &str) -> Option<Scenario> {
     let mode = name.strip_prefix("response_controls_v2_")?;
     let receipt = mode.strip_prefix("receipt_");
-    let mode = receipt.unwrap_or(mode);
+    let review = mode.strip_prefix("review_");
+    let mode = receipt.or(review).unwrap_or(mode);
     assert!([
         "owner",
         "foreign",
@@ -22,7 +42,7 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
     } else {
         fixture(mode != "queued").await
     };
-    if mode == "owner" && receipt.is_none() {
+    if mode == "owner" && receipt.is_none() && review.is_none() {
         crate::responses::v2::controls::fixtures::pending_approval(&f, "approval-contract").await;
     }
     if mode == "unsupported" || mode == "stale" {
@@ -45,12 +65,81 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         "owner-a"
     };
     let caller = context(subject);
+    let router = if review.is_some() {
+        review_router(f).await
+    } else {
+        f.router
+    };
     Some(Scenario {
-        router: f.router.layer(Extension(caller.clone())).layer(Extension(
+        router: router.layer(Extension(caller.clone())).layer(Extension(
             crate::DelegatedCredential::new("fixture-credential".into()),
         )),
         subject: (mode != "anonymous").then_some(subject),
         authorization: caller.caller.authorization,
         symbols: Default::default(),
     })
+}
+
+async fn review_router(f: Fixture) -> Router {
+    let parked = f
+        .store
+        .get_command(&AgentCommandId(SOURCE.into()))
+        .await
+        .unwrap()
+        .unwrap();
+    let commands =
+        AgentCommandService::new(Arc::new(ReviewPage(parked)), f.access, Arc::new(Authority));
+    let reads = AgentReadService::new(f.store, Arc::new(super::super::agents_tests::TestResources));
+    crate::responses::v2::router(ResponsesV2State::new(
+        crate::agent_page::AgentPageOrigin::test(),
+        commands,
+        reads,
+    ))
+}
+
+// The production ledger selects parked commands. The public replay tests
+// supply that selected record to the real authorization and projection path.
+struct ReviewPage(AdmittedAgentCommand);
+
+#[async_trait::async_trait]
+impl AgentCommandStore for ReviewPage {
+    async fn command_review_page(
+        &self,
+        agent: &AgentId,
+        owner: &SubjectId,
+        after: u64,
+        limit: usize,
+    ) -> Result<Page<AdmittedAgentCommand>, CommandLedgerError> {
+        assert_eq!(agent, &self.0.receipt.envelope.agent_id);
+        assert_eq!(owner.as_str(), "owner-a");
+        assert_eq!(limit, MAX_COMMAND_REVIEW_PAGE);
+        Ok(Page {
+            items: (after < self.0.receipt.agent_order)
+                .then(|| self.0.clone())
+                .into_iter()
+                .collect(),
+            next: None,
+        })
+    }
+
+    async fn reserve_command(
+        &self,
+        _: CommandReservation,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        unreachable!("listing reviews never reserves a command")
+    }
+
+    async fn get_command(
+        &self,
+        _: &AgentCommandId,
+    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
+        unreachable!("listing reviews reads one page")
+    }
+
+    async fn get_response_command(
+        &self,
+        _: &AgentResponseId,
+    ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
+        unreachable!("listing reviews reads one page")
+    }
 }
