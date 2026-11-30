@@ -3,6 +3,7 @@ use reqwest::StatusCode;
 
 mod mongo {
     use super::*;
+    use base64::Engine as _;
     use cma_service_migrations::{lifecycle_v2, Release};
     use futures_util::TryStreamExt as _;
     use mongodb::{bson::Document, options::ClientOptions, Client, Database};
@@ -15,8 +16,8 @@ mod mongo {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn readyz_50k_reaches_200_while_reconciliation_is_held() {
-        if let Ok(addr) = std::env::var("CMA_E1_CHILD_BIND") {
-            child(&addr).await;
+        if std::env::var_os("CMA_E1_PROCESS_CHILD").is_some() {
+            crate::startup::serve().await.unwrap();
             return;
         }
         let fixture = Fixture::start(COUNT).await;
@@ -57,7 +58,13 @@ mod mongo {
                 .status(),
             StatusCode::OK
         );
-        observed.wait_for(|count| *count > 0).await.unwrap();
+        timeout(
+            Duration::from_secs(5),
+            observed.wait_for(|count| *count > 0),
+        )
+        .await
+        .expect("supervised reconciliation must call inventory")
+        .unwrap();
         assert!(
             !*release.borrow(),
             "inventory stays held across both readiness responses"
@@ -158,38 +165,6 @@ mod mongo {
         }
     }
 
-    async fn child(bind: &str) {
-        let mongo = std::env::var("CMA_E1_CHILD_MONGO").unwrap();
-        let name = std::env::var("CMA_E1_CHILD_DB").unwrap();
-        let endpoint = format!("http://{bind}");
-        let key = std::env::var("CMA_E1_CONTROL_KEY").unwrap();
-        let config = crate::config::test_fixture::configured(&[
-            ("CHRONO_SERVER_BIND", bind),
-            ("CHRONO_MONGODB_URI", &mongo),
-            ("CHRONO_MONGODB_DATABASE", &name),
-            ("CHRONO_MONGODB_AUTHORITY_MODE", "shared-schema"),
-            ("CHRONO_SANDBOX_PROVIDER", "agent-sandbox"),
-            ("CHRONO_RETAIN_OPENSANDBOX", "false"),
-            ("CHRONO_AGENT_SANDBOX_CONTROL_KEY_FILE", &key),
-            ("CHRONO_AGENT_MANAGER_REPLICAS_ENABLED", "true"),
-            ("CHRONO_AGENT_MANAGER_RELAY_ADDRESS", &endpoint),
-            ("CHRONO_NATIVE_WARM_POOL_TARGET", "0"),
-            ("CHRONO_TRUSTED_SUBJECT", "fixture-owner"),
-            ("CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED", "true"),
-            ("CHRONO_AGENT_MANAGER_FAILURE_CONTAINMENT_ENABLED", "true"),
-        ])
-        .unwrap();
-        serve(
-            config,
-            telemetry::task_cohort::Cache::default(),
-            Instant::now(),
-            #[cfg(feature = "qualification-hooks")]
-            None,
-        )
-        .await
-        .unwrap();
-    }
-
     async fn until_ready(
         http: &reqwest::Client,
         origin: &str,
@@ -284,6 +259,7 @@ mod mongo {
     struct Fixture {
         db: Database,
         uri: String,
+        auth_key: String,
         files: std::path::PathBuf,
     }
 
@@ -360,23 +336,62 @@ mod mongo {
             Self {
                 db,
                 uri: uri.to_string(),
+                auth_key: base64::engine::general_purpose::STANDARD.encode(id.as_bytes()),
                 files,
             }
         }
 
         fn launch(&self, bind: &str, inventory: &str) -> tokio::process::Child {
             let kubeconfig = self.files.join("kubeconfig");
-            let body = format!("apiVersion: v1\nkind: Config\ncurrent-context: fixture\nclusters:\n- name: fixture\n  cluster:\n    server: http://{inventory}\ncontexts:\n- name: fixture\n  context:\n    cluster: fixture\n    user: fixture\nusers:\n- name: fixture\n  user: {{}}\n");
-            std::fs::write(&kubeconfig, body).unwrap();
+            let body = serde_json::json!({
+                "apiVersion": "v1",
+                "kind": "Config",
+                "current-context": "fixture",
+                "clusters": [{"name": "fixture", "cluster": {"server": format!("http://{inventory}")}}],
+                "contexts": [{"name": "fixture", "context": {"cluster": "fixture", "user": "fixture"}}],
+                "users": [{"name": "fixture", "user": {}}],
+            });
+            std::fs::write(&kubeconfig, serde_json::to_vec(&body).unwrap()).unwrap();
             tokio::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", NAME, "--ignored", "--nocapture"])
                 .env_clear()
                 .env("RUST_MIN_STACK", "33554432")
                 .env("KUBECONFIG", kubeconfig)
-                .env("CMA_E1_CHILD_BIND", bind)
-                .env("CMA_E1_CHILD_MONGO", &self.uri)
-                .env("CMA_E1_CHILD_DB", self.db.name())
-                .env("CMA_E1_CONTROL_KEY", self.files.join("control.key"))
+                .env("CMA_E1_PROCESS_CHILD", "1")
+                .env("CHRONO_SERVER_BIND", bind)
+                .env("CHRONO_METRICS_BIND", "127.0.0.1:0")
+                .env("CHRONO_MONGODB_URI", &self.uri)
+                .env("CHRONO_MONGODB_DATABASE", self.db.name())
+                .env("CHRONO_MONGODB_AUTHORITY_MODE", "shared-schema")
+                .env("CHRONO_SANDBOX_PROVIDER", "agent-sandbox")
+                .env("CHRONO_RETAIN_OPENSANDBOX", "false")
+                .env(
+                    "CHRONO_AGENT_SANDBOX_CONTROL_KEY_FILE",
+                    self.files.join("control.key"),
+                )
+                .env("CHRONO_AGENT_MANAGER_REPLICAS_ENABLED", "true")
+                .env(
+                    "CHRONO_AGENT_MANAGER_RELAY_ADDRESS",
+                    format!("http://{bind}"),
+                )
+                .env("CHRONO_NATIVE_WARM_POOL_TARGET", "0")
+                .env("CHRONO_AUTH_MODE", "trusted")
+                .env("CHRONO_TRUSTED_SUBJECT", "fixture-owner")
+                .env("CHRONO_AUTH_ENCRYPTION_KEY", &self.auth_key)
+                .env("CHRONO_SANDBOX_NAMESPACE", "fixture")
+                .env("CHRONO_DEPLOYMENT_ID", "fixture")
+                .env(
+                    "CHRONO_SANDBOX_IMAGE",
+                    format!("ghcr.io/fixture/runtime@sha256:{}", "a".repeat(64)),
+                )
+                .env(
+                    "CHRONO_UPSTREAM_BASE_URL",
+                    "https://models.example/api/v1/proxy/s/model",
+                )
+                .env("CHRONO_UPSTREAM_WIRE_API", "responses")
+                .env("CHRONO_PLATFORM_BASE_URL", "https://platform.example")
+                .env("CHRONO_AM_STARTUP_HEALTH_SERVING_ENABLED", "true")
+                .env("CHRONO_AGENT_MANAGER_FAILURE_CONTAINMENT_ENABLED", "true")
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
                 .kill_on_drop(true)
@@ -387,8 +402,13 @@ mod mongo {
         async fn assert_no_historical_scan(&self) {
             let scans: Vec<Document> = self.db.collection("system.profile").find(doc! {
                 "appName": "e1-startup",
-                "command.find": {"$in": ["sandboxes", "workspaces", "worktrees", "agents", "agent_commands", "outbox_debts"]},
-                "$or": [{"planSummary": "COLLSCAN"}, {"docsExamined": {"$gte": 1000}}],
+                "$and": [
+                    {"$or": [
+                        {"command.find": {"$in": ["sandboxes", "workspaces", "worktrees", "agents", "agent_commands", "outbox_debts"]}},
+                        {"command.aggregate": {"$in": ["sandboxes", "workspaces", "worktrees", "agents", "agent_commands", "outbox_debts"]}}
+                    ]},
+                    {"$or": [{"planSummary": "COLLSCAN"}, {"docsExamined": {"$gte": 1000}}]}
+                ],
             }).await.unwrap().try_collect().await.unwrap();
             assert!(
                 scans.is_empty(),

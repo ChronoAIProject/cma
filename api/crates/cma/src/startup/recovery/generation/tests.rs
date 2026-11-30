@@ -330,3 +330,72 @@ async fn assert_cold_start(startup_health: &str, containment: &str) {
         .unwrap()
         .unwrap();
 }
+
+#[tokio::test(start_paused = true)]
+async fn contained_sigterm_acknowledges_joined_custody_within_twenty_five_seconds() {
+    assert_contained_sigterm(true).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn contained_sigterm_refuses_unconfirmed_request_custody_at_its_deadline() {
+    assert_contained_sigterm(false).await;
+}
+
+async fn assert_contained_sigterm(release: bool) {
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt as _;
+
+    let config = crate::config::test_fixture::configured(&[(
+        "CHRONO_AGENT_MANAGER_FAILURE_CONTAINMENT_ENABLED",
+        "true",
+    )])
+    .unwrap();
+    let gate = Gate::new();
+    let generation = gate::Generation::new(
+        Router::new().route("/stream", get(|| async { "held" })),
+        None,
+        None,
+        None,
+    );
+    assert!(gate.publish(generation.clone()));
+    let response = gate
+        .router()
+        .oneshot(Request::get("/stream").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let started = Clock::now();
+    gate.close();
+    let owner = async {
+        let result = teardown(&config, &gate, generation, None, ShutdownCoordinator::new()).await;
+        (started.elapsed(), result)
+    };
+    let client = async {
+        // Finish well after readiness has been withdrawn.
+        tokio::time::sleep(if release {
+            Duration::from_secs(3)
+        } else {
+            PRESTOP_LIMIT
+        })
+        .await;
+        for path in ["/ready", "/readyz"] {
+            assert_eq!(
+                self::response(&gate, path).await,
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+        }
+        if !release {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        drop(response);
+    };
+    let ((elapsed, result), ()) = tokio::join!(owner, client);
+    if release {
+        result.unwrap();
+        assert!((Duration::from_secs(3)..=Duration::from_secs(25)).contains(&elapsed));
+    } else {
+        assert!(result.is_err());
+        assert_eq!(elapsed, PRESTOP_LIMIT);
+    }
+}
