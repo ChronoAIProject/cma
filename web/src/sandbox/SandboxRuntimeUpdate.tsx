@@ -4,6 +4,7 @@ import type { SandboxDetail, SandboxRuntimeUpdate as RuntimeUpdate } from '../ap
 import { StateDot } from '../ui/StateDot';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';
+import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
 import { useRuntimeUpdate } from './useRuntimeUpdate';
 import { SandboxRuntimeFacts, runtimeLifecycleNotice } from './SandboxRuntimeFacts';
 import './SandboxRecoveryNotice.css';
@@ -53,11 +54,11 @@ export function SandboxRuntimeUpdate({
   busy,
   onAccepted,
   sandboxStatus,
-  parkedConversation = false,
+  sandboxLifecycle,
   technicalDetails = 'inline',
 }: {
   readonly sandboxStatus?: SandboxDetail['status'];
-  readonly parkedConversation?: boolean;
+  readonly sandboxLifecycle?: SandboxDetail['lifecycle'];
   readonly technicalDetails?: 'inline' | 'disclosure';
   readonly client: CmaWebClient;
   readonly sandboxId: string;
@@ -85,7 +86,14 @@ export function SandboxRuntimeUpdate({
     command.intent !== undefined && !command.intent.receipt && !command.intent.refused;
   const submitting = command.busy;
   const state = current.state;
-  const parked = parkedConversation && state === 'failed';
+  const parked =
+    sandboxStatus !== undefined &&
+    sandboxLifecycle?.operation?.phase === 'conversation_reopen' &&
+    sandboxHasParkedRuntimeUpdate({
+      status: sandboxStatus,
+      lifecycle: sandboxLifecycle,
+      runtimeUpdate: current,
+    });
   const recoveryConflict = parked ? command.intent?.recoveryConflict : undefined;
   const requesting = submitting && !parked;
   const unconfirmed = unresolved && !parked;

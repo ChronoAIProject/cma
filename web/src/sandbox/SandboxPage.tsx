@@ -298,7 +298,6 @@ export function SandboxPage({
     setChosenTab(next);
     rememberSandboxTab(sandboxId, next);
   };
-  const parkedRuntimeUpdate = sandboxHasParkedRuntimeUpdate(sandbox);
   const runtime =
     sandbox.runtimeUpdate !== undefined && viewerId !== undefined && sandbox.owner === viewerId ? (
       <div ref={runtimePanel} tabIndex={-1}>
@@ -309,9 +308,7 @@ export function SandboxPage({
           revision={sandbox.revision}
           update={sandbox.runtimeUpdate}
           sandboxStatus={sandbox.status}
-          parkedConversation={
-            parkedRuntimeUpdate && sandbox.lifecycle?.operation?.phase === 'conversation_reopen'
-          }
+          sandboxLifecycle={sandbox.lifecycle}
           technicalDetails="disclosure"
           stale={stale}
           busy={busy}
@@ -360,7 +357,7 @@ export function SandboxPage({
         meta={<span>Shared environment for your Agents</span>}
         actions={
           <>
-            {runtime !== undefined && parkedRuntimeUpdate ? (
+            {runtime !== undefined && sandboxHasParkedRuntimeUpdate(sandbox) ? (
               <Button
                 size="sm"
                 onClick={() => {
