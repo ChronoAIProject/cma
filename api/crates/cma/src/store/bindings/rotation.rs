@@ -226,7 +226,7 @@ mod tests {
         let mut sandbox = super::super::admission_tests::sandbox(&binding);
         sandbox.status = status;
         sandbox.lifecycle.runtime_generation_high_water = 2;
-        let expected_generation = if status == SandboxStatus::Active {
+        let (expected_generation, different_generation) = if status == SandboxStatus::Active {
             sandbox.runtime = Some(RuntimeBinding {
                 boot_id: None,
                 runtime_id: "fixture-runtime".into(),
@@ -234,7 +234,7 @@ mod tests {
                 provision_generation: Some(1),
                 bound_at: NOW.into(),
             });
-            1_i64
+            (1_i64, 2_i64)
         } else {
             sandbox.lifecycle.checkpoints.latest = Some(
                 SandboxCheckpointRef::seal(
@@ -249,7 +249,7 @@ mod tests {
                 )
                 .unwrap(),
             );
-            2_i64
+            (2_i64, 1_i64)
         };
         sandbox.work.schedule(SandboxWorkStep::None, NOW.into());
         sandbox.credential.current = Some(
@@ -262,22 +262,25 @@ mod tests {
         store.create_sandbox(sandbox.clone()).await.unwrap();
         let retained_custody = custody.get(&sandbox.id, 1).await.unwrap().unwrap();
         let filter = doc! {"_id": sandbox.id.as_str()};
-        let original_record = store
-            .sandboxes
-            .find_one(filter.clone())
+        let binding_filter = doc! {"_id": &binding.binding_id};
+        let original_binding = store
+            .bindings
+            .records
+            .find_one(binding_filter.clone())
             .await
             .unwrap()
             .unwrap();
         for projection in [
             doc! {"$unset": {"runtime_generation": ""}},
             doc! {"$set": {"runtime_generation": [1_i64]}},
-            doc! {"$set": {"runtime_generation": 3 - expected_generation}},
+            doc! {"$set": {"runtime_generation": different_generation}},
         ] {
             store
                 .sandboxes
                 .update_one(filter.clone(), projection)
                 .await
                 .unwrap();
+            let sandbox_before = store.sandboxes.find_one(filter.clone()).await.unwrap();
             assert!(controller
                 .rotate_binding(&binding, &replacement)
                 .await
@@ -287,16 +290,19 @@ mod tests {
             assert!(old_custody.value.expose() == retained_custody.value.expose());
             assert!(custody.get(&sandbox.id, 2).await.unwrap().is_none());
             assert_eq!(
-                store.binding(&binding.binding_id).await.unwrap().as_ref(),
-                Some(&binding)
+                store
+                    .bindings
+                    .records
+                    .find_one(binding_filter.clone())
+                    .await
+                    .unwrap()
+                    .as_ref(),
+                Some(&original_binding)
             );
-            let stored = store
-                .sandboxes
-                .find_one(filter.clone())
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(stored.get("record"), original_record.get("record"));
+            assert_eq!(
+                store.sandboxes.find_one(filter.clone()).await.unwrap(),
+                sandbox_before
+            );
         }
 
         store
