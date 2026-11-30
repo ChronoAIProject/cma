@@ -13,10 +13,12 @@ const historyTest = 'store::usage_reports::tests::history_batch::seven_day_histo
 const rankedProjectionTest = 'store::usage_reports::tests::projection_scale::aggregate_projection_ranges_measure_sparse_and_dense_frozen_sources';
 const tc070ControlTest = 'store::sandbox_mongo_integration_tests::command_ledger_tests::targeted_control_tests::capacity_control_qualification::tc070_admitted_controls_remain_bounded_at_retained_home_capacity';
 const responseReplayTest = 'store::sandbox_mongo_integration_tests::resource_access_tests::history_measurement::observation_budget::response_shared::shared_adopted_response_complete_routes_meet_unchanged_budgets_and_exact_replay';
+const sdkReplayTest = 'store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::capacity_public::capture_advance::live_replay::sdk::web_sdk_reconnects_after_cursor_one_during_live_mongo_writes';
 const isolatedModes = [
   ['scale', scaleTest], ['owner', ownerTest], ['audit', auditTest], ['diagnostics', diagnosticsTest],
   ['scan', scanTest], ['bson', bsonCeilingTest], ['first-response', firstResponseTest],
   ['history', historyTest], ['ranked-projection', rankedProjectionTest], ['tc070-control', tc070ControlTest], ['response-replay', responseReplayTest],
+  ['sdk-replay', sdkReplayTest],
 ];
 const isolatedTests = isolatedModes.map(([, name]) => name);
 // On-demand only: neither the listing nor any PR shard selects it.
@@ -228,4 +230,4 @@ if (command === 'cargo') {
   };
 }
 
-export { scaleTest, ownerTest, auditTest, diagnosticsTest, scanTest, bsonCeilingTest, firstResponseTest, historyTest, rankedProjectionTest, tc070ControlTest, responseReplayTest, isolatedTests, observationTest, runnerSetupTimeoutMs, fixturePredicate, qualificationPredicate, ordinaryPredicate, fixture };
+export { scaleTest, ownerTest, auditTest, diagnosticsTest, scanTest, bsonCeilingTest, firstResponseTest, historyTest, rankedProjectionTest, tc070ControlTest, responseReplayTest, sdkReplayTest, isolatedTests, observationTest, runnerSetupTimeoutMs, fixturePredicate, qualificationPredicate, ordinaryPredicate, fixture };

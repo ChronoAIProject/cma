@@ -2,6 +2,7 @@ import type { ConsoleProps } from './ConsoleTypes';
 import { CmaReadScope, useCmaClient } from './api/context';
 import { useIdentityUncertain } from './auth/context';
 import { OwnerViewsProvider } from './resources/retainedOwnerViews';
+import { AgentInventoryRefreshProvider } from './resources/AgentInventoryRefresh';
 import { useDeletionNoticeReconciliation } from './useDeletionNoticeReconciliation';
 import { ConsoleContent } from './ConsoleContent';
 
@@ -16,7 +17,9 @@ export function Console(props: ConsoleProps) {
   return (
     <CmaReadScope client={client}>
       <OwnerViewsProvider key={props.user.id} viewerId={props.user.id}>
-        <ConsoleContent {...props} settlements={settlements} selectedRetired={selectedRetired} />
+        <AgentInventoryRefreshProvider>
+          <ConsoleContent {...props} settlements={settlements} selectedRetired={selectedRetired} />
+        </AgentInventoryRefreshProvider>
       </OwnerViewsProvider>
     </CmaReadScope>
   );

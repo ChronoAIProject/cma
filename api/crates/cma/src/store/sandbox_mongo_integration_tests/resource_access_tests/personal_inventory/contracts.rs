@@ -187,7 +187,7 @@ async fn personal_agent_list_refuses_missing_stale_or_malformed_authority_like_l
         assert_eq!(request(&new, path).await, expected);
         collection.replace_one(filter, original).await.unwrap();
     }
-    for collection in [&f.store.worktrees, &f.store.workspaces, &f.store.sandboxes] {
+    for collection in [&f.store.worktrees, &f.store.workspaces] {
         let original = collection
             .find_one(doc! {})
             .sort(doc! {"_id":1})

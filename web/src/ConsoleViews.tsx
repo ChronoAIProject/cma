@@ -4,6 +4,19 @@ import { Alert } from './ui/Alert';
 import { Presence } from './ui/Presence';
 import { IconNewChatOutline16 } from './ui/icons';
 import type { useConsoleAgentAccess } from './resources/consoleAgentAccess';
+import type { AppRoute } from './routing/routes';
+import { useDocumentTitle } from './ui/useDocumentTitle';
+
+export function useConsoleTitle(route: AppRoute, agentAvailable: boolean) {
+  useDocumentTitle(
+    route.kind === 'home' || route.kind === 'agent_manager'
+      ? 'Agent Manager'
+      : route.kind === 'not_found'
+        ? 'Page not found'
+        : undefined,
+    route.kind === 'agent' && agentAvailable ? 'inherit' : 'product',
+  );
+}
 
 /**
  * The centre column's plain states: a view that cannot open for this

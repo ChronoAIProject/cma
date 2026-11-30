@@ -22,6 +22,7 @@ import {
 } from '../ui/icons';
 import { TreeRow } from './TreeRow';
 import { agentActions, sandboxActions, workspaceActions } from './treeActions';
+import { sandboxTreeActionLabels } from './treeActionLabels';
 import { CreationBadge, useTreeCreation } from './treeCreation';
 import { statusLabel, statusTone } from '../vocabulary/status';
 import { taskActivityOrder } from './taskGroups';
@@ -87,6 +88,10 @@ export function Tree({
   const groupId = useId();
   const focus = useTreeFocus();
   const { collapsed, toggle } = useTreeCollapse(viewerId);
+  const actionLabels =
+    view === 'sandbox'
+      ? sandboxTreeActionLabels(groups, route, refreshError, currentTask)
+      : undefined;
 
   return (
     <div className="resource-tree" {...focus}>
@@ -171,6 +176,7 @@ export function Tree({
                             nodeId={sandboxNode}
                             level={1}
                             label={sandbox.name}
+                            actionTargetLabel={actionLabels?.sandboxes.get(sandbox.id)}
                             icon={<IconDataOutline16 />}
                             route={{ kind: 'sandbox', sandboxId: sandbox.id }}
                             selected={route.kind === 'sandbox' && route.sandboxId === sandbox.id}
@@ -266,6 +272,9 @@ export function Tree({
                                           workspace.path ||
                                           workspace.name
                                         }
+                                        actionTargetLabel={actionLabels?.workspaces.get(
+                                          workspace.id,
+                                        )}
                                         icon={
                                           workspace.source.type === 'git_repository' ? (
                                             <IconBranchOutline16 />
@@ -302,6 +311,8 @@ export function Tree({
                                           permissions,
                                           sandboxBusy,
                                           runtimeAvailable,
+                                          sandbox,
+                                          refreshError !== undefined,
                                         )}
                                         onNavigate={onNavigate}
                                         onToggle={
@@ -353,6 +364,9 @@ export function Tree({
                                                   parentId={workspaceNode}
                                                   level={3}
                                                   label={agentDisplayTitle(agent)}
+                                                  actionTargetLabel={actionLabels?.agents.get(
+                                                    agent.id,
+                                                  )}
                                                   icon={agentSignal(
                                                     agentListAction(status, sandbox, task),
                                                     observation?.label ??

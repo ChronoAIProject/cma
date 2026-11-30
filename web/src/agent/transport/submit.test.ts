@@ -261,6 +261,71 @@ it('retains an unresolved intent across a conflict and repeated receipt misses',
   ).toBe(1);
 });
 
+it('resubmits the original input after a confirmed abort and a receipt miss', async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(admissionConflict('agent_command_admission_aborted'))
+    .mockResolvedValueOnce(Response.json(null))
+    .mockResolvedValueOnce(acceptedResponse());
+  const sdk = createClient({ fetch });
+  const journal = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
+  journal.select(true);
+  const onAccepted = vi.fn();
+  await expect(
+    submitAgentInput(sdk, journal, 'original\nmessage', { onAccepted }),
+  ).rejects.toThrow();
+
+  const reloaded = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
+  expect(await recoverAgentInput(sdk, reloaded, { onAccepted })).toBe(true);
+  const [sent, lookup, retry] = fetch.mock.calls;
+  expect(lookup?.[0]).toBe(`${sent?.[0]}/receipt`);
+  expect(retry?.[0]).toBe(sent?.[0]);
+  expect(retry?.[1]?.body).toBe(sent?.[1]?.body);
+  expect(new Headers(retry?.[1]?.headers).get('idempotency-key')).toBe(
+    new Headers(sent?.[1]?.headers).get('idempotency-key'),
+  );
+  expect(onAccepted).toHaveBeenCalledExactlyOnceWith(receipt);
+});
+
+it('uses an existing receipt in preference to retrying a confirmed abort', async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(admissionConflict('agent_command_admission_aborted'))
+    .mockResolvedValueOnce(retainedReceipt());
+  const sdk = createClient({ fetch });
+  const journal = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
+  journal.select(true);
+  const onAccepted = vi.fn();
+  await expect(submitAgentInput(sdk, journal, 'original', { onAccepted })).rejects.toThrow();
+  expect(await recoverAgentInput(sdk, journal, { onAccepted })).toBe(true);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(onAccepted).toHaveBeenCalledExactlyOnceWith(receipt);
+});
+
+it('only checks receipts after the explicitly retried admission becomes uncertain', async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(admissionConflict('agent_command_admission_aborted'))
+    .mockResolvedValueOnce(Response.json(null))
+    .mockRejectedValueOnce(new TypeError('Connection lost after retry'))
+    .mockResolvedValueOnce(Response.json(null));
+  const sdk = createClient({ fetch });
+  const journal = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
+  journal.select(true);
+  const onAccepted = vi.fn();
+  await expect(submitAgentInput(sdk, journal, 'original', { onAccepted })).rejects.toThrow();
+  await expect(recoverAgentInput(sdk, journal, { onAccepted })).rejects.toThrow();
+  expect(await recoverAgentInput(sdk, journal, { onAccepted })).toBe(false);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/api/v2/agents/agent-one/responses',
+    '/api/v2/agents/agent-one/responses/receipt',
+    '/api/v2/agents/agent-one/responses',
+    '/api/v2/agents/agent-one/responses/receipt',
+  ]);
+  expect(journal.read()).toMatchObject({ input: 'original', state: 'pending' });
+  expect(onAccepted).not.toHaveBeenCalled();
+});
+
 it('does not automatically retry a different conflict or a failure after a receipt', async () => {
   for (const response of [admissionConflict('agent_command_key_conflict'), acceptedResponse()]) {
     sessionStorage.clear();

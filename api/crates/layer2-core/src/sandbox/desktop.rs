@@ -104,6 +104,16 @@ impl DesktopConnection {
     }
 }
 
+pub fn has_desktop(agent: &super::Agent, sandbox: &super::Sandbox) -> bool {
+    !agent.profile.content.isolated_agent
+        && sandbox
+            .profile
+            .content
+            .environment_variables
+            .iter()
+            .any(|variable| variable.name == "CMA_MACHINE_INCLUDED" && variable.value == "1")
+}
+
 impl DesktopService {
     pub fn new(reads: Arc<AgentReadService>, adapter: Arc<dyn SandboxAdapter>) -> Self {
         Self {
@@ -155,14 +165,7 @@ impl DesktopService {
                     | AgentStatus::Working
                     | AgentStatus::WaitingApproval
             )
-            || lineage.agent.profile.content.isolated_agent
-            || !lineage
-                .sandbox
-                .profile
-                .content
-                .environment_variables
-                .iter()
-                .any(|variable| variable.name == "CMA_MACHINE_INCLUDED" && variable.value == "1")
+            || !has_desktop(&lineage.agent, &lineage.sandbox)
         {
             return Err(DesktopError::Unavailable);
         }

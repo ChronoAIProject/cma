@@ -1,0 +1,245 @@
+import '../../test/connectedAccounts';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { AgentSurface } from '../AgentSurface';
+import { useAgentController } from '../controller';
+import { CmaClientProvider } from '../../api/context';
+import { binding, harness, item, json, page } from './controller.fixture';
+import { controlReceipt, observation } from './controls.fixture';
+import { deferred } from './load.test.fixture';
+import { stopStatusText } from './stopPresentation';
+
+const waiting = 'Stop is waiting to retry…';
+const retrying = 'Retrying Stop…';
+const ended = 'Stop could not be confirmed. Automatic retry has ended.';
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+function busy(retryAfter = '1') {
+  const result = json(
+    {
+      error: {
+        type: 'server_error',
+        code: 'response_control_busy',
+        message: 'Busy',
+        param: null,
+      },
+    },
+    503,
+  );
+  result.headers.set('Retry-After', retryAfter);
+  return result;
+}
+
+function fixture(turn = 3) {
+  sessionStorage.clear();
+  const h = harness();
+  const target =
+    turn === 1
+      ? binding
+      : {
+          response_id: 'resp_followup',
+          command_id: 'cmd_followup',
+          turn_sequence: turn,
+        };
+  const prefix =
+    turn === 1
+      ? []
+      : [
+          item(1, { type: 'turn_started', turn_sequence: 1 }, binding),
+          item(2, { type: 'turn_completed', turn_sequence: 1 }),
+        ];
+  h.snapshot.mockImplementation(async () =>
+    json(
+      page([...prefix, item(turn, { type: 'turn_started', turn_sequence: turn }, target)], turn),
+    ),
+  );
+  h.observe.mockImplementation(async (responseId) => json(observation(responseId, turn)));
+  function View() {
+    const controller = useAgentController(h.client, 'agt_1');
+    return (
+      <CmaClientProvider client={h.client}>
+        <AgentSurface
+          agentId="agt_1"
+          controller={controller}
+          detailsOpen={false}
+          onDetailsOpenChange={vi.fn()}
+          onNavigate={vi.fn()}
+        />
+      </CmaClientProvider>
+    );
+  }
+  return { h, target, mount: () => render(<View />) };
+}
+
+function status(text: string) {
+  return screen.queryAllByRole('status').filter((row) => row.textContent?.startsWith(text));
+}
+
+async function clickStop(h: ReturnType<typeof harness>) {
+  await waitFor(() => expect(h.streaming).toBe(true));
+  const stop = await screen.findByRole('button', { name: 'Stop response' });
+  vi.useFakeTimers();
+  await act(async () => fireEvent.click(stop));
+}
+
+function assertSamePost(h: ReturnType<typeof harness>, responseId: string, turn: number) {
+  const posts = h.fetch.mock.calls.filter(
+    ([url, init]) => String(url).endsWith('/controls') && init?.method === 'POST',
+  );
+  expect(posts).toHaveLength(2);
+  const [path, init] = posts[0]!;
+  const [retryPath, retry] = posts[1]!;
+  expect(path).toBe(`/api/v2/agents/agt_1/responses/${responseId}/controls`);
+  expect(retryPath).toBe(path);
+  expect(retry?.body).toBe(init?.body);
+  expect(JSON.parse(String(init?.body))).toMatchObject({
+    turn_sequence: turn,
+    command: { type: 'cancel' },
+  });
+  const key = new Headers(init?.headers).get('Idempotency-Key');
+  expect(key).toBeTruthy();
+  expect(new Headers(retry?.headers).get('Idempotency-Key')).toBe(key);
+}
+
+it('shows each phase of a busy follow-up Stop and offers original-request recovery after exhaustion', async () => {
+  const { h, target, mount } = fixture();
+  const retry = deferred<Response>();
+  h.control.mockResolvedValueOnce(busy()).mockReturnValueOnce(retry.promise);
+  const view = mount();
+  await clickStop(h);
+  expect(status(waiting)).toHaveLength(1);
+  expect(status('Stopping…')).toHaveLength(0);
+  await act(() => vi.advanceTimersByTimeAsync(999));
+  expect(h.control).toHaveBeenCalledOnce();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(status(retrying)).toHaveLength(1);
+  assertSamePost(h, target.response_id, 3);
+  await act(async () => retry.resolve(busy()));
+  expect(status(ended)).toHaveLength(1);
+  expect(status(ended)[0]).toHaveTextContent('The reply is still running.');
+  expect(status('Working')).toHaveLength(0);
+  expect(status('Checking Stop request…')).toHaveLength(0);
+  expect(screen.queryByRole('button', { name: 'Check status' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Recover pending request' })).toBeEnabled();
+  expect(screen.getByText('Recovery may resend the original Stop request.')).toBeVisible();
+  expect(screen.queryByText('We can’t confirm this response action')).not.toBeInTheDocument();
+  expect(screen.queryByText(/CMA had a problem/)).not.toBeInTheDocument();
+  expect(h.command).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(h.control).toHaveBeenCalledTimes(2);
+  view.unmount();
+});
+
+it.each([1, 3])(
+  'hands a busy turn %i to durable Stop presentation after admission',
+  async (turn) => {
+    const { h, target, mount } = fixture(turn);
+    h.control.mockResolvedValueOnce(busy());
+    const view = mount();
+    await clickStop(h);
+    expect(status(waiting)).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    assertSamePost(h, target.response_id, turn);
+    expect(status(waiting)).toHaveLength(0);
+    expect(status(retrying)).toHaveLength(0);
+    expect(status('Stopping…')).toHaveLength(1);
+    expect(
+      screen.queryByRole('button', { name: 'Recover pending request' }),
+    ).not.toBeInTheDocument();
+    await act(async () => h.durable(turn + 1, { type: 'turn_cancelled', turn_sequence: turn }));
+    expect(
+      screen
+        .getAllByRole('status')
+        .filter((row) => row.textContent?.includes('Response interrupted')),
+    ).toHaveLength(1);
+    expect(status(ended)).toHaveLength(0);
+    expect(h.control).toHaveBeenCalledTimes(2);
+    view.unmount();
+  },
+);
+
+it('reports ended when Retry-After exceeds the deadline and restores only uncertainty on remount', async () => {
+  const { h, mount } = fixture();
+  h.control.mockResolvedValueOnce(busy('60'));
+  const first = mount();
+  await clickStop(h);
+  expect(status(waiting)).toHaveLength(0);
+  expect(status(ended)).toHaveLength(1);
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(h.control).toHaveBeenCalledOnce();
+  first.unmount();
+  const second = mount();
+  await act(async () => {});
+  expect(status(ended)).toHaveLength(0);
+  expect(status('Stop could not be confirmed. The reply is still running.')).toHaveLength(1);
+  expect(h.control).toHaveBeenCalledOnce();
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Recover pending request' })),
+  );
+  assertSamePost(h, 'resp_followup', 3);
+  expect(status('Stopping…')).toHaveLength(1);
+  second.unmount();
+});
+
+it.each(['admission', 'another busy'] as const)(
+  'drops an old Stop stage before %s returns after normal completion',
+  async (result) => {
+    const { h, mount } = fixture(1);
+    const retry = deferred<Response>();
+    h.control.mockResolvedValueOnce(busy()).mockReturnValueOnce(retry.promise);
+    const view = mount();
+    await clickStop(h);
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(status(retrying)).toHaveLength(1);
+    await act(async () => {
+      h.durable(2, { type: 'turn_completed', turn_sequence: 1 });
+      h.durable(
+        3,
+        { type: 'turn_started', turn_sequence: 3 },
+        {
+          response_id: 'resp_followup',
+          command_id: 'cmd_followup',
+          turn_sequence: 3,
+        },
+      );
+    });
+    expect(status(retrying)).toHaveLength(0);
+    expect(status('Stopping…')).toHaveLength(0);
+    const admitted = json(
+      controlReceipt(binding.response_id, JSON.parse(String(h.control.mock.calls[1]![1]?.body))),
+      202,
+    );
+    await act(async () => retry.resolve(result === 'admission' ? admitted : busy()));
+    expect(status(ended)).toHaveLength(0);
+    expect(status('Stopping…')).toHaveLength(0);
+    expect(screen.queryByText(/^Response interrupted/)).not.toBeInTheDocument();
+    assertSamePost(h, binding.response_id, 1);
+    view.unmount();
+  },
+);
+
+it('rechecks identity during backoff before attempting the original POST again', async () => {
+  const { h, mount } = fixture();
+  h.control.mockResolvedValueOnce(busy());
+  const view = mount();
+  await clickStop(h);
+  expect(status(waiting)).toHaveLength(1);
+  h.currentUser.mockResolvedValue('other-account');
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(status(waiting)).toHaveLength(0);
+  expect(status(retrying)).toHaveLength(0);
+  expect(status(ended)).toHaveLength(0);
+  expect(h.control).toHaveBeenCalledOnce();
+  expect(screen.getByText(/Your sign-in changed/)).toBeVisible();
+  view.unmount();
+});
+
+it('qualifies the outcome when the current reply observation cannot be confirmed', () => {
+  expect(stopStatusText({ phase: 'needs-recovery', automaticRetryEnded: true }, false)).toBe(
+    'Stop could not be confirmed. Automatic retry has ended. The current reply status is unconfirmed.',
+  );
+});

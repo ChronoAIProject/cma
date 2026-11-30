@@ -21,6 +21,9 @@ export function conversationFromTranscript(transcript: AgentTranscript): Convers
         id,
         runId: String(turn.turnSequence),
         role: message.role,
+        ...(message.role === 'user' && message.commandId !== undefined
+          ? { commandId: message.commandId }
+          : {}),
         content: message.content,
         status: message.role === 'user' ? 'complete' : messageStatus(turn.outcome),
         at: message.appendedAt,
