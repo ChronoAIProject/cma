@@ -61,3 +61,15 @@ pub(crate) struct ControlPlaneComposition {
     pub native_prepared: crate::sandbox::native_prepared::NativePreparedWorker,
     pub agent_access_worker: crate::agent_access_worker::AgentAccessWorker,
 }
+
+impl ControlPlaneComposition {
+    /// Give the outbox the same stop signal and joined shutdown as the other execution workers.
+    #[allow(dead_code)] // E1 calls this when D4's concrete worker is available.
+    pub(crate) fn register_outbox_worker(
+        shutdown: &mut crate::shutdown::ShutdownCoordinator,
+        spawn: impl FnOnce(tokio::sync::watch::Receiver<bool>) -> tokio::task::JoinHandle<()>,
+    ) {
+        let handle = spawn(shutdown.subscribe());
+        shutdown.push("outbox", handle);
+    }
+}
