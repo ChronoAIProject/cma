@@ -15,7 +15,7 @@ use super::agent_log_integrity::{
 pub(super) use super::agent_log_integrity::{
     scan_complete_log_with_session, scan_complete_log_with_snapshot_session,
 };
-use super::agent_log_reads::{read_window, Window};
+use super::agent_log_reads::{read_window, snapshot_session, Window};
 use super::agent_log_segment_reads::transcript_page;
 use super::agent_log_segments::capture::CaptureMode;
 use super::agents::read_agent;
@@ -393,6 +393,14 @@ impl AgentLogStore for MongoSandboxStore {
             .map(Some)
     }
 
+    async fn agent_bound_log_prefix(
+        &self,
+        agent: &layer2_core::sandbox::Agent,
+        binding: &layer2_core::sandbox::agent_io::CommandOutputBinding,
+    ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+        super::agent_log_reads::read_bound_prefix(self, agent, binding).await
+    }
+
     async fn agent_log_prefix(
         &self,
         agent_id: &AgentId,
@@ -478,17 +486,6 @@ impl AgentLogStore for MongoSandboxStore {
     ) -> Result<layer2_core::sandbox::AgentReplyPreview, SandboxStoreError> {
         super::agent_log_segment_reads::reply_preview::read(self, agent).await
     }
-}
-
-async fn snapshot_session(
-    store: &MongoSandboxStore,
-) -> Result<mongodb::ClientSession, SandboxStoreError> {
-    store
-        .client
-        .start_session()
-        .snapshot(true)
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
 }
 
 #[cfg(test)]

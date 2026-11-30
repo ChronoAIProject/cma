@@ -1,17 +1,21 @@
-//! Discover unused definitions without granting provider deletion authority.
+//! Discover unused definitions and retire them under explicit mutation authority.
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use layer2_core::StoreError;
 use layer3_adapter::{
-    agent_sandbox::{NativePoolBinding, NativePoolControl, NativePoolRetirement},
-    AdapterError, SandboxAdapter,
+    agent_sandbox::{
+        ColdPoolMutationGuard, NativePoolBinding, NativePoolControl, NativePoolRetirement,
+    },
+    AdapterError, HomeVolumeScope, SandboxAdapter,
 };
 use tokio::{sync::watch, task::JoinHandle, time::MissedTickBehavior};
 
 use super::{NativeWarmPools, RELEASE_SETTLE};
 use crate::{
     config::runtime_canary::Catalog,
-    store::native_cold_pool_retirements::{MongoColdPoolRetirements, Phase, SweepLease},
+    store::native_cold_pool_retirements::{
+        MongoColdPoolRetirements, MutationMode, Phase, SweepLease,
+    },
 };
 
 const INTERVAL: Duration = Duration::from_secs(300);
@@ -22,9 +26,35 @@ const RETIREMENT_BATCH: i64 = 2;
 pub(super) struct Worker {
     store: MongoColdPoolRetirements,
     canaries: Catalog,
-    // Deployments may supply retirement authority after all provider writers
-    // participate in the allocation barrier and predecessor requests settle.
-    provider_mutations: bool,
+    mutation_scope: Option<HomeVolumeScope>,
+}
+
+struct MutationGuard<'a> {
+    worker: &'a Worker,
+    lease: &'a SweepLease,
+}
+
+#[async_trait::async_trait]
+impl ColdPoolMutationGuard for MutationGuard<'_> {
+    async fn allows(&self, binding: &NativePoolBinding) -> layer3_adapter::Result<bool> {
+        let unavailable =
+            |_| AdapterError::Unavailable("cold pool mutation authority is unavailable".into());
+        if !self
+            .worker
+            .store
+            .current(self.lease)
+            .await
+            .map_err(unavailable)?
+        {
+            return Ok(false);
+        }
+        Ok(self
+            .worker
+            .mutation_mode()
+            .await
+            .map_err(unavailable)?
+            .allows(binding))
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -46,11 +76,12 @@ impl NativeWarmPools {
         mut self: Arc<Self>,
         store: MongoColdPoolRetirements,
         canaries: Catalog,
+        mutation_scope: Option<HomeVolumeScope>,
     ) -> Arc<Self> {
         Arc::make_mut(&mut self).cold_retirements = Some(Arc::new(Worker {
             store,
             canaries,
-            provider_mutations: false,
+            mutation_scope,
         }));
         self
     }
@@ -66,6 +97,10 @@ impl NativeWarmPools {
 }
 
 impl Worker {
+    async fn mutation_mode(&self) -> Result<MutationMode, StoreError> {
+        self.store.mutation_mode(self.mutation_scope.as_ref()).await
+    }
+
     fn spawn(
         self: Arc<Self>,
         adapter: Arc<dyn SandboxAdapter>,
@@ -98,12 +133,11 @@ impl Worker {
             return Ok(());
         };
 
+        let mode = self.mutation_mode().await?;
         let mut started = 0;
-        if self.provider_mutations {
-            for binding in self.store.due(&lease, RETIREMENT_BATCH).await? {
-                self.retire(provider, &lease, &binding).await?;
-                started += 1;
-            }
+        for binding in self.store.due(&lease, RETIREMENT_BATCH, &mode).await? {
+            self.retire(provider, &lease, &binding).await?;
+            started += 1;
         }
         let mut inventory = provider.inventory().await?;
         inventory.sort_unstable_by(|left, right| left.binding.name.cmp(&right.binding.name));
@@ -140,7 +174,7 @@ impl Worker {
             };
             let reason = match disposition {
                 Disposition::Eligible => {
-                    if self.provider_mutations && started < RETIREMENT_BATCH {
+                    if mode.allows(binding) && started < RETIREMENT_BATCH {
                         self.retire(provider, &lease, binding).await?;
                         started += 1;
                     }
@@ -158,7 +192,7 @@ impl Worker {
         self.store.advance(&lease, after).await?;
         tracing::info!(
             ?counts,
-            discovery_only = !self.provider_mutations,
+            discovery_only = mode == (MutationMode::Discovery {}),
             "classified native cold pool definitions"
         );
         Ok(())
@@ -204,7 +238,11 @@ impl Worker {
         lease: &SweepLease,
         binding: &NativePoolBinding,
     ) -> Result<(), SweepError> {
-        if !self.provider_mutations {
+        let guard = MutationGuard {
+            worker: self,
+            lease,
+        };
+        if !guard.allows(binding).await? {
             return Ok(());
         }
         let Some(mut row) = self.store.claim_retirement(lease, binding).await? else {
@@ -216,7 +254,7 @@ impl Worker {
             if !eligible
                 || !self.store.current(lease).await?
                 || !provider
-                    .begin_cold_retirement(binding, created_before(lease))
+                    .begin_cold_retirement(binding, created_before(lease), &guard)
                     .await?
             {
                 self.store.record(&row, Phase::Marking, true).await?;
@@ -233,7 +271,7 @@ impl Worker {
             self.store.record(&row, Phase::Removing, true).await?;
             return Ok(());
         }
-        let outcome = provider.retire_cold_pool_outcome(binding).await?;
+        let outcome = provider.retire_cold_pool_outcome(binding, &guard).await?;
         if outcome == NativePoolRetirement::Removed {
             if self.store.record(&row, Phase::Complete, false).await? {
                 tracing::info!(config_sha256 = %binding.config_sha256,

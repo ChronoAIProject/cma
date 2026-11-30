@@ -7,22 +7,37 @@ use layer2_core::sandbox::AgentStopReason;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn retirement_with_capture_stops_a_starting_agent_before_conversation_open() {
-    starting_agent_before_conversation_open(false, false).await;
+    starting_agent_before_conversation_open(false, OpenState::Unattempted).await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn segmented_retirement_with_capture_stops_a_starting_agent_before_conversation_open() {
-    starting_agent_before_conversation_open(true, false).await;
+    starting_agent_before_conversation_open(true, OpenState::Unattempted).await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
-async fn retirement_keeps_starting_agent_with_unsettled_open_debt() {
-    starting_agent_before_conversation_open(false, true).await;
+async fn retirement_refuses_a_starting_agent_with_a_mismatched_open_digest() {
+    starting_agent_before_conversation_open(false, OpenState::MismatchedDigest).await;
 }
 
-async fn starting_agent_before_conversation_open(segmented: bool, open_debt: bool) {
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn workspace_removal_and_retirement_settle_after_a_lost_first_open_reply() {
+    for segmented in [false, true] {
+        starting_agent_before_conversation_open(segmented, OpenState::LostReply).await;
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpenState {
+    Unattempted,
+    MismatchedDigest,
+    LostReply,
+}
+
+async fn starting_agent_before_conversation_open(segmented: bool, open: OpenState) {
     use axum::{
         body::Body,
         http::{Request, StatusCode},
@@ -81,6 +96,11 @@ async fn starting_agent_before_conversation_open(segmented: bool, open_debt: boo
     workspace.profile.digest =
         layer2_core::profiles::content_digest(&workspace.profile.content).unwrap();
     base.create_workspace(workspace.clone()).await.unwrap();
+    let mut child_config =
+        AgentWorkerConfig::new("child-owner", "test").with_ownership(Some(coordinator.clone()));
+    child_config.retry_delay = Duration::from_secs(1);
+    let child_worker =
+        composed::configured_child_worker(&fixture, owned.clone(), delivery.clone(), child_config);
     let at = rfc3339_at(SystemTime::now());
     let admission = AgentAdmission {
         binding: None,
@@ -97,7 +117,7 @@ async fn starting_agent_before_conversation_open(segmented: bool, open_debt: boo
         creation_key: format!("workspace-profile:{}:0", workspace.id),
         event_at: at.clone(),
     };
-    let child = if segmented {
+    let child = if segmented || open == OpenState::LostReply {
         base.admit_agent(admission)
             .await
             .unwrap()
@@ -108,7 +128,7 @@ async fn starting_agent_before_conversation_open(segmented: bool, open_debt: boo
         let creation = admission.materialize(&workspace).unwrap();
         let mut child = creation.agent;
         child.conversation.last_seq = 0;
-        if open_debt {
+        if open == OpenState::MismatchedDigest {
             child.work.cleanup_debt.push(AgentCleanupDebt {
                 step: AgentWorkStep::OpenConversation,
                 operation_id: AgentProcessAction::Open.operation_id(child.id.as_str(), 1),
@@ -123,7 +143,10 @@ async fn starting_agent_before_conversation_open(segmented: bool, open_debt: boo
     assert_eq!(child.work.step, AgentWorkStep::AddWorktree);
     assert!(child.conversation.runtime_generation.is_none());
     assert!(child.work.receipts.is_empty());
-    assert_eq!(child.work.cleanup_debt.is_empty(), !open_debt);
+    assert_eq!(
+        child.work.cleanup_debt.is_empty(),
+        open != OpenState::MismatchedDigest
+    );
     assert!(!child.has_no_runtime_effects());
     if segmented {
         crate::store::skill_result_test_support::enable_segments(&base, &child).await;
@@ -142,9 +165,77 @@ async fn starting_agent_before_conversation_open(segmented: bool, open_debt: boo
         .unwrap();
     }
 
+    let workspace_worker = if open == OpenState::LostReply {
+        use crate::sandbox::workspace_worker::{
+            WorkspaceWorker, WorkspaceWorkerConfig, WorkspaceWorkerDependencies,
+        };
+        use layer2_core::sandbox::store::WorkspaceAdmissionStore as _;
+
+        for _ in 0..2 {
+            assert!(run_child_due(&child_worker, &child.id).await.unwrap());
+        }
+        let starting = owned.get_agent(&child.id).await.unwrap().unwrap();
+        assert_eq!(starting.work.step, AgentWorkStep::OpenConversation);
+        fixture
+            .harness
+            .backend
+            .lose_next_response(WireOperation::OpenAgent);
+        assert!(run_child_due(&child_worker, &child.id).await.unwrap());
+        let uncertain = owned.get_agent(&child.id).await.unwrap().unwrap();
+        assert_eq!(uncertain.status, AgentStatus::Starting);
+        assert_eq!(uncertain.work.step, AgentWorkStep::OpenConversation);
+        assert!(uncertain.conversation.conversation_id.is_none());
+        assert!(uncertain.conversation.runtime_generation.is_none());
+        let [debt] = &uncertain.work.cleanup_debt[..] else {
+            panic!("expected exact durable initial Open debt");
+        };
+        assert_eq!(debt.step, AgentWorkStep::OpenConversation);
+        assert!(fixture
+            .backend
+            .snapshot()
+            .await
+            .agents
+            .values()
+            .any(|launch| {
+                launch.operation_id == debt.operation_id
+                    && launch.request_sha256 == debt.request_sha256
+            }));
+        let now = SystemTime::now();
+        let removing = base
+            .begin_workspace_removal(&workspace.id, &workspace.owner, rfc3339_at(now))
+            .await
+            .unwrap();
+        assert_eq!(
+            removing.status,
+            layer2_core::sandbox::WorkspaceStatus::Removing
+        );
+        let worker = WorkspaceWorker::new(
+            WorkspaceWorkerDependencies {
+                store: base.clone(),
+                adapter: fixture.harness.adapter.clone(),
+            },
+            WorkspaceWorkerConfig::new("workspace-removal", "test"),
+        );
+        assert!(worker.run_one(&workspace.id, now).await.unwrap());
+        let stopping = base.get_agent(&child.id).await.unwrap().unwrap();
+        assert_eq!(stopping.requested_stop_reason, Some(AgentStopReason::Owner));
+        assert_eq!(stopping.work.step, AgentWorkStep::FenceInteraction);
+        // Observe the normal receipt-backed Close against the local Runtime fixture.
+        *fixture.backend.close_transport.lock().unwrap() = None;
+        fixture
+            .harness
+            .backend
+            .lose_next_response(WireOperation::CloseAgent);
+        Some(worker)
+    } else {
+        None
+    };
+
     let mut parent = base.get_sandbox(&parent.id).await.unwrap().unwrap();
     let parent_revision = parent.revision;
-    parent.begin_retirement(at).unwrap();
+    parent
+        .begin_retirement(rfc3339_at(SystemTime::now()))
+        .unwrap();
     base.save_sandbox(parent_revision, parent.clone())
         .await
         .unwrap();
@@ -154,12 +245,6 @@ async fn starting_agent_before_conversation_open(segmented: bool, open_debt: boo
     let pending = base.get_sandbox(&parent.id).await.unwrap().unwrap();
     assert_eq!(pending.work.step, SandboxWorkStep::StopAgents);
     assert_eq!(pending.runtime, parent.runtime);
-    let child_worker = composed::child_worker(
-        &fixture,
-        owned.clone(),
-        coordinator.clone(),
-        delivery.clone(),
-    );
     assert!(run_child_due(&child_worker, &child.id).await.unwrap());
     let closing = owned.get_agent(&child.id).await.unwrap().unwrap();
     assert_eq!(closing.status, AgentStatus::Starting);
@@ -167,8 +252,29 @@ async fn starting_agent_before_conversation_open(segmented: bool, open_debt: boo
     crate::store::skill_result_test_support::assert_format(&owned, &child.id, segmented).await;
     assert_eq!(
         closing.requested_stop_reason,
-        Some(AgentStopReason::SandboxRetired)
+        Some(if workspace_worker.is_some() {
+            AgentStopReason::Owner
+        } else {
+            AgentStopReason::SandboxRetired
+        })
     );
+    if let Some(workspace_worker) = workspace_worker {
+        verify_workspace_retirement_overlap(
+            &fixture,
+            &base,
+            &owned,
+            &child_worker,
+            &parent_worker,
+            &workspace_worker,
+            &closing,
+        )
+        .await;
+        assert!(close_exchanges.lock().unwrap().is_empty());
+        server.abort();
+        delivery.tasks.drain(Duration::from_secs(1)).await.unwrap();
+        client.database(&name).drop().await.unwrap();
+        return;
+    }
 
     assert_eq!(
         base.schedule_agent_stop(AgentStopRequest {
@@ -213,7 +319,7 @@ async fn starting_agent_before_conversation_open(segmented: bool, open_debt: boo
 
     let close_result = run_child_due(&child_worker, &child.id).await;
     let after_close = owned.get_agent(&child.id).await.unwrap().unwrap();
-    if open_debt {
+    if open == OpenState::MismatchedDigest {
         assert_eq!(after_close.work.step, AgentWorkStep::CloseProcess);
         assert_eq!(after_close.work.cleanup_debt, closing.work.cleanup_debt);
         assert!(after_close.work.receipts.is_empty());
@@ -286,4 +392,114 @@ async fn starting_agent_before_conversation_open(segmented: bool, open_debt: boo
     server.abort();
     delivery.tasks.drain(Duration::from_secs(1)).await.unwrap();
     client.database(&name).drop().await.unwrap();
+}
+
+async fn verify_workspace_retirement_overlap(
+    fixture: &super::super::super::Fixture,
+    base: &MongoSandboxStore,
+    owned: &MongoSandboxStore,
+    child_worker: &AgentWorker,
+    parent_worker: &SandboxWorker,
+    workspace_worker: &crate::sandbox::workspace_worker::WorkspaceWorker,
+    closing: &Agent,
+) {
+    use layer2_core::sandbox::store::WorktreeStore;
+    use layer2_core::sandbox::{WorkspaceStatus, WorktreeStatus};
+    use layer3_adapter::wire::RequestFrame;
+
+    let close_request = closing.close_process_request().unwrap();
+    assert!(run_child_due(child_worker, &closing.id).await.unwrap());
+    let uncertain = owned.get_agent(&closing.id).await.unwrap().unwrap();
+    assert_eq!(uncertain.status, AgentStatus::Starting);
+    assert_eq!(uncertain.work.step, AgentWorkStep::CloseProcess);
+    assert_eq!(uncertain.work.cleanup_debt, closing.work.cleanup_debt);
+    assert_eq!(
+        uncertain.requested_stop_reason,
+        Some(AgentStopReason::Owner)
+    );
+
+    assert!(run_child_due(child_worker, &closing.id).await.unwrap());
+    let confirmed = owned.get_agent(&closing.id).await.unwrap().unwrap();
+    assert_eq!(confirmed.work.step, AgentWorkStep::PublishStopped);
+    assert!(confirmed.work.cleanup_debt.is_empty());
+    assert!(confirmed.work.receipts.iter().any(|receipt| {
+        receipt.step == AgentWorkStep::CloseProcess
+            && receipt.operation_id == close_request.operation_id
+            && receipt.request_sha256 == close_request.request_sha256
+    }));
+    let requests = fixture.harness.backend.requests().await;
+    let attempts = requests
+        .iter()
+        .filter_map(|(_, request)| match request {
+            RequestFrame::CloseAgent(frame) if frame.request.agent_id == close_request.agent_id => {
+                assert_eq!(frame.request, close_request);
+                Some(frame.authority_fence)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(attempts.len(), 2);
+    assert!(attempts[1] > attempts[0]);
+
+    assert!(run_child_due(child_worker, &closing.id).await.unwrap());
+    let stopped = owned.get_agent(&closing.id).await.unwrap().unwrap();
+    assert_eq!(stopped.status, AgentStatus::Stopped);
+    assert_eq!(stopped.stop_reason, Some(AgentStopReason::Owner));
+    let worktree = base
+        .get_worktree(&closing.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(worktree.status, WorktreeStatus::Failed);
+    for _ in 0..8 {
+        if base
+            .get_sandbox(&closing.sandbox_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status
+            == SandboxStatus::Retired
+        {
+            break;
+        }
+        composed::run_due(parent_worker, &closing.sandbox_id).await;
+    }
+    let sandbox = base
+        .get_sandbox(&closing.sandbox_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(sandbox.status, SandboxStatus::Retired);
+    assert!(sandbox.runtime.is_none());
+
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let now = SystemTime::now();
+            workspace_worker
+                .run_one(&closing.workspace_id, now)
+                .await
+                .unwrap();
+            child_worker.run_one(&closing.id, now).await.unwrap();
+            let workspace = base
+                .get_workspace(&closing.workspace_id)
+                .await
+                .unwrap()
+                .unwrap();
+            if workspace.status == WorkspaceStatus::Removed {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("Workspace removal settles after its Agent and Sandbox");
+    let deleted = owned.get_agent(&closing.id).await.unwrap().unwrap();
+    assert_eq!(deleted.status, AgentStatus::Deleted);
+    assert_eq!(deleted.stop_reason, Some(AgentStopReason::Owner));
+    let worktree = base
+        .get_worktree(&closing.worktree_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(worktree.status, WorktreeStatus::Removed);
 }

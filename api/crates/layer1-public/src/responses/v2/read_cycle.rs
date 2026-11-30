@@ -114,6 +114,9 @@ impl From<AgentResponseObservationError> for ReadFailure {
     fn from(value: AgentResponseObservationError) -> Self {
         match value {
             AgentResponseObservationError::Authorization(error) => Self::Header(error),
+            AgentResponseObservationError::Source(AgentReadError::CommandOutputMismatch) => {
+                Self::ReviewRequired
+            }
             AgentResponseObservationError::Source(error) => Self::Source(error),
             AgentResponseObservationError::Release(error) => Self::Release(error),
             AgentResponseObservationError::SourceAndRelease { source, release } => {

@@ -1,6 +1,9 @@
 use super::{error, read_cycle::ReadFailure, ResponsesV2State};
 use axum::{http::StatusCode, response::Response};
-use layer2_core::sandbox::{agent_io::CommandReceiptView, AgentEventStreamAuthorization};
+use layer2_core::sandbox::{
+    agent_io::{CommandOutputBinding, CommandReceiptView},
+    AgentEventStreamAuthorization,
+};
 
 pub(super) const CODE: &str = "response_review_required";
 pub(super) const MESSAGE: &str =
@@ -14,16 +17,26 @@ pub(super) async fn check(
     state: &ResponsesV2State,
     authorization: &AgentEventStreamAuthorization,
     receipt: &CommandReceiptView,
-    verify_source: bool,
 ) -> Result<(), ReadFailure> {
-    if state
-        .commands
-        .response_requires_review(authorization, receipt, verify_source)
+    check_with_preflight(state, authorization, receipt, false)
         .await
-        .map_err(ReadFailure::Command)?
-    {
+        .map(|_| ())
+}
+
+pub(super) async fn check_with_preflight(
+    state: &ResponsesV2State,
+    authorization: &AgentEventStreamAuthorization,
+    receipt: &CommandReceiptView,
+    preflight: bool,
+) -> Result<Option<CommandOutputBinding>, ReadFailure> {
+    let (review_required, binding) = state
+        .commands
+        .response_read_disposition(authorization, receipt, preflight)
+        .await
+        .map_err(ReadFailure::Command)?;
+    if review_required {
         Err(ReadFailure::ReviewRequired)
     } else {
-        Ok(())
+        Ok(binding)
     }
 }

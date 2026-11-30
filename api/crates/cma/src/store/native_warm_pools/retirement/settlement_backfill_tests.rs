@@ -261,7 +261,7 @@ pub(super) async fn assert_settlement_marker_and_backfill(
         scan_with_backfill_limit(store, old, image, false, 1)
             .await
             .unwrap(),
-        RetirementScan::Ready(_)
+        RetirementScan::Ready { .. }
     ));
     let after_one = count_marked(&[
         legacy_p1_id.clone(),
@@ -280,7 +280,7 @@ pub(super) async fn assert_settlement_marker_and_backfill(
             scan_with_backfill_limit(store, old, image, false, 1)
                 .await
                 .unwrap(),
-            RetirementScan::Ready(_)
+            RetirementScan::Ready { .. }
         ));
     }
     for id in [&legacy_p1_id, &legacy_p2_id, &fresh_ids[0], &fresh_ids[1]] {
@@ -332,7 +332,7 @@ pub(super) async fn assert_settlement_marker_and_backfill(
             scan_with_backfill_limit(store, old, image, false, 1)
                 .await
                 .unwrap(),
-            RetirementScan::Ready(_)
+            RetirementScan::Ready { .. }
         ));
     }
     for id in [&legacy_w1_id, &legacy_w2_id] {

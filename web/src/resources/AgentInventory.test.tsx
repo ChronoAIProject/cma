@@ -3,7 +3,10 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import { AgentInventory } from './AgentInventory';
+import { AgentInventoryRefreshProvider } from './AgentInventoryRefresh';
+import { SharedAgentNavigation } from './SharedAgentNavigation';
 import { chooseOption } from '../test/select';
+import { WIRE_AGENT } from '../test/rest';
 
 const access = {
   owner: { kind: 'person', is_current_person: true },
@@ -21,6 +24,64 @@ const row = {
   creation_origin: 'manual',
   channel_usage: { active: true, has_history: true, first_used_at: null, last_used_at: null },
 };
+
+it('retries both Shared Agent queries from the inventory error and leaves other scopes alone', async () => {
+  let available = false;
+  const reads: URLSearchParams[] = [];
+  const client = createClient({
+    baseUrl: 'https://fixture.invalid',
+    fetch: async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.startsWith('/api/v1/resource-access/agent/'))
+        return Response.json({ ...access, owner: { kind: 'person', is_current_person: false } });
+      if (url.pathname.endsWith('/organizations')) return Response.json({ items: [] });
+      if (url.pathname.endsWith(`/agents/${row.agent_id}`))
+        return Response.json({ ...WIRE_AGENT, id: row.agent_id, title: row.title });
+      if (!url.pathname.endsWith('/agents/provenance'))
+        throw new Error(`Unexpected fixture request ${url.pathname}`);
+      reads.push(url.searchParams);
+      return available
+        ? Response.json({ items: [{ ...row, status: 'ready' }] })
+        : Response.json({ code: 'unavailable' }, { status: 503 });
+    },
+  });
+  const onNavigate = vi.fn();
+  render(
+    <AgentInventoryRefreshProvider>
+      <div aria-label="Shared navigation" role="region">
+        <SharedAgentNavigation client={client} statusFilter="not_started" onNavigate={onNavigate} />
+      </div>
+      <div aria-label="Organization navigation" role="region">
+        <SharedAgentNavigation
+          client={client}
+          shared={false}
+          organization="shared"
+          onNavigate={onNavigate}
+        />
+      </div>
+      <AgentInventory client={client} shared onNavigate={onNavigate} />
+    </AgentInventoryRefreshProvider>,
+  );
+  const inventory = within(screen.getByRole('region', { name: /^Agents$/ }));
+  const sidebar = within(screen.getByRole('region', { name: 'Shared navigation' }));
+  const organization = within(screen.getByRole('region', { name: 'Organization navigation' }));
+  const error = await inventory.findByRole('alert');
+  await sidebar.findByRole('alert');
+  await organization.findByRole('alert');
+
+  reads.length = 0;
+  available = true;
+  await userEvent.setup().click(within(error).getByRole('button', { name: 'Try again' }));
+  await inventory.findByRole('link', { name: row.title });
+  await sidebar.findByRole('treeitem', { name: new RegExp(row.title) });
+  expect(inventory.queryByRole('alert')).not.toBeInTheDocument();
+  expect(sidebar.queryByRole('alert')).not.toBeInTheDocument();
+  expect(organization.getByRole('alert')).toBeInTheDocument();
+  expect(reads.map((query) => query.get('shared'))).toEqual(['true', 'true']);
+  expect(reads.map((query) => query.get('task_status'))).toEqual(
+    expect.arrayContaining(['not_started', null]),
+  );
+});
 
 it('continues through an empty filtered page, preserves the filter, and opens a retained Agent', async () => {
   const queries: URLSearchParams[] = [];

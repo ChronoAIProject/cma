@@ -164,6 +164,18 @@ impl AgentOutputReader for LiveReader {
     fn metadata(&self) -> &AgentOutputMetadata {
         &self.data.metadata
     }
+    async fn verify_command(
+        &mut self,
+        binding: &layer2_core::sandbox::agent_io::CommandOutputBinding,
+    ) -> Result<(), SandboxStoreError> {
+        // These fixtures synthesize a command binding for the existing turn.
+        assert_eq!(self.data.metadata.agent_id, binding.agent_id);
+        assert_eq!(
+            self.data.metadata.index.as_ref().unwrap().turn_sequence,
+            binding.turn_sequence
+        );
+        Ok(())
+    }
     async fn changes(
         &mut self,
         from: u64,
