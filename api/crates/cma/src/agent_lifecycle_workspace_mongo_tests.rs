@@ -286,7 +286,7 @@ async fn contextual_facade_restarts_one_agent_without_new_parents_and_rechecks_a
     );
     let restarted = fixture::facade(
         store.clone(),
-        reopened_profiles,
+        reopened_profiles.clone(),
         reopened_operations.clone(),
     );
     let _slots = restarted
@@ -412,6 +412,9 @@ async fn contextual_facade_restarts_one_agent_without_new_parents_and_rechecks_a
         .save_workspace(revision, foreign_workspace.clone())
         .await
         .unwrap();
+    let app =
+        fixture::creation_routes(&db, store.clone(), reopened_profiles, restarted.clone()).await;
+    fixture::assert_forbidden_creation_replay(app, &request, "original").await;
     assert!(matches!(
         restarted
             .provision(&owner.caller, work(&recorded, true))
