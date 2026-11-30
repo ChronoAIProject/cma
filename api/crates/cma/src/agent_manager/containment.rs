@@ -71,14 +71,17 @@ impl AgentManager {
         let owned = self.coordinator.owned().await;
         self.containment_times.lock().unwrap().retain(&owned);
         let pending = self.coordinator.cancelled_receivers().await;
-        let cleanup = stream::iter(pending).for_each_concurrent(4, |authority| async move {
-            self.registry.detach_owner(&authority.token);
-            match self.coordinator.retirement_background(&authority).await {
-                Ok(Some(_)) => self.containment_times.lock().unwrap().remove(&authority),
-                Ok(None) => {}
-                Err(error) => authority.log_retirement_pending(&error),
-            }
-        });
+        let cleanup = stream::iter(pending)
+            .map(|authority| async move {
+                self.registry.detach_owner(&authority.token);
+                match self.coordinator.retirement_background(&authority).await {
+                    Ok(Some(_)) => self.containment_times.lock().unwrap().remove(&authority),
+                    Ok(None) => {}
+                    Err(error) => authority.log_retirement_pending(&error),
+                }
+            })
+            .buffer_unordered(4)
+            .collect::<()>();
         let discovery = async {
             let count = owned.len();
             let start = self.retired_cursor.fetch_add(4, Ordering::Relaxed) % count.max(1);
@@ -96,7 +99,7 @@ impl AgentManager {
                         .map(|authority| (authority, RetirementIntent::Cooperative)),
                 );
             stream::iter(inspections)
-                .for_each_concurrent(4, |(authority, intent)| async move {
+                .map(|(authority, intent)| async move {
                     if !authority.is_current() {
                         return;
                     }
@@ -138,6 +141,8 @@ impl AgentManager {
                         };
                     }
                 })
+                .buffer_unordered(4)
+                .collect::<()>()
                 .await;
         };
         let (_, _, acquisitions) =
