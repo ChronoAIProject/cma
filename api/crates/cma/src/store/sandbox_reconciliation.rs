@@ -32,6 +32,32 @@ mod reconciliation;
 mod telemetry;
 mod transaction;
 
+pub(super) const RUNTIME_LOSS_IMAGE: &str = "runtime_loss_image";
+
+pub(super) async fn runtime_loss_image(
+    store: &MongoSandboxStore,
+    sandbox: &Sandbox,
+) -> Result<Option<String>, SandboxStoreError> {
+    let Some(operation) = &sandbox.lifecycle.operation else {
+        return Ok(None);
+    };
+    let row = store.sandboxes.find_one(doc! {
+            "_id": sandbox.id.as_str(),
+            "revision": super::sandbox_mongo::signed(sandbox.revision, "runtime-loss Sandbox revision").map_err(|_| SandboxStoreError::Conflict)?,
+        })
+        .projection(doc! {RUNTIME_LOSS_IMAGE: 1})
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        .ok_or(SandboxStoreError::Conflict)?;
+    let Some(evidence) = row.get_document(RUNTIME_LOSS_IMAGE).ok() else {
+        return Ok(None);
+    };
+    if evidence.get_str("operation_id").ok() != Some(operation.authority().operation_id.as_str()) {
+        return Ok(None);
+    }
+    Ok(evidence.get_str("image").ok().map(str::to_owned))
+}
+
 #[async_trait::async_trait]
 impl SandboxReconciliationStore for MongoSandboxStore {
     async fn reconciliation_sandbox(
@@ -237,7 +263,15 @@ impl SandboxReconciliationStore for MongoSandboxStore {
         request: SandboxRuntimeLossRequest,
     ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
         validate_sandbox_runtime_loss_request(&request)?;
-        recover(self, request, None).await
+        recover(self, request, None, false).await
+    }
+
+    async fn recover_startup_runtime_loss(
+        &self,
+        request: SandboxRuntimeLossRequest,
+    ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
+        validate_sandbox_runtime_loss_request(&request)?;
+        recover(self, request, None, self.startup_document_containment).await
     }
 }
 
@@ -245,6 +279,7 @@ async fn recover(
     store: &MongoSandboxStore,
     request: SandboxRuntimeLossRequest,
     retirement: Option<&RetirementAction>,
+    contain_event_gap: bool,
 ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
     let mut last_transient = None;
     for attempt in 0..TRANSACTION_ATTEMPTS {
@@ -265,6 +300,19 @@ async fn recover(
                 return Ok(outcome);
             }
             Ok(RecoveryApplication::Persist(receipt)) => receipt,
+            Err(ApplyError::EventSequenceConflict) => {
+                let aborted = session.abort_guarded().await;
+                if !contain_event_gap {
+                    return Err(SandboxStoreError::SequenceConflict);
+                }
+                aborted.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+                if super::sandbox_quarantine::event_gap(store, &request).await? {
+                    return Err(SandboxStoreError::Corrupt(
+                        "Sandbox event history is quarantined".into(),
+                    ));
+                }
+                return Err(SandboxStoreError::Conflict);
+            }
             Err(ApplyError::Domain(error)) => {
                 let _ = session.abort_guarded().await;
                 return Err(error);
@@ -367,7 +415,7 @@ impl MongoSandboxStore {
         action: &RetirementAction,
     ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
         validate_sandbox_runtime_loss_request(&request)?;
-        recover(self, request, Some(action)).await
+        recover(self, request, Some(action), false).await
     }
 
     pub(crate) fn with_runtime_loss_bounded_proof(mut self, enabled: bool) -> Self {

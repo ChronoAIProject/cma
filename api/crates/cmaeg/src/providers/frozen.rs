@@ -16,6 +16,12 @@ pub(crate) enum FrozenSubmission {
     Rejected(String),
     Unknown,
 }
+pub(crate) struct FrozenSubmissionTelemetry<'a> {
+    pub nyxid_trace: bool,
+    pub timing: Option<crate::telemetry::timing::IngressTiming>,
+    pub on_submit: Option<Box<dyn FnOnce() + Send + 'a>>,
+}
+
 impl ProviderClient {
     pub(crate) async fn submit_frozen(
         &self,
@@ -24,9 +30,13 @@ impl ProviderClient {
         idempotency: &IdempotencyKey,
         metadata: &BTreeMap<String, String>,
         credential: &Secret,
-        telemetry: (bool, Option<crate::telemetry::timing::IngressTiming>),
+        telemetry: FrozenSubmissionTelemetry<'_>,
     ) -> FrozenSubmission {
-        let (nyxid_trace, timing) = telemetry;
+        let FrozenSubmissionTelemetry {
+            nyxid_trace,
+            timing,
+            on_submit,
+        } = telemetry;
         if self.record_worker_key(credential).await.is_err() {
             return FrozenSubmission::NotAccepted;
         }
@@ -56,6 +66,9 @@ impl ProviderClient {
             );
             if let Some(trace) = &mut trace {
                 trace.begin_source();
+            }
+            if let Some(on_submit) = on_submit {
+                on_submit();
             }
             let observed = match handle
                 .responses
@@ -274,4 +287,38 @@ async fn conversation_not_ready(response: reqwest::Response) -> bool {
     value.as_object().is_some_and(|object| object.len() == 1)
         && value["error"]["type"] == "invalid_request_error"
         && value["error"]["code"] == "conversation_not_ready"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn preflight_rejection_does_not_mark_a_provider_submission() {
+        let registry = super::super::ProviderRegistry::parse(
+            r#"[{"slug":"cma_codex","base_url":"http://127.0.0.1:1","kind":"responses_http","max_inflight":1,"paths":{"agent_card":"/card","binding":"/bindings/{binding_id}","conversation":"/bindings/{binding_id}/conversations/{conversation_id}","responses":"/responses"}}]"#,
+        )
+        .unwrap();
+        let deadline = Duration::from_secs(1);
+        let client = ProviderClient::new(registry, deadline, deadline, 1).unwrap();
+        let result = client
+            .submit_frozen(
+                &ProviderSlug::new("cma_codex").unwrap(),
+                Vec::new(),
+                &IdempotencyKey::new("fixture-attempt").unwrap(),
+                &BTreeMap::new(),
+                &Secret::new("fixture-credential"),
+                FrozenSubmissionTelemetry {
+                    nyxid_trace: false,
+                    timing: None,
+                    on_submit: Some(Box::new(|| {
+                        panic!("provider preflight prevented submission")
+                    })),
+                },
+            )
+            .await;
+        assert!(
+            matches!(result, FrozenSubmission::Rejected(code) if code == "provider_recovery_required")
+        );
+    }
 }

@@ -152,7 +152,13 @@ export function ActiveAgentSurface({
   if (state.status === 'idle' || state.status === 'loading')
     return <AgentOpening headingRef={headingRef} />;
   if (state.status === 'error')
-    return <AgentUnavailable state={state} headingRef={headingRef} onRetry={controller.reload} />;
+    return (
+      <AgentUnavailable
+        state={state}
+        onRetry={controller.reload}
+        onBack={() => onNavigate({ kind: 'inventory' })}
+      />
+    );
   const { detail, conversation } = state;
   const inputAvailability = composerInputAvailability(
     controller.inputAvailability,

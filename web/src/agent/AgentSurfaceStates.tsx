@@ -1,5 +1,5 @@
 import { PendingRequestPanel } from './PendingRequestPanel';
-import { RetryNotice } from './RetryNotice';
+import { AgentDetailFailure } from './AgentDetailFailure';
 import type { Ref } from 'react';
 import { SkeletonRows } from '../ui/Skeleton';
 import { Button } from '../ui/Button';
@@ -158,30 +158,24 @@ export function AgentOpening({ headingRef }: { readonly headingRef: Ref<HTMLHead
   );
 }
 
-/** The Agent surface when its Agent could not be read, with one way to retry. */
+/** Keep service details out of the failed bootstrap view. */
 export function AgentUnavailable({
   state,
-  headingRef,
   onRetry,
+  onBack,
 }: {
   readonly state: Extract<AgentResourceState, { status: 'error' }>;
-  readonly headingRef: Ref<HTMLHeadingElement>;
   readonly onRetry: () => void;
+  readonly onBack: () => void;
 }) {
-  const { message, retryAt, workspaceUnavailable } = state;
   return (
-    <section className="agent-surface agent-surface--error" role="alert">
-      <div>
-        <p className="eyebrow">Agent</p>
-        <h1 ref={headingRef} tabIndex={-1}>
-          {retryAt ? 'Opening Agent' : 'Agent unavailable'}
-        </h1>
-        {retryAt === undefined || workspaceUnavailable ? <p>{message}</p> : null}
-        {retryAt === undefined ? null : <RetryNotice at={retryAt} />}
-        <Button variant="outline" onClick={onRetry} disabled={retryAt !== undefined}>
-          Try again
-        </Button>
-      </div>
-    </section>
+    <AgentDetailFailure
+      onRetry={onRetry}
+      onBack={onBack}
+      retryAt={state.retryAt}
+      message={
+        state.retryAt === undefined || state.workspaceUnavailable ? state.message : undefined
+      }
+    />
   );
 }

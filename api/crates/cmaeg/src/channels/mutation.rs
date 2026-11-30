@@ -62,12 +62,28 @@ impl Reservation {
         version: u64,
         intent: Intent<'_>,
     ) -> Result<Self, ManagementError> {
-        let mut original = current.clone();
-        original.mutation = None;
+        let (reservation, ()) =
+            Self::acquire_prepared(records, keys, current, version, intent, |_, _| Ok(())).await?;
+        Ok(reservation)
+    }
+
+    pub(super) async fn acquire_prepared<T>(
+        records: &RecordClient,
+        keys: &MasterKeyRing,
+        current: &ChannelDefinition,
+        version: u64,
+        intent: Intent<'_>,
+        prepare: impl FnOnce(
+            &mut ChannelDefinition,
+            &mut ChannelDefinition,
+        ) -> Result<T, ManagementError>,
+    ) -> Result<(Self, T), ManagementError> {
         let mut desired = intent.desired.clone();
         desired.mutation = None;
         let mut completed = Vec::new();
-        let held = records.channel_mutation_custody() || current.mutation.is_some();
+        let held = records.channel_mutation_custody()
+            || current.mutation.is_some()
+            || super::update_replay::Replay::is_keyed_fingerprint(&intent.fingerprint);
         if let Some(previous) = &current.mutation {
             if previous.operation != intent.operation
                 || previous.original_version != intent.expected_version
@@ -108,9 +124,15 @@ impl Reservation {
         } else if version != intent.expected_version {
             return Err(conflict(version));
         }
+        // Prepare both snapshots after recovering the intended definition and
+        // before sealing the record that the reservation CAS will write.
+        let mut retained = current.clone();
+        let prepared = prepare(&mut retained, &mut desired)?;
+        let mut original = retained.clone();
+        original.mutation = None;
         let mut reservation = Self {
             original,
-            retained: current.clone(),
+            retained,
             held_blob: Vec::new(),
             desired,
             version,
@@ -162,7 +184,7 @@ impl Reservation {
             }
             reservation.held_blob = blob;
         }
-        Ok(reservation)
+        Ok((reservation, prepared))
     }
     pub(super) async fn prepare(
         &mut self,

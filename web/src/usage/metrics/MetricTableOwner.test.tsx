@@ -100,7 +100,7 @@ it.each([
   await within(table).findByRole('button', { name: 'Subtotal 0' });
   expect(
     within(table)
-      .getAllByRole('button', { name: /Subtotal/ })
+      .getAllByRole('button', { name: /^Subtotal/ })
       .map((b) => b.textContent),
   ).toEqual(supplied.map((row) => row.name));
   expect(within(table).getAllByText('Missing intervals confirmed')).toHaveLength(2);

@@ -1,15 +1,20 @@
 use super::*;
 use async_trait::async_trait;
-use layer2_core::sandbox::{store::SandboxStore, AgentLogKind, SandboxHome};
+use layer2_core::sandbox::{
+    store::{AgentLogStore, AgentStore, SandboxStore},
+    AgentLogKind, AgentWorkStep, SandboxHome,
+};
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 use std::sync::atomic::Ordering;
 
 #[derive(Clone, Copy)]
 pub(super) enum AdmissionFailure {
     KnownAborted,
+    PublishConnection,
     RepeatedlyAborted,
     Conflict,
     Unavailable,
+    LostCommitReply,
 }
 
 pub(super) struct AdmissionFailureStore {
@@ -25,15 +30,51 @@ impl AgentCommandStore for AdmissionFailureStore {
         request: CommandReservation,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
         let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
+        if attempt == 0 && matches!(self.first, AdmissionFailure::LostCommitReply) {
+            AgentCommandStore::reserve_command(&*self.inner, request).await?;
+            return Err(CommandLedgerError::Unavailable);
+        }
+        if attempt == 0 && matches!(self.first, AdmissionFailure::PublishConnection) {
+            let id = &request.envelope.agent_id;
+            let mut agent = self.inner.get_agent(id).await.unwrap().unwrap();
+            assert_eq!(agent.status, AgentStatus::Ready);
+            assert_eq!(agent.work.step, AgentWorkStep::PublishConnection);
+            let at = layer2_core::now_rfc3339();
+            let event = self
+                .inner
+                .append_agent_log(
+                    id,
+                    at.clone(),
+                    AgentLogKind::WorkStepCompleted {
+                        step: AgentWorkStep::PublishConnection,
+                    },
+                )
+                .await
+                .unwrap();
+            let revision = agent.revision;
+            agent.revision += 1;
+            agent.conversation.last_seq = event.seq;
+            agent.work.schedule(AgentWorkStep::None, at);
+            self.inner.save_agent(revision, agent).await.unwrap();
+            assert_eq!(
+                AgentCommandStore::reserve_command(&*self.inner, request)
+                    .await
+                    .unwrap_err(),
+                CommandLedgerError::Conflict
+            );
+            return Err(CommandLedgerError::KnownAborted);
+        }
         if attempt == 0
             || (matches!(self.first, AdmissionFailure::RepeatedlyAborted) && attempt < 3)
         {
             return Err(match self.first {
-                AdmissionFailure::KnownAborted | AdmissionFailure::RepeatedlyAborted => {
-                    CommandLedgerError::KnownAborted
-                }
+                AdmissionFailure::KnownAborted
+                | AdmissionFailure::RepeatedlyAborted
+                | AdmissionFailure::PublishConnection => CommandLedgerError::KnownAborted,
                 AdmissionFailure::Conflict => CommandLedgerError::Conflict,
-                AdmissionFailure::Unavailable => CommandLedgerError::Unavailable,
+                AdmissionFailure::Unavailable | AdmissionFailure::LostCommitReply => {
+                    CommandLedgerError::Unavailable
+                }
             });
         }
         AgentCommandStore::reserve_command(&*self.inner, request).await
@@ -70,16 +111,27 @@ async fn admission_fixture(
     Arc<std::sync::atomic::AtomicUsize>,
 ) {
     let (state, store) = fixtures::conversation_fixture().await;
-    fixtures::insert_agent(
-        &store,
-        fixtures::seeded_agent("agt_fixture", AgentStatus::Working, 3, Some(1)),
-        vec![AgentLogKind::TurnStarted {
-            turn_sequence: 1,
-            origin_key: None,
-            model: None,
-        }],
-    )
-    .await;
+    let (agent, logs) = if matches!(first, AdmissionFailure::PublishConnection) {
+        let mut agent = fixtures::seeded_agent("agt_fixture", AgentStatus::Ready, 3, None);
+        agent.work.step = AgentWorkStep::PublishConnection;
+        (
+            agent,
+            vec![AgentLogKind::StatusChanged {
+                from: AgentStatus::Starting,
+                to: AgentStatus::Ready,
+            }],
+        )
+    } else {
+        (
+            fixtures::seeded_agent("agt_fixture", AgentStatus::Working, 3, Some(1)),
+            vec![AgentLogKind::TurnStarted {
+                turn_sequence: 1,
+                origin_key: None,
+                model: None,
+            }],
+        )
+    };
+    fixtures::insert_agent(&store, agent, logs).await;
     let mut parent = store
         .get_sandbox(&layer2_core::SandboxId("sbx_route".into()))
         .await
@@ -172,6 +224,80 @@ async fn gate3_known_aborted_followup_refreshes_once_and_receipt_is_recoverable(
 }
 
 #[tokio::test]
+async fn first_responses_post_refreshes_after_connection_publication() {
+    let (router, store, attempts) = admission_fixture(AdmissionFailure::PublishConnection).await;
+    let path = "/api/v2/agents/agt_fixture/responses";
+    let body = json!({"input":"First message after Ready", "stream":true, "store":true});
+    let first = router
+        .clone()
+        .oneshot(request(
+            Method::POST,
+            path,
+            "owner-a",
+            Some("same-key"),
+            Some(body.clone()),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    let (status, receipt) = read_json(
+        &router,
+        Method::POST,
+        &format!("{path}/receipt"),
+        "owner-a",
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for (field, header) in [
+        ("command_id", "x-cma-command-id"),
+        ("response_id", "x-cma-response-id"),
+    ] {
+        assert_eq!(
+            receipt["receipt"][field],
+            first.headers()[header].to_str().unwrap()
+        );
+    }
+    let replay = router
+        .clone()
+        .oneshot(request(
+            Method::POST,
+            path,
+            "owner-a",
+            Some("same-key"),
+            Some(body),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), StatusCode::OK);
+    for header in ["x-cma-command-id", "x-cma-response-id"] {
+        assert_eq!(replay.headers()[header], first.headers()[header]);
+    }
+    let changed = router
+        .clone()
+        .oneshot(request(
+            Method::POST,
+            path,
+            "owner-a",
+            Some("same-key"),
+            Some(json!({"input":"Different prompt", "stream":true, "store":true})),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(changed.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        store
+            .command_work_page(&PageRequest::default())
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn gate3_generic_conflict_is_lookup_only() {
     let (router, store, attempts) = admission_fixture(AdmissionFailure::Conflict).await;
     let body = json!({"input":"Research follow-up", "stream":true});
@@ -218,7 +344,7 @@ async fn confirmed_aborts_allow_explicit_same_key_recovery() {
         Some(body.clone()),
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(error["error"]["code"], "agent_command_admission_aborted");
     assert_eq!(attempts.load(Ordering::SeqCst), 3);
     let (status, receipt) = read_json(
@@ -292,4 +418,49 @@ async fn gate3_ambiguous_conflict_receipt_null_does_not_write_again() {
         .unwrap()
         .items
         .is_empty());
+}
+
+#[tokio::test]
+async fn unknown_commit_recovers_an_exact_receipt_without_another_reservation() {
+    let (router, store, attempts) = admission_fixture(AdmissionFailure::LostCommitReply).await;
+    let body = json!({"input":"Message with a lost commit reply", "stream":true});
+    let response = router
+        .clone()
+        .oneshot(request(
+            Method::POST,
+            "/api/v2/agents/agt_fixture/responses",
+            "owner-a",
+            Some("same-key"),
+            Some(body.clone()),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    let (status, lookup) = read_json(
+        &router,
+        Method::POST,
+        "/api/v2/agents/agt_fixture/responses/receipt",
+        "owner-a",
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        lookup["receipt"]["command_id"],
+        response.headers()["x-cma-command-id"].to_str().unwrap()
+    );
+    assert_eq!(
+        lookup["receipt"]["response_id"],
+        response.headers()["x-cma-response-id"].to_str().unwrap()
+    );
+    assert_eq!(
+        store
+            .command_work_page(&PageRequest::default())
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
 }

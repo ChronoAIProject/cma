@@ -68,13 +68,12 @@ async fn relay_authoring_reports_writer_gates_without_expanding_native_connectio
         let mut service = fixture.service();
         service.management.dynamic_sources_writes_enabled = !enabled;
         service.management.relay_raw_verification_writes_enabled = enabled;
-        service.management.lark_resource_writes_enabled = enabled;
+        service.management.native_lark_admission_enabled = enabled;
         service.management.native_discord_thread_history_enabled = enabled;
         service.management.native_discord_thread_lifecycle_enabled = enabled;
         service
             .management
             .native_discord_conversation_history_enabled = enabled;
-        service.management.native_lark_conversation_history_enabled = !enabled;
         service.management.native_discord_reactions_enabled = enabled;
         service.management.native_discord_rich_content_enabled = enabled;
         service.management.native_discord_forwards_enabled = !enabled;
@@ -103,14 +102,18 @@ async fn relay_authoring_reports_writer_gates_without_expanding_native_connectio
         let relay = &value["relay_authoring"];
         assert_eq!(relay["dynamic_sources_writes_enabled"], !enabled);
         assert_eq!(relay["relay_raw_verification_writes_enabled"], enabled);
-        assert_eq!(relay["lark_resource_writes_enabled"], enabled);
+        assert_eq!(relay["lark_resource_writes_enabled"], true);
+        assert_eq!(relay["lark_message_effects_writes_enabled"], true);
+        assert_eq!(relay["native_lark_intake_enabled"], enabled);
+        assert_eq!(relay["native_lark_controls_enabled"], enabled);
+        assert_eq!(relay["native_lark_forms_enabled"], enabled);
         assert_eq!(relay["native_discord_thread_history_enabled"], enabled);
         assert_eq!(relay["native_discord_thread_lifecycle_enabled"], enabled);
         assert_eq!(
             relay["native_discord_conversation_history_enabled"],
             enabled
         );
-        assert_eq!(relay["native_lark_conversation_history_enabled"], !enabled);
+        assert_eq!(relay["native_lark_conversation_history_enabled"], true);
         assert_eq!(relay["native_discord_reactions_enabled"], enabled);
         assert_eq!(relay["native_discord_rich_content_enabled"], enabled);
         assert_eq!(relay["native_discord_forwards_enabled"], !enabled);

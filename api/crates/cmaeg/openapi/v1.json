@@ -6785,6 +6785,10 @@
           "mapping": {
             "$ref": "#/components/schemas/ConversationInspection"
           },
+          "reset_advice": {
+            "$ref": "#/components/schemas/ResetAdvice",
+            "description": "Current reset eligibility. The write still checks the expected version and mapping."
+          },
           "transport_conversation_id": {
             "type": "string"
           }
@@ -6792,7 +6796,8 @@
         "required": [
           "consumer_id",
           "transport_conversation_id",
-          "mapping"
+          "mapping",
+          "reset_advice"
         ],
         "type": "object"
       },
@@ -8018,6 +8023,13 @@
               "null"
             ]
           },
+          "routed_custom_sync_enabled": {
+            "description": "New routed Custom events can attach to the original authenticated live stream.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "thread_contract_writes_enabled": {
             "type": "boolean"
           }
@@ -8226,6 +8238,24 @@
         "required": [
           "reply_target_ref",
           "expires_at"
+        ],
+        "type": "object"
+      },
+      "ResetAdvice": {
+        "properties": {
+          "eligible": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "eligible",
+          "reason"
         ],
         "type": "object"
       },
@@ -12009,6 +12039,18 @@
             "description": "Organization owner UUID; caller must be an authorized NyxID organization administrator",
             "in": "header",
             "name": "X-CMAEG-Owner",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "1..=256 ASCII bytes. When durable update receipts are enabled, an identical committed update replays its result for ten minutes.",
+            "in": "header",
+            "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "type": [

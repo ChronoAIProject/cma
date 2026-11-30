@@ -8,9 +8,20 @@ use k8s_openapi::api::core::v1::PersistentVolumeClaim;
 use kube::{api::DynamicObject, Resource, ResourceExt};
 use std::collections::{BTreeMap, BTreeSet};
 
-const POOL_LABEL: &str = "agents.x-k8s.io/warm-pool-sandbox";
+pub(super) const POOL_LABEL: &str = "agents.x-k8s.io/warm-pool-sandbox";
 const ASSIGNMENT: &str = "agents.x-k8s.io/sandbox-name";
-const CLAIM_UID_LABEL: &str = "agents.x-k8s.io/claim-uid";
+pub(super) const CLAIM_UID_LABEL: &str = "agents.x-k8s.io/claim-uid";
+
+pub(super) fn warm_pool_label_matches<K: Resource>(
+    resource: &K,
+    pool_name: &str,
+    pool_hash: &str,
+) -> bool {
+    resource
+        .labels()
+        .get(POOL_LABEL)
+        .is_some_and(|value| value == pool_hash || value == pool_name)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct UnclaimedSpare {
@@ -93,10 +104,7 @@ pub(super) fn prove_unclaimed_spare(
     member: &DynamicObject,
 ) -> Result<Option<UnclaimedSpare>> {
     let pool_hash = super::super::pods::name_hash(&binding.name);
-    let has_pool_label = member
-        .labels()
-        .get(POOL_LABEL)
-        .is_some_and(|value| value == &pool_hash || value == &binding.name);
+    let has_pool_label = warm_pool_label_matches(member, &binding.name, &pool_hash);
     let pool_associated = associated(member, binding) || has_pool_label;
     if !pool_associated {
         return Ok(None);
@@ -218,11 +226,7 @@ fn dependent_spare<K: Resource>(
         else {
             return Ok(true);
         };
-        if associated(member, binding)
-            || member
-                .labels()
-                .get(POOL_LABEL)
-                .is_some_and(|value| value == pool_hash || value == &binding.name)
+        if associated(member, binding) || warm_pool_label_matches(member, &binding.name, pool_hash)
         {
             return Ok(true);
         }
