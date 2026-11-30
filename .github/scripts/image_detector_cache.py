@@ -6,8 +6,11 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import time
 import zipfile
+
+import ci_retry
 
 REPO = "ChronoAIProject/cma"
 WORKFLOW = ".github/workflows/staging-cd.yml"
@@ -65,7 +68,10 @@ def github(path, *, binary=False, timeout=10):
     require(path.startswith("repos/" + REPO + "/") and ".." not in path)
     result = subprocess.run(["gh", "api", "--hostname", "github.com", "--method", "GET", path],
                             capture_output=True, timeout=timeout, check=False)
-    require(result.returncode == 0 and len(result.stdout) <= MAX_BYTES)
+    if result.returncode != 0:
+        # The cause marks a transport failure as repeatable; the message stays fixed.
+        raise ValueError("Layer detector cache refused") from ci_retry.cli_cause(result.stderr)
+    require(len(result.stdout) <= MAX_BYTES)
     return result.stdout if binary else json.loads(result.stdout)
 
 
@@ -126,15 +132,19 @@ def unpack(raw, artifact):
     return data
 
 
-def restore(env, root, get=github, match_source=source_matches):
+def restore(env, root, get=github, match_source=source_matches, sleep=time.sleep):
     destination, _ = paths(env)
     require(not destination.exists() and not destination.is_symlink())
     deadline = time.monotonic() + 30
 
     def read(path, **kwargs):
-        remaining = deadline - time.monotonic()
-        require(remaining > 0)
-        return get(path, timeout=min(10, remaining), **kwargs)
+        # Every read is a GET; transport failures repeat inside the restore deadline.
+        def attempt():
+            remaining = deadline - time.monotonic()
+            require(remaining > 0)
+            return get(path, timeout=min(10, remaining), **kwargs)
+        return ci_retry.call(attempt, name="detector-cache-read", classify=ci_retry.classify,
+                             deadline=deadline, sleep=sleep)
 
     # A finished component can supply evidence while sibling jobs are still running.
     # Request one extra run because the newest result is usually this consumer.
@@ -164,8 +174,11 @@ def restore(env, root, get=github, match_source=source_matches):
             raw = read(f"repos/{REPO}/actions/artifacts/{matches[0]['id']}/zip", binary=True)
             data = unpack(raw, matches[0])
             destination.parent.mkdir(parents=True, exist_ok=True)
-            with destination.open("xb") as stream:
-                stream.write(data)
+            # The scanner must see either complete evidence or no cache.
+            with tempfile.TemporaryDirectory(prefix="cma-detector-restore-", dir=destination.parent) as temporary:
+                candidate = Path(temporary) / "cache.json"
+                candidate.write_bytes(data)
+                os.link(candidate, destination)
             return {"state": "RESTORED", "producer_run": run_id, "producer_attempt": attempt,
                     "artifact_id": matches[0]["id"], "artifact_digest": matches[0]["digest"]}
         except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, zipfile.BadZipFile):

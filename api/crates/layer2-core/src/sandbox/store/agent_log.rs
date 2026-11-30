@@ -12,6 +12,13 @@ pub struct AgentLogFinalAnswer {
 
 #[async_trait]
 pub trait AgentLogStore: Send + Sync {
+    async fn agent_log_reply_preview(
+        &self,
+        _agent: &Agent,
+    ) -> Result<crate::sandbox::AgentReplyPreview, SandboxStoreError> {
+        Ok(crate::sandbox::AgentReplyPreview::Unavailable)
+    }
+
     /// Publish one exact durable operation. Implementations without keyed
     /// receipts refuse; silently delegating to unkeyed append would discard
     /// retry identity and could repeat an uncertain publication.
@@ -193,6 +200,31 @@ pub trait AgentLogStore: Send + Sync {
         Ok(None)
     }
 
+    /// Complete command-bound reads require one snapshot for the prefix and
+    /// its dispatch proof. A paged compatibility read cannot supply it.
+    async fn agent_bound_log_prefix(
+        &self,
+        agent: &Agent,
+        binding: &crate::sandbox::agent_io::CommandOutputBinding,
+    ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+        let entries = self
+            .agent_log_prefix_with_tail(agent)
+            .await?
+            .ok_or_else(|| {
+                SandboxStoreError::Unavailable("bound log capture is unavailable".into())
+            })?;
+        let point = |sequence: u64| {
+            usize::try_from(sequence.checked_sub(1)?)
+                .ok()
+                .and_then(|i| entries.get(i))
+        };
+        binding.verify(
+            point(binding.operation_sequence),
+            point(binding.turn_sequence),
+        )?;
+        Ok(entries)
+    }
+
     /// Read the exact prefix needed for a captured Agent projection.
     async fn agent_log_prefix(
         &self,
@@ -271,6 +303,16 @@ pub trait AgentLogStore: Send + Sync {
 
     /// Segmented bounded transcript page. None selects legacy compatibility.
     async fn agent_log_transcript_page(
+        &self,
+        _agent: &Agent,
+        _request: &crate::sandbox::AgentTranscriptPageRequest,
+    ) -> Result<Option<crate::sandbox::AgentTranscriptPage>, SandboxStoreError> {
+        Ok(None)
+    }
+
+    /// A transcript page with an explicit source-work bound for export.
+    /// Absence must never trigger the compatibility reader.
+    async fn agent_log_export_page(
         &self,
         _agent: &Agent,
         _request: &crate::sandbox::AgentTranscriptPageRequest,

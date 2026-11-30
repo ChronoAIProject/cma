@@ -43,7 +43,13 @@ impl Worktree {
             .strip_prefix("wt-")
             .and_then(|n| n.parse::<u64>().ok());
         if number.is_none_or(|number| number == 0)
-            || self.path != format!("/home/cma/{}/.worktrees/{}", workspace.name, self.name)
+            || self.path
+                != format!(
+                    "{}{}/.worktrees/{}",
+                    super::workspace::SANDBOX_HOME,
+                    workspace.name,
+                    self.name
+                )
             || self.branch != format!("cma/{}", self.name)
             || self.base_commit.trim().is_empty()
             || self.revision == 0
@@ -55,6 +61,18 @@ impl Worktree {
 
     pub fn transition(&mut self, next: WorktreeStatus) -> Result<(), SandboxModelError> {
         let status = self.status.transition(next)?;
+        self.update_status(status)
+    }
+
+    /// Cancel an unfinished Agent Worktree after its Sandbox retirement is proved.
+    pub fn remove_abandoned_agent_worktree(&mut self) -> Result<(), SandboxModelError> {
+        if self.status != WorktreeStatus::Creating || self.agent_id.is_none() {
+            return Err(SandboxModelError::invalid_value("worktree"));
+        }
+        self.update_status(WorktreeStatus::Removing)
+    }
+
+    fn update_status(&mut self, status: WorktreeStatus) -> Result<(), SandboxModelError> {
         let revision = self
             .revision
             .checked_add(1)

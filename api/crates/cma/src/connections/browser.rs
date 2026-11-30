@@ -12,7 +12,7 @@ use axum::{
     http::{header, StatusCode},
     response::{IntoResponse, Response},
     routing::post,
-    Json, Router,
+    Extension, Json, Router,
 };
 use layer1_public::AuthenticatedCaller;
 use layer2_core::{
@@ -27,12 +27,15 @@ use layer3_adapter::codex::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::store::MongoStores;
+use crate::{auth::AuthState, store::MongoStores};
 
 use super::{
     targets::{ConnectionTarget, ConnectionTargets, StoredConnectionTargets},
     CodexSubscriptions,
 };
+
+mod authorization;
+mod repository_access;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ConnectionError {
@@ -121,6 +124,8 @@ struct ConnectionReport {
     services: Vec<ConnectionRow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     active_state: Option<BrokerHandoffState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    service_authorization_recovery: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -138,6 +143,9 @@ pub(crate) struct BrowserConnections {
     targets: Arc<dyn ConnectionTargets>,
     broker: Arc<dyn ServiceConnectionBroker>,
     subscriptions: Arc<CodexSubscriptions>,
+    repository_access: Option<Arc<crate::trigger::CmaServiceConnectionBroker>>,
+    repository_scope_check: bool,
+    github_connection_approval: bool,
 }
 
 impl BrowserConnections {
@@ -146,11 +154,17 @@ impl BrowserConnections {
         policy: Arc<dyn SandboxPolicySource>,
         broker: Arc<dyn ServiceConnectionBroker>,
         subscriptions: Arc<CodexSubscriptions>,
+        repository_access: Option<Arc<crate::trigger::CmaServiceConnectionBroker>>,
+        repository_scope_check: bool,
+        github_connection_approval: bool,
     ) -> Arc<Self> {
         Arc::new(Self {
             targets: Arc::new(StoredConnectionTargets { stores, policy }),
             broker,
             subscriptions,
+            repository_access,
+            repository_scope_check,
+            github_connection_approval,
         })
     }
 
@@ -283,6 +297,7 @@ impl BrowserConnections {
             checked_at: layer2_core::now_rfc3339(),
             services: rows,
             active_state,
+            service_authorization_recovery: None,
         })
     }
 
@@ -352,20 +367,36 @@ impl BrowserConnections {
     }
 }
 
-pub(crate) fn router(state: Arc<BrowserConnections>) -> Router {
+pub(crate) fn router(state: Arc<BrowserConnections>, auth: Arc<AuthState>) -> Router {
     Router::new()
         .route("/auth/connections/check", post(check))
+        .route(
+            "/auth/connections/repository-access",
+            post(repository_access::report),
+        )
         .route("/auth/connections/start", post(start))
         .route("/auth/connections/cancel", post(cancel))
+        .route(
+            "/auth/service-authorization/start",
+            post(authorization::start),
+        )
         .with_state(state)
+        .layer(Extension(auth))
 }
 
 async fn check(
     State(state): State<Arc<BrowserConnections>>,
+    Extension(auth): Extension<Arc<AuthState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Json(request): Json<CheckRequest>,
 ) -> Result<Response, ConnectionError> {
-    Ok(no_store(state.check(&caller, request).await?))
+    let mut report = state.check(&caller, request).await?;
+    if auth.service_authorization_recovery_available()
+        && report.services.iter().any(|row| row.kind == "nyxid")
+    {
+        report.service_authorization_recovery = Some(true);
+    }
+    Ok(no_store(report))
 }
 
 async fn start(
@@ -411,4 +442,4 @@ fn check_timing(phase: &'static str, started: std::time::Instant, success: bool)
 
 #[cfg(test)]
 #[path = "browser_tests.rs"]
-mod tests;
+pub(super) mod tests;

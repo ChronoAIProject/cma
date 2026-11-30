@@ -59,19 +59,15 @@ async fn initial_task_public_service_process_exit_preserves_admission() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(stdout.contains("1 passed"), "{stdout}");
-    let saved: Value = serde_json::from_str(
-        stdout
-            .lines()
-            .find_map(|line| line.strip_prefix("TASK_HOME_RECEIPT="))
-            .unwrap(),
-    )
-    .unwrap();
+    let saved = super::receipt_output::parse_task_home_receipt(&stdout);
     let service = router(&harness, &database, &client).await;
     let (status, replay) = create(&service, &body, "process-restart-task").await;
     assert_eq!(status, StatusCode::ACCEPTED, "{replay}");
     assert_eq!(replay["id"], saved["receipt"]["id"]);
     let identity = admitted_identity(&service, &replay).await;
     assert_eq!(identity.0, saved["agent_id"].as_str().unwrap());
+    let command =
+        first_task::BoundFirstTask::open(&harness, &identity, "task-process-reopened").await;
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             harness
@@ -79,6 +75,7 @@ async fn initial_task_public_service_process_exit_preserves_admission() {
                 .run_one(&identity, SystemTime::now())
                 .await
                 .unwrap();
+            command.run().await;
             let transcript: Value = serde_json::from_str(
                 &cross_interface_tests::read(
                     &service,

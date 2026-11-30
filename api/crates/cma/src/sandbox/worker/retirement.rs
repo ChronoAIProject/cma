@@ -5,6 +5,7 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxStatus, SandboxWorkStep};
 use layer3_adapter::RuntimeHandle;
 
+use super::super::native_retirement_finalizer::{NativeRetirementFinalizer, RetirementOutcome};
 use super::support::{
     adapter_failure, credential_failure, dependency_failure, operation_id, system_time,
     WorkerFailure,
@@ -12,27 +13,56 @@ use super::support::{
 use super::{retirement_credentials::custody_provider_ids, SandboxWorker};
 
 impl SandboxWorker {
+    pub(super) async fn retirement_retry_exhausted(
+        &self,
+        sandbox: &Sandbox,
+        failure: &WorkerFailure,
+    ) -> Result<bool, SandboxStoreError> {
+        let exhausted = self.retirement_reauthorization_disabled(sandbox)
+            || (sandbox.status == SandboxStatus::Retiring
+                && sandbox.work.step.is_retirement()
+                && sandbox.work.attempts >= failure.retry_kind().retry_budget());
+        if let Some(finalizer) = self
+            .config
+            .retirement_finalizer
+            .as_ref()
+            .filter(|_| exhausted)
+        {
+            return Ok(!finalizer.has_dispatched(sandbox).await?);
+        }
+        Ok(exhausted)
+    }
+
     pub(super) async fn stop_agents(
         &self,
         mut sandbox: Sandbox,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
+        let finalizer = self
+            .config
+            .retirement_finalizer
+            .as_ref()
+            .filter(|_| NativeRetirementFinalizer::applies(&sandbox));
+        if let Some(finalizer) = finalizer {
+            if finalizer.holds_custody(&sandbox).await? {
+                return self
+                    .finalize_native_retirement(finalizer, sandbox, now)
+                    .await;
+            }
+        }
         if let Some(failure) = self
             .remove_stopped_native_runtime(&mut sandbox, now)
             .await?
         {
             return self.retry_failure(sandbox, failure, now).await;
         }
-        let runtime = sandbox
-            .runtime
-            .as_ref()
-            .map(|binding| RuntimeHandle(binding.runtime_id.clone()));
-        match self
-            .dependencies
-            .agents
-            .stop_live_agents(&sandbox, runtime.as_ref(), &operation_id(&sandbox))
-            .await
-        {
+        if let Some(finalizer) = finalizer {
+            if let Err(error) = finalizer.offer_capture(&sandbox).await {
+                // Continue the regular finalizer checks, including complete provider absence.
+                tracing::debug!(%error, "retirement capture offer was not confirmed");
+            }
+        }
+        match self.request_agent_stop(&sandbox).await {
             Ok(()) => {
                 self.advance(
                     sandbox,
@@ -44,11 +74,72 @@ impl SandboxWorker {
                 )
                 .await
             }
+            Err(super::SandboxDependencyError::AgentsStopping)
+                if finalizer.is_some_and(|finalizer| finalizer.admission_enabled()) =>
+            {
+                self.finalize_native_retirement(
+                    finalizer.expect("selected finalizer"),
+                    sandbox,
+                    now,
+                )
+                .await
+            }
             Err(error) => {
                 self.retry_failure(sandbox, dependency_failure(error), now)
                     .await
             }
         }
+    }
+
+    async fn finalize_native_retirement(
+        &self,
+        finalizer: &NativeRetirementFinalizer,
+        mut sandbox: Sandbox,
+        now: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        let mut result = finalizer.finalize(&sandbox, &self.config.holder).await;
+        if matches!(result, Ok(RetirementOutcome::GracefulWithCustody)) {
+            if let Err(error) = self.request_agent_stop(&sandbox).await {
+                return self
+                    .retry_failure(sandbox, dependency_failure(error), now)
+                    .await;
+            }
+            let mut cleaned = sandbox.clone();
+            if let Some(failure) = self.prepare_retirement_cleanup(&mut cleaned, now).await? {
+                // Dispatch custody continues to own the original runtime binding.
+                self.suspend_retiring_compute(&sandbox, &failure).await?;
+                return self.retry_failure(sandbox, failure, now).await;
+            }
+            sandbox = cleaned;
+            result = finalizer
+                .finish_graceful_stop(&sandbox, &self.config.holder)
+                .await;
+        }
+        let reason = match result {
+            Ok(RetirementOutcome::Settled | RetirementOutcome::Superseded) => return Ok(()),
+            Ok(RetirementOutcome::GracefulPending | RetirementOutcome::GracefulWithCustody) => {
+                super::AGENTS_STOPPING_DETAIL
+            }
+            Ok(RetirementOutcome::ProviderPending(reason)) => reason,
+            Err(SandboxStoreError::Conflict) => "native retirement authority changed",
+            Err(error) => return Err(error),
+        };
+        self.retry_failure(sandbox, WorkerFailure::waiting(reason), now)
+            .await
+    }
+
+    async fn request_agent_stop(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<(), super::SandboxDependencyError> {
+        let runtime = sandbox
+            .runtime
+            .as_ref()
+            .map(|binding| RuntimeHandle(binding.runtime_id.clone()));
+        self.dependencies
+            .agents
+            .stop_live_agents(sandbox, runtime.as_ref(), &operation_id(sandbox))
+            .await
     }
 
     pub(super) async fn revoke_for_retirement(
@@ -57,6 +148,8 @@ impl SandboxWorker {
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
         if let Err(failure) = self.settle_retirement_credentials(&mut sandbox, now).await {
+            self.suspend_credential_blocked_retirement(&mut sandbox, &failure)
+                .await?;
             return self.retry_failure(sandbox, failure, now).await;
         }
         self.advance(
@@ -96,12 +189,22 @@ impl SandboxWorker {
             return self.retry_failure(sandbox, failure, now).await;
         }
         if let Some(home) = &mut sandbox.lifecycle.home {
+            let was_released = home.released;
             if let Err(error) =
                 crate::sandbox::home::release_home(self.dependencies.adapter.as_ref(), home).await
             {
                 return self
                     .retry_failure(sandbox, adapter_failure(error), now)
                     .await;
+            }
+            if !was_released {
+                let expected = sandbox.revision;
+                sandbox.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
+                sandbox.updated_at = sandbox.updated_at.max(rfc3339_at(now));
+                self.dependencies
+                    .store
+                    .save_sandbox(expected, sandbox.clone())
+                    .await?;
             }
         }
         let policy = match self.config.policy.current_sandbox_policy().await {

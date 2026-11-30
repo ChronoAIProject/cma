@@ -1,47 +1,74 @@
 import type { KeyboardEvent, ReactNode } from 'react';
 import { toneDot } from '../ui/Badge';
 import { statusLabel, statusTone } from '../vocabulary/status';
-import { CharacterAvatar, characterPhase } from '../character/CharacterAvatar';
-import { characterForStatus } from '../character/status';
+import { AgentMascot, type AgentMascotSize } from '../brand/AgentMascot';
+import { agentVisual, type AgentVisualAction } from '../brand/agentVisual';
+import type { AgentStatus, SandboxSummary } from '../api/types';
+import type { TaskPresentation } from './taskPresentation';
+import type { TaskStatus } from './taskStatus';
+import type { StatusTone } from '../vocabulary/status';
+import './Tree.css';
+
+interface ObservedPresentation {
+  readonly label: string;
+  readonly tone: StatusTone;
+}
 
 /** A row's status word with its dot from the shared tone (§12.1), then any facts. */
-export function stateMeta(status: Parameters<typeof statusLabel>[0], extra?: ReactNode) {
-  const tone = statusTone(status);
+export function stateMeta(
+  status: Parameters<typeof statusLabel>[0],
+  extra?: ReactNode,
+  observation?: ObservedPresentation,
+) {
+  const tone = observation?.tone ?? statusTone(status);
   return (
     <>
       <span className="tree-row__state" data-tone={tone}>
         {toneDot(tone)}
-        {statusLabel(status)}
+        {observation?.label ?? statusLabel(status)}
       </span>
       {extra}
     </>
   );
 }
 
-/**
- * An Agent row's leading slot (§10, §28): the Agent's character, posed by its
- * status and wearing its Sandbox's colour. Only work in progress or a person
- * being asked moves, so the rows that move are worth looking at. The word
- * stays in the hover title and the row's accessible name; the character itself
- * is decorative.
- */
+const taskActions = {
+  loading: 'preparing',
+  not_started: 'ready',
+  completed: 'ready',
+  task_accepted: 'love',
+  needs_attention: 'question',
+  working: 'working',
+  waiting_approval: 'question',
+  starting: 'preparing',
+  paused: 'rest',
+  interrupted: 'rest',
+  stopped: 'rest',
+  failed: 'failed',
+  unknown: 'rest',
+} satisfies Record<TaskStatus, AgentVisualAction>;
+
+export function agentListAction(
+  status: AgentStatus | undefined,
+  sandbox: SandboxSummary,
+  task?: TaskPresentation,
+) {
+  if (task && task.parentNotice === undefined) return taskActions[task.status];
+  return agentVisual({ status, sandbox, task: task?.status }).action;
+}
+
 export function agentSignal(
-  status: Parameters<typeof statusLabel>[0],
-  agentId: string,
-  size: number,
+  action: AgentVisualAction,
+  label: string,
+  size: AgentMascotSize,
   color?: string,
 ) {
-  const presence = characterForStatus(status);
   return (
-    <span className="tree-row__signal" title={statusLabel(status)}>
-      <CharacterAvatar
-        pose={presence.pose}
-        tone={presence.tone}
-        color={color}
-        still={!presence.animate}
-        phase={characterPhase(agentId)}
-        size={size}
-      />
+    <span className="tree-row__signal" aria-hidden="true" title={label}>
+      <AgentMascot visual={{ action, label }} size={size} decorative />
+      {color ? (
+        <span className="tree-row__signal-color" style={{ backgroundColor: color }} />
+      ) : null}
     </span>
   );
 }
@@ -64,7 +91,9 @@ export function lineMeta(status: Parameters<typeof statusLabel>[0], updatedAt: s
 }
 
 function visibleRows(tree: HTMLElement): HTMLElement[] {
-  return [...tree.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+  return [...tree.querySelectorAll<HTMLElement>('[role="treeitem"]')].filter(
+    (row) => !row.closest('details:not([open]), [hidden]'),
+  );
 }
 
 export function keyboardNavigation(event: KeyboardEvent<HTMLDivElement>) {

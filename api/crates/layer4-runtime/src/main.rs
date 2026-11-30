@@ -23,6 +23,7 @@ mod git;
 mod github_proxy;
 mod history;
 mod home_initializer;
+mod home_restore_inspection;
 mod install;
 mod install_state;
 mod install_state_validation;
@@ -101,13 +102,47 @@ async fn runtime_main() {
 }
 
 async fn run() -> Result<(), String> {
-    let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
+    run_arguments(std::env::args_os().skip(1).collect()).await
+}
+
+#[cfg(test)]
+thread_local! { static TRAP_SERVING_STARTUP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+async fn run_arguments(arguments: Vec<std::ffi::OsString>) -> Result<(), String> {
+    if arguments.len() == 1 && arguments[0] == "--print-build-info" {
+        let version = option_env!("CHRONO_BUILD").ok_or("Runtime build version is missing")?;
+        let source_sha = option_env!("CHRONO_BUILD_SHA").ok_or("Runtime source SHA is missing")?;
+        println!(
+            "{}",
+            serde_json::json!({"version": version, "source_sha": source_sha})
+        );
+        return Ok(());
+    }
+    if arguments
+        .first()
+        .is_some_and(|arg| arg == "--inspect-restored-home")
+    {
+        return home_restore_inspection::run(&arguments[1..]);
+    }
+    #[cfg(target_os = "linux")]
+    if arguments.len() == 1 && arguments[0] == desktop_process::guardian::COMMAND {
+        return desktop_process::guardian::run().await;
+    }
     if arguments
         .first()
         .is_some_and(|arg| arg == "--cutover-ledger-v1")
     {
         return ledger_import::cutover_command()
             .map_err(|error| format!("{}: {error}", error.code));
+    }
+    if arguments
+        .first()
+        .is_some_and(|arg| arg == "--export-ledger-v1-evidence")
+    {
+        if arguments.len() != 2 {
+            return Err("ledger_evidence_arguments_invalid".into());
+        }
+        return ledger_import::evidence::command(arguments[1].clone().into()).await;
     }
     if arguments.len() == 1 && arguments[0] == "--inspect-ledger-v1" {
         return ledger_import::inspect_command().await;
@@ -201,6 +236,10 @@ async fn run() -> Result<(), String> {
             return Err("unknown runtime command".into());
         }
     }
+    #[cfg(test)]
+    if TRAP_SERVING_STARTUP.get() {
+        return Err("serving_startup_trapped".into());
+    }
     // Native pools invoke this binary directly. Initialize image-specific
     // identity or trust before advertising readiness, never while seeding a reusable home.
     let initializer = std::path::Path::new("/usr/local/libexec/cma/initialize-sandbox");
@@ -221,13 +260,17 @@ async fn run() -> Result<(), String> {
     if qualification {
         publication_qualification::arm();
     }
-    let (config, control_auth, _assignment_server) = if waiting {
+    let (mut config, control_auth, _assignment_server) = if waiting {
         let (assigned, server) = pool_bootstrap::wait_for_assignment().await?;
+        if let Some((fault, confirmed)) = assigned.startup_failure {
+            pool_bootstrap::apply_staging_startup_failure(&server, fault, confirmed).await?;
+        }
         (assigned.config, Some(assigned.auth), Some(server))
     } else {
         let auth = control_auth::ControlAuth::from_environment()?;
         (config::RuntimeConfig::from_environment()?, auth, None)
     };
+    config.configure_stale_turn_seal(control_auth.is_some());
     let bind = config.bind;
     let writer_boundary = writer_fence::SupervisorBoundary::install()?;
     let supervisor = supervisor::Supervisor::start(config, writer_boundary)
@@ -241,8 +284,12 @@ async fn run() -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .map_err(|error| format!("bind runtime supervisor at {bind}: {error}"))?;
-    tracing::info!(%bind, "runtime supervisor listening");
-    let mut router = link::router(supervisor);
+    tracing::info!(
+        %bind,
+        stale_turn_seal_enabled = supervisor.stale_turn_seal_enabled(),
+        "runtime supervisor listening"
+    );
+    let mut router = link::router(supervisor.clone());
     if let Some(auth) = control_auth {
         router = router.layer(axum::middleware::from_fn_with_state(
             auth,
@@ -258,7 +305,10 @@ async fn run() -> Result<(), String> {
         }
     });
     axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            supervisor.shutdown_desktop().await;
+        })
         .await
         .map_err(|error| format!("serve runtime supervisor: {error}"))
 }

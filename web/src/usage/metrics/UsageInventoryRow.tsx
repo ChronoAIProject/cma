@@ -4,6 +4,7 @@ import { StatusBadge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
 import { TableCell } from '../../ui/Table';
 import { UsageIdentity } from './UsageIdentity';
+import { AllocationCoverageStatus } from './AllocationCoverageStatus';
 import { displayQuantity, metricTime, metricValue, type Metric } from './model';
 
 export function UsageInventoryRow({
@@ -16,7 +17,7 @@ export function UsageInventoryRow({
   readonly row: UsageMetricRow;
   readonly admin: boolean;
   readonly measured: boolean;
-  readonly onDetail: (row: UsageMetricRow) => void;
+  readonly onDetail: (row: UsageMetricRow, trigger?: HTMLElement | null) => void;
   readonly actions?: (row: UsageMetricRow) => ReactNode;
 }) {
   const [metadataOpen, setMetadataOpen] = useState(false);
@@ -28,7 +29,8 @@ export function UsageInventoryRow({
             size="sm"
             placement="usage-inventory-name__button"
             title={row.name || 'Unnamed Sandbox'}
-            onClick={() => onDetail(row)}
+            data-usage-sandbox-trigger={row.sandbox_id}
+            onClick={(event) => onDetail(row, event.currentTarget)}
           >
             {row.name || 'Unnamed Sandbox'}
           </Button>
@@ -44,7 +46,10 @@ export function UsageInventoryRow({
             className="usage-inventory-meta"
             onToggle={(event) => setMetadataOpen(event.currentTarget.open)}
           >
-            <summary>Details · {displayQuantity(row.agent_count)} Agents</summary>
+            <summary>
+              Details · {displayQuantity(row.agent_count)}{' '}
+              {row.agent_count === 1 ? 'Agent' : 'Agents'}
+            </summary>
             {metadataOpen && (
               <>
                 <UsageIdentity label="Sandbox ID" value={row.sandbox_id} />
@@ -61,10 +66,8 @@ export function UsageInventoryRow({
               </>
             )}
           </details>
-          {!row.allocated_period.complete && (
-            <span className="usage-inventory-partial">Partial history</span>
-          )}
         </div>
+        <AllocationCoverageStatus value={row.allocated_period} scope="sandbox" />
         {actions && <div className="usage-metric-actions">{actions(row)}</div>}
       </TableCell>
       {(['cpu', 'memory', 'disk'] as const).map((metric) => (

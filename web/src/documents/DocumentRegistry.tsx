@@ -1,3 +1,6 @@
+import { DocsLink } from '../services/DocsLink';
+import { CreationRequestHelp } from './CreationRequestHelp';
+import { creationRefused, readCreationRecovery, writeCreationRecovery } from './creationRecovery';
 import { useEffect, useRef, useState } from 'react';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 import type { AppRoute } from '../routing/routes';
@@ -8,16 +11,39 @@ import { Modal } from '../ui/Modal';
 import { SkeletonRows } from '../ui/Skeleton';
 import { IconPlusOutline16, IconListPenOutline16 } from '../ui/icons';
 
+type DocumentScope = 'all' | 'owned' | 'shared';
+
+function emptyState(scope: DocumentScope, normalizedQuery: string) {
+  if (normalizedQuery) {
+    return {
+      title: 'No matching documents',
+      description: 'Try a different title or search term.',
+    };
+  }
+  if (scope === 'shared') {
+    return {
+      title: 'No documents have been shared with you yet',
+      description: 'When another owner shares a document with your account, it appears here.',
+    };
+  }
+  return {
+    title: 'A place for your next idea',
+    description: 'Create a document, or save something your Agent makes.',
+  };
+}
+
 export function DocumentRegistry({
   client,
+  viewer,
   canCreate,
   onNavigate,
 }: {
   readonly client: DocumentsClient;
+  readonly viewer: string;
   readonly canCreate: boolean;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const [scope, setScope] = useState<'all' | 'owned' | 'shared'>('all');
+  const [scope, setScope] = useState<DocumentScope>('all');
   const [query, setQuery] = useState('');
   const normalizedQuery = query.trim();
   const [cursor, setCursor] = useState<string>();
@@ -27,10 +53,13 @@ export function DocumentRegistry({
   const [error, setError] = useState<string>();
   const [reload, setReload] = useState(0);
   const [create, setCreate] = useState(false);
-  const [title, setTitle] = useState('Untitled');
+  const [saved, setSaved] = useState(() => readCreationRecovery(viewer));
+  const [title, setTitle] = useState(saved.recovery?.request.title ?? 'Untitled');
   const [busy, setBusy] = useState(false);
   const [createError, setCreateError] = useState<string>();
-  const [intent, setIntent] = useState<{ title: string; key: string }>();
+  const { recovery, error: recoveryError } = saved;
+  const intent = recovery?.request;
+  const refused = creationRefused(recovery?.status);
   const mutation = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => mutation.current?.abort(), []);
   useEffect(() => {
@@ -55,8 +84,11 @@ export function DocumentRegistry({
               setError(undefined);
             },
             (cause) => {
-              if (!request.signal.aborted)
-                setError(cause instanceof Error ? cause.message : 'Artifacts could not be loaded.');
+              if (request.signal.aborted) return;
+              console.warn('Artifact list read failed.', {
+                status: cause instanceof DocumentError ? cause.status : undefined,
+              });
+              setError('Couldn’t load Artifacts. Check your connection and try again.');
             },
           )
           .finally(() => {
@@ -81,14 +113,25 @@ export function DocumentRegistry({
     if (
       mutation.current ||
       !canCreate ||
+      recoveryError ||
       !title.trim() ||
       new TextEncoder().encode(title.trim()).length > 240
     )
       return;
-    const retained = intent ?? { title: title.trim(), key: crypto.randomUUID() };
+    const retained = intent ?? {
+      title: title.trim(),
+      key: crypto.randomUUID(),
+      startedAt: new Date().toISOString(),
+    };
+    const pending = { request: retained, uncertain: true };
+    const storageError = writeCreationRecovery(viewer, pending);
+    if (storageError) {
+      setSaved({ recovery, error: storageError });
+      return;
+    }
     const request = new AbortController();
     mutation.current = request;
-    setIntent(retained);
+    setSaved({ recovery: pending });
     setBusy(true);
     setCreateError(undefined);
     try {
@@ -97,37 +140,56 @@ export function DocumentRegistry({
         { idempotencyKey: retained.key, signal: request.signal },
       );
       if (!request.signal.aborted) {
-        setIntent(undefined);
+        const storageError = writeCreationRecovery(viewer);
+        if (storageError) {
+          setSaved({ recovery: pending, error: storageError });
+          return;
+        }
+        setSaved({});
         onNavigate({ kind: 'document', documentId: document.id });
       }
     } catch (cause) {
       if (!request.signal.aborted) {
-        if (cause instanceof DocumentError && cause.status >= 400 && cause.status < 500)
-          setIntent(undefined);
-        setCreateError(
-          cause instanceof Error
-            ? cause.message
-            : 'Creation could not be confirmed. Retry this request.',
-        );
+        const status = cause instanceof DocumentError ? cause.status : undefined;
+        const failed = {
+          request: retained,
+          uncertain: !!recovery?.uncertain || !creationRefused(status) || status === 409,
+          status,
+        };
+        const storageError = writeCreationRecovery(viewer, failed);
+        setSaved({
+          recovery: storageError ? pending : failed,
+          error: storageError,
+        });
+        setCreateError(cause instanceof Error ? cause.message : 'No confirmation was received.');
       }
     } finally {
       if (!request.signal.aborted) setBusy(false);
       mutation.current = undefined;
     }
   };
+  const empty = emptyState(scope, normalizedQuery);
   return (
     <section className="documents-page" aria-label="Artifacts">
       <header className="documents-page__header">
         <div>
           <h1>Artifacts</h1>
           <p>Your ideas, brought together.</p>
+          <DocsLink view="find-your-outputs">Help finding your outputs</DocsLink>
         </div>
-        {canCreate ? (
+        {(canCreate && !recoveryError) || intent ? (
           <Button variant="primary" icon={<IconPlusOutline16 />} onClick={() => setCreate(true)}>
-            New document
+            {intent ? 'Resume creation' : 'New document'}
           </Button>
         ) : null}
       </header>
+      {recoveryError && !create ? <Alert tone="error">{recoveryError}</Alert> : null}
+      {intent && !create ? (
+        <Alert tone="warning" title={`Creation request: ${intent.title}`}>
+          {refused ? 'The last attempt was refused.' : 'Creation has not been confirmed.'} Choose
+          Resume creation to return to this request.
+        </Alert>
+      ) : null}
       <div className="documents-page__filters">
         <div className="documents-page__tabs" role="group" aria-label="Artifact ownership">
           {(['all', 'owned', 'shared'] as const).map((value) => (
@@ -158,7 +220,7 @@ export function DocumentRegistry({
           }}
         />
       </div>
-      {canCreate ? (
+      {canCreate && !intent && !recoveryError ? (
         <section className="documents-page__create" aria-label="Make something new">
           <p>Make something new</p>
           <button type="button" className="document-template" onClick={() => setCreate(true)}>
@@ -223,14 +285,8 @@ export function DocumentRegistry({
       ) : items.length === 0 && !error ? (
         <div className="documents-page__empty">
           <IconListPenOutline16 size={24} />
-          <strong>
-            {normalizedQuery ? 'No matching documents' : 'A place for your next idea'}
-          </strong>
-          <p>
-            {normalizedQuery
-              ? 'Try a different title or search term.'
-              : 'Create a document, or save something your Agent makes.'}
-          </p>
+          <strong>{empty.title}</strong>
+          <p>{empty.description}</p>
         </div>
       ) : null}
       {next ? (
@@ -251,7 +307,11 @@ export function DocumentRegistry({
             <Button
               variant="primary"
               disabled={
-                busy || !title.trim() || new TextEncoder().encode(title.trim()).length > 240
+                busy ||
+                !canCreate ||
+                !!recoveryError ||
+                !title.trim() ||
+                new TextEncoder().encode(title.trim()).length > 240
               }
               onClick={() => void createDocument()}
             >
@@ -260,19 +320,67 @@ export function DocumentRegistry({
           </>
         }
       >
-        <label className="document-field">
-          Title
-          <Input
-            value={title}
-            maxLength={240}
-            disabled={busy || intent !== undefined}
-            onChange={(event) => setTitle(event.target.value)}
-          />
-        </label>
-        {new TextEncoder().encode(title.trim()).length > 240 ? (
-          <Alert tone="warning">Keep the title within 240 bytes.</Alert>
-        ) : null}
-        {createError ? <Alert tone="error">{createError}</Alert> : null}
+        <div className="document-creation-fields">
+          <label className="document-field">
+            Title
+            <Input
+              value={title}
+              maxLength={240}
+              disabled={busy || intent !== undefined}
+              data-initial-focus="true"
+              aria-describedby={intent ? 'creation-title-help' : undefined}
+              onFocus={(event) => {
+                if (event.currentTarget.value === 'Untitled') event.currentTarget.select();
+              }}
+              onChange={(event) => setTitle(event.target.value)}
+            />
+          </label>
+          {intent ? <p id="creation-title-help">The title stays with this request.</p> : null}
+          {recoveryError ? <Alert tone="error">{recoveryError}</Alert> : null}
+          {busy ? (
+            <Alert tone="info">Sending this creation request. Waiting for confirmation.</Alert>
+          ) : null}
+          {new TextEncoder().encode(title.trim()).length > 240 ? (
+            <Alert tone="warning">Keep the title within 240 bytes.</Alert>
+          ) : null}
+          {intent && !busy ? (
+            <>
+              <Alert
+                tone="error"
+                title={refused ? 'Creation request refused' : 'Creation not confirmed'}
+              >
+                {createError ? <p>{createError}</p> : null}
+                {refused ? (
+                  <p>
+                    This attempt was refused (HTTP {recovery?.status}). Retry uses the same request.
+                  </p>
+                ) : (
+                  <p>Creation has not been confirmed. Retry uses the same request.</p>
+                )}
+                {refused && recovery?.uncertain ? (
+                  <p>The original creation is still unconfirmed.</p>
+                ) : null}
+              </Alert>
+              <p>You can return to Artifacts in this browser tab to resume this request.</p>
+              {refused && !recovery?.uncertain && !recoveryError ? (
+                <Button
+                  onClick={() => {
+                    const storageError = writeCreationRecovery(viewer);
+                    if (storageError) {
+                      setSaved({ recovery, error: storageError });
+                      return;
+                    }
+                    setSaved({});
+                    setCreateError(undefined);
+                  }}
+                >
+                  Edit as a new request
+                </Button>
+              ) : null}
+              <CreationRequestHelp request={intent} status={recovery?.status} refused={refused} />
+            </>
+          ) : null}
+        </div>
       </Modal>
     </section>
   );

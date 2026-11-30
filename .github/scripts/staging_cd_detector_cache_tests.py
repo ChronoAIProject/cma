@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 import zipfile
 
+import ci_retry as cache_retry
 import image_detector_cache as cache
 
 
@@ -64,6 +65,33 @@ class DetectorTransportTests(unittest.TestCase):
         self.assertEqual(result["state"], "RESTORED")
         self.assertEqual(json.loads(cache.paths(self.env)[0].read_bytes()), {"schema": "fixture"})
 
+    def test_failed_restore_leaves_no_partial_evidence_and_can_retry(self):
+        destination, _ = cache.paths(self.env)
+        write = Path.write_bytes
+
+        def interrupted(path, data):
+            write(path, data[:5])
+            raise OSError("interrupted")
+
+        with patch.object(Path, "write_bytes", interrupted):
+            self.assertEqual(self.restore()["state"], "MISS_FULL_SCAN")
+        self.assertFalse(destination.exists())
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertEqual(self.restore()["state"], "RESTORED")
+        self.assertEqual(destination.read_bytes(), b'{"schema":"fixture"}')
+
+    def test_restore_never_replaces_a_racing_cache(self):
+        destination, _ = cache.paths(self.env)
+        link = cache.os.link
+
+        def competing_link(candidate, path):
+            path.write_bytes(b"existing")
+            return link(candidate, path)
+
+        with patch.object(cache.os, "link", competing_link):
+            self.assertEqual(self.restore()["state"], "MISS_FULL_SCAN")
+        self.assertEqual(destination.read_bytes(), b"existing")
+
     def test_live_run_requires_successful_finished_component_before_restoration(self):
         self.run.update(status="in_progress", conclusion=None)
         def get(path, **kwargs):
@@ -78,6 +106,25 @@ class DetectorTransportTests(unittest.TestCase):
                 job.update(status=status, conclusion=conclusion)
                 result = cache.restore(self.env, self.root, get, Mock(return_value=True))
                 self.assertEqual(result["state"], "RESTORED" if conclusion == "success" else "MISS_FULL_SCAN")
+
+    def test_transport_failures_repeat_before_falling_back_to_a_full_scan(self):
+        reset = ValueError("Layer detector cache refused")
+        reset.__cause__ = cache_retry.TransientError()
+        failures = {"/jobs?": [reset], "/zip": [subprocess.TimeoutExpired("gh", 10)]}
+        def get(path, **kwargs):
+            for key, pending in failures.items():
+                if key in path and pending:
+                    raise pending.pop(0)
+            return self.get(path, **kwargs)
+        sleeps = []
+        result = cache.restore(self.env, self.root, get, Mock(return_value=True), sleep=sleeps.append)
+        self.assertEqual(result["state"], "RESTORED")
+        self.assertEqual(len(sleeps), 2)
+        with patch.object(cache.subprocess, "run",
+                          return_value=subprocess.CompletedProcess([], 1, b"", b"gh: HTTP 502")), \
+                self.assertRaises(ValueError) as raised:
+            cache.github(f"repos/{cache.REPO}/actions/runs/1")
+        self.assertEqual(cache_retry.classify(raised.exception), cache_retry.TRANSIENT)
 
     def test_current_run_cannot_seed_itself(self):
         result = cache.restore(dict(self.env, GITHUB_RUN_ID="11"), self.root, self.get)
@@ -182,12 +229,14 @@ class DetectorTransportTests(unittest.TestCase):
 
     def test_workflow_only_restores_and_exports_on_protected_publish_job(self):
         text = (Path(__file__).resolve().parents[1] / "workflows/staging-release.yml").read_text()
-        self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/develop'", text)
+        publisher = text.split("\n  publish:\n", 1)[1].split("\n  finalize:\n", 1)[0]
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/develop'", publisher)
+        self.assertIn("github.repository == 'ChronoAIProject/cma'", publisher)
         self.assertLess(text.index("Restore authenticated layer detector evidence"), text.index("Build once, scan every layer"))
         self.assertLess(text.index("Build once, scan every layer"), text.index("Retain complete layer detector evidence"))
         export = text.split("- name: Retain complete layer detector evidence", 1)[1].split("- name:", 1)[0]
         self.assertIn("if: success()", export)
-        self.assertIn("actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02", export)
+        self.assertIn("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", export)
         self.assertNotIn("restore-keys", export)
 
 

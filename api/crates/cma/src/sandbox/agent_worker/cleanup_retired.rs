@@ -1,23 +1,65 @@
 use super::super::support::bump_log_sequence;
 use super::*;
+use layer2_core::sandbox::store::retired_failed_worktree_cleanup_is_absent;
+use layer2_core::sandbox::{Sandbox, SandboxStatus, Workspace, Worktree};
 use layer2_core::{rfc3339_at, sandbox::store::AgentWorkMutation};
 
+pub(in crate::sandbox::agent_worker) enum CleanupPreflightError {
+    Read(SandboxStoreError),
+    ArchivePending,
+}
+
+impl From<SandboxStoreError> for CleanupPreflightError {
+    fn from(error: SandboxStoreError) -> Self {
+        Self::Read(error)
+    }
+}
+
+pub(in crate::sandbox::agent_worker) struct RetiredCleanupParents {
+    sandbox: Sandbox,
+    workspace: Workspace,
+    worktree: Worktree,
+    unstarted: bool,
+}
+
 impl AgentWorker {
-    pub(super) async fn complete_retired_cleanup(
+    // Keep this phase read-only so a transient error can safely requeue the
+    // claim. Inventory, failure publication and progress use the step path.
+    pub(in crate::sandbox::agent_worker) async fn prepare_retired_cleanup(
         &self,
         agent: &Agent,
-        now: SystemTime,
-    ) -> Result<bool, SandboxStoreError> {
+    ) -> Result<Option<RetiredCleanupParents>, CleanupPreflightError> {
         let sandbox = self
             .dependencies
             .store
             .get_sandbox(&agent.sandbox_id)
             .await?
             .ok_or(SandboxStoreError::NotFound)?;
+        if sandbox.retirement_archive_pending() {
+            return Err(CleanupPreflightError::ArchivePending);
+        }
         let unstarted = agent.has_no_runtime_effects()
             && matches!(agent.status, AgentStatus::Stopped | AgentStatus::Failed);
-        if !unstarted && !retired_sandbox_cleanup_is_absent(agent, &sandbox) {
-            return Ok(false);
+        if !unstarted && sandbox.status != SandboxStatus::Retired {
+            return Ok(None);
+        }
+        let worktree = self
+            .dependencies
+            .store
+            .get_worktree(&agent.worktree_id)
+            .await?
+            .ok_or(SandboxStoreError::NotFound)?;
+        // Runtime-loss recovery can stop an Agent before its first Worktree
+        // leaves Creating. Recheck provider absence even if its receipts are empty.
+        let abandoned_creation = agent.status == AgentStatus::Stopped
+            && agent.work.step == AgentWorkStep::EnsureProcessClosed
+            && worktree.status == WorktreeStatus::Creating;
+        let unstarted = unstarted && !abandoned_creation;
+        if !unstarted
+            && !retired_sandbox_cleanup_is_absent(agent, &sandbox)
+            && !retired_failed_worktree_cleanup_is_absent(agent, &worktree, &sandbox)
+        {
+            return Ok(None);
         }
         let workspace = self
             .dependencies
@@ -25,15 +67,28 @@ impl AgentWorker {
             .get_workspace(&agent.workspace_id)
             .await?
             .ok_or(SandboxStoreError::NotFound)?;
-        let mut worktree = self
-            .dependencies
-            .store
-            .get_worktree(&agent.worktree_id)
-            .await?
-            .ok_or(SandboxStoreError::NotFound)?;
+        Ok(Some(RetiredCleanupParents {
+            sandbox,
+            workspace,
+            worktree,
+            unstarted,
+        }))
+    }
+
+    pub(in crate::sandbox::agent_worker) async fn complete_retired_cleanup(
+        &self,
+        agent: &Agent,
+        parents: RetiredCleanupParents,
+        now: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        let RetiredCleanupParents {
+            sandbox,
+            workspace,
+            mut worktree,
+            unstarted,
+        } = parents;
         if let Err(failure) = validate_lineage(agent, &sandbox, &workspace, &worktree) {
-            self.handle_failure(agent.clone(), failure, now).await?;
-            return Ok(true);
+            return self.handle_failure(agent.clone(), failure, now).await;
         }
         if !unstarted {
             match self.dependencies.adapter.runtime_inventory().await {
@@ -42,21 +97,21 @@ impl AgentWorker {
                         .iter()
                         .all(|runtime| runtime.sandbox_id != sandbox.id.as_str()) => {}
                 Ok(_) => {
-                    self.handle_failure(
-                        agent.clone(),
-                        WorkerFailure::retryable(
-                            "retired_runtime_present",
-                            "runtime cleanup is not yet confirmed by the provider",
-                        ),
-                        now,
-                    )
-                    .await?;
-                    return Ok(true);
+                    return self
+                        .handle_failure(
+                            agent.clone(),
+                            WorkerFailure::retryable(
+                                "retired_runtime_present",
+                                "runtime cleanup is not yet confirmed by the provider",
+                            ),
+                            now,
+                        )
+                        .await;
                 }
                 Err(error) => {
-                    self.handle_failure(agent.clone(), cleanup_failure(error), now)
-                        .await?;
-                    return Ok(true);
+                    return self
+                        .handle_failure(agent.clone(), cleanup_failure(error), now)
+                        .await;
                 }
             }
         }
@@ -69,13 +124,16 @@ impl AgentWorker {
         let expected_revision = worktree.revision;
         let versioned = match agent.work.step {
             AgentWorkStep::EnsureProcessClosed | AgentWorkStep::RemoveWorktree => {
-                worktree
-                    .transition(if agent.work.step == AgentWorkStep::EnsureProcessClosed {
-                        WorktreeStatus::Removing
-                    } else {
-                        WorktreeStatus::Removed
-                    })
-                    .map_err(|_| SandboxStoreError::Conflict)?;
+                let transition = match (agent.work.step, worktree.status) {
+                    (AgentWorkStep::EnsureProcessClosed, WorktreeStatus::Creating) => {
+                        worktree.remove_abandoned_agent_worktree()
+                    }
+                    (AgentWorkStep::EnsureProcessClosed, _) => {
+                        worktree.transition(WorktreeStatus::Removing)
+                    }
+                    _ => worktree.transition(WorktreeStatus::Removed),
+                };
+                transition.map_err(|_| SandboxStoreError::Conflict)?;
                 Some(VersionedWorktree {
                     expected_revision,
                     worktree: worktree.clone(),
@@ -89,9 +147,15 @@ impl AgentWorker {
                 worktree_id: worktree.id,
             }
         });
-        self.progress(agent.clone(), next, now, None, Vec::new(), versioned, event)
-            .await?;
-        Ok(true)
+        let mut agent = agent.clone();
+        if agent.work.step == AgentWorkStep::RemoveWorktree {
+            agent
+                .work
+                .cleanup_debt
+                .retain(|debt| debt.step != AgentWorkStep::AddWorktree);
+        }
+        self.progress(agent, next, now, None, Vec::new(), versioned, event)
+            .await
     }
 
     pub(in super::super) async fn publish_deleted(

@@ -49,6 +49,11 @@ impl Captured {
                 )
                 .await?;
             if !response.status.is_success() {
+                if response.status == http::StatusCode::SERVICE_UNAVAILABLE
+                    && response.desktop_failed
+                {
+                    return Err(AdapterError::DesktopFailed);
+                }
                 return Err(refused());
             }
             response.recycle().await?
@@ -63,6 +68,11 @@ impl Captured {
                 .await
                 .map_err(|_| refused())?;
             if !response.status().is_success() {
+                if response.status() == http::StatusCode::SERVICE_UNAVAILABLE
+                    && failed_desktop_header(response.headers())
+                {
+                    return Err(AdapterError::DesktopFailed);
+                }
                 return Err(refused());
             }
             let mut bytes = Vec::new();
@@ -84,7 +94,7 @@ impl Captured {
         owner: &DesktopOwnership,
         control: Arc<dyn DesktopOwnershipControl>,
     ) -> crate::Result<crate::DesktopConnectionHandle> {
-        self.current(transport).await?;
+        diagnostics::observe("assignment_recheck", self.current(transport)).await?;
         let mut request = self
             .endpoint
             .desktop()?
@@ -100,6 +110,13 @@ impl Captured {
                 .map_err(|_| refused())?;
         header.set_sensitive(true);
         request.headers_mut().insert(DESKTOP_OWNER_HEADER, header);
+        if let Some(attempt_id) = diagnostics::current() {
+            let value = http::HeaderValue::from_str(&attempt_id.to_string())
+                .expect("generated UUID is a valid header value");
+            request
+                .headers_mut()
+                .insert(diagnostics::ATTEMPT_HEADER, value);
+        }
         let config = WebSocketConfig {
             max_message_size: Some(8 * 1024 * 1024),
             max_frame_size: Some(8 * 1024 * 1024),
@@ -107,34 +124,133 @@ impl Captured {
         };
         let connection: crate::DesktopConnectionHandle = if self.endpoint.native_binding().is_some()
         {
-            let slot = transport.native_slot(&self.endpoint).await?;
+            let slot =
+                diagnostics::observe("native_stream_setup", transport.native_slot(&self.endpoint))
+                    .await?;
             let mut cancelled = slot.cancellation();
             let handshake = async {
-                let stream = transport
-                    .native_stream(&self.endpoint, RuntimeStreamKind::Desktop)
-                    .await?;
+                let stream = diagnostics::observe(
+                    "native_stream_setup",
+                    transport.native_stream(&self.endpoint, RuntimeStreamKind::Desktop),
+                )
+                .await?;
                 // Preparation can await Kubernetes while the assignment changes.
                 // Keep this exact stream and revalidate before sending credentials.
-                self.current(transport).await?;
-                tokio_tungstenite::client_async_with_config(request, stream, Some(config))
-                    .await
-                    .map_err(|_| refused())
+                diagnostics::observe("assignment_recheck", self.current(transport)).await?;
+                let mut stage = diagnostics::Stage::new("runtime_websocket_handshake");
+                let handshake =
+                    tokio_tungstenite::client_async_with_config(request, stream, Some(config))
+                        .await;
+                observe_handshake(&mut stage, &handshake);
+                diagnostics::observe("assignment_recheck", self.current(transport)).await?;
+                handshake.map_err(handshake_failure)
             };
             let (socket, _) = tokio::select! { biased;
-                _ = cancelled.wait_for(|cancelled| *cancelled) => return Err(refused()),
+                _ = cancelled.wait_for(|cancelled| *cancelled) => {
+                    diagnostics::Stage::new("assignment_recheck")
+                        .fail("cancelled", diagnostics::RuntimeRefusal::default());
+                    return Err(refused());
+                },
                 result = handshake => result?,
             };
             Box::new(Connection { socket, control })
         } else {
-            let (socket, _) =
-                tokio_tungstenite::connect_async_with_config(request, Some(config), true)
-                    .await
-                    .map_err(|_| refused())?;
+            let mut stage = diagnostics::Stage::new("runtime_websocket_handshake");
+            let handshake =
+                tokio_tungstenite::connect_async_with_config(request, Some(config), true).await;
+            observe_handshake(&mut stage, &handshake);
+            diagnostics::observe("assignment_recheck", self.current(transport)).await?;
+            let (socket, _) = handshake.map_err(handshake_failure)?;
             Box::new(Connection { socket, control })
         };
-        self.current(transport).await?;
         Ok(connection)
     }
+}
+
+fn observe_handshake<T>(
+    stage: &mut diagnostics::Stage,
+    result: &Result<T, tokio_tungstenite::tungstenite::Error>,
+) {
+    use tokio_tungstenite::tungstenite::Error;
+
+    match result {
+        Ok(_) => stage.finish(),
+        Err(Error::Http(response)) => {
+            stage.fail("runtime_http_refused", redacted_refusal(response));
+        }
+        Err(_) => stage.fail("no_http_response", diagnostics::RuntimeRefusal::default()),
+    }
+}
+
+fn failed_desktop_header(headers: &http::HeaderMap) -> bool {
+    is_failed_desktop_header(headers)
+}
+
+fn redacted_refusal(response: &http::Response<Option<Vec<u8>>>) -> diagnostics::RuntimeRefusal {
+    let headers = response.headers();
+    let desktop_state = failed_desktop_header(headers).then_some(DESKTOP_STATE_FAILED);
+    let retry_after_seconds = headers
+        .get(http::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok()?.parse().ok());
+    let code = response
+        .body()
+        .as_deref()
+        .filter(|body| body.len() <= 1024)
+        .and_then(|body| serde_json::from_slice::<serde_json::Value>(body).ok())
+        .and_then(|body| match body.get("code")?.as_str()? {
+            "desktop_unavailable" => Some("desktop_unavailable"),
+            "desktop_ownership_stale" => Some("desktop_ownership_stale"),
+            "desktop_ownership_unavailable" => Some("desktop_ownership_unavailable"),
+            _ => None,
+        });
+    diagnostics::RuntimeRefusal {
+        status: Some(response.status().as_u16()),
+        code,
+        desktop_state,
+        retry_after_seconds,
+    }
+}
+
+fn handshake_failure(error: tokio_tungstenite::tungstenite::Error) -> AdapterError {
+    if let tokio_tungstenite::tungstenite::Error::Http(response) = error {
+        if response.status() == http::StatusCode::SERVICE_UNAVAILABLE
+            && failed_desktop_header(response.headers())
+        {
+            return AdapterError::DesktopFailed;
+        }
+    }
+    refused()
+}
+
+#[cfg(test)]
+#[test]
+fn runtime_handshake_diagnostics_allowlist_failure_fields() {
+    let response = http::Response::builder()
+        .status(503)
+        .header(DESKTOP_STATE_HEADER, "failed")
+        .header(http::header::RETRY_AFTER, "3")
+        .body(Some(
+            br#"{"code":"desktop_unavailable","detail":"synthetic private text"}"#.to_vec(),
+        ))
+        .unwrap();
+    let observed = redacted_refusal(&response);
+    assert_eq!(observed.status, Some(503));
+    assert_eq!(observed.code, Some("desktop_unavailable"));
+    assert_eq!(observed.desktop_state, Some("failed"));
+    assert_eq!(observed.retry_after_seconds, Some(3));
+
+    let response = http::Response::builder()
+        .status(503)
+        .header(DESKTOP_STATE_HEADER, "failed")
+        .header(DESKTOP_STATE_HEADER, "synthetic-private-value")
+        .header(http::header::RETRY_AFTER, "synthetic-private-value")
+        .body(Some(br#"{"code":"synthetic-private-value"}"#.to_vec()))
+        .unwrap();
+    let observed = redacted_refusal(&response);
+    assert_eq!(observed.status, Some(503));
+    assert_eq!(observed.code, None);
+    assert_eq!(observed.desktop_state, None);
+    assert_eq!(observed.retry_after_seconds, None);
 }
 
 struct Connection<S> {

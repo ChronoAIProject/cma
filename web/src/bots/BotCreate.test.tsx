@@ -124,6 +124,18 @@ it('shows the public problem detail and permits correction after an explicit ref
   expect(screen.getByRole('button', { name: 'Back' })).toBeEnabled();
 });
 
+it('creates a default-image consumer without contacting the catalog', async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  const create = vi.fn().mockResolvedValue(bot);
+  render(<Form client={botClient({ create })} navigate={vi.fn()} />);
+  const user = await fill();
+  expect(screen.queryByRole('group', { name: 'Runtime image' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Create consumer' }));
+  expect(create.mock.calls[0]?.[0]).not.toHaveProperty('image');
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
 it('submits image-free inline Agent setup without any profile authoring choice', async () => {
   const create = vi.fn().mockResolvedValue(bot);
   const client = botClient({ create });

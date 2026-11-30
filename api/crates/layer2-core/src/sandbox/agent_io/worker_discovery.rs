@@ -6,6 +6,7 @@ use std::time::Duration;
 #[derive(Clone, Debug)]
 pub struct ScheduledAgentCommand {
     pub id: crate::ids::AgentCommandId,
+    pub turn_wait_agent: Option<crate::AgentId>,
     pub dispatched: bool,
     pub reconcile_current: bool,
 }
@@ -55,21 +56,26 @@ impl AgentCommandWorker {
                 }
             }
         };
+        let page = Page {
+            items: page
+                .items
+                .into_iter()
+                .map(|command| ScheduledAgentCommand {
+                    turn_wait_agent: (command.work.dispatch.is_none()
+                        && (command.receipt.envelope.is_ordinary_append()
+                            || command.receipt.envelope.is_first_message()))
+                    .then(|| command.receipt.envelope.agent_id.clone()),
+                    reconcile_current: heads
+                        .iter()
+                        .any(|head| command.reconciliation_current(head)),
+                    dispatched: command.work.dispatch.is_some(),
+                    id: command.receipt.envelope.command_id,
+                })
+                .collect(),
+            next: page.next,
+        };
         Ok(CommandDiscovery {
-            page: Page {
-                items: page
-                    .items
-                    .into_iter()
-                    .map(|command| ScheduledAgentCommand {
-                        reconcile_current: heads
-                            .iter()
-                            .any(|head| command.reconciliation_current(head)),
-                        dispatched: command.work.dispatch.is_some(),
-                        id: command.receipt.envelope.command_id,
-                    })
-                    .collect(),
-                next: page.next,
-            },
+            page: self.include_funding_work(request, page).await,
             heads_failed,
         })
     }

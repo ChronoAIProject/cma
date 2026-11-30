@@ -7,13 +7,21 @@ impl ProviderHostedControlTransport {
         handle: &RuntimeHandle,
         endpoint: &RuntimeEndpoint,
         launch: &FencedRequest<AgentLaunch>,
+        ownership: Option<&ownership::ReceiverLease>,
         timing: &mut super::super::startup_timing::StartupTiming,
         class: RuntimeWorkloadClass,
     ) -> crate::Result<(FencedReceipt<AgentOpenReceipt>, Socket)> {
         let opening = async {
-            let response = self
-                .exchange_at(handle, endpoint, RequestFrame::OpenAgent(launch.clone()))
-                .await?;
+            let response = match ownership {
+                Some(lease) => self.open_on_receiver_lease(endpoint, launch, lease).await?,
+                None => {
+                    crate::reopen_diagnostics::measure(
+                        "open_wire",
+                        self.exchange_at(handle, endpoint, RequestFrame::OpenAgent(launch.clone())),
+                    )
+                    .await?
+                }
+            };
             let receipt = match response {
                 ResponseFrame::OpenAgent(receipt) => receipt,
                 ResponseFrame::Failure(failure) => {
@@ -66,7 +74,10 @@ impl ProviderHostedControlTransport {
                     .await,
             )
         };
-        let (receipt, prepared) = tokio::try_join!(opening, preparation)?;
+        let (receipt, prepared) = tokio::try_join!(
+            opening,
+            crate::reopen_diagnostics::measure("conversation_stream_preparation", preparation),
+        )?;
         let socket = self
             .connect_with_prepared_stream(endpoint, &launch.request.agent_id, Some(prepared?))
             .await?;

@@ -8,12 +8,57 @@ use crate::{
     rate_limit::RateLimiters, store::MongoStores, REQUEST_BODY_LIMIT_BYTES,
 };
 
+pub(super) fn accounts(
+    config: &crate::config::Config,
+    stores: &MongoStores,
+    deletions: Arc<layer2_core::account_deletion::AccountDeletionService>,
+    standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
+    reads: Arc<layer2_core::sandbox::AgentReadService>,
+) -> Router {
+    let routes = layer1_public::rest::account_deletion_router(deletions).merge(
+        layer1_public::rest::legal_consent::legal_consent_router(super::legal_consent::service(
+            config, stores,
+        )),
+    );
+    if config.features.privacy_export_enabled {
+        use layer2_core::sandbox::privacy_export::PrivacyExport;
+        routes.merge(layer1_public::rest::privacy_export::router(Arc::new(
+            PrivacyExport::new(reads, standing, stores.sandbox_model.clone()),
+        )))
+    } else {
+        routes
+    }
+}
+
 /// Apply before cloning for delegated dispatch: all entry points share slots.
 pub(super) fn stream_budget(resources: Router, limit: usize) -> Router {
     resources.layer(axum::middleware::from_fn_with_state(
         crate::public_streams::StreamBudget::new(limit),
         crate::public_streams::enforce,
     ))
+}
+
+pub(super) async fn health(
+    stores: &Arc<MongoStores>,
+    workers: &crate::worker_supervision::Workers,
+    config: &crate::config::Config,
+) -> Result<Router, String> {
+    let release = crate::health::pointer_release_source(stores, config)?;
+    Ok(crate::health::router_with_workers(
+        mongo_readiness(config).await?,
+        workers.clone(),
+        release,
+    ))
+}
+
+pub(super) async fn mongo_readiness(
+    config: &crate::config::Config,
+) -> Result<Arc<dyn crate::health::ReadinessProbe>, String> {
+    let probe =
+        crate::store::mongo::MongoReadiness::connect(&config.mongodb_uri, &config.mongodb_database)
+            .await
+            .map_err(|error| error.to_string())?;
+    Ok(Arc::new(probe))
 }
 
 pub(super) fn compose(
@@ -25,9 +70,18 @@ pub(super) fn compose(
     (health, tools): (Router, Router),
     relay: Option<&Arc<crate::agent_manager::relay::Relay>>,
 ) -> Router {
+    let ingress_audit = config
+        .activity_ingress_audit_enabled
+        .then(|| crate::activity::ingress::Admission::new(&recorder, relay));
+    let gateway_audit = config
+        .activity_gateway_audit_subject
+        .clone()
+        .map(|subject| crate::activity::gateway::router(subject, &recorder, auth.clone()))
+        .unwrap_or_default();
     let public = crate::rest_router(resources)
-        .merge(crate::connections::router(connections))
+        .merge(crate::connections::router(connections, auth.clone()))
         .merge(crate::auth::router(auth.clone()))
+        .merge(crate::auth::service_authorization::router(auth.clone()))
         .layer(axum::middleware::from_fn_with_state(
             recorder,
             crate::activity::record,
@@ -40,17 +94,36 @@ pub(super) fn compose(
             crate::expensive_reads::ReadBudget::new(config.features.retain_read_frames),
             crate::expensive_reads::enforce,
         ));
-    // Routing before operation charging charges a forwarded request only at
-    // its serving owner. Both pods authenticate it behind cheap admission.
+    // Public Stop/Delete charge directly after authentication. Runtime-effect
+    // routes retain owner routing before their existing operation budgets.
     let public = match relay {
-        Some(relay) => relay.authenticated_routes(public, auth),
-        None => public.layer(axum::middleware::from_fn_with_state(
-            auth,
-            crate::auth::attach_subject,
-        )),
+        Some(relay) => {
+            let public = relay.authenticated_control_routes(public, auth, limits.lifecycle());
+            if config.features.agent_file_single_exchange {
+                crate::agent_manager::relay::Relay::file_preview_identity_route(public)
+            } else {
+                public
+            }
+        }
+        None => {
+            let public = crate::control_admission::routes(public, limits.lifecycle());
+            public.layer(axum::middleware::from_fn_with_state(
+                auth,
+                crate::auth::attach_subject,
+            ))
+        }
+    };
+    let public = if let Some(admission) = ingress_audit {
+        public.layer(axum::middleware::from_fn_with_state(
+            admission,
+            crate::activity::ingress::audit,
+        ))
+    } else {
+        public
     };
     Router::new()
         .merge(public)
+        .merge(gateway_audit)
         .merge(tools)
         .layer(axum::middleware::from_fn(
             crate::background::interactive_request,
@@ -62,6 +135,25 @@ pub(super) fn compose(
             crate::rate_limit::admit,
         ))
         .layer(DefaultBodyLimit::max(REQUEST_BODY_LIMIT_BYTES))
+        .layer(axum::middleware::from_fn(creation_outcome_cache_policy))
+        .layer(axum::middleware::from_fn(
+            layer1_public::responses::v2::bound_control_receipt_request,
+        ))
+}
+
+async fn creation_outcome_cache_policy(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let lookup = request.uri().path() == layer1_public::rest::creation_outcomes::LOOKUP_PATH;
+    let mut response = next.run(request).await;
+    if lookup {
+        response.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("private, no-store"),
+        );
+    }
+    response
 }
 
 /// Bind the public catalogue to owner lineage, exact credential custody and
@@ -106,6 +198,10 @@ pub(super) fn agent_files(
             filesystem_adapter,
         )
         .with_task_experience(config.task_experience.clone())
+        .with_computer_recovery(
+            config.features.computer_recovery_enabled,
+            config.agent_manager_replicas.is_some(),
+        )
         .with_background_environment(config.features.agent_environment_async)
         .with_read_timings(config.features.agent_file_read_timings),
     ))
@@ -150,3 +246,62 @@ pub(super) fn agent_metadata(
         access,
     )))
 }
+
+pub(super) fn resource_budgets(
+    resources: Router,
+    bindings: &super::bindings::BindingComposition,
+    config: &crate::config::Config,
+    limits: &RateLimiters,
+) -> Result<Router, String> {
+    let resources = resources.merge(bindings.router(config.gateway.as_ref())?);
+    let resources = stream_budget(resources, config.public_stream_limit);
+    Ok(crate::control_admission::routes(
+        resources,
+        limits.lifecycle(),
+    ))
+}
+
+pub(super) fn tools(
+    tools: Router,
+    auth: &Arc<AuthState>,
+    config: &crate::config::Config,
+) -> Result<Router, String> {
+    Ok(tools.merge(crate::auth::service_portal::router(
+        auth.clone(),
+        config
+            .gateway
+            .as_ref()
+            .map(|gateway| gateway.base_url.as_str()),
+    )?))
+}
+
+pub(super) fn runtime_canaries(
+    config: &crate::config::Config,
+    lifecycle: Arc<crate::agent_lifecycle::InlineAgentLifecycle>,
+) -> Result<Router, String> {
+    let canaries =
+        crate::agent_lifecycle::runtime_canary::Canaries::new(&config.runtime, lifecycle)?;
+    Ok(layer1_public::rest::runtime_canary::runtime_canary_router(
+        Arc::new(canaries),
+    ))
+}
+
+pub(super) fn retained_runtime_transitions(
+    config: &crate::config::Config,
+    stores: &MongoStores,
+    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+) -> Result<Router, String> {
+    let service = crate::sandbox::retained_runtime_service::RetainedRuntimeService::new(
+        &config.runtime,
+        config.deployment_id.clone(),
+        stores.sandbox_model.clone(),
+        stores.agent_lifecycle.canary_database(),
+        adapter,
+    )?;
+    Ok(layer1_public::rest::retained_runtime_transition::router(
+        Arc::new(service),
+    ))
+}
+
+#[cfg(test)]
+mod readiness_tests;

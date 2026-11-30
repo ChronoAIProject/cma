@@ -1,5 +1,12 @@
 //! Format selection precedes installation recovery, desktop launch and serving.
+use std::{future::Future, time::Duration};
+
 use super::*;
+
+const DEFAULT_DESKTOP_STARTUP_BUDGET: Duration = Duration::from_secs(30);
+const EXTENDED_DESKTOP_STARTUP_BUDGET: Duration = Duration::from_secs(90);
+#[cfg(test)]
+use crate::desktop_process::legacy::DESKTOP_PROBE_INTERVAL;
 
 struct Prepared {
     boot_id: String,
@@ -69,32 +76,47 @@ impl Supervisor {
     }
 
     pub(super) async fn finish_startup(supervisor: Arc<Self>) -> Result<Arc<Self>> {
+        Self::finish_startup_with_probe(supervisor, || async {
+            tokio::net::TcpStream::connect("127.0.0.1:6080")
+                .await
+                .is_ok()
+        })
+        .await
+    }
+
+    async fn finish_startup_with_probe<Fut>(
+        supervisor: Arc<Self>,
+        connect: impl FnMut() -> Fut + Send + 'static,
+    ) -> Result<Arc<Self>>
+    where
+        Fut: Future<Output = bool> + Send + 'static,
+    {
         if supervisor.resource_execution.recover().await.is_err() {
             tracing::warn!("resource execution recovery remains unconfirmed; admissions closed");
         }
-        if supervisor.config.machine_included {
-            let ready = async {
-                loop {
-                    if tokio::net::TcpStream::connect("127.0.0.1:6080")
-                        .await
-                        .is_ok()
-                    {
-                        break;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                }
-            };
-            tokio::time::timeout(std::time::Duration::from_secs(30), ready)
-                .await
-                .map_err(|_| {
-                    RuntimeError::unavailable(
-                        "desktop_start_failed",
-                        "desktop did not become ready",
-                    )
-                })?;
+        if let Err(error) = supervisor.recover_journals().await {
+            supervisor.shutdown_desktop().await;
+            return Err(error);
         }
-        supervisor.recover_journals().await?;
+        if supervisor.config.machine_included {
+            let budget = if supervisor.config.extended_desktop_startup {
+                EXTENDED_DESKTOP_STARTUP_BUDGET
+            } else {
+                DEFAULT_DESKTOP_STARTUP_BUDGET
+            };
+            if let Some(desktop) = &supervisor.desktop_process {
+                desktop.start_background_with_probe(budget, connect).await;
+            }
+        }
         Ok(supervisor)
+    }
+
+    #[cfg(test)]
+    pub(super) async fn wait_for_desktop_ready(&self) -> bool {
+        match &self.desktop_process {
+            Some(desktop) => desktop.wait_initial_ready().await,
+            None => true,
+        }
     }
 
     // Existing V1 fixtures deliberately keep their original format.
@@ -106,6 +128,16 @@ impl Supervisor {
         let prepared = prepare(&config, false)?;
         crate::retirement_format::require_absent(&config)?;
         Self::from_prepared(config, writer_boundary, prepared, None, None)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_ready_desktop_for_test(mut self: Arc<Self>, token: String) -> Arc<Self> {
+        let inner = Arc::get_mut(&mut self).expect("unique supervisor fixture");
+        inner.config.machine_included = true;
+        inner.desktop_process = Some(crate::desktop_process::DesktopSession::Legacy(Box::new(
+            crate::desktop_process::legacy::LegacyDesktop::ready_for_test(token),
+        )));
+        self
     }
 
     fn from_prepared(
@@ -146,7 +178,7 @@ impl Supervisor {
         };
         let checkpoint = CheckpointStore::new(&config);
         let desktop_process = if config.machine_included {
-            Some(crate::desktop_process::DesktopProcess::start(&config)?)
+            Some(crate::desktop_process::DesktopSession::start(&config)?)
         } else {
             None
         };
@@ -191,3 +223,11 @@ impl Supervisor {
         }))
     }
 }
+
+#[cfg(test)]
+#[path = "supervisor_startup_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "home_restore_preflight_tests.rs"]
+mod home_restore_preflight_tests;

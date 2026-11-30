@@ -38,6 +38,26 @@ def success():
 
 
 class BootObservationTests(unittest.TestCase):
+    def test_startup_accepts_only_declared_repository_and_canonical_alias(self):
+        canonical = pod(ready=True, image='docker.io/library/' + IMAGE + ':latest')
+        self.assertEqual(evaluate(stream(('ADDED', canonical)), set(), SELECTED, IMAGE, CONFIG, 'before')['failed_boots'], 0)
+        foreign = pod(ready=True, image='example.invalid/other/' + IMAGE + ':latest')
+        with self.assertRaisesRegex(BootObservationError, 'unexpected API image'):
+            evaluate(stream(('ADDED', foreign)), set(), SELECTED, IMAGE, CONFIG, 'before')
+
+    def test_exact_manifest_is_allowed_and_embedded_config_is_rejected(self):
+        image = 'example.invalid/api@sha256:' + 'b'*64
+        for image_id in (image, image.split('@')[1], 'docker-pullable://'+image, 'containerd://'+CONFIG):
+            candidate = pod(ready=True, image=image)
+            candidate['status']['containerStatuses'][0]['imageID'] = image_id
+            result = evaluate(stream(('ADDED', candidate)), set(), SELECTED, image, CONFIG, 'before')
+            self.assertEqual(result['failed_boots'], 0)
+        for image_id in ('prefix'+CONFIG, CONFIG+'suffix', 'unknown://'+CONFIG):
+            candidate = pod(ready=True, image=image)
+            candidate['status']['containerStatuses'][0]['imageID'] = image_id
+            with self.assertRaises(BootObservationError):
+                evaluate(stream(('ADDED', candidate)), set(), SELECTED, image, CONFIG, 'before')
+
     def test_replays_from_opaque_list_version_and_keeps_expected_retirement(self):
         old = pod('old', ready=True, image='historical-api')
         old['status']['phase'] = 'Failed'
@@ -148,7 +168,7 @@ class BootRunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             plan = Path(directory) / 'plan.json'
             plan.write_text('{}')
-            campaign = runner.Campaign(directory, 'kind-not-invoked', 1, plan)
+            campaign = runner.Campaign(directory, 'kind-not-invoked', 1, plan.read_bytes())
             server = {'apiVersion': 'v1', 'kind': 'PodList',
                       'metadata': {'resourceVersion': 'opaque-before-create'}, 'items': []}
             # kubectl's client-generated List drops the server's list version.
@@ -176,7 +196,7 @@ class BootRunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             plan = Path(directory) / 'plan.json'
             plan.write_text('{}')
-            campaign = runner.Campaign(directory, 'kind-not-invoked', 1, plan)
+            campaign = runner.Campaign(directory, 'kind-not-invoked', 1, plan.read_bytes())
             campaign.images = []
             before = {'metadata': {'resourceVersion': 'before-apply'}, 'items': []}
             applied = []
@@ -203,7 +223,7 @@ class BootRunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             plan = Path(directory) / 'plan.json'
             plan.write_text('{}')
-            campaign = runner.Campaign(directory, 'kind-not-invoked', 1, plan)
+            campaign = runner.Campaign(directory, 'kind-not-invoked', 1, plan.read_bytes())
             campaign.pending_boot = {'pods': {'metadata': {'resourceVersion': 'before-apply'},
                                               'items': []}, 'started_at': 123}
             ready = {'items': [pod(ready=True)]}

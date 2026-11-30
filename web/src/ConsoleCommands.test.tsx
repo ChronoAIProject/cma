@@ -1,4 +1,3 @@
-import { expandNavigationFilters } from './test/select';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
@@ -52,6 +51,37 @@ it('opens the same menu from the Search button', async () => {
   expect(screen.getByRole('dialog', { name: 'Command menu' })).toBeInTheDocument();
   expect(screen.getByRole('group', { name: 'Go to' })).toBeInTheDocument();
 });
+
+it.each(['environment', 'environments'])(
+  'opens the sidebar Environments view from %s search',
+  async (query) => {
+    const actor = userEvent.setup();
+    render(
+      <CmaClientProvider client={agentClient()}>
+        <Console
+          user={OWNER}
+          route={{ kind: 'agent_manager' }}
+          onNavigate={vi.fn()}
+          onSignOut={vi.fn()}
+        />
+      </CmaClientProvider>,
+    );
+    await screen.findByRole('tree', { name: 'Personal Agents' });
+    expect(screen.getByRole('button', { name: 'Environments', pressed: false })).toBeVisible();
+    await actor.click(screen.getByRole('button', { name: 'Search' }));
+    await actor.type(screen.getByRole('combobox', { name: 'Search commands' }), query);
+    expect(
+      within(screen.getByRole('group', { name: 'Go to' })).getByRole('option', {
+        name: 'Environments',
+        selected: true,
+      }),
+    ).toBeVisible();
+    await actor.keyboard('{Enter}');
+    expect(screen.queryByRole('dialog', { name: 'Command menu' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Environments', pressed: true })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Options for Atlas' })).toBeVisible();
+  },
+);
 
 it('gives visitors no search and no shortcut', async () => {
   render(
@@ -125,11 +155,10 @@ it('keeps global New agent unscoped and existing-Sandbox creation in its row men
     ),
   );
   expect(onCreate).toHaveBeenLastCalledWith({ kind: 'new_agent' });
-  await expandNavigationFilters(actor);
   await actor.click(
     within(screen.getByRole('complementary', { name: 'Application navigation' })).getByRole(
       'button',
-      { name: 'Manage environments' },
+      { name: 'Environments' },
     ),
   );
   await actor.click(await screen.findByRole('button', { name: 'Options for Atlas' }));

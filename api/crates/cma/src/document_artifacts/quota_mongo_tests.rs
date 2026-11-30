@@ -2,6 +2,11 @@ use super::*;
 use crate::document_artifacts::quota_baseline::Inventory;
 use std::sync::Arc;
 
+#[path = "reclamation_mongo_tests.rs"]
+mod reclamation;
+#[path = "source_commit_mongo_tests.rs"]
+mod source_commit;
+
 async fn database() -> Database {
     let uri =
         std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo replica set required");
@@ -136,6 +141,43 @@ async fn document_quota_count_bytes_and_tiny_object_limits_are_independent_and_d
             })
             .await,
         Err(DocumentError::Corrupt)
+    );
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn document_quota_accepts_exact_byte_limit_and_refuses_one_more_without_charging() {
+    let database = database().await;
+    let mut store = MongoDocumentQuotaStore::new(&database, true);
+    store.limits = [3, 6, 4];
+    activate(&store, &database, &[]).await;
+
+    store.reserve(&source("owner", 1, b"body")).await.unwrap();
+    assert_eq!(usage(&store, "owner").await, [1, 4, 1]);
+    store.reserve(&source("owner", 1, b"v2")).await.unwrap();
+    assert_eq!(usage(&store, "owner").await, [1, 6, 2]);
+
+    assert_eq!(
+        store.reserve(&source("owner", 2, b"x")).await,
+        Err(DocumentError::Capacity)
+    );
+    assert_eq!(usage(&store, "owner").await, [1, 6, 2]);
+    assert_eq!(
+        store
+            .rows
+            .count_documents(doc! {"kind": "document"})
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        store
+            .rows
+            .count_documents(doc! {"kind": "object"})
+            .await
+            .unwrap(),
+        2
     );
     database.drop().await.unwrap();
 }

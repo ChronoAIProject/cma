@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::schema::floor_indexes;
 use axum::Router;
 use std::time::Duration;
 
@@ -39,11 +40,18 @@ impl Fixture {
                 .unwrap()
                 .with_resource_list_batch_reads(true),
         );
+        // Large fixtures exceed the bounded legacy scan when the store reopens.
+        let database = client.database(&name);
+        for (collection, definition) in floor_indexes::inspect(&database).await.unwrap() {
+            floor_indexes::create(&database, collection, definition)
+                .await
+                .unwrap();
+        }
         seed(&store, rows, distinct, 0).await;
         let legacy = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
         let identity = identity::Identity::new(&client, &name).await;
         let shared = Arc::new(
-            crate::store::request_limits::MongoRequestLimits::open(&client.database(&name))
+            crate::store::request_limits::MongoRequestLimits::open(&database)
                 .await
                 .unwrap(),
         );
@@ -59,6 +67,11 @@ impl Fixture {
                 response_input_tier_enabled: false,
                 control_tier_enabled: false,
                 default_lease_enabled: false,
+                anonymous_public: crate::config::AnonymousPublicConfig {
+                    enabled: false,
+                    per_minute: n(1200),
+                    concurrency: n(16),
+                },
             },
             crate::config::TrustedProxyConfig {
                 cidrs: vec![],

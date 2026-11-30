@@ -1,6 +1,27 @@
 use super::*;
+mod canary_and_candidate_tests;
 mod machine;
 use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
+
+impl MongoNativeWarmPools {
+    async fn retirement_drain_homes(
+        &self,
+        target: &PoolTarget,
+        image: &str,
+    ) -> Result<Option<NativePoolDrain>, WarmPoolError> {
+        Ok(self
+            .scan_retirement_drain(target, image)
+            .await?
+            .into_drain())
+    }
+}
+
+fn drain_homes_only(homes: Vec<HomeVolumeAttachment>) -> Option<NativePoolDrain> {
+    Some(NativePoolDrain {
+        homes,
+        claims: vec![],
+    })
+}
 
 async fn fixture() -> (Database, MongoNativeWarmPools, PoolTarget, String) {
     fixture_with_old(crate::warm_pools::tests::target()).await
@@ -47,7 +68,7 @@ async fn activation_is_immutable_and_old_process_cannot_retire_new_release() {
     );
     assert_eq!(
         store.retirement_drain_homes(&old, &image).await.unwrap(),
-        Some(vec![])
+        drain_homes_only(vec![])
     );
     let current = store.find("current").await.unwrap().unwrap();
     assert!(store
@@ -143,11 +164,26 @@ async fn changed_plan_cannot_promote_a_superseded_runtime_image() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn fresh_scan_blocks_old_runtime_and_late_allocations_and_corrupt_authority() {
-    let (db, store, old, image) = fixture().await;
+    let (mut native_sandbox, target, _) = super::eligibility_tests::upgraded();
+    native_sandbox.runtime.as_mut().unwrap().runtime_version = target.plan.spec.image.uri.clone();
+    let (db, store, old, image) = fixture_with_old(target).await;
     let sandboxes = db.collection::<Document>("sandboxes");
-    let mut sandbox = active_sandbox("retirement-test");
-    sandbox.runtime.as_mut().unwrap().runtime_version = old.plan.spec.image.uri.clone();
-    let doc = crate::store::sandboxes::sandbox_document(&sandbox, 0).unwrap();
+    // An unrelated settled ephemeral Sandbox running the same image never
+    // holds a native Claim/PVC and must not block native warm-pool retirement.
+    let mut ephemeral = active_sandbox("ephemeral-same-image");
+    ephemeral.runtime.as_mut().unwrap().runtime_version = old.plan.spec.image.uri.clone();
+    sandboxes
+        .insert_one(crate::store::sandboxes::sandbox_document(&ephemeral, 0).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        store.retirement_homes(&old, &image).await.unwrap(),
+        Some(vec![])
+    );
+    sandboxes.delete_many(doc! {}).await.unwrap();
+
+    // A native-pool Sandbox still running the retiring pool's image blocks definition removal.
+    let doc = crate::store::sandboxes::sandbox_document(&native_sandbox, 0).unwrap();
     sandboxes.insert_one(doc).await.unwrap();
     assert!(store
         .retirement_homes(&old, &image)
@@ -161,6 +197,7 @@ async fn fresh_scan_blocks_old_runtime_and_late_allocations_and_corrupt_authorit
     );
     // A reservation inserted between pre-marker scan and post-marker scan is
     // visible even before it has selected or stored a provider Claim.
+    let mut sandbox = active_sandbox("retirement-test");
     sandbox.status = SandboxStatus::Provisioning;
     sandbox.runtime = None;
     let doc = crate::store::sandboxes::sandbox_document(&sandbox, 0).unwrap();
@@ -201,7 +238,8 @@ async fn retirement_retains_original_authority_and_requires_current_lease_to_del
                 &ResizeWarmPoolBody {
                     expected_revision: retired.revision as u64,
                     target_replicas: 3
-                }
+                },
+                false
             )
             .await,
         Err(WarmPoolError::Conflict)
@@ -282,7 +320,7 @@ async fn drain_preserves_failed_history_and_rechecks_late_allocations_and_corrup
         .is_none());
     assert_eq!(
         store.retirement_drain_homes(&old, &image).await.unwrap(),
-        Some(vec![original_home.clone()])
+        drain_homes_only(vec![original_home.clone()])
     );
     let retiring = store.begin_retirement(&old).await.unwrap();
     assert_eq!(
@@ -290,7 +328,7 @@ async fn drain_preserves_failed_history_and_rechecks_late_allocations_and_corrup
             .retirement_drain_homes(&retiring, &image)
             .await
             .unwrap(),
-        Some(vec![original_home])
+        drain_homes_only(vec![original_home])
     );
     let mut pending = active_sandbox("late-allocation");
     pending.status = SandboxStatus::Provisioning;
@@ -314,6 +352,35 @@ async fn drain_preserves_failed_history_and_rechecks_late_allocations_and_corrup
             .await
             .unwrap(),
         Some(original_document)
+    );
+    sandbox.status = SandboxStatus::Provisioning;
+    sandbox.failure = None;
+    let home = sandbox.lifecycle.home.as_mut().unwrap();
+    home.receipt = None;
+    let claim = home.native_pool.as_ref().unwrap().claim.clone().unwrap();
+    sandboxes
+        .replace_one(
+            doc! {"_id": sandbox.id.as_str()},
+            crate::store::sandboxes::sandbox_document(&sandbox, 0).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(store
+        .retirement_homes(&retiring, &image)
+        .await
+        .unwrap()
+        .is_none());
+    let drain = store
+        .retirement_drain_homes(&retiring, &image)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        drain,
+        NativePoolDrain {
+            homes: vec![],
+            claims: vec![claim]
+        }
     );
     for collection in ["native_prepared_sandboxes", "warm_sandboxes"] {
         let rows = db.collection::<Document>(collection);
@@ -362,7 +429,7 @@ async fn drain_blocks_unowned_prepared_and_legacy_warm_allocations_before_their_
     prepared.delete_many(doc! {}).await.unwrap();
     assert_eq!(
         store.retirement_drain_homes(&old, &image).await.unwrap(),
-        Some(vec![])
+        drain_homes_only(vec![])
     );
     let legacy = db.collection::<Document>("warm_sandboxes");
     let mut warm =
@@ -386,7 +453,7 @@ async fn drain_blocks_unowned_prepared_and_legacy_warm_allocations_before_their_
         .unwrap();
     assert_eq!(
         store.retirement_drain_homes(&old, &image).await.unwrap(),
-        Some(vec![])
+        drain_homes_only(vec![])
     );
     db.drop().await.unwrap();
 }

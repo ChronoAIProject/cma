@@ -8,9 +8,15 @@ use layer2_core::sandbox::{AgentOperationError, AgentReadError, AgentServiceErro
 use layer2_core::RuntimeCapability;
 
 use super::{problem_document, problem_response};
+use configuration_write::ConfigurationWriteReason;
+
+#[path = "configuration_write.rs"]
+pub(super) mod configuration_write;
 
 pub(crate) enum InstanceProblem {
     AdmissionPaused,
+    ModelFundingUnsupported,
+    ModelFunding(layer2_core::sandbox::model_credit::FundingError),
     RuntimeCapacity(layer2_core::sandbox::RuntimeCapacityError),
     SessionCapacityUnavailable,
     Budget(layer2_core::budget::BudgetError),
@@ -18,6 +24,7 @@ pub(crate) enum InstanceProblem {
     Connection(layer2_core::sandbox::SandboxCredentialPrerequisiteError),
     Forbidden,
     AgentNotFound,
+    AgentSandboxMissing,
     WorkspaceNotFound,
     AgentProfileNotFound,
     InvalidQuery,
@@ -26,6 +33,8 @@ pub(crate) enum InstanceProblem {
     WorkspaceNotReady,
     AgentNotReady,
     AgentNotStopped,
+    RestartRuntimeUnsupported,
+    RestartTurnUnsettled,
     WorktreeRecoveryConflict,
     AgentLimitReached {
         limit: u8,
@@ -51,9 +60,11 @@ pub(crate) enum InstanceProblem {
     SkillHistoryFull,
     SkillNotReady,
     OperationInFlight,
+    ConfigurationWrite(Box<Self>, ConfigurationWriteReason),
     CheckpointInProgress,
     DeliveryAmbiguous,
     ResourcesUnsupported,
+    HistoryExport(super::AgentHistoryExportError),
     Unavailable,
 }
 
@@ -63,6 +74,7 @@ impl InstanceProblem {
             AgentServiceError::Connection(error) => Self::Connection(error),
             AgentServiceError::Budget(reason) => Self::Budget(reason),
             AgentServiceError::AdmissionPaused => Self::AdmissionPaused,
+            AgentServiceError::ModelFundingUnsupported => Self::ModelFundingUnsupported,
             AgentServiceError::Forbidden => Self::Forbidden,
             AgentServiceError::ProfileNotFound => Self::AgentProfileNotFound,
             AgentServiceError::WorkspaceNotFound => Self::WorkspaceNotFound,
@@ -78,6 +90,8 @@ impl InstanceProblem {
             }
             AgentServiceError::InvalidRequest(_) => Self::InvalidRequest,
             AgentServiceError::WorktreeRecoveryConflict => Self::WorktreeRecoveryConflict,
+            AgentServiceError::RestartRuntimeUnsupported => Self::RestartRuntimeUnsupported,
+            AgentServiceError::RestartTurnUnsettled => Self::RestartTurnUnsettled,
             AgentServiceError::CreationConflict
             | AgentServiceError::StatusConflict { .. }
             | AgentServiceError::WorkConflict { .. }
@@ -121,14 +135,21 @@ impl From<AgentReadError> for InstanceProblem {
             AgentReadError::Access(error) => Self::ResourceAccess(error),
             AgentReadError::Forbidden => Self::Forbidden,
             AgentReadError::NotFound => Self::AgentNotFound,
+            AgentReadError::SandboxMissing => Self::AgentSandboxMissing,
             AgentReadError::InvalidPage => Self::InvalidQuery,
             AgentReadError::TranscriptPaginationRequired => Self::TranscriptPaginationRequired,
             AgentReadError::CapabilityUnsupported { capability } => {
                 Self::CapabilityUnsupported { capability }
             }
             AgentReadError::ResourcesUnsupported(_) => Self::ResourcesUnsupported,
+            AgentReadError::HistoryRuntimeUnavailable => {
+                Self::HistoryExport(super::AgentHistoryExportError::Unavailable)
+            }
             AgentReadError::RuntimeCapacity(capacity) => Self::RuntimeCapacity(capacity),
-            AgentReadError::Corrupt(_) | AgentReadError::Unavailable(_) => Self::Unavailable,
+            AgentReadError::Corrupt(_)
+            | AgentReadError::Unavailable(_)
+            | AgentReadError::CommandOutputMismatch
+            | AgentReadError::CaptureAdvanced => Self::Unavailable,
         }
     }
 }
@@ -139,6 +160,8 @@ impl From<AgentOperationError> for InstanceProblem {
             AgentOperationError::Connection(error) => Self::Connection(error),
             AgentOperationError::Budget(reason) => Self::Budget(reason),
             AgentOperationError::AdmissionPaused => Self::AdmissionPaused,
+            AgentOperationError::ModelFundingUnsupported => Self::ModelFundingUnsupported,
+            AgentOperationError::ModelFunding(reason) => Self::ModelFunding(reason),
             AgentOperationError::SessionCapacityUnavailable => Self::SessionCapacityUnavailable,
             AgentOperationError::Forbidden => Self::Forbidden,
             AgentOperationError::NotFound => Self::AgentNotFound,
@@ -171,11 +194,14 @@ impl From<AgentOperationError> for InstanceProblem {
             AgentOperationError::DispatchInProgress { .. }
             | AgentOperationError::DispatchRecoveryRequired { .. }
             | AgentOperationError::PreviousTurnConflict
+            | AgentOperationError::ConfigurationAdmissionConflict
+            | AgentOperationError::PreferencesRevisionMismatch
             | AgentOperationError::Conflict => Self::OperationInFlight,
             AgentOperationError::CheckpointInProgress => Self::CheckpointInProgress,
             AgentOperationError::DeliveryAmbiguous { .. } => Self::DeliveryAmbiguous,
             AgentOperationError::LogCapacityExceeded
             | AgentOperationError::Corrupt(_)
+            | AgentOperationError::RuntimeAttachmentUnavailable(_)
             | AgentOperationError::RuntimeUnavailable(_)
             | AgentOperationError::OutcomeUnavailable(_)
             | AgentOperationError::Unavailable(_) => Self::Unavailable,
@@ -185,9 +211,35 @@ impl From<AgentOperationError> for InstanceProblem {
 
 impl IntoResponse for InstanceProblem {
     fn into_response(self) -> Response {
-        let (status, slug, detail, code): (_, _, &str, _) = match &self {
+        let (problem, configuration_reason) = match self {
+            Self::ConfigurationWrite(problem, reason) => (*problem, Some(reason)),
+            other => (other, None),
+        };
+        let (status, slug, detail, code): (_, _, &str, _) = match &problem {
+            Self::ConfigurationWrite(..) => unreachable!("only an instance problem is annotated"),
+            Self::AgentSandboxMissing => {
+                let status = StatusCode::CONFLICT;
+                let mut body = problem_document(
+                    status,
+                    "agent-sandbox-missing",
+                    "This Agent’s Sandbox is missing, so these details are unavailable.",
+                    "agent_sandbox_missing",
+                );
+                body["title"] = "Agent Sandbox missing".into();
+                let mut response = problem_response(status, body);
+                response.headers_mut().insert(
+                    axum::http::header::CACHE_CONTROL,
+                    axum::http::HeaderValue::from_static("private, no-store"),
+                );
+                return response;
+            }
             Self::RuntimeCapacity(capacity) => return super::problems::runtime_capacity(*capacity),
+            Self::HistoryExport(error) => return super::agent_history::problem(*error),
             Self::AdmissionPaused => return super::admission_problem::paused(),
+            Self::ModelFundingUnsupported => crate::model_funding_problem::projection(
+                layer2_core::sandbox::model_credit::FundingError::Unsupported,
+            ),
+            Self::ModelFunding(reason) => crate::model_funding_problem::projection(*reason),
             Self::SessionCapacityUnavailable => return super::admission_problem::session_capacity(),
             // Every budget refusal, the platform's included, is a final 402
             // without Retry-After: clients treat >= 500 as retryable.
@@ -322,6 +374,18 @@ impl IntoResponse for InstanceProblem {
                 "The agent runtime does not support this operation.",
                 "agent_capability_unsupported",
             ),
+            Self::RestartRuntimeUnsupported => (
+                StatusCode::CONFLICT,
+                "agent-restart-runtime-unsupported",
+                "This Sandbox runtime does not support Agent restart. Update the Sandbox to a runtime that supports Agent restart, then try again.",
+                "agent_restart_runtime_unsupported",
+            ),
+            Self::RestartTurnUnsettled => (
+                StatusCode::CONFLICT,
+                "agent-restart-turn-unsettled",
+                "The stopped Agent still has an unsettled turn. Ask support to reconcile it before retrying Agent restart or updating this Sandbox.",
+                "agent_restart_turn_unsettled",
+            ),
             Self::OperationInFlight => (
                 StatusCode::CONFLICT,
                 "agent-operation-in-flight",
@@ -353,9 +417,16 @@ impl IntoResponse for InstanceProblem {
                 "instance_service_unavailable",
             ),
         };
+        let detail = match configuration_reason {
+            Some(reason) => reason.detail(),
+            None => detail,
+        };
         let mut body = problem_document(status, slug, detail, code);
         if let Some(object) = body.as_object_mut() {
-            match self {
+            if let Some(reason) = configuration_reason {
+                object.insert("settings_update_reason".into(), reason.as_str().into());
+            }
+            match problem {
                 Self::AgentLimitReached { limit, live } => {
                     object.insert("limit".into(), limit.into());
                     object.insert("live".into(), live.into());
@@ -388,53 +459,5 @@ fn capability_name(capability: RuntimeCapability) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn transcript_budget_returns_a_typed_pagination_instruction() {
-        let response =
-            InstanceProblem::from(AgentReadError::TranscriptPaginationRequired).into_response();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let bytes = axum::body::to_bytes(response.into_body(), 4096)
-            .await
-            .unwrap();
-        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(body["code"], "transcript_pagination_required");
-        assert!(body["detail"].as_str().unwrap().contains("limit=32"));
-    }
-
-    #[tokio::test]
-    async fn exhausted_skill_admission_is_service_unavailable_without_a_busy_claim() {
-        let response = InstanceProblem::from(AgentOperationError::Unavailable(
-            "skill admission contention".into(),
-        ))
-        .into_response();
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-        let bytes = axum::body::to_bytes(response.into_body(), 4096)
-            .await
-            .unwrap();
-        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(body["code"], "instance_service_unavailable");
-    }
-
-    #[tokio::test]
-    async fn skill_version_upgrade_refusal_has_a_named_conflict_code() {
-        let response = InstanceProblem::from(AgentOperationError::SkillVersionUpgradeUnsupported {
-            id: "research".into(),
-            installed: "1.0".into(),
-            requested: "1.1".into(),
-        })
-        .into_response();
-        assert_eq!(response.status(), StatusCode::CONFLICT);
-        let body = axum::body::to_bytes(response.into_body(), 4096)
-            .await
-            .unwrap();
-        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(body["code"], "agent_skill_version_upgrade_unsupported");
-        assert!(body["detail"]
-            .as_str()
-            .unwrap()
-            .contains("new Idempotency-Key"));
-    }
-}
+#[path = "instance_problem/tests.rs"]
+mod tests;

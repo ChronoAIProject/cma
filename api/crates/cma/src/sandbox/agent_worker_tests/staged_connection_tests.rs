@@ -85,7 +85,7 @@ async fn eof_before_publication_commit_keeps_recovery_durable() {
     let (harness, agent, attachment) = publication_with_completed_eof().await;
     harness
         .worker
-        .finish_connection_publication(agent.clone(), &attachment, harness.now)
+        .finish_connection_publication(agent.clone(), &attachment, None, harness.now)
         .await
         .unwrap();
     let recovering = harness.stored(&agent.id).await;
@@ -112,7 +112,7 @@ async fn completed_publication_loss_cannot_reschedule_a_newer_connection() {
     let (harness, agent, old) = publication_with_completed_eof().await;
     harness
         .worker
-        .finish_connection_publication(agent.clone(), &old, harness.now)
+        .finish_connection_publication(agent.clone(), &old, None, harness.now)
         .await
         .unwrap();
     harness.run(&agent.id, SystemTime::now()).await;
@@ -187,7 +187,7 @@ async fn publication_after_durable_update_does_not_backdate_or_retry_the_connect
         .unwrap();
     harness
         .worker
-        .finish_connection_publication(claimed, &attachment, harness.now)
+        .finish_connection_publication(claimed, &attachment, None, harness.now)
         .await
         .unwrap();
     let published = harness.stored(&pending.id).await;
@@ -350,4 +350,49 @@ async fn promoted_staged_stream_reports_eof_with_its_publication_authority() {
     .expect("promoted stream EOF must be observed");
     assert_eq!(*probe.seen.lock().unwrap(), vec![promoted.identity()]);
     assert!(!registry.published_target_is_attached(&target));
+}
+
+#[tokio::test]
+async fn target_is_attached_ignores_unpublished_staged_entries_so_reconcile_recovers() {
+    let harness = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
+    let agent = harness.admit("staged-only", Vec::new()).await;
+    let ready = harness.drive_ready(&agent.id).await;
+    let target = Harness::target(&ready);
+    // Fence the active published attachment, then stage an unpublished replacement.
+    harness.registry.fence(
+        &ready.id,
+        ready.conversation.runtime_generation,
+        ready.work.next_fence,
+    );
+    let (input, updates, _sender) = channels();
+    let staged = harness
+        .registry
+        .attach(
+            ready.id.clone(),
+            target.conversation_id.clone(),
+            target.runtime_generation,
+            ready.work.next_fence + 1,
+            ready.capabilities.clone(),
+            input,
+            updates,
+            Arc::new(NoopRecorder),
+        )
+        .unwrap();
+    assert!(harness.registry.target_is_staged(&target));
+    assert!(!harness.registry.target_is_attached(&target));
+    assert!(!harness.registry.has_published_entry(&ready.id));
+    assert_eq!(
+        harness
+            .worker
+            .reconcile_connections(harness.now)
+            .await
+            .unwrap(),
+        1
+    );
+    let recovering = harness.stored(&ready.id).await;
+    assert_eq!(recovering.work.step, AgentWorkStep::PublishConnection);
+
+    harness.registry.publish_and_activate(&staged).unwrap();
+    assert!(harness.registry.target_is_attached(&target));
+    assert!(harness.registry.has_published_entry(&ready.id));
 }

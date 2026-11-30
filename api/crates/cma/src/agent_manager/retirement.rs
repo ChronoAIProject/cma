@@ -12,8 +12,9 @@ impl AgentManager {
         let start = self.retired_cursor.fetch_add(4, Ordering::Relaxed) % owned.len();
         for index in 0..owned.len().min(4) {
             let authority = &owned[(start + index) % owned.len()];
-            // Receiver cancellation has its own bounded cleanup and retry path.
-            if authority.receiver_cancelled() {
+            // Receiver cancellation and unconfirmed retirements have their own
+            // bounded cleanup and retry paths.
+            if authority.receiver_cancelled() || authority.is_retiring() {
                 continue;
             }
             let observed = tokio::time::timeout(
@@ -42,8 +43,14 @@ impl AgentManager {
             };
             if eligible {
                 self.registry.detach_owner(&authority.token);
-                if !self.handoff_receiver(authority).await? {
-                    continue;
+                match self.handoff_receiver(authority).await {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(error) => {
+                        self.contained
+                            .contain("inactive_retirement", authority, error)?;
+                        continue;
+                    }
                 }
                 self.retired_since
                     .lock()

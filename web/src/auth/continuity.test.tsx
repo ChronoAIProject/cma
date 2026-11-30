@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { agentDraftKey, saveAgentDraft } from '../agent/draftStorage';
 import { AuthContextProvider, useAuth } from './context';
 import { IdentityError, IdentityNotice } from './IdentityNotice';
 import type { AuthProvider, AuthState } from './types';
@@ -27,7 +28,7 @@ function Draft() {
   );
 }
 function View() {
-  const { state, signOut } = useAuth();
+  const { state, signIn, signOut } = useAuth();
   return (
     <>
       <IdentityNotice />
@@ -39,20 +40,24 @@ function View() {
       ) : state.status === 'error' ? (
         <IdentityError state={state} />
       ) : (
-        <p>{state.status}</p>
+        <>
+          <p>{state.status}</p>
+          {state.status === 'anonymous' && <button onClick={() => void signIn()}>Sign in</button>}
+        </>
       )}
     </>
   );
 }
 function setup(initial: AuthState = signedIn) {
   const current = vi.fn<() => Promise<AuthState>>().mockResolvedValue(initial);
-  const provider: AuthProvider = { current, signIn: async () => {}, signOut: async () => {} };
+  const signOut = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+  const provider: AuthProvider = { current, signIn: async () => {}, signOut };
   const view = render(
     <AuthContextProvider provider={provider}>
       <View />
     </AuthContextProvider>,
   );
-  return { current, ...view };
+  return { current, signOut, ...view };
 }
 beforeEach(() => {
   vi.useFakeTimers();
@@ -61,7 +66,45 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  sessionStorage.clear();
 });
+
+it.each(['same owner', 'different owner'] as const)(
+  'retains the hidden Agent draft through anonymous checks until the %s signs in',
+  async (nextOwner) => {
+    const { current, unmount } = setup();
+    await act(async () => {});
+    const key = agentDraftKey(signedIn.user.id, 'agt_draft');
+    saveAgentDraft(signedIn.user.id, 'agt_draft', {
+      revision: 'draft-revision',
+      content: 'Unsent Agent draft',
+      attachments: [],
+    });
+    const saved = sessionStorage.getItem(key);
+    expect(saved).not.toBeNull();
+
+    current.mockResolvedValue({ status: 'anonymous' });
+    await act(async () => fireEvent(window, new Event('focus')));
+    expect(screen.getByText('anonymous')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(sessionStorage.getItem(key)).toBe(saved);
+
+    unmount();
+    const reopened = setup({ status: 'anonymous' });
+    await act(async () => {});
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign in' })));
+    expect(screen.getByText('anonymous')).toBeInTheDocument();
+    expect(sessionStorage.getItem(key)).toBe(saved);
+
+    reopened.current.mockResolvedValue({
+      ...signedIn,
+      user: { ...signedIn.user, id: nextOwner === 'same owner' ? signedIn.user.id : 'next-owner' },
+    });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign in' })));
+    expect(screen.getByRole('textbox')).toBeVisible();
+    expect(sessionStorage.getItem(key)).toBe(nextOwner === 'same owner' ? saved : null);
+  },
+);
 
 it('keeps the exact draft node through outage, automatic retries and recovery', async () => {
   const { current } = setup();
@@ -94,9 +137,15 @@ it('keeps the exact draft node through outage, automatic retries and recovery', 
 it('retries initial identity failure and stops retries after explicit rejection', async () => {
   const { current } = setup(outage);
   await act(async () => {});
-  expect(screen.getByRole('heading')).toHaveTextContent(
-    'identity service is temporarily unavailable',
+  const alert = screen.getByRole('alert');
+  expect(within(alert).getByRole('heading')).toHaveTextContent(
+    'The identity service is temporarily unavailable',
   );
+  expect(alert.textContent?.match(/identity service is temporarily unavailable/g)).toHaveLength(1);
+  expect(
+    within(alert).getByText('Retrying automatically. You can also try again now.'),
+  ).toBeVisible();
+  expect(within(alert).queryByText(outage.message)).not.toBeInTheDocument();
   current.mockResolvedValue({ status: 'anonymous' });
   await act(async () => {
     await vi.advanceTimersByTimeAsync(3000);
@@ -158,4 +207,47 @@ it('ignores a pending result after sign-out and cancels timers on unmount', asyn
     await vi.advanceTimersByTimeAsync(60000);
   });
   expect(current).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  new TypeError('Failed to fetch'),
+  new DOMException('Operation timed out', 'TimeoutError'),
+  new Error('Sign-out did not complete. Please try again.'),
+])('keeps a failed sign-out available for an explicit retry (%s)', async (failure) => {
+  const { current, signOut } = setup();
+  signOut.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure);
+  await act(async () => {});
+  const key = agentDraftKey(signedIn.user.id, 'agt_draft');
+  saveAgentDraft(signedIn.user.id, 'agt_draft', {
+    revision: 'unsent-revision',
+    content: 'Unsent Agent draft',
+    attachments: [],
+  });
+  const saved = sessionStorage.getItem(key);
+  expect(saved).not.toBeNull();
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign out' })));
+
+  expect(screen.getByRole('heading', { name: 'Sign-out did not complete' })).toBeVisible();
+  expect(screen.getByText(/Your session may still be active/)).toBeVisible();
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  expect(sessionStorage.getItem(key)).toBe(saved);
+  await act(async () => {
+    fireEvent(window, new Event('online'));
+    fireEvent(window, new Event('focus'));
+    fireEvent(window, new PageTransitionEvent('pagehide', { persisted: true }));
+    fireEvent(window, new PageTransitionEvent('pageshow', { persisted: true }));
+    await vi.advanceTimersByTimeAsync(30000);
+  });
+  expect(current).toHaveBeenCalledTimes(1);
+  expect(signOut).toHaveBeenCalledTimes(1);
+
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Retry sign-out' })));
+  expect(signOut).toHaveBeenCalledTimes(2);
+  expect(sessionStorage.getItem(key)).toBe(saved);
+  expect(screen.getByRole('heading', { name: 'Sign-out did not complete' })).toBeVisible();
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Retry sign-out' })));
+  expect(signOut).toHaveBeenCalledTimes(3);
+  expect(current).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('anonymous')).toBeVisible();
+  expect(sessionStorage.getItem(key)).toBeNull();
 });

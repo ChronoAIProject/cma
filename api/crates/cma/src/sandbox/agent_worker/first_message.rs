@@ -7,9 +7,12 @@ use layer2_core::sandbox::{
 };
 use layer2_core::seconds_from_rfc3339;
 
+use super::connection_retry::{is_ambiguous_commit, publication_retry_backoff};
 use super::startup_support::{live_target, registry_failure};
 use super::support::{claimed_fence, WorkerFailure};
 use super::AgentWorker;
+
+const MAX_DISPATCH_RELEASE_RETRIES: usize = 8;
 
 impl AgentWorker {
     pub(in crate::sandbox) async fn dispatch_first_message(
@@ -20,7 +23,7 @@ impl AgentWorker {
         let started = tokio::time::Instant::now();
         if let Err(failure) = self.ensure_dispatch_connection(&agent).await {
             return self
-                .handle_failure(agent, failure, now + started.elapsed())
+                .retry_dispatch_failure(&agent, failure, now + started.elapsed(), None)
                 .await;
         }
         let fence = claimed_fence(&agent, &self.config.holder)?;
@@ -33,10 +36,21 @@ impl AgentWorker {
             .await;
         let outcome = match outcome {
             Ok(outcome) => outcome,
-            Err(AgentOperationError::Conflict) => {
+            Err(
+                error @ (AgentOperationError::Conflict
+                | AgentOperationError::CheckpointInProgress
+                | AgentOperationError::Unavailable(_)
+                | AgentOperationError::RuntimeUnavailable(_)
+                | AgentOperationError::OutcomeUnavailable(_)),
+            ) => {
+                let store_error = dispatch_error(error);
+                if is_ambiguous_commit(&store_error) {
+                    return Err(store_error);
+                }
                 return self
                     .retry_unadmitted_first_message(&agent, &authority, now + started.elapsed())
-                    .await;
+                    .await
+                    .or(Err(store_error));
             }
             Err(error) => return Err(dispatch_error(error)),
         };
@@ -45,29 +59,129 @@ impl AgentWorker {
             | FirstMessageDispatchOutcome::NotConfigured
             | FirstMessageDispatchOutcome::Accepted(_)
             | FirstMessageDispatchOutcome::RecoveryRequired(_) => {
-                self.retry_dispatch_publication(
-                    &agent,
-                    &outcome,
-                    now + started.elapsed(),
-                    |current, at| async move { self.finish_dispatch_publication(current, at).await },
-                )
-                .await
+                match self
+                    .retry_dispatch_publication(
+                        &agent,
+                        &outcome,
+                        now + started.elapsed(),
+                        |current, at| async move {
+                            self.finish_dispatch_publication(current, at).await
+                        },
+                    )
+                    .await
+                {
+                    Ok(()) => Ok(()),
+                    Err(error) if is_ambiguous_commit(&error) => Err(error),
+                    Err(error) => self
+                        .release_stranded_dispatch_claim(&agent, now + started.elapsed())
+                        .await
+                        .or(Err(error)),
+                }
             }
             FirstMessageDispatchOutcome::Retryable(_) => {
-                let current = self.current_dispatch(&agent, &authority).await?;
-                let now = publication_time(now, &current)?;
-                self.handle_failure(
-                    current,
+                self.retry_dispatch_failure(
+                    &agent,
                     WorkerFailure::retryable(
                         "agent_first_message_pre_write_failure",
                         "the runtime writer rejected the first message before queue admission",
                     ),
-                    now,
+                    now + started.elapsed(),
+                    Some(Duration::from_secs(1)),
                 )
                 .await
             }
             FirstMessageDispatchOutcome::InProgress(_) => Ok(()),
         }
+    }
+
+    pub(super) async fn release_stranded_dispatch_claim(
+        &self,
+        claimed: &Agent,
+        now: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        let failure = WorkerFailure::retryable(
+            "agent_first_message_publication_retry",
+            "first-message work exited with a retryable error; rescheduling promptly",
+        );
+        self.retry_dispatch_failure(claimed, failure, now, Some(Duration::from_secs(1)))
+            .await
+    }
+
+    async fn retry_dispatch_failure(
+        &self,
+        claimed: &Agent,
+        failure: WorkerFailure,
+        now: SystemTime,
+        base_delay: Option<Duration>,
+    ) -> Result<(), SandboxStoreError> {
+        let fence = claimed_fence(claimed, &self.config.holder)?;
+        let authority =
+            AgentWorkAuthority::new(self.config.holder.clone(), fence).map_err(dispatch_error)?;
+        let started = tokio::time::Instant::now();
+        for attempt in 0..MAX_DISPATCH_RELEASE_RETRIES {
+            let current = match self.dependencies.store.get_agent(&claimed.id).await {
+                Ok(Some(current)) => current,
+                Ok(None) => return Err(SandboxStoreError::NotFound),
+                Err(SandboxStoreError::Unavailable(_))
+                    if attempt + 1 < MAX_DISPATCH_RELEASE_RETRIES =>
+                {
+                    tokio::time::sleep(publication_retry_backoff(attempt)).await;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            if current.work.step == AgentWorkStep::DispatchFirstMessage
+                && current.work.lease.is_none()
+                && current.work.attempts == claimed.work.attempts.saturating_add(1)
+                && current.work.next_fence == claimed.work.next_fence
+            {
+                return Ok(());
+            }
+            if current.work.step != AgentWorkStep::DispatchFirstMessage
+                || !current.work.owns(&authority.holder, authority.fence)
+                || current.work != claimed.work
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+            let at = publication_time(now + started.elapsed(), &current)?;
+            if current
+                .work
+                .lease
+                .as_ref()
+                .is_none_or(|lease| lease.expires_at <= layer2_core::rfc3339_at(at))
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+            // Never release a live DispatchFenced lease prematurely; its 150s
+            // cap bounds recovery without risking premature RecoveryRequired.
+            if current
+                .conversation
+                .first_message
+                .as_ref()
+                .is_some_and(|record| record.state == FirstMessageDelivery::DispatchFenced)
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+            let delay = match base_delay {
+                Some(base) => self.retry_decision(&current, &failure, base).delay,
+                None => self.failure_retry_delay(&current, &failure),
+            };
+            match self
+                .retry_at(current, failure.clone(), at, at + delay)
+                .await
+            {
+                Err(SandboxStoreError::Conflict) if attempt + 1 < MAX_DISPATCH_RELEASE_RETRIES => {
+                    tokio::time::sleep(publication_retry_backoff(attempt)).await;
+                }
+                Err(ref err @ SandboxStoreError::Unavailable(_))
+                    if !is_ambiguous_commit(err) && attempt + 1 < MAX_DISPATCH_RELEASE_RETRIES =>
+                {
+                    tokio::time::sleep(publication_retry_backoff(attempt)).await;
+                }
+                result => return result,
+            }
+        }
+        Err(SandboxStoreError::Conflict)
     }
 
     async fn retry_unadmitted_first_message(
@@ -77,11 +191,20 @@ impl AgentWorker {
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
         let started = tokio::time::Instant::now();
-        for attempt in 0..8 {
+        for attempt in 0..MAX_DISPATCH_RELEASE_RETRIES {
             // This retries only releasing the unadmitted work lease. Each fresh
             // observation must still prove the same queued prompt and fence;
             // it never repeats dispatch or overwrites concurrent metadata.
-            let current = self.current_dispatch(original, authority).await?;
+            let current = match self.current_dispatch(original, authority).await {
+                Ok(current) => current,
+                Err(SandboxStoreError::Unavailable(_))
+                    if attempt + 1 < MAX_DISPATCH_RELEASE_RETRIES =>
+                {
+                    tokio::time::sleep(publication_retry_backoff(attempt)).await;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             let at = publication_time(now + started.elapsed(), &current)?;
             if current.status != AgentStatus::Ready
                 || current.requested_stop_reason.is_some()
@@ -112,9 +235,15 @@ impl AgentWorker {
             let delay = self
                 .retry_decision(&current, &failure, Duration::from_secs(1))
                 .delay;
-            let result = self.retry_at(current, failure, at, at + delay).await;
-            match result {
-                Err(SandboxStoreError::Conflict) if attempt < 7 => tokio::task::yield_now().await,
+            match self.retry_at(current, failure, at, at + delay).await {
+                Err(SandboxStoreError::Conflict) if attempt + 1 < MAX_DISPATCH_RELEASE_RETRIES => {
+                    tokio::time::sleep(publication_retry_backoff(attempt)).await;
+                }
+                Err(ref err @ SandboxStoreError::Unavailable(_))
+                    if !is_ambiguous_commit(err) && attempt + 1 < MAX_DISPATCH_RELEASE_RETRIES =>
+                {
+                    tokio::time::sleep(publication_retry_backoff(attempt)).await;
+                }
                 result => return result,
             }
         }

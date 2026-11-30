@@ -7,12 +7,19 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::*;
 
+#[path = "fixture_connection_tests.rs"]
+mod connection_tests;
+
+const HEADER_LIMIT: usize = 128 * 1024;
+
 #[derive(Default)]
 pub(super) struct State {
     pub rows: BTreeMap<String, Value>,
     pub calls: Vec<(String, Value)>,
     pub lose: Vec<String>,
+    pub timeout_after_write: Vec<String>,
     pub conflict: Vec<String>,
+    pub precondition_failed: Vec<String>,
     pub list_replies: VecDeque<(u16, Value)>,
     pub read_replies: VecDeque<(String, u16, Value)>,
     pub list_queries: Vec<String>,
@@ -22,6 +29,10 @@ pub(super) struct State {
     pub inspections: usize,
     pub exec_mutations: Vec<(String, String, Value)>,
     pub native_annotation_generation: bool,
+    pub relay_outcomes: VecDeque<super::fixture_exec::RelayOutcome>,
+    pub relay_opens: usize,
+    pub relay_requests: usize,
+    pub relay_first_marker: Option<tokio::time::Instant>,
     pub response_gates: VecDeque<ResponseGate>,
     version: u64,
 }
@@ -39,6 +50,7 @@ pub(super) struct Fixture {
     pub client: AgentSandboxPools,
     pub kubernetes: kube::Client,
     pub state: Arc<Mutex<State>>,
+    address: std::net::SocketAddr,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -60,51 +72,53 @@ impl Fixture {
         }));
         let owned = state.clone();
         let task = tokio::spawn(async move {
-            loop {
+            'connections: loop {
                 let (mut socket, _) = listener.accept().await.unwrap();
-                let mut preview = vec![0; 128 * 1024];
-                let length = loop {
-                    let count = socket.peek(&mut preview).await.unwrap();
-                    assert_ne!(count, 0);
-                    if preview[..count].windows(4).any(|v| v == b"\r\n\r\n") {
-                        break count;
-                    }
-                    tokio::task::yield_now().await;
-                };
-                if String::from_utf8_lossy(&preview[..length])
-                    .lines()
-                    .next()
-                    .unwrap()
-                    .contains("/exec?")
-                {
-                    super::fixture_exec::serve(socket, &owned).await;
-                    continue;
-                }
                 let mut input = Vec::new();
-                let (end, length) = loop {
-                    let mut buffer = [0; 8192];
-                    let count = socket.read(&mut buffer).await.unwrap();
+                let mut buffer = [0; 8192];
+                let end = loop {
+                    let remaining = HEADER_LIMIT - input.len();
+                    assert!(remaining > 0, "fixture request header exceeded its limit");
+                    let take = remaining.min(buffer.len());
+                    let count = socket.read(&mut buffer[..take]).await.unwrap();
                     if count == 0 {
-                        return;
+                        continue 'connections;
                     }
                     input.extend_from_slice(&buffer[..count]);
                     if let Some(end) = input.windows(4).position(|v| v == b"\r\n\r\n") {
-                        let head = String::from_utf8_lossy(&input[..end]);
-                        let length = head
-                            .lines()
-                            .find_map(|line| {
-                                line.to_ascii_lowercase()
-                                    .strip_prefix("content-length:")
-                                    .map(|v| v.trim().parse::<usize>().unwrap())
-                            })
-                            .unwrap_or(0);
-                        break (end + 4, length);
+                        break end;
                     }
                 };
+                let head = String::from_utf8_lossy(&input[..end]);
+                if head.lines().next().unwrap().contains("/exec?") {
+                    let relay = head.lines().next().unwrap().contains("command=-u");
+                    let (reader, writer) = socket.into_split();
+                    let reader = std::io::Cursor::new(input).chain(reader);
+                    let socket = tokio::io::join(reader, writer);
+                    if relay {
+                        let state = owned.clone();
+                        tokio::spawn(async move {
+                            super::fixture_exec::serve_relay(socket, &state).await
+                        });
+                    } else {
+                        super::fixture_exec::serve(socket, &owned).await;
+                    }
+                    continue;
+                }
+                let length = head
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap_or(0);
+                let end = end + 4;
                 while input.len() < end + length {
-                    let mut buffer = [0; 8192];
                     let count = socket.read(&mut buffer).await.unwrap();
-                    assert_ne!(count, 0);
+                    if count == 0 {
+                        continue 'connections;
+                    }
                     input.extend_from_slice(&buffer[..count]);
                 }
                 let head = String::from_utf8_lossy(&input[..end]);
@@ -155,15 +169,14 @@ impl Fixture {
                 }
             }
         });
-        let kubernetes = kube::Client::try_from(kube::Config::new(
-            format!("http://{address}").parse().unwrap(),
-        ))
-        .unwrap();
+        let config = kube::Config::new(format!("http://{address}").parse().unwrap());
+        let kubernetes = super::super::connection::standard_client(config).unwrap();
         let client = AgentSandboxPools::new(kubernetes.clone(), super::super::tests::config());
         Self {
             client,
             kubernetes,
             state,
+            address,
             task,
         }
     }
@@ -412,14 +425,42 @@ pub(super) fn respond(
             (200, next)
         }
         "DELETE" => {
-            let current = state.rows.get(path).unwrap();
-            assert_eq!(body["preconditions"]["uid"], current["metadata"]["uid"]);
-            assert_eq!(
-                body["preconditions"]["resourceVersion"],
-                current["metadata"]["resourceVersion"]
+            let Some(current) = state.rows.get(path) else {
+                return (404, missing, lost.is_some());
+            };
+            assert!(
+                !body["preconditions"]["uid"].is_null()
+                    && !body["preconditions"]["resourceVersion"].is_null(),
+                "DELETE requires UID and resourceVersion preconditions"
             );
-            if path.starts_with(prefix()) {
+            if path.starts_with(&format!("{}/sandboxwarmpools/", prefix())) {
+                assert!(matches!(
+                    body["propagationPolicy"].as_str(),
+                    Some("Foreground" | "Orphan")
+                ));
+            } else if path.starts_with(prefix()) {
                 assert_eq!(body["propagationPolicy"], "Foreground");
+            }
+            if let Some(index) = state
+                .precondition_failed
+                .iter()
+                .position(|pending| pending == &call)
+            {
+                state.precondition_failed.remove(index);
+                state.version += 1;
+                let version = state.version.to_string();
+                state.rows.get_mut(path).unwrap()["metadata"]["resourceVersion"] = json!(version);
+                return (
+                    412,
+                    json!({"apiVersion":"v1","kind":"Status","status":"Failure","reason":"PreconditionFailed","message":"precondition failed","code":412}),
+                    false,
+                );
+            }
+            if body["preconditions"]["uid"] != current["metadata"]["uid"]
+                || body["preconditions"]["resourceVersion"]
+                    != current["metadata"]["resourceVersion"]
+            {
+                return (409, conflict, false);
             }
             if let Some(index) = state.conflict.iter().position(|pending| pending == &call) {
                 state.conflict.remove(index);
@@ -433,13 +474,17 @@ pub(super) fn respond(
         }
         _ => panic!("unexpected fixture HTTP method"),
     };
-    (status, result, lost.is_some())
+    super::read_fixture::after_write_reply(&mut state, &call, (status, result), lost.is_some())
 }
 
 fn merge(actual: &mut Value, patch: &Value) {
     if let Some(fields) = patch.as_object() {
         for (key, value) in fields {
-            merge(&mut actual[key], value);
+            if value.is_null() {
+                actual.as_object_mut().map(|fields| fields.remove(key));
+            } else {
+                merge(&mut actual[key], value);
+            }
         }
     } else {
         *actual = patch.clone();

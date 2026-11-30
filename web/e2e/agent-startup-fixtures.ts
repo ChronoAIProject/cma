@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import type { Page } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
 import type { Agent, SandboxDetail, Workspace, WorkspaceDetail } from '../src/api-client/index';
 
 export function recorded<T>(file: string, id: string): T {
@@ -36,14 +36,39 @@ export class LocalStartup {
   loseCreationResponse = false;
   private creation?: unknown;
   private createdWorkspace?: WorkspaceDetail;
+  private readBodies?: WeakMap<Request, string>;
+
+  async waitForReadBody(page: Page, url: URL): Promise<unknown> {
+    const bodies = (this.readBodies ??= new WeakMap());
+    const response = await page.waitForResponse((response) => {
+      const received = new URL(response.url());
+      return (
+        received.origin === url.origin &&
+        received.pathname === url.pathname &&
+        response.request().method() === 'GET' &&
+        response.ok() &&
+        // A background read may have been fulfilled before capture started.
+        bodies.has(response.request())
+      );
+    });
+    const body = bodies.get(response.request());
+    if (body === undefined) throw new Error(`Missing fixture response body for ${url.pathname}`);
+    const error = await response.finished();
+    if (error) throw error;
+    return JSON.parse(body);
+  }
 
   async route(page: Page, baseURL: string) {
     page.on('pageerror', (error) => this.errors.push(error.message));
     await page.route('**/*', async (route) => {
       const request = route.request();
       const url = new URL(request.url());
-      const reply = (body: unknown, status = 200) =>
-        route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+      const reply = (value: unknown, status = 200) => {
+        const body = JSON.stringify(value);
+        // Preserve the exact bytes sent to the browser before navigation can discard them.
+        if (request.method() === 'GET') this.readBodies?.set(request, body);
+        return route.fulfill({ status, contentType: 'application/json', body });
+      };
       if (url.origin !== baseURL) {
         this.unexpected.push('external_request');
         return route.abort();
@@ -138,6 +163,8 @@ export class LocalStartup {
         this.unexpected.push(`${request.method()} ${url.pathname}`);
         return reply({ code: 'unexpected_local_write' }, 500);
       }
+      if (/^\/api\/v1\/agents\/[^/]+\/reply-preview$/.test(url.pathname))
+        return reply({ code: 'not_found', detail: 'Optional capability unavailable.' }, 404);
       if (
         this.createdWorkspace &&
         url.pathname === `/api/v1/workspaces/${this.createdWorkspace.id}`
@@ -164,8 +191,19 @@ export class LocalStartup {
         );
       }
       switch (url.pathname.replace(this.agent.id, 'agt_contract')) {
+        case '/api/v1/build-info':
+          return reply({ version: '0.1.0', source_sha: 'b'.repeat(40) });
+        case '/api/v1/agents/agt_contract/preferences':
+          return reply({
+            revision: 0,
+            system_prompt: '',
+            prompt_pending: false,
+            prompt_supported: false,
+          });
         case '/api/v2/ui/task-experience':
         case '/api/v1/agents/agt_contract/suggestions':
+        case '/api/v1/agents/agt_contract/reply-preview':
+        case '/api/v1/agents/agt_contract/original-request':
           return reply({ code: 'not_found', detail: 'Optional capability unavailable.' }, 404);
         case '/api/v1/agents/agt_contract/files/tree':
           return reply({ path: url.searchParams.get('path') ?? '', entries: [] });
@@ -227,7 +265,14 @@ export class LocalStartup {
             policy_revision: 1,
           });
         case '/api/v1/profile-authoring/services':
-          return reply([{ id: 'api-github', catalog_id: 'catalog-github', name: 'GitHub' }]);
+          return reply([
+            {
+              id: 'api-github',
+              catalog_id: 'catalog-github',
+              name: 'GitHub',
+              detail_url: 'https://catalog.example.test/services/catalog-github',
+            },
+          ]);
         case '/api/v1/profile-authoring/skills':
           return reply({
             items: [{ id: url.searchParams.get('q'), name: 'TypeScript', versions: ['1.2'] }],

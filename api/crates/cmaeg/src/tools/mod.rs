@@ -12,7 +12,7 @@ pub use crate::whatsapp::forms::service::{
 #[cfg(test)]
 #[allow(dead_code)]
 #[path = "../../tests/fake_cma.rs"]
-mod fake_cma;
+pub(crate) mod fake_cma;
 mod history;
 mod thread_history;
 pub use history::DiscordConversationHistory;
@@ -26,6 +26,7 @@ mod media_links;
 mod media_redemption;
 pub(crate) mod message_effects;
 pub(crate) mod reply_targets;
+pub(crate) mod side_messages;
 pub(crate) mod state;
 pub use attachment_view::{
     AttachmentImage, AttachmentImageOrigin, AttachmentStatus, AttachmentText, AttachmentTextSource,

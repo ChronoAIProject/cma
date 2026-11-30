@@ -1,6 +1,42 @@
 use super::*;
 
 #[tokio::test(start_paused = true)]
+async fn local_hold_metric_reports_failure_backoff_and_clear_only_when_enabled() {
+    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+    let _recording = metrics::set_default_local_recorder(&recorder);
+    for enabled in [false, true] {
+        let (store, reconciler) = setup(1, Duration::ZERO).await;
+        let reconciler = reconciler.with_binding_hold_metrics(enabled);
+        store.fail("get", "sbx_000", Failure::Unavailable);
+        complete(&reconciler).await;
+        assert!(reconciler.binding_is_held(&SandboxId("sbx_000".into())));
+        if !enabled {
+            assert!(!handle.render().contains("cma_sandbox_binding_holds_local"));
+            continue;
+        }
+        assert!(handle
+            .render()
+            .lines()
+            .any(|line| line == "cma_sandbox_binding_holds_local 1"));
+        tokio::time::advance(Duration::from_secs(29)).await;
+        complete(&reconciler).await;
+        assert_eq!(store.keys("get"), ["sbx_000"]);
+        assert!(handle
+            .render()
+            .lines()
+            .any(|line| line == "cma_sandbox_binding_holds_local 1"));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        complete(&reconciler).await;
+        assert!(!reconciler.binding_is_held(&SandboxId("sbx_000".into())));
+        assert!(handle
+            .render()
+            .lines()
+            .any(|line| line == "cma_sandbox_binding_holds_local 0"));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn raced_recovery_is_reported_separately_from_cancellation() {
     let (_store, reconciler) = setup(1, Duration::ZERO).await;
     let output = Output::default();
@@ -200,4 +236,80 @@ async fn each_ambiguous_binding_protects_its_runtime_owner() {
     for row in expected {
         assert_eq!(store.inner.get_sandbox(&row.id).await.unwrap(), Some(row));
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn terminal_retired_sandboxes_skip_binding_rereads_while_live_rows_reconcile() {
+    let (store, reconciler) = setup(5, Duration::ZERO).await;
+    for index in [0, 2, 4] {
+        let mut row = sandbox(index);
+        row.status = SandboxStatus::Retired;
+        row.retired_at = Some(row.updated_at.clone());
+        row.revision += 1;
+        row.validate().unwrap();
+        store.inner.save_sandbox(1, row).await.unwrap();
+    }
+    complete(&reconciler).await;
+    assert_eq!(store.keys("get"), ["sbx_001", "sbx_003"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn retired_sandbox_with_hold_or_live_runtime_rereads_and_clears_hold() {
+    let (store, reconciler) = setup(2, Duration::ZERO).await;
+    // Sweep 1 fails sbx_000, creating a local binding hold.
+    store.fail("get", "sbx_000", Failure::Unavailable);
+    complete(&reconciler).await;
+    assert!(reconciler.binding_is_held(&SandboxId("sbx_000".into())));
+
+    // Both sandboxes retire before sweep 2; sbx_001 still has an orphan provider runtime.
+    for index in [0, 1] {
+        let mut row = sandbox(index);
+        row.status = SandboxStatus::Retired;
+        row.retired_at = Some(row.updated_at.clone());
+        row.lifecycle.runtime_generation_high_water = 1;
+        row.revision += 1;
+        row.validate().unwrap();
+        store.inner.save_sandbox(1, row).await.unwrap();
+    }
+    let orphan = reconciler
+        .adapter
+        .provision(&SandboxSpec {
+            sandbox_id: "sbx_001".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    // Sweep 2 (after backoff) still rereads sbx_000 (held) and sbx_001 (orphan runtime),
+    // clears sbx_000's hold, and reclaims sbx_001's orphan runtime.
+    tokio::time::advance(Duration::from_secs(30)).await;
+    complete(&reconciler).await;
+    assert!(!reconciler.binding_is_held(&SandboxId("sbx_000".into())));
+    assert!(reconciler
+        .adapter
+        .runtime_inventory()
+        .await
+        .unwrap()
+        .iter()
+        .all(|observed| observed.handle != orphan));
+    let gets_after_sweep2 = store.keys("get");
+    assert_eq!(
+        gets_after_sweep2
+            .iter()
+            .filter(|id| id.as_str() == "sbx_000")
+            .count(),
+        2
+    );
+    assert!(
+        gets_after_sweep2
+            .iter()
+            .filter(|id| id.as_str() == "sbx_001")
+            .count()
+            >= 2
+    );
+
+    // Sweep 3 performs zero get_sandbox rereads for either settled retired sandbox.
+    let before_sweep3 = store.keys("get").len();
+    complete(&reconciler).await;
+    assert_eq!(store.keys("get").len(), before_sweep3);
 }

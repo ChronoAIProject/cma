@@ -1,71 +1,92 @@
-//! Shared transaction isolation, error classification and bounded commit retries.
-use mongodb::error::{
-    Error, ErrorKind, WriteFailure, TRANSIENT_TRANSACTION_ERROR, UNKNOWN_TRANSACTION_COMMIT_RESULT,
+//! Agent Manager transaction isolation, publication fencing and terminal commands.
+use crate::store::member_write_diagnostics::CommandTiming;
+use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::store::transaction_terminal::KillOnDrop;
+use cma_am_mongo_primitives::transactions::{
+    commit_with, CommitFailure, CommitOperation, CommitResolution,
 };
+use mongodb::error::Error;
 use mongodb::options::{ReadConcern, WriteConcern};
 use mongodb::ClientSession;
 
-const COMMIT_ATTEMPTS: usize = 5;
-const DUPLICATE_KEY: i32 = 11_000;
+pub use cma_am_mongo_primitives::transactions::{
+    is_confirmed_body_retry, is_duplicate_key, is_transient,
+};
 
-pub(in crate::store) fn is_duplicate_key(error: &Error) -> bool {
-    match error.kind.as_ref() {
-        ErrorKind::Write(WriteFailure::WriteError(write)) => write.code == DUPLICATE_KEY,
-        ErrorKind::Command(command) => command.code == DUPLICATE_KEY,
-        _ => false,
+pub(crate) type CommitOutcome = CommitResolution<Error>;
+
+/// Bounded jittered backoff for confirmed-aborted transient Mongo transactions.
+pub(in crate::store) fn transient_retry_delay(attempt: usize) -> std::time::Duration {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static JITTER: AtomicU64 = AtomicU64::new(0);
+    if attempt == 0 {
+        return std::time::Duration::ZERO;
     }
+    let base_ms = 10_u64 << (attempt - 1).min(3);
+    let jitter_ms = JITTER.fetch_add(1, Ordering::Relaxed) % 8;
+    std::time::Duration::from_millis(base_ms + jitter_ms)
 }
 
-pub(in crate::store) fn is_transient(error: &Error) -> bool {
-    error.contains_label(TRANSIENT_TRANSACTION_ERROR)
+struct GuardedCommit<'a> {
+    session: &'a mut ClientSession,
+    observe_checkpoint: bool,
 }
 
-pub(in crate::store) enum CommitResolution<E> {
-    Committed,
-    Retry(E),
-    Unknown(E),
-    Failed(E),
-}
-
-pub(in crate::store) type CommitOutcome = CommitResolution<Error>;
-
-enum CommitFailure<E> {
-    Unknown(E),
-    Transient(E),
-    Failed(E),
-}
-
-#[async_trait::async_trait]
-trait CommitOperation: Send {
-    type Error: Send;
-    async fn commit(&mut self) -> Result<(), CommitFailure<Self::Error>>;
-}
-
-#[async_trait::async_trait]
-impl CommitOperation for ClientSession {
+impl CommitOperation for GuardedCommit<'_> {
     type Error = Error;
 
     async fn commit(&mut self) -> Result<(), CommitFailure<Error>> {
-        self.commit_transaction().await.map_err(|error| {
-            if error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT) {
-                CommitFailure::Unknown(error)
-            } else if is_transient(&error) {
-                CommitFailure::Transient(error)
-            } else {
-                CommitFailure::Failed(error)
-            }
-        })
+        let result = self
+            .session
+            .commit_guarded()
+            .await
+            .map_err(CommitFailure::from);
+        if self.observe_checkpoint && matches!(result, Err(CommitFailure::Unknown(_))) {
+            crate::telemetry::agent_output::terminal::commit_retry(
+                layer3_adapter::terminal_observation::Outcome::UnknownCommit,
+            );
+        }
+        result
     }
 }
 
-pub(in crate::store) async fn start_transaction(session: &mut ClientSession) -> Result<(), Error> {
+pub(crate) async fn start_transaction(session: &mut ClientSession) -> Result<(), Error> {
     session
         .start_transaction()
         .read_concern(ReadConcern::snapshot())
         .write_concern(WriteConcern::majority())
         .await?;
+    // Read before the work-publication fence's Sandbox or Workspace write.
+    let mut timing = CommandTiming::start("transaction_snapshot", Some(session.id()));
+    let barrier = crate::store::contention::transaction_phase(
+        "transaction_barrier",
+        "read",
+        crate::store::transaction_barrier::open(session),
+    )
+    .await;
+    if let Some(timing) = &mut timing {
+        timing.finish(&barrier, None);
+    }
+    if let Err(error) = barrier {
+        // This was the first command. Server selection failed before it could
+        // reach MongoDB, so there is no mutation to abort synchronously.
+        let aborted = if crate::store::contention::server_selection_failed(&error) {
+            Ok(())
+        } else {
+            crate::store::contention::transaction_phase(
+                "transaction_barrier",
+                "abort",
+                session.abort_guarded(),
+            )
+            .await
+        };
+        if let Err(abort) = aborted {
+            tracing::warn!(error = %abort, "ordinary work transaction abort was not acknowledged");
+        }
+        return Err(error);
+    }
     if let Err(error) = crate::store::work_publication::fence_current(session).await {
-        if let Err(abort) = session.abort_transaction().await {
+        if let Err(abort) = session.abort_guarded().await {
             tracing::warn!(error = %abort, "ordinary work transaction abort was not acknowledged");
         }
         return Err(error);
@@ -73,38 +94,76 @@ pub(in crate::store) async fn start_transaction(session: &mut ClientSession) -> 
     Ok(())
 }
 
-pub(in crate::store) async fn commit_transaction(session: &mut ClientSession) -> CommitOutcome {
+pub(crate) async fn commit_transaction(session: &mut ClientSession) -> CommitOutcome {
+    commit_guarded(session, false).await
+}
+
+pub(in crate::store) async fn commit_checkpoint(session: &mut ClientSession) -> CommitOutcome {
+    commit_guarded(session, true).await
+}
+
+async fn commit_guarded(session: &mut ClientSession, observe_checkpoint: bool) -> CommitOutcome {
     if let Err(error) = layer2_core::sandbox::store::WorkAuthority::current() {
-        if let Err(abort) = session.abort_transaction().await {
+        if let Err(abort) = session.abort_guarded().await {
             tracing::warn!(error = %abort, "expired work publication abort was not acknowledged");
         }
         return CommitOutcome::Failed(Error::custom(error));
     }
-    commit_with(session).await
+    commit_with(&mut GuardedCommit {
+        session,
+        observe_checkpoint,
+    })
+    .await
 }
 
-async fn commit_with<C: CommitOperation>(commit: &mut C) -> CommitResolution<C::Error> {
-    let mut uncertain = false;
-    for attempt in 0..COMMIT_ATTEMPTS {
-        match commit.commit().await {
-            Ok(()) => return CommitResolution::Committed,
-            Err(CommitFailure::Unknown(error)) => {
-                uncertain = true;
-                if attempt + 1 == COMMIT_ATTEMPTS {
-                    return CommitResolution::Unknown(error);
-                }
-                tokio::task::yield_now().await;
-            }
-            // A later response cannot prove that an earlier uncertain commit
-            // aborted. Retain uncertainty instead of authorizing mutation replay.
-            Err(CommitFailure::Transient(error) | CommitFailure::Failed(error)) if uncertain => {
-                return CommitResolution::Unknown(error);
-            }
-            Err(CommitFailure::Transient(error)) => return CommitResolution::Retry(error),
-            Err(CommitFailure::Failed(error)) => return CommitResolution::Failed(error),
-        }
+/// Only an acknowledged abort before any commit send releases durable custody.
+pub(in crate::store) enum PrecommitRefusal {
+    Aborted(layer2_core::sandbox::store::SandboxStoreError),
+    AbortUnacknowledged(Error),
+}
+
+pub(in crate::store) async fn commit_transaction_with_refusal(
+    session: &mut ClientSession,
+) -> Result<CommitOutcome, PrecommitRefusal> {
+    if let Err(refusal) = layer2_core::sandbox::store::WorkAuthority::current() {
+        return Err(match abort_with_acknowledgment(session).await {
+            Ok(()) => PrecommitRefusal::Aborted(refusal),
+            Err(error) => PrecommitRefusal::AbortUnacknowledged(error),
+        });
     }
-    unreachable!("the bounded commit loop always returns")
+    Ok(commit_with(&mut GuardedCommit {
+        session,
+        observe_checkpoint: false,
+    })
+    .await)
+}
+
+pub(in crate::store) async fn abort_with_acknowledgment(
+    session: &mut ClientSession,
+) -> Result<(), Error> {
+    // The driver's convenience abort suppresses command failures. Observe the
+    // reply on the same session and pinned route, then close local driver state.
+    let guard = KillOnDrop::arm(session);
+    let reply = session
+        .client()
+        .database("admin")
+        .run_command(mongodb::bson::doc! {"abortTransaction":1_i32})
+        .session(&mut *session)
+        .await;
+    guard.disarm();
+    let _ = session.abort_guarded().await;
+    if acknowledged_abort_reply(&reply?) {
+        return Ok(());
+    }
+    Err(Error::custom("precommit abort acknowledgment is uncertain"))
+}
+
+fn acknowledged_abort_reply(reply: &mongodb::bson::Document) -> bool {
+    use mongodb::bson::Bson;
+    !reply.contains_key("writeConcernError")
+        && !reply.contains_key("errorLabels")
+        && (matches!(reply.get("ok"), Some(Bson::Int32(1) | Bson::Int64(1)))
+            || matches!(reply.get("ok"), Some(Bson::Double(value)) if *value == 1.0))
 }
 
 #[cfg(test)]

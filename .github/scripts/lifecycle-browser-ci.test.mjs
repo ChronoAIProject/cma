@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { jobRunning } from "./ci-web-jobs.mjs";
 
 const workflow = readFileSync(
   new URL("../workflows/ci-web.yml", import.meta.url),
@@ -10,6 +11,7 @@ const suites = [
   {
     name: "Local resource lifecycle contracts",
     id: "resource_lifecycle",
+    timeoutMinutes: 8,
     config: "resource-lifecycle",
     evidence: "CMA_LIFECYCLE_EVIDENCE_DIR",
     directory: "cma-resource-lifecycle",
@@ -21,15 +23,20 @@ const suites = [
       "resource-lifecycle-history",
       "resource-lifecycle-deletion",
       "agent-stop-deletion",
+      "parked-runtime-status",
+      "parked-task-deletion",
+      "home-navigation-simplification",
+      "retired-agent",
     ],
   },
   {
     name: "Local Sandbox status filter contracts",
     id: "sandbox_status_filter",
+    timeoutMinutes: 5,
     config: "sandbox-status-filter",
     evidence: "CMA_SANDBOX_FILTER_EVIDENCE_DIR",
     directory: "cma-sandbox-filter",
-    files: ["sandbox-status-filter"],
+    files: ["sandbox-status-filter", "sandbox-sidebar-scroll"],
   },
 ];
 
@@ -37,10 +44,14 @@ function invocation(suite) {
   return `node node_modules/playwright/cli.js test --config e2e/${suite.config}.config.ts`;
 }
 
-function verify(job, config, suite) {
+function verify(workflow, config, suite) {
+  const job = jobRunning(workflow, suite.name);
   const step = job.split(`name: "${suite.name}"`)[1]?.split("\n      -")[0];
   assert.ok(step, `Web must execute ${suite.config}`);
-  assert.match(step, /timeout-minutes: 5/);
+  assert.equal(
+    step.match(/^\s*timeout-minutes: (\d+)$/m)?.[1],
+    String(suite.timeoutMinutes),
+  );
   assert.ok(step.includes(`id: ${suite.id}\n`));
   assert.ok(
     step.includes(
@@ -63,7 +74,9 @@ function verify(job, config, suite) {
     assert.ok(position >= 0 && position < job.indexOf(`name: "${suite.name}"`));
   }
   assert.equal(job.match(/name: "Production build"/g)?.length, 1);
-  assert.ok(job.includes("../.github/scripts/lifecycle-browser-ci.test.mjs"));
+  assert.ok(
+    workflow.includes("../.github/scripts/lifecycle-browser-ci.test.mjs"),
+  );
   const upload = job
     .split(`if: "failure() && steps.${suite.id}.outcome == 'failure'"`)[1]
     ?.split("\n      -")[0];
@@ -140,3 +153,149 @@ for (const suite of suites) {
       assert.throws(() => verify(workflow, config.replace(from, to), suite));
   });
 }
+
+const documentConfig = readFileSync(
+  new URL("../../web/e2e/documents.config.ts", import.meta.url),
+  "utf8",
+);
+const documentFiles = [
+  "documents-unsaved.check.ts",
+  "documents-legacy-history.check.ts",
+  "documents-creation.check.ts",
+];
+const documentCommand = `npx playwright test --config e2e/documents.config.ts ${documentFiles.join(" ")}`;
+
+function requireLiteral(config, property, value) {
+  const entries = config.matchAll(
+    new RegExp(
+      `(?:^|[,{\\n])\\s*['"]?${property}['"]?\\s*:\\s*([^,\\n]+)`,
+      "g",
+    ),
+  );
+  assert.deepEqual(
+    [...entries].map((entry) => entry[1].trim()),
+    [value],
+    `Document config must set ${property} exactly once to ${value}`,
+  );
+}
+
+function verifyDocuments(workflow, config) {
+  const job = jobRunning(workflow, "Document navigation and creation recovery");
+  const step = job
+    .split('name: "Document navigation and creation recovery"')[1]
+    ?.split("\n      -")[0];
+  assert.ok(step, "Web must execute the document recovery browser contracts");
+  assert.equal(step.match(/^\s*run: "([^"\n]+)"\s*$/m)?.[1], documentCommand);
+  assert.doesNotMatch(step, /continue-on-error|\bif:/);
+  assert.match(step, /^\s*timeout-minutes:\s*5\s*$/m);
+  const build = job.indexOf('name: "Production build"');
+  assert.ok(build >= 0 && build < job.indexOf(documentCommand));
+  assert.doesNotMatch(
+    config,
+    /\b(?:testIgnore|grep|grepInvert|projects|shard|testList|testListInvert|repeatEach)\b|\.\.\./,
+    "The fixed document suite must not add discovery filters, project overrides or spreads without updating this guard",
+  );
+  assert.equal([...config.matchAll(/\btestMatch['"]?\s*:/g)].length, 1);
+  const selection = config.match(/testMatch:\s*\[([\s\S]*?)\]/)?.[1] ?? "";
+  const selected = [...selection.matchAll(/'([^']+)'/g)].map(
+    (match) => match[1],
+  );
+  for (const file of documentFiles)
+    assert.ok(selected.includes(file), `Document config must discover ${file}`);
+  for (const [property, value] of [
+    ["testDir", "'.'"],
+    ["workers", "1"],
+    ["retries", "0"],
+    ["forbidOnly", "true"],
+    ["reuseExistingServer", "false"],
+  ])
+    requireLiteral(config, property, value);
+  assert.match(config, /--strictPort/);
+}
+
+test("Web executes every selected document recovery file after the production build", () =>
+  verifyDocuments(workflow, documentConfig));
+test("document recovery cannot be omitted, filtered, masked or retried", () => {
+  for (const file of documentFiles) {
+    assert.throws(() =>
+      verifyDocuments(workflow.replace(` ${file}`, ""), documentConfig),
+    );
+    assert.throws(() =>
+      verifyDocuments(
+        workflow,
+        documentConfig.replace(`'${file}'`, "'omitted.check.ts'"),
+      ),
+    );
+  }
+  for (const suffix of [
+    " --grep subset",
+    " --project subset",
+    " --shard 1/2",
+    " --retries=1",
+    " --pass-with-no-tests",
+    " --list",
+    " || true",
+  ])
+    assert.throws(() =>
+      verifyDocuments(
+        workflow.replace(documentCommand, documentCommand + suffix),
+        documentConfig,
+      ),
+    );
+  assert.throws(() =>
+    verifyDocuments(workflow.replace(documentCommand, ""), documentConfig),
+  );
+  for (const modifier of ["if: false", "continue-on-error: true"])
+    assert.throws(() =>
+      verifyDocuments(
+        workflow.replace(
+          `run: "${documentCommand}"`,
+          `${modifier}\n        run: "${documentCommand}"`,
+        ),
+        documentConfig,
+      ),
+    );
+  for (const [from, to] of [
+    ["testDir: '.'", "testDir: '../src'"],
+    ["workers: 1", "workers: 4"],
+    ["workers: 1", "workers: 10"],
+    ["workers: 1", "workers: 1.5"],
+    ["workers: 1", "workers: 1e1"],
+    ["workers: 1", "workers: 1 + 9"],
+    ["workers: 1,", "workers: 1,\n  workers: 10,"],
+    ["retries: 0", "retries: 1"],
+    ["retries: 0", "retries: 0 || 1"],
+    ["forbidOnly: true", "forbidOnly: false"],
+    ["forbidOnly: true", "forbidOnly: true && false"],
+    ["reuseExistingServer: false", "reuseExistingServer: true"],
+    ["reuseExistingServer: false", "reuseExistingServer: false || true"],
+  ])
+    assert.throws(() =>
+      verifyDocuments(workflow, documentConfig.replace(from, to)),
+    );
+});
+
+test("document discovery rejects unaccounted exclusions and project overrides", () => {
+  for (const setting of [
+    "testIgnore: '**/documents-creation.check.ts',",
+    "'testIgnore': '**/documents-creation.check.ts',",
+    '"testIgnore": "**/documents-creation.check.ts",',
+    "grep: /unsaved/ ,",
+    "grepInvert: /creation/ ,",
+    "projects: [{ testIgnore: '**/documents-creation.check.ts' }],",
+    "projects: [{ testMatch: 'documents-unsaved.check.ts' }],",
+    "testMatch: ['documents-unsaved.check.ts'],",
+    "shard: { current: 1, total: 2 },",
+    "repeatEach: 0,",
+    "testList: 'subset.txt',",
+    "testListInvert: 'excluded.txt',",
+    "...{ testIgnore: '**/documents-creation.check.ts' },",
+    "...narrowedConfig,",
+  ])
+    assert.throws(() =>
+      verifyDocuments(
+        workflow,
+        documentConfig.replace("  testDir:", `  ${setting}\n  testDir:`),
+      ),
+    );
+});

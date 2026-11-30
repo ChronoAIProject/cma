@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::admission::{AdmissionCeilings, AdmissionCeilingsState};
+use layer2_core::admission::AdmissionCeilings;
 use std::sync::Arc;
 
 async fn fixture(activated: bool) -> (Client, String, MongoRegistrationCapacityStore) {
@@ -17,31 +17,15 @@ async fn fixture(activated: bool) -> (Client, String, MongoRegistrationCapacityS
 }
 
 async fn set_limit(store: &MongoRegistrationCapacityStore, limit: Option<u32>) {
-    let state = AdmissionCeilingsState::default()
-        .changed(
-            0,
-            &SubjectId::new("capacity-operator"),
-            "set registration capacity",
-            AdmissionCeilings {
-                registrations: limit,
-                ..Default::default()
-            },
-            100,
-        )
-        .unwrap()
-        .unwrap_or_default();
-    store
-        .settings
-        .update_one(
-            doc! {"_id":"platform"},
-            doc! {"$set": {
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "admission_ceilings": mongodb::bson::serialize_to_bson(&state).unwrap(),
-            }},
-        )
-        .upsert(true)
-        .await
-        .unwrap();
+    crate::store::settings_barrier::test_support::set_ceilings(
+        &store.client,
+        store.database.name(),
+        AdmissionCeilings {
+            registrations: limit,
+            ..Default::default()
+        },
+    )
+    .await;
 }
 
 async fn count(store: &MongoRegistrationCapacityStore) -> u64 {
@@ -52,6 +36,51 @@ async fn count(store: &MongoRegistrationCapacityStore) -> u64 {
         .unwrap()
         .unwrap();
     read_count(&row).unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn registration_quarantine_keeps_existing_subject_and_preserves_bad_marker() {
+    let (client, name, store) = fixture(true).await;
+    let existing = SubjectId::new("already-registered");
+    assert!(store.admit(&existing).await.unwrap());
+    store
+        .admissions
+        .update_one(capacity_key(), doc! {"$set": {"count": "invalid"}})
+        .await
+        .unwrap();
+    let before = store
+        .admissions
+        .find_one(capacity_key())
+        .await
+        .unwrap()
+        .unwrap();
+
+    for writes_enabled in [false, true] {
+        let restarted = MongoRegistrationCapacityStore::open(&client, &name, writes_enabled)
+            .await
+            .unwrap();
+        assert!(restarted.activation_observation().load(Ordering::Relaxed));
+        assert!(restarted.admit(&existing).await.unwrap());
+        assert!(!restarted.available().await.unwrap());
+        assert!(!restarted
+            .admit(&SubjectId::new("new-subject"))
+            .await
+            .unwrap());
+        assert_eq!(
+            store.admissions.find_one(capacity_key()).await.unwrap(),
+            Some(before.clone())
+        );
+    }
+    assert_eq!(
+        store
+            .admissions
+            .count_documents(doc! {"_id.scope": "registration"})
+            .await
+            .unwrap(),
+        1
+    );
+    client.database(&name).drop().await.unwrap();
 }
 
 #[tokio::test]
@@ -150,7 +179,7 @@ async fn retained_sign_in_directory_and_owned_resources_are_never_public() {
         assert!(!is_public(
             &store.admissions,
             &subject,
-            &mut client.start_session().await.unwrap()
+            Some(&mut client.start_session().await.unwrap())
         )
         .await
         .unwrap());
@@ -192,8 +221,9 @@ async fn unreadable_ceilings_refuse_fresh_registration_but_keep_existing_subject
     let (client, name, store) = fixture(true).await;
     store
         .settings
-        .insert_one(
-            doc! {"_id":"platform","document_schema_version":1_i64,"admission_ceilings":false},
+        .update_one(
+            doc! {"_id": "platform"},
+            doc! {"$set": {"admission_ceilings": false}},
         )
         .await
         .unwrap();
@@ -269,3 +299,5 @@ async fn unset_registration_advisory_adds_no_capacity_query() {
     assert!(trace.lock().unwrap().is_empty());
     client.database(&name).drop().await.unwrap();
 }
+
+mod cutoff;

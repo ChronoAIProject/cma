@@ -1,20 +1,24 @@
 use crate::config::Config;
+use crate::store::native_pool_admission::MongoNativePoolAdmission;
 use std::sync::Arc;
 
 pub(super) struct ProductionAdapters {
+    pub model_funding: Option<Arc<layer2_core::sandbox::model_credit::AgentTurnFunding>>,
     pub runtime_capacity: Arc<layer3_adapter::agent_sandbox::RuntimeCapacityAuthority>,
     pub owned: Arc<dyn layer3_adapter::SandboxAdapter>,
     pub owner_controls: layer3_adapter::owner_control::ControlRoutes,
     pub preparation: crate::sandbox::native_prepared::NativePreparedWorker,
+    pub pool_admission: Option<Arc<MongoNativePoolAdmission>>,
 }
 
 pub(super) fn desktop_creation(
     config: &Config,
     adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
+    stores: &crate::store::MongoStores,
 ) -> Result<Arc<layer2_core::sandbox::desktop_creation::DesktopCreationService>, String> {
-    layer2_core::sandbox::desktop_creation::DesktopCreationService::new(
+    layer2_core::sandbox::desktop_creation::DesktopCreationService::with_released(
         adapter,
-        config.runtime.sandbox_image.clone(),
+        stores.released_runtime.clone(),
         config.desktop_verified_runtime_image.clone(),
     )
     .map_err(str::to_owned)
@@ -41,6 +45,8 @@ pub(super) async fn production_adapter(
     let mut routing_options = mongodb::options::ClientOptions::parse(&config.mongodb_uri)
         .await
         .map_err(|_| "runtime routing database unavailable")?;
+    // Every transaction opens with a barrier read in this database (#3217).
+    crate::store::transaction_barrier::bind(&mut routing_options, &config.mongodb_database);
     routing_options.cmap_event_handler = Some(mongodb::event::EventHandler::callback(
         crate::store::mongo_latency::observer(&routing_options, "routing"),
     ));
@@ -50,10 +56,11 @@ pub(super) async fn production_adapter(
     crate::store::isolation::verify_with_authority(&runtime_database, config.mongodb_authority)
         .await
         .map_err(|error| format!("runtime database authority is not usable: {error}"))?;
-    let routing = crate::store::runtime_routing::MongoRuntimeRouting::open(
+    let routing = crate::store::runtime_routing::MongoRuntimeRouting::open_with_default_pool_holds(
         &runtime_database,
         &config.deployment_id,
         config.runtime.allocate_agent_sandbox,
+        store.default_pool_holds.clone(),
     )
     .await?;
     let mut backends = layer3_adapter::hosted::RuntimeBackends {
@@ -98,6 +105,7 @@ pub(super) async fn production_adapter(
     let runtime_capacity =
         layer3_adapter::agent_sandbox::RuntimeCapacityAuthority::new(config.runtime.capacity)?;
     let mut native_homes = None;
+    let mut pool_admission = None;
     let separate_native = config.runtime.agent_sandbox_connection.is_some()
         || config
             .runtime
@@ -115,6 +123,16 @@ pub(super) async fn production_adapter(
         )
         .await
         .map_err(|e| e.to_string())?;
+        let admission = Arc::new(
+            MongoNativePoolAdmission::for_sandbox_store(
+                &store,
+                &connection.authority,
+                &settings.namespace,
+                &settings.deployment,
+            )
+            .map_err(|e| e.to_string())?
+            .with_audit_principal(config.runtime.native_pool_audit_principal.clone()),
+        );
         if separate_native {
             if let Some(policy) = &config.runtime.agent_sandbox_home_policy {
                 let homes: Arc<dyn layer3_adapter::HomeVolumeStore> = if policy.is_native_vct() {
@@ -152,7 +170,10 @@ pub(super) async fn production_adapter(
             &connection.authority,
             runtime_capacity.clone(),
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
+        .with_staging_startup_failure(config.staging_startup_failure.clone())
+        .with_native_pool_admission(admission.clone());
+        pool_admission = Some(admission);
         client
             .inventory()
             .await
@@ -169,11 +190,32 @@ pub(super) async fn production_adapter(
         .with_bounded_permission_state(config.features.bounded_permission_state)
         .with_bounded_update_relay(config.features.bounded_update_relay)
         .with_output_json_budget(config.features.output_json_budget)
-        .with_shared_runtime_output(config.features.shared_runtime_output);
+        .with_shared_runtime_output(config.features.shared_runtime_output)
+        .with_native_close_agent_lane(config.features.native_close_agent_lane)
+        .with_legacy_receiver_image(config.runtime.legacy_receiver_image.clone());
+        let transport = match &config.runtime.stale_turn_runtime_digest {
+            Some(digest)
+                if config.features.stale_turn_reconciliation
+                    && config.features.stale_turn_terminal =>
+            {
+                transport
+                    .with_qualified_stale_turn_image(digest.clone())
+                    .map_err(|error| error.to_string())?
+            }
+            _ => transport,
+        };
+        let transport = match &config.runtime.staging_sandbox.open_reply_loss {
+            Some(sandbox_id) => transport.with_open_reply_loss(
+                sandbox_id.clone(),
+                Arc::new(store.open_reply_loss_claim(sandbox_id.clone())),
+            ),
+            None => transport,
+        };
         let transport = register_owner_control(config, "native", transport, &mut owner_controls);
-        backends.agent_sandbox = Some(Arc::new(layer3_adapter::hosted::AgentSandboxBackend::new(
-            client, transport,
-        )));
+        backends.agent_sandbox = Some(Arc::new(
+            layer3_adapter::hosted::AgentSandboxBackend::new(client, transport)
+                .with_single_exchange_file_reads(config.features.agent_file_single_exchange),
+        ));
     }
     let mut home_store: Option<Arc<dyn layer3_adapter::HomeVolumeStore>> = None;
     let mut local_homes = None;
@@ -234,8 +276,11 @@ pub(super) async fn production_adapter(
         adapter = adapter.with_home_volumes(homes);
     }
     Ok(ProductionAdapters {
+        // None until the model gateway can attest to the paying credential and enforce phase limits.
+        model_funding: None,
         runtime_capacity,
         owner_controls,
+        pool_admission,
         owned: Arc::new(adapter),
         preparation: crate::sandbox::native_prepared::NativePreparedWorker::new(
             store,

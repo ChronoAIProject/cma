@@ -9,6 +9,9 @@ pub enum TaskExperienceCapability {
     DesktopEnable,
     BrowserTakeover,
     ReplayPresentation,
+    TaskAcceptanceAdmission,
+    // Enable writes only after all durable log readers support the event.
+    ToolExitCodes,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -82,6 +85,7 @@ impl TaskExperiencePolicy {
 #[derive(Debug, Clone, Copy)]
 pub enum TaskExperienceWriter {
     ToolOutput,
+    ToolExitCodes,
     FeedbackDetails,
     Suggestions,
 }
@@ -92,6 +96,7 @@ impl TaskExperienceWriter {
             Self::ToolOutput | Self::FeedbackDetails => {
                 TaskExperienceCapability::ReplayPresentation
             }
+            Self::ToolExitCodes => TaskExperienceCapability::ToolExitCodes,
             Self::Suggestions => TaskExperienceCapability::SuggestedFollowupAdmission,
         }
     }

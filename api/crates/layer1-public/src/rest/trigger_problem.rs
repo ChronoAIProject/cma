@@ -173,7 +173,7 @@ fn launch_problem(error: LaunchServiceError) -> ProblemParts {
         LaunchServiceError::TriggerNotFound => not_found("trigger_not_found", "Trigger"),
         LaunchServiceError::TriggerRetired => conflict(
             "trigger_retired",
-            "This Trigger is retired and no longer accepts launches.",
+            "This Trigger is retired and no longer accepts launches. Choose another Trigger to start a new Launch.",
         ),
         LaunchServiceError::RepeatChoiceRequired { existing } => (
             StatusCode::CONFLICT,
@@ -306,6 +306,11 @@ fn reference_problem(error: TriggerReferenceError) -> ProblemParts {
         TriggerReferenceError::ImageSignInRequired { field } => (
             "trigger_image_sign_in_required",
             "Sign in again to authorize the selected Image Manager image.",
+            field,
+        ),
+        TriggerReferenceError::ImageSelectionUnsupported { field } => (
+            "trigger_image_selection_unsupported",
+            "New custom image selections are unavailable.",
             field,
         ),
     };

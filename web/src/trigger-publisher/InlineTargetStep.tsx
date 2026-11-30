@@ -1,14 +1,8 @@
 import { Picker } from '../ui/Picker';
-import * as React from 'react';
+import type { SetStateAction } from 'react';
 import type { TriggerContent, TriggerInlineTarget } from '@cma/client';
 import { Presence } from '../ui/Presence';
 import { Input } from '../ui/Input';
-import {
-  imageVisibilityLabel,
-  listAgentImages,
-  resolveAgentImage,
-  type AgentImageChoice,
-} from '../create/imageCatalog';
 import { inlineResultSentence } from './model';
 
 export function InlineTargetStep({
@@ -16,45 +10,14 @@ export function InlineTargetStep({
   errors,
   disabled,
   onChange,
-  onImageResolving,
 }: {
   readonly value: TriggerContent;
   readonly errors: Readonly<Record<string, string>>;
   readonly disabled: boolean;
-  readonly onChange: (value: React.SetStateAction<TriggerContent>) => void;
-  readonly onImageResolving: (resolving: boolean) => void;
+  readonly onChange: (value: SetStateAction<TriggerContent>) => void;
 }) {
   const target = value.target.inline as TriggerInlineTarget;
-  const [images, setImages] = React.useState<readonly AgentImageChoice[]>([]);
-  const [imageFailure, setImageFailure] = React.useState<string>();
-  const [imageResolving, setImageResolving] = React.useState(false);
-  React.useEffect(() => {
-    onImageResolving(imageResolving);
-    return () => onImageResolving(false);
-  }, [imageResolving, onImageResolving]);
-  const imageRequest = React.useRef(0);
-  const imageController = React.useRef<AbortController | undefined>(undefined);
-  React.useEffect(() => {
-    const controller = new AbortController();
-    void listAgentImages(controller.signal)
-      .then((next) => {
-        if (!controller.signal.aborted) {
-          setImages(next.filter((image) => image.retired !== true));
-          setImageFailure(undefined);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted)
-          setImageFailure(
-            'Image Manager is unavailable. Use the system default image or try again later.',
-          );
-      });
-    return () => {
-      controller.abort();
-      imageController.current?.abort();
-    };
-  }, []);
-  const updateTarget = (next: React.SetStateAction<TriggerInlineTarget>) =>
+  const updateTarget = (next: SetStateAction<TriggerInlineTarget>) =>
     onChange((current) => ({
       ...current,
       target: {
@@ -63,72 +26,21 @@ export function InlineTargetStep({
       },
     }));
   const updateAgent = (patch: Partial<TriggerInlineTarget['agent']>) =>
-    updateTarget({ ...target, agent: { ...target.agent, ...patch } });
+    updateTarget((current) => ({ ...current, agent: { ...current.agent, ...patch } }));
   const workspace = target.workspace ?? {};
   const repository = workspace.repository;
-  const setRepository = (next: { url: string; reference?: string } | undefined) =>
-    updateTarget({
-      ...target,
+  const setRepository = (next: { url: string; ref?: string } | undefined) =>
+    updateTarget((current) => ({
+      ...current,
       workspace: next === undefined ? undefined : { repository: next },
-    });
+    }));
   return (
     <>
-      <div className="trigger-field">
-        <label htmlFor="trigger-inline-image">Image</label>
-        <Picker
-          id="trigger-inline-image"
-          value={target.image?.id ?? ''}
-          disabled={disabled || imageResolving}
-          onChange={(choice) => {
-            const id = choice;
-            const request = ++imageRequest.current;
-            if (id === '') {
-              setImageFailure(undefined);
-              updateTarget({ ...target, image: undefined });
-              return;
-            }
-            updateTarget({ ...target, image: { id } });
-            setImageResolving(true);
-            setImageFailure(undefined);
-            imageController.current?.abort();
-            const controller = new AbortController();
-            imageController.current = controller;
-            void resolveAgentImage(id, controller.signal)
-              .then((resolved) => {
-                if (request !== imageRequest.current || controller.signal.aborted) return;
-                updateTarget((current) => ({ ...current, image: resolved }));
-              })
-              .catch(() => {
-                if (request !== imageRequest.current || controller.signal.aborted) return;
-                setImageFailure('The selected image has no successful immutable version.');
-              })
-              .finally(() => {
-                if (request === imageRequest.current) setImageResolving(false);
-              });
-          }}
-          label="Image"
-          options={[
-            { value: '', label: 'System default image' },
-            ...images.map((image) => ({
-              value: image.id,
-              label: `${image.name} (${imageVisibilityLabel(image.visibility)})`,
-            })),
-          ]}
-        />
-        <Presence>
-          <div>
-            {imageResolving ? (
-              <p className="trigger-caption">Resolving immutable image version…</p>
-            ) : null}
-            {imageFailure === undefined ? null : <p className="trigger-caption">{imageFailure}</p>}
-            {errors['target.inline.image'] === undefined ? null : (
-              <p className="trigger-error" role="alert">
-                {errors['target.inline.image']}
-              </p>
-            )}
-          </div>
-        </Presence>
-      </div>
+      {errors['target.inline.image'] === undefined ? null : (
+        <p className="trigger-error" role="alert">
+          {errors['target.inline.image']}
+        </p>
+      )}
       <div className="trigger-field">
         <label htmlFor="trigger-inline-model">Model</label>
         <Input
@@ -228,19 +140,19 @@ export function InlineTargetStep({
           aria-invalid={errors['target.inline.workspace.repository'] !== undefined}
           onChange={(event) => {
             const url = event.target.value;
-            setRepository(url === '' ? undefined : { url, reference: repository?.reference });
+            setRepository(url === '' ? undefined : { url, ref: repository?.ref });
           }}
         />
         <Input
           aria-label="GitHub repository ref"
-          value={repository?.reference ?? ''}
+          value={repository?.ref ?? ''}
           disabled={disabled || repository === undefined}
           placeholder="main (optional)"
           onChange={(event) =>
             setRepository(
               repository === undefined
                 ? undefined
-                : { url: repository.url, reference: event.target.value || undefined },
+                : { url: repository.url, ref: event.target.value || undefined },
             )
           }
         />

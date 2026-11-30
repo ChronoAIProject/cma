@@ -1,19 +1,29 @@
 //! Reclaim late allocations using fresh warm authority before owned authority.
 
+use layer2_core::sandbox::store::{ReconciliationHomeReservation, ReconciliationSandbox};
 use layer2_core::sandbox::SandboxStoreError;
 use layer2_core::SandboxId;
 
 use super::{corrupt, provider_error, SandboxReconciler};
 
 impl SandboxReconciler {
-    pub(super) async fn reconcile_homes(&self) -> Result<(usize, usize), SandboxStoreError> {
-        let claims = self.reconcile_native_claims().await?;
+    pub(super) async fn reconcile_homes(
+        &self,
+        stopping: &impl Fn() -> bool,
+    ) -> Result<(usize, usize), SandboxStoreError> {
+        let claims = self.reconcile_native_claims(stopping).await?;
+        if stopping() {
+            return Ok((claims, 0));
+        }
         let Some(homes) = self.adapter.home_volumes() else {
             return Ok((claims, 0));
         };
         let inventory = homes.inventory().await.map_err(provider_error)?;
         let count = inventory.len();
         for observed in inventory {
+            if stopping() {
+                break;
+            }
             self.reconcile_home(&observed).await?;
         }
         tracing::info!(target: "cma_startup", parent: None,
@@ -36,7 +46,11 @@ impl SandboxReconciler {
             return Ok(());
         }
         let id = SandboxId(observed.request.sandbox_id.clone());
-        if let Some(current) = self.store.get_sandbox(&id).await? {
+        let current = self.store.reconciliation_sandbox(&id).await?;
+        if matches!(current, ReconciliationSandbox::Quarantined) {
+            return Ok(());
+        }
+        if let ReconciliationSandbox::Present(current) = current {
             current
                 .validate()
                 .map_err(|error| corrupt(&error.to_string()))?;
@@ -78,13 +92,19 @@ impl SandboxReconciler {
         Ok(())
     }
 
-    async fn reconcile_native_claims(&self) -> Result<usize, SandboxStoreError> {
+    async fn reconcile_native_claims(
+        &self,
+        stopping: &impl Fn() -> bool,
+    ) -> Result<usize, SandboxStoreError> {
         let Some(pools) = self.adapter.native_pools() else {
             return Ok(0);
         };
         let inventory = pools.inventory_claims().await.map_err(provider_error)?;
         let count = inventory.len();
         for claim in inventory {
+            if stopping() {
+                break;
+            }
             self.reconcile_native_claim(&claim).await?;
         }
         Ok(count)
@@ -95,18 +115,20 @@ impl SandboxReconciler {
         claim: &layer3_adapter::agent_sandbox::NativePoolClaim,
     ) -> Result<(), SandboxStoreError> {
         let id = SandboxId(claim.request.home.sandbox_id.clone());
-        if self
-            .store
-            .unowned_home_reservation(&id)
-            .await?
-            .is_some_and(|home| {
-                !home.released
-                    && home
-                        .native_pool
-                        .as_ref()
-                        .is_some_and(|native| !native.cleaned && native.request == claim.request)
-            })
-        {
+        match self.store.unowned_home_reservation(&id).await? {
+            ReconciliationHomeReservation::Held => return Ok(()),
+            ReconciliationHomeReservation::Present(home)
+                if !home.released
+                    && home.native_pool.as_ref().is_some_and(|native| {
+                        !native.cleaned && native.request == claim.request
+                    }) =>
+            {
+                return Ok(())
+            }
+            _ => {}
+        }
+        let current = self.store.reconciliation_sandbox(&id).await?;
+        if matches!(current, ReconciliationSandbox::Quarantined) {
             return Ok(());
         }
         let owner = self
@@ -114,7 +136,7 @@ impl SandboxReconciler {
             .native_pools_for_home(&claim.request.home)
             .map_err(provider_error)?
             .ok_or_else(|| corrupt("native claim belongs to another home authority"))?;
-        if let Some(current) = self.store.get_sandbox(&id).await? {
+        if let ReconciliationSandbox::Present(current) = current {
             current
                 .validate()
                 .map_err(|error| corrupt(&error.to_string()))?;

@@ -13,11 +13,16 @@ fn view() -> WarmPoolView {
         cpu_millis: 1000,
         memory_mib: 1024,
         target_replicas: 3,
+        provider_target_replicas: None,
         ready_replicas: None,
         observed: false,
         status: "pending".into(),
+        retirement_status: None,
         resource_name: None,
         error: None,
+        reconciliation_failure: None,
+        machine: false,
+        current_runtime: None,
     }
 }
 #[async_trait]
@@ -31,6 +36,13 @@ impl WarmPoolAdministration for Pools {
             default_memory_mib: 1024,
             default_config_sha256: Some("d".repeat(64)),
             available: false,
+            machine_image: None,
+            machine_config_sha256: None,
+            default_claim_pool_id: None,
+            machine_claim_pool_id: None,
+            default_capacity_pool_id: None,
+            machine_capacity_pool_id: None,
+            runtime_versions: vec![],
         })
     }
     async fn configure(
@@ -137,6 +149,9 @@ async fn unavailable_inventory_is_explicit_and_pool_configuration_refuses_client
     let list = response_json(list).await;
     assert_eq!(list["available"], false);
     assert_eq!(list["items"][0]["ready_replicas"], Value::Null);
+    // Without a configured desktop image the list says so explicitly.
+    assert_eq!(list["items"][0]["machine"], false);
+    assert_eq!(list["machine_image"], Value::Null);
     for extra in ["image", "home", "profile"] {
         let mut body = json!({"cpu_millis":1000,"memory_mib":1024,"target_replicas":1});
         body[extra] = json!("untrusted");

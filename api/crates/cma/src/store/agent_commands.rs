@@ -1,6 +1,7 @@
 //! Durable command/response reservation in an additive ledger. No runtime input
 //! is issued here; unknown commits are recovered by the same idempotency key.
 
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AgentCommandStore, CommandLedgerError, CommandReservation,
@@ -9,8 +10,8 @@ use layer2_core::sandbox::agent_io::{
 use mongodb::bson::doc;
 
 use super::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, start_transaction, CommitOutcome,
-    MongoSandboxStore,
+    abort_with_acknowledgment, commit_transaction, is_confirmed_body_retry, start_transaction,
+    CommitOutcome, MongoSandboxStore,
 };
 
 pub(super) mod audit;
@@ -21,18 +22,23 @@ pub(in crate::store) mod queued_cancellation;
 mod queued_input;
 pub(in crate::store) mod reconcile;
 mod reconcile_heads;
+pub(super) mod reconcile_park;
+pub(in crate::store) mod reconcile_readback;
 pub(in crate::store) mod records;
 pub(in crate::store) mod reserve;
 mod retry;
 mod targeted_control;
+pub(in crate::store) mod unclaimed;
 pub(in crate::store) mod worker;
 pub(in crate::store) mod worker_apply;
 
 pub(super) use lane_records::read as read_command_lane;
+#[cfg(test)]
 pub(super) use records::document as command_document;
 pub(super) use records::ensure_indexes;
 pub(super) use records::read as read_command;
 
+#[derive(Debug)]
 pub(super) enum ApplyError {
     Domain(CommandLedgerError),
     Driver(mongodb::error::Error),
@@ -47,6 +53,27 @@ impl From<CommandLedgerError> for ApplyError {
 impl From<mongodb::error::Error> for ApplyError {
     fn from(value: mongodb::error::Error) -> Self {
         Self::Driver(value)
+    }
+}
+
+impl From<super::agent_conversation_store::ApplyError> for ApplyError {
+    fn from(error: super::agent_conversation_store::ApplyError) -> Self {
+        use super::agent_conversation_store::ApplyError as ConversationError;
+        use layer2_core::sandbox::store::SandboxStoreError;
+
+        match error {
+            ConversationError::Driver(error) => Self::Driver(error),
+            ConversationError::Domain(SandboxStoreError::Budget(reason)) => {
+                CommandLedgerError::Budget(reason).into()
+            }
+            ConversationError::Domain(SandboxStoreError::AdmissionPaused) => {
+                CommandLedgerError::AdmissionPaused.into()
+            }
+            ConversationError::Domain(SandboxStoreError::SessionCapacityUnavailable) => {
+                CommandLedgerError::SessionCapacityUnavailable.into()
+            }
+            _ => CommandLedgerError::Unavailable.into(),
+        }
     }
 }
 
@@ -152,6 +179,15 @@ impl AgentCommandStore for MongoSandboxStore {
             .transpose()
     }
 
+    async fn read_control_receipt(
+        &self,
+        scope: &str,
+        key_sha256: &str,
+    ) -> Result<Option<layer2_core::sandbox::agent_io::AdmittedTargetedControl>, CommandLedgerError>
+    {
+        targeted_control::read_receipt(self, scope, key_sha256).await
+    }
+
     async fn get_external_event_command(
         &self,
         key: &str,
@@ -251,19 +287,28 @@ impl AgentCommandStore for MongoSandboxStore {
                 let result = match reserve::apply(self, &request, &mut session).await {
                     Ok(result) => result,
                     Err(ApplyError::Domain(error)) => {
-                        let _ = session.abort_transaction().await;
+                        if error == CommandLedgerError::Conflict
+                            && request.binding.is_none()
+                            && request.envelope.continuation.is_none()
+                        {
+                            abort_with_acknowledgment(&mut session)
+                                .await
+                                .map_err(|_| CommandLedgerError::Unavailable)?;
+                            return Err(CommandLedgerError::KnownAborted);
+                        }
+                        let _ = session.abort_guarded().await;
                         return Err(error);
                     }
                     Err(ApplyError::Driver(error)) => {
-                        let _ = session.abort_transaction().await;
-                        if is_transient(&error) || is_duplicate_key(&error) {
+                        let _ = session.abort_guarded().await;
+                        if is_confirmed_body_retry(&error) {
                             continue;
                         }
                         return Err(CommandLedgerError::Unavailable);
                     }
                 };
                 if let Err(error) = request.require_current_authority() {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     return Err(error);
                 }
                 match commit_transaction(&mut session).await {
@@ -294,5 +339,40 @@ impl AgentCommandStore for MongoSandboxStore {
             .as_ref()
             .map(records::read)
             .transpose()
+    }
+
+    async fn get_command_for_read(
+        &self,
+        id: &AgentCommandId,
+    ) -> Result<Option<(AdmittedAgentCommand, bool)>, CommandLedgerError> {
+        let row = self
+            .agent_commands
+            .find_one(doc! {"_id": id.as_str()})
+            .await
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        row.as_ref()
+            .map(|row| {
+                let command = records::read(row)?;
+                let needs_review = !command.status.is_terminal()
+                    && command.work.dispatch.is_some()
+                    && reconcile_park::requires_review(row);
+                Ok((command, needs_review))
+            })
+            .transpose()
+    }
+
+    async fn response_source_matches(
+        &self,
+        command: &AdmittedAgentCommand,
+    ) -> Result<bool, CommandLedgerError> {
+        let Some(binding) =
+            layer2_core::sandbox::agent_io::CommandOutputBinding::from_record(command)
+        else {
+            return Ok(true);
+        };
+        let (fence, turn) = super::agent_log_store::command_points(self, &binding)
+            .await
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        Ok(binding.verify(fence.as_ref(), turn.as_ref()).is_ok())
     }
 }

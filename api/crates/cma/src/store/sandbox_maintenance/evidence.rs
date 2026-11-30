@@ -6,10 +6,21 @@ use mongodb::ClientSession;
 
 use super::super::agent_capacity_recovery::source::{capture_segmented, fence_agent};
 use super::super::agent_log_integrity::{scan_complete_log_with_policy, IntegrityFailurePolicy};
+use super::super::connection_recovery_activity::{self, COMPLETED};
 use super::super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::transaction::ApplyError;
 
+pub(super) mod certified_legacy;
+pub(super) mod legacy_log_budget;
 pub(super) mod scoped;
+pub(super) mod sessions;
+
+pub(super) struct LogValidation<'a> {
+    pub(super) failure_policy: IntegrityFailurePolicy,
+    pub(super) certified_legacy: Option<&'a certified_legacy::CertifiedHeads>,
+    pub(super) legacy_formats_checked: bool,
+    pub(super) use_recovery_activity: bool,
+}
 
 // Historical legacy-only fixture entry; production requires captured sources.
 #[cfg(test)]
@@ -25,7 +36,13 @@ pub(super) async fn live_activities(
         session,
         observed_at,
         None,
-        IntegrityFailurePolicy::Quarantine,
+        LogValidation {
+            failure_policy: IntegrityFailurePolicy::Quarantine,
+            legacy_formats_checked: false,
+            use_recovery_activity: true,
+            certified_legacy: None,
+        },
+        false,
     )
     .await
 }
@@ -36,9 +53,10 @@ pub(super) async fn live_activities_with_sources(
     session: &mut ClientSession,
     observed_at: &str,
     sources: Option<&scoped::CapturedActivities>,
-    failure_policy: IntegrityFailurePolicy,
+    log_validation: LogValidation<'_>,
+    sessions_already_clear: bool,
 ) -> Result<Vec<SandboxAgentActivity>, ApplyError> {
-    let open_session = store
+    let open_session = !sessions_already_clear && store
         .sandbox_sessions
         .find_one(doc! {
             "sandbox_id": agents.first().map(|agent| agent.sandbox_id.as_str()).unwrap_or_default(),
@@ -54,19 +72,24 @@ pub(super) async fn live_activities_with_sources(
             .map(|sources| sources.latest(agent))
             .transpose()?
             .flatten();
-        let scoped = observed.is_some();
+        let certified = log_validation
+            .certified_legacy
+            .and_then(|heads| heads.get(&agent.id));
+        let scoped = observed.is_some() || certified.is_some();
         let mut newest = observed.flatten();
         if !scoped {
             // This entry has no scoped proof. A v2 envelope refuses before the
             // legacy scan; it cannot silently select a lifetime fallback.
-            capture_segmented(store, agent, session).await?;
+            if !log_validation.legacy_formats_checked {
+                capture_segmented(store, agent, session).await?;
+            }
             scan_complete_log_with_policy(
                 ScanCaller::InactivityProof,
                 store,
                 &agent.id,
                 agent.conversation.last_seq,
                 session,
-                failure_policy,
+                log_validation.failure_policy,
                 |entry| {
                     newest = Some(entry);
                     Ok(())
@@ -76,6 +99,26 @@ pub(super) async fn live_activities_with_sources(
         }
         let mut activity = SandboxAgentActivity::from_live_agent(agent, newest.as_ref())
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+        if let Some(certified) = certified {
+            activity.newest_log = Some(certified.clone());
+        } else if let Some(entry) = newest.as_ref().filter(|entry| {
+            log_validation.use_recovery_activity
+                && connection_recovery_activity::is_connection_completion(entry)
+        }) {
+            let row = store
+                .agents
+                .find_one(doc! { "_id": agent.id.as_str() })
+                .projection(doc! { COMPLETED: 1 })
+                .session(&mut *session)
+                .await
+                .map_err(ApplyError::Driver)?;
+            if let Some(row) = row {
+                activity.newest_log = Some(connection_recovery_activity::project_head(
+                    entry,
+                    connection_recovery_activity::activity_time(&row, agent, entry),
+                ));
+            }
+        }
         // A durable command receipt may arrive before the Agent checkpoint.
         // Keep every nonterminal UI/API/channel/trigger command visible to the
         // inactivity proof so admitted work cannot be paused as idle.
@@ -91,8 +134,8 @@ pub(super) async fn live_activities_with_sources(
             .await
             .map_err(ApplyError::Driver)?
             .is_some();
-        activity.open_terminal_or_desktop_session =
-            open_session || layer2_core::sandbox::has_open_desktop_session(&agent.sandbox_id);
+        activity.open_terminal_or_desktop_session = !sessions_already_clear
+            && (open_session || layer2_core::sandbox::has_open_desktop_session(&agent.sandbox_id));
         activities.push(activity);
     }
     Ok(activities)
@@ -196,8 +239,8 @@ pub(super) async fn idle_workspaces(
     Ok(Some(workspaces))
 }
 
-/// With no live Agent, terminal rows and the explicit command queue still matter.
-pub(super) async fn agentless_commands_clear(
+/// Check queued work across the supplied Agent set, including terminal rows.
+pub(super) async fn agent_commands_clear(
     store: &MongoSandboxStore,
     agents: &[Agent],
     session: &mut ClientSession,
@@ -214,9 +257,24 @@ pub(super) async fn queued_control(
     id: &layer2_core::SandboxId,
     session: &mut ClientSession,
 ) -> Result<bool, ApplyError> {
-    Ok(store
+    read_queued_control(store, id, session, false).await
+}
+
+pub(super) async fn read_queued_control(
+    store: &MongoSandboxStore,
+    id: &layer2_core::SandboxId,
+    session: &mut ClientSession,
+    snapshot_read: bool,
+) -> Result<bool, ApplyError> {
+    let mut find = store
         .sandbox_controls
         .find_one(doc! {"sandbox_id": id.as_str(), "queued": true})
+        .projection(doc! {"_id": 1})
+        .max_time(std::time::Duration::from_secs(2));
+    if snapshot_read {
+        find = find.read_concern(mongodb::options::ReadConcern::snapshot());
+    }
+    Ok(find
         .session(session)
         .await
         .map_err(ApplyError::Driver)?

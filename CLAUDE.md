@@ -23,8 +23,7 @@ traffic. A Sandbox is not an Agent: multiple Agents may work concurrently in
 distinct Worktrees inside one Sandbox.
 
 **Consumers.** CMA is a backend service for product frontends and backends.
-Its own `web/` frontend contains the Agent Manager, Image Manager and Event
-Gateway portals, operational dashboard, Trigger publisher, public visitor
+Its own `web/` frontend contains the Agent Manager and Event Gateway portals, operational dashboard, Trigger publisher, public visitor
 journey, and reference client for the public interfaces. The main working
 surface is one Agent conversation in its Worktree, Workspace, and Sandbox.
 There is no terminal plane, separate Chat model, sponsorship, or contribution-specific workflow.
@@ -60,6 +59,8 @@ CLAUDE.md
 AGENTS.md
 CONTRIBUTING.md
 README.md
+LICENSE
+NOTICE
 .gitignore
 .dockerignore
 ```
@@ -84,7 +85,7 @@ required by an external protocol.
 - 1.4 **CMA Agent** — the agent (e.g. a codex process) opened in one worktree; one worktree has one and only one agent.
 
 **2. CMA Environment Config (internal persistence)**
-Users select an image and inline Agent settings. Profiles are private immutable
+New configurations use the deployment runtime and inline Agent settings. Profiles are private immutable
 configuration records, not a user creation or marketplace concept. Historical
 profile APIs and records remain compatibility/recovery surfaces; they must not
 be reintroduced into the normal portal journey.
@@ -96,14 +97,12 @@ be reintroduced into the normal portal journey.
 **3. Mutability.** A Sandbox pins its immutable environment at provisioning.
 Owners add Workspaces from inline empty-directory or GitHub configuration and
 Agents from inline settings within its recorded limits. Existing-workspace
-Agent creation retains the parent image and service scope. Image Manager owns
-image builds, immutable versions and private/shared/public visibility.
+Agent creation retains the parent image and service scope.
 
 **4. Interaction.** A user always interacts with one agent, in one worktree, in one workspace, in one sandbox. The research use case is exactly: an agent in a worktree of `/home/cma/trureturing` (cloned from `https://github.com/the-omega-institute/trureturing`) inside a sandbox with the required software installed.
 
 **5. CMA Trigger.** An external button that brings the clicking user to an agent
-**of their own** (never the trigger owner's). New authoring selects an image,
-inline Agent settings and optional GitHub workspace. The backend stores the
+**of their own** (never the trigger owner's). New authoring selects inline Agent settings and optional GitHub workspace. The backend stores the
 immutable target under a trigger id and gives the owner integration snippets
 for web pages and Markdown. The owner lists permitted embedding origins.
 Historical profile-based targets retain their recorded reuse policy for replay.
@@ -135,7 +134,6 @@ api/crates/
   cma/               binary: composition, persistence and production adapters
   cmaeg-core/        pure CMA Event Gateway protocol library
   cmaeg/             CMA Event Gateway service binary
-  cma-image-manager/ independent image build, catalog and sharing service
   cma-service-auth/  technical NyxID transport with per-service sessions
 ```
 
@@ -296,22 +294,18 @@ A dependency edge not in this list is a CI failure, not a review comment.
 
 ### Service extraction in progress
 
-The revised authorized split is Event Gateway, Agent Manager and Image Manager,
-specified in private maintainer guidance. There is no CMA Sandbox Manager.
+The deployed services are Event Gateway and Agent Manager. There is no CMA Sandbox Manager.
 Agent Manager integrates directly with infra-owned agent-sandbox CRDs/controllers,
 including resources, persistent mounts and exact CMA Sandbox/Pod UID authority.
 It never adopts, pauses or reclaims another application's workloads.
 
-Image Manager owns builds, catalog versions, sharing and image lifecycle in
-the configured image registry, using its own
-Google identity. The service names are `cma-agent-manager`,
-`cma-event-gateway` and `cma-image-manager`. Each has independent NyxID
+The service names are `cma-agent-manager` and `cma-event-gateway`. Each has independent NyxID
 permissions, schema and migrations. The current authorized deployment shares the
-existing the configured service database database credential through explicit `shared-schema` mode;
+configured service database credential through explicit `shared-schema` mode;
 service stores still access only their named collections. Default `isolated` mode
 requires separate collection-scoped credentials. No cross-service collection
 access or domain/store implementation dependency is allowed. The old local `cma-sandbox-manager`
-foundation is superseded and must not become a fourth deployment.
+foundation is superseded.
 
 Agent Manager retains Agent homes, models, prompts, ACP and runtime/conversation
 recovery. New Agent creation uses the deployment runtime and an empty workspace;
@@ -370,7 +364,7 @@ repository. Infrastructure lives outside GitHub. The ignored `infra/`, `sdk/`
 and `docs/` root paths must stay untracked.
 
 Build recipes live only at `web/Dockerfile`, `api/crates/cma/Dockerfile`,
-`api/crates/cmaeg/Dockerfile`, `api/crates/cma-image-manager/Dockerfile`, and
+`api/crates/cmaeg/Dockerfile`, `api/crates/cma-journey-probe/Dockerfile`, and
 `api/crates/layer4-runtime/Dockerfile`. Their build context remains the repository
 root. Use build arguments for environment-specific image inputs; never encode
 private registry or project identities in a recipe. Synthetic deployment data
@@ -416,12 +410,12 @@ does not need to repair a deployment by clicking a revive control.
 
 ### Runtime identity and persistent homes
 
-Changing the configured runtime image does not immediately replace existing live
-Sandboxes. Reconciliation adopts each retained runtime using its recorded image;
-new allocations use the configured image. API/web upgrade and rollback preserve
-the existing runtime, native conversation, admitted turns, approvals and dirty
-work. An incompatible feature stays disabled until retained runtime coexistence
-and uninterrupted interaction are proved.
+Existing live Sandboxes retain their recorded image across a runtime release.
+Reconciliation adopts each retained runtime using that image. New managed
+allocations use the released default for their lane under §6. API/web upgrade
+and rollback preserve the existing runtime, native conversation, admitted turns,
+approvals and dirty work. An incompatible feature stays disabled until retained
+runtime coexistence and uninterrupted interaction are proved.
 
 Managed native homes support two explicit update policies: the owner's Sandbox
 Details update command, and a daily check at 02:00 Asia/Singapore. The first
@@ -432,7 +426,9 @@ It suspends the native Sandbox, changes its image and generation, and reopens
 the original conversations on the same PVC/home. IDs and original pool/claim/home
 authority remain unchanged. An initially paused Sandbox returns to paused unless
 new owner work supersedes that intent. Failures retain their exact phase and
-pinned target for retry. Custom-image Sandboxes are excluded.
+pinned target for retry; a recovery stalled at conversation reopen on a
+superseded target is retried on the latest runtime instead. Custom-image
+Sandboxes are excluded.
 
 An owner/control/message/creation revival from Paused uses the latest managed
 runtime on that same retained native Sandbox and home. Already admitted updates
@@ -462,7 +458,8 @@ owner to manually restart an Agent after deployment.
 | Branch | Purpose | Rules |
 |---|---|---|
 | `develop` | daily development; **default branch** | protected; no force push; accepts PRs from any branch |
-| `main` | production; each merge is a release | protected; no force push; accepts PRs **only** from `develop` |
+| `main` | production; each merge is a release | protected; no force push; accepts PRs **only** from `develop` or from a `release/<name>` branch |
+| `release/<name>` | one frozen release candidate | cut from a commit on `develop`'s first-parent history; never receives commits of its own |
 
 ### CI gates on every PR into `develop`
 
@@ -490,8 +487,11 @@ owner to manually restart an Agent after deployment.
 
 ### Additional gates on a PR from `develop` into `main`
 
+A release PR's head is `develop` or a `release/<name>` branch. A release branch freezes one `develop` commit, so the release candidate stops moving while the merge queue keeps advancing `develop`; CI and the release gate then run once on exactly what is released. Its head must be a commit on `develop`'s first-parent history, with no commits of its own, and it must contain `main`. A fix goes to `develop` first, and a new release branch is cut from it.
+
 Everything above, plus:
 
+- The PR is merged with a merge commit, never squashed or rebased. Production CD treats the merge's second parent as the released `develop` commit and refuses a merge whose tree differs from it.
 - Exactly one of the labels `release:major`, `release:minor`, `release:patch`. The merge derives the version from it; a PR that declares nothing cannot be released.
 - A mandatory `## Release Notes` section in the PR body, in exactly this shape:
 
@@ -520,29 +520,42 @@ That section, and only that section, becomes the annotated tag message and the r
 
 The merge is the release. Nothing is tagged or published before it, and nothing further is required after it:
 
-- The five images are built, scanned and pushed to `ghcr.io/chronoaiproject/cma-{agent-manager,web,runtime,event-gateway,runtime-omarchy}`, tagged with the version and with the short commit SHA. The intended contract is one assignment per tag, backed by an audited exclusive-writer ACL and package history. GHCR exposes no tag compare-and-swap, so stale absence reads on a sequential rerun remain a residual overwrite risk; matching labels and platform shape are validation, not provenance.
-- After all five current GHCR digests pass the writer/history verification, each exact root digest is exported as
-  an OCI archive plus JSON metadata in a one-day Actions transfer artifact.
-  These unencrypted archives are an additional, ephemeral distribution
-  surface: anyone who can download this internal repository's Actions
-  artifacts can receive the private images, and that audience is not assumed
-  to equal the GHCR package ACL. Retention limits duration, not readership.
-  The artifacts are not release assets, are never committed, and contain no
-  standalone client package.
+- Nothing is rebuilt. For each of the five images, `ghcr.io/chronoaiproject/cma-{agent-manager,web,runtime,event-gateway,runtime-omarchy}`, the release selects the newest published component version whose source is the merged `develop` commit or one of its ancestors on `develop`'s first-parent history, and only if staging deployment evidence recorded that exact digest as controller-verified. For the components production deploys this is the selection `prod-cd.yml` makes; the runtime images are recorded the same way but not deployed by it. Each image is therefore built and scanned once, by the reviewed staging publication gate, and a release holding an image staging never verified is refused.
+- Each selected digest receives the release merge's short commit SHA tag and then the version tag through a digest-preserving copy; the image still records the `develop` commit it was built from. The runtime image contract runs again against the promoted runtime digest before any tag is assigned, and no version tag is written until all five short-SHA tags exist, so a release that fails earlier claims no version. The intended contract is one assignment per tag, backed by an audited exclusive-writer ACL and package history. A tag that already names the selected digest is reused and one that names anything else refuses the release. GHCR exposes no tag compare-and-swap, so stale absence reads on a sequential rerun remain a residual overwrite risk. No image is exported as an Actions artifact.
 - An annotated tag `vX.Y.Z` and a GitHub release are created. An active, GET-verified `v*` tag ruleset must reject updates and deletions without a bypass. The release carries the notes under their version heading, the image references and their GHCR package links, and the source archives GitHub generates for the tag.
 
 The tag is the version of record. `api/Cargo.toml` and `web/package.json` are not bumped: a bot writing to `main` would put it ahead of `develop` for no gain, and the version those files carry is not what anything deploys.
 
-Publishing is not deploying. Deployment configuration is maintained privately; a new image
-becomes live only when someone changes a manifest to name it.
-`CHRONO_SANDBOX_IMAGE` is the single released default for new allocations,
-managed-runtime updates and owner-requested revival under §5. It is pinned to a
-verified CI artifact by explicit release promotion; publishing a CI tag alone
-never changes that authority, and no registry tag scan chooses a newer image. Existing live
-Sandboxes retain their image until an admitted update reaches idle. Deployment
-alone never starts immediate image-drift rotation. Persisted update requests
-require a compatible reader during rollback; older binaries that reject the new
-lifecycle metadata cannot safely be restored after admission.
+Publishing is not deploying. `prod-cd.yml` deploys a release, and only after a required
+approval in the `production` environment. Neither it nor the release rebuilds an image:
+for each component production enables, it promotes the newest published version whose
+source is the merged `develop` commit or one of its ancestors, and only if staging deployment
+evidence recorded that exact image as controller-verified. The same deployment helpers and
+private controller design as staging do the write. A production release requests its own
+one-hour controller budget, because a production rollout takes far longer than staging's,
+and the deploy job's timeout outlives it; staging's release and bootstrap budgets are
+unchanged. Deployment configuration, including
+which components production enables, is maintained privately.
+Production selects the application components (`am`, `eg`, `web`) and can select
+the Agent runtime after pointer publication is enabled. The runtime must come
+from the approved release's history and have an exact staging verification
+receipt. The Machine runtime is qualified in staging. Until pointer following
+is activated, staging deploys runtime images together with Agent Manager.
+
+For new managed allocations, managed-runtime updates and owner-requested revival
+under §5, each lane uses the active digest that Agent Manager has durably
+recorded as its released default. `CHRONO_SANDBOX_IMAGE` and
+`CHRONO_MACHINE_SANDBOX_IMAGE` bootstrap empty Agent and Machine Included lanes,
+respectively, and supply the fixed defaults in deployments without durable lane
+authority. After pointer following is activated, the CD runtime lanes advance
+their own environment's pointers to verified, finalized digests. Agent Manager
+verifies the digest named by its environment's pointer, prewarms the matching
+native pool, and promotes that digest only after the pool is ready. Freezing
+following preserves the active digest. Existing live Sandboxes retain their
+image until an admitted update reaches idle. Deployment alone never starts
+immediate image-drift rotation. Persisted update requests require a compatible
+reader during rollback; older binaries that reject the new lifecycle metadata
+cannot safely be restored after admission.
 
 Full procedure in private maintainer guidance.
 

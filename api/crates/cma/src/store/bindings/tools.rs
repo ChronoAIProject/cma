@@ -9,6 +9,10 @@ use mongodb::ClientSession;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+#[cfg(test)]
+mod binding_evidence_tests;
+#[cfg(test)]
+mod index_tests;
 mod relay;
 mod relay_auth;
 #[cfg(test)]
@@ -56,17 +60,35 @@ impl MongoProviderToolSource {
         fence: u64,
         session: &mut ClientSession,
     ) -> transaction::Result<Option<(HostedProviderToolBinding, Scope)>> {
-        let Some(document) = self
+        // Resolve the Agent owner via _id first so binding_conversations uses
+        // the existing owner_agent_association index instead of a COLLSCAN.
+        let agent_row = self
+            .store
+            .agents
+            .find_one(doc! {"_id": &request.options.slot.0})
+            .projection(agent_identity_projection())
+            .session(&mut *session)
+            .await?
+            .ok_or_else(refused)?;
+        let agent = agent_identity(&agent_row, &request.options.slot.0)?;
+        let document = match self
             .store
             .bindings
             .conversations
-            .find_one(
-                doc! {"record.agent_id": &request.options.slot.0, "record.borrowed": {"$ne": true}},
-            )
+            .find_one(owner_agent_conversation_query(agent.owner, agent.agent_id))
             .session(&mut *session)
             .await?
-        else {
-            return Ok(None);
+        {
+            Some(document) => document,
+            None => {
+                let Some(document) = self
+                    .resolve_unmatched_managed_binding(agent, session)
+                    .await?
+                else {
+                    return Ok(None);
+                };
+                document
+            }
         };
         self.store
             .bindings
@@ -293,6 +315,72 @@ impl MongoProviderToolSource {
             .await?;
         Ok(())
     }
+    /// On an indexed owner+agent miss, check durable Sandbox binding evidence so
+    /// a managed binding Agent with a mismatched or missing conversation refuses
+    /// instead of silently opening without its required provider tool.
+    async fn resolve_unmatched_managed_binding(
+        &self,
+        agent: AgentIdentity<'_>,
+        session: &mut ClientSession,
+    ) -> transaction::Result<Option<Document>> {
+        let sandbox_row = self
+            .store
+            .sandboxes
+            .find_one(doc! {"_id": agent.sandbox_id})
+            .session(&mut *session)
+            .await?
+            .ok_or_else(refused)?;
+        let sandbox = crate::store::sandboxes::read_sandbox(&sandbox_row).map_err(unavailable)?;
+        if sandbox.owner.as_str() != agent.owner {
+            return Err(refused().into());
+        }
+        let layer2_core::sandbox::SandboxCredentialSource::Binding {
+            binding_id,
+            tool_endpoint,
+        } = &sandbox.credential.source
+        else {
+            return Ok(None);
+        };
+        let binding = self
+            .store
+            .bindings
+            .records
+            .find_one(doc! {"_id": binding_id})
+            .session(&mut *session)
+            .await?
+            .map(read_binding)
+            .transpose()
+            .map_err(unavailable)?
+            .ok_or_else(refused)?;
+        if let Some(document) = self
+            .store
+            .bindings
+            .conversations
+            .find_one(binding_generation_agent_query(
+                &binding.binding_id,
+                binding.generation,
+                agent.agent_id,
+            )?)
+            .session(&mut *session)
+            .await?
+        {
+            return Ok(Some(document));
+        }
+        if agent.creation_key.starts_with("binding:")
+            && (tool_endpoint.is_some() || binding.tool_endpoint.is_some())
+        {
+            return Err(refused().into());
+        }
+        Ok(None)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AgentIdentity<'a> {
+    agent_id: &'a str,
+    owner: &'a str,
+    sandbox_id: &'a str,
+    creation_key: &'a str,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -309,6 +397,72 @@ fn read(document: &Document, scope: &Scope) -> layer3_adapter::Result<OpenRecord
         return Err(refused());
     }
     Ok(record)
+}
+
+fn agent_identity_projection() -> Document {
+    doc! {
+        "document_schema_version": 1,
+        "owner": 1,
+        "sandbox_id": 1,
+        "creation_key": 1,
+        "record.owner": 1,
+        "record.sandbox_id": 1,
+        "record.creation_key": 1,
+    }
+}
+
+fn agent_identity<'a>(
+    document: &'a Document,
+    agent_id: &'a str,
+) -> layer3_adapter::Result<AgentIdentity<'a>> {
+    crate::store::agent_log_segments::require_agent_version(document).map_err(unavailable)?;
+    if document.get_str("_id").ok() != Some(agent_id) {
+        return Err(unavailable(()));
+    }
+    let record = document.get_document("record").map_err(unavailable)?;
+    let owner = matching_non_empty(document, record, "owner")?;
+    let sandbox_id = matching_non_empty(document, record, "sandbox_id")?;
+    let creation_key = matching_non_empty(document, record, "creation_key")?;
+    Ok(AgentIdentity {
+        agent_id,
+        owner,
+        sandbox_id,
+        creation_key,
+    })
+}
+
+fn matching_non_empty<'a>(
+    document: &'a Document,
+    record: &'a Document,
+    field: &str,
+) -> layer3_adapter::Result<&'a str> {
+    let outer = document.get_str(field).map_err(unavailable)?;
+    let inner = record.get_str(field).map_err(unavailable)?;
+    if outer.is_empty() || outer != inner {
+        return Err(unavailable(()));
+    }
+    Ok(outer)
+}
+
+fn owner_agent_conversation_query(owner: &str, agent_id: &str) -> Document {
+    doc! {
+        "record.owner": owner,
+        "record.agent_id": agent_id,
+        "record.borrowed": {"$ne": true},
+    }
+}
+
+fn binding_generation_agent_query(
+    binding_id: &str,
+    generation: u64,
+    agent_id: &str,
+) -> layer3_adapter::Result<Document> {
+    Ok(doc! {
+        "binding_id": binding_id,
+        "generation": integer(generation).map_err(unavailable)?,
+        "record.agent_id": agent_id,
+        "record.borrowed": {"$ne": true},
+    })
 }
 
 fn refused() -> AdapterError {

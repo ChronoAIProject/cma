@@ -16,6 +16,7 @@ pub use layer3_adapter::DesktopFrame;
 mod authorization;
 mod owned;
 mod timing;
+use super::runtime_migration_guard::{try_acquire_desktop_runtime_guard, DesktopRuntimeGuard};
 pub use authorization::DesktopAuthorization;
 
 #[derive(Debug, thiserror::Error)]
@@ -28,6 +29,10 @@ pub enum DesktopError {
     Busy,
     #[error("desktop runtime could not be reached")]
     RuntimeUnavailable,
+    #[error(
+        "The desktop could not recover automatically. Contact support if you need desktop access."
+    )]
+    RuntimeFailed,
     #[error("desktop session authority is temporarily unavailable")]
     AuthorityUnavailable,
 }
@@ -44,6 +49,7 @@ pub struct DesktopService {
     reads: Arc<AgentReadService>,
     adapter: Arc<dyn SandboxAdapter>,
     admission: DesktopAdmission,
+    migration_tracking: bool,
 }
 
 pub struct DesktopConnection {
@@ -52,6 +58,7 @@ pub struct DesktopConnection {
     session_id: String,
     runtime_id: String,
     _lease: Option<OwnedMutexGuard<()>>,
+    migration_guard: Option<DesktopRuntimeGuard>,
     owned: Option<owned::ConnectionState>,
 }
 
@@ -97,17 +104,33 @@ impl DesktopConnection {
     }
 }
 
+pub fn has_desktop(agent: &super::Agent, sandbox: &super::Sandbox) -> bool {
+    !agent.profile.content.isolated_agent
+        && sandbox
+            .profile
+            .content
+            .environment_variables
+            .iter()
+            .any(|variable| variable.name == "CMA_MACHINE_INCLUDED" && variable.value == "1")
+}
+
 impl DesktopService {
     pub fn new(reads: Arc<AgentReadService>, adapter: Arc<dyn SandboxAdapter>) -> Self {
         Self {
             reads,
             adapter,
             admission: DesktopAdmission::Disabled,
+            migration_tracking: false,
         }
     }
 
     pub fn with_admission(mut self, admission: DesktopAdmission) -> Self {
         self.admission = admission;
+        self
+    }
+
+    pub fn with_runtime_migration_tracking(mut self, enabled: bool) -> Self {
+        self.migration_tracking = enabled;
         self
     }
 
@@ -142,14 +165,7 @@ impl DesktopService {
                     | AgentStatus::Working
                     | AgentStatus::WaitingApproval
             )
-            || lineage.agent.profile.content.isolated_agent
-            || !lineage
-                .sandbox
-                .profile
-                .content
-                .environment_variables
-                .iter()
-                .any(|variable| variable.name == "CMA_MACHINE_INCLUDED" && variable.value == "1")
+            || !has_desktop(&lineage.agent, &lineage.sandbox)
         {
             return Err(DesktopError::Unavailable);
         }
@@ -212,6 +228,7 @@ impl DesktopService {
             // Uncertainty retains the durable claim while dropping our socket.
             owned.close(&self.reads).await;
             connection.connection.take();
+            connection.migration_guard.take();
         } else {
             // Preserve the legacy handoff: slow persistence cannot retain the
             // old runtime socket or the local exclusive viewer lease.
@@ -221,6 +238,7 @@ impl DesktopService {
             }
             self.close(connection.sandbox_id.clone(), connection.session_id.clone())
                 .await;
+            connection.migration_guard.take();
         }
     }
 
@@ -264,6 +282,9 @@ mod lease_tests;
 
 impl DesktopError {
     fn adapter(error: layer3_adapter::AdapterError) -> Self {
+        if matches!(error, layer3_adapter::AdapterError::DesktopFailed) {
+            return Self::RuntimeFailed;
+        }
         super::RuntimeCapacityError::from_adapter(&error)
             .map(Self::RuntimeCapacity)
             .unwrap_or(Self::RuntimeUnavailable)

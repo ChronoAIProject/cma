@@ -16,6 +16,7 @@ export interface TreeRowAction {
   readonly danger?: boolean;
   readonly disabled?: boolean;
   readonly reason?: string;
+  readonly route?: AppRoute;
 }
 
 interface TreeRowProps {
@@ -24,6 +25,7 @@ interface TreeRowProps {
   readonly level: 1 | 2 | 3;
   readonly label: string;
   readonly accessibleLabel?: string;
+  readonly actionTargetLabel?: string;
   readonly icon: ReactNode;
   readonly meta?: ReactNode;
   readonly route?: AppRoute;
@@ -54,6 +56,7 @@ export function TreeRow({
   level,
   label,
   accessibleLabel,
+  actionTargetLabel,
   icon,
   meta,
   route,
@@ -72,6 +75,7 @@ export function TreeRow({
   onAction,
 }: TreeRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const actionTarget = actionTargetLabel ?? label;
   const menuItems: MenuEntry[] = actions.map((action) => ({
     id: action.id,
     label: action.label,
@@ -79,6 +83,7 @@ export function TreeRow({
     icon: action.icon,
     danger: action.danger,
     disabled: action.disabled,
+    href: action.route ? routePath(action.route) : undefined,
   }));
 
   const labelContent = (
@@ -176,19 +181,21 @@ export function TreeRow({
           open={menuOpen}
           align="end"
           items={menuItems}
-          label={`Actions for ${label}`}
+          label={`Actions for ${actionTarget}`}
           onClose={() => {
             setMenuOpen(false);
           }}
           onSelect={(id) => {
             setMenuOpen(false);
-            onAction?.(id);
+            const destination = actions.find((action) => action.id === id)?.route;
+            if (destination) onNavigate(destination);
+            else onAction?.(id);
           }}
           anchor={
             <button
               type="button"
               className="tree-row__menu"
-              aria-label={`Options for ${label}`}
+              aria-label={`Options for ${actionTarget}`}
               title={`Options for ${label}`}
               aria-haspopup="menu"
               aria-expanded={menuOpen}

@@ -3,9 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use layer2_core::profiles::store::{
-    InMemoryProfileStore, SandboxProfileStore as _, WorkspaceProfileStore as _,
-};
+use layer2_core::profiles::store::{InMemoryProfileStore, WorkspaceProfileStore as _};
 use layer2_core::profiles::{
     AgentProvider, EnvironmentVariable, ModelAccess, ProfileCapacityBounds, ProfileVisibility,
     SandboxProfile, SandboxProfileContent, SandboxProfileRef, WorkspaceLocation, WorkspaceProfile,
@@ -51,6 +49,7 @@ mod funding_tests;
 mod home_restore_reader_tests;
 mod home_tests;
 mod hot_scope_tests;
+mod installing_publication_tests;
 mod lifecycle_failure_clock_tests;
 mod lifecycle_queue_conflict_tests;
 mod lifecycle_queue_contention_tests;
@@ -58,6 +57,8 @@ mod lifecycle_queue_tests;
 mod lifecycle_recovery_tests;
 mod native_pool_tests;
 mod native_suspension_tests;
+pub(crate) use native_suspension_tests::exercise_native_retirement_finality;
+pub(crate) use native_suspension_tests::exercise_runtime_update_reopen_http;
 mod owned_reopen_tests;
 mod pause_cancellation_tests;
 mod provided_credential_tests;
@@ -72,6 +73,7 @@ mod warmup_transfer_tests;
 mod work_authority_tests;
 mod workspace_adoption_tests;
 mod workspace_prepare_recovery_tests;
+mod workspace_retired_parent_tests;
 
 const PROFILE_TIME: &str = "2026-09-05T00:00:00Z";
 
@@ -80,7 +82,7 @@ fn runtime_image() -> String {
 }
 
 #[derive(Clone, Default)]
-struct ActionLog(Arc<Mutex<Vec<String>>>);
+pub(crate) struct ActionLog(Arc<Mutex<Vec<String>>>);
 
 impl ActionLog {
     fn push(&self, action: impl Into<String>) {
@@ -112,10 +114,13 @@ impl SandboxPolicySource for MutablePolicy {
 }
 
 mod credential_fixture;
+pub(crate) use credential_fixture::MemoryCredentials;
 use credential_fixture::*;
 mod harness;
 use harness::*;
+pub(crate) use harness::{AgentStopRecorder, WorkspaceRecorder};
 mod profile_fixtures;
+pub(crate) use profile_fixtures::seed_sandbox_profile_with_capacity;
 use profile_fixtures::*;
 mod base_creation;
 mod base_credential_rotation;

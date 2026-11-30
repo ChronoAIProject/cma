@@ -1,9 +1,13 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use crate::telemetry::agent_output::terminal::{conversation_result, TerminalObservation};
 use layer2_core::sandbox::{AgentConversationError, AgentMessageAssembly, AgentUpdateRecorder};
 use layer2_core::{now_rfc3339, AgentId};
-use layer3_adapter::ConversationUpdate;
+use layer3_adapter::{
+    terminal_observation::{Outcome, Stage},
+    ConversationUpdate,
+};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
@@ -15,6 +19,9 @@ const UPDATE_RETRY_DELAY: Duration = Duration::from_secs(1);
 #[path = "updates_coalesce_tests.rs"]
 mod coalesce_tests;
 #[cfg(test)]
+#[path = "updates_terminal_tests.rs"]
+mod terminal_tests;
+#[cfg(test)]
 #[path = "updates_tests.rs"]
 mod tests;
 
@@ -22,12 +29,23 @@ mod tests;
 pub(crate) fn spawn_update_task(
     registry: Weak<LiveAgentRegistry>,
     activated: oneshot::Receiver<LiveAgentAttachmentIdentity>,
-    mut updates: mpsc::Receiver<ConversationUpdate>,
+    updates: mpsc::Receiver<ConversationUpdate>,
     recorder: Arc<dyn AgentUpdateRecorder>,
 ) -> AbortHandle {
+    spawn_observed(registry, activated, updates, recorder).0
+}
+
+pub(super) fn spawn_observed(
+    registry: Weak<LiveAgentRegistry>,
+    activated: oneshot::Receiver<LiveAgentAttachmentIdentity>,
+    mut updates: mpsc::Receiver<ConversationUpdate>,
+    recorder: Arc<dyn AgentUpdateRecorder>,
+) -> (AbortHandle, oneshot::Receiver<()>) {
     let authority = layer2_core::agent_ownership::execution_authority();
     let cleanup = registry.clone();
+    let (finished, stopped) = oneshot::channel();
     let task = tokio::spawn(async move {
+        let _finished = finished;
         let recording = async move {
             let Ok(attachment) = activated.await else {
                 return;
@@ -66,21 +84,7 @@ pub(crate) fn spawn_update_task(
                     // Closing a connection leaves uncommitted receipts for replay; never ACK on drop.
                     break;
                 };
-                if !matches!(update, ConversationUpdate::RuntimeOutput { .. })
-                    && pending.is_some()
-                    && flush_output(
-                        recorder.as_ref(),
-                        &attachment.agent_id,
-                        attachment.runtime_generation,
-                        &mut assembly,
-                        &mut pending,
-                    )
-                    .await
-                    .is_err()
-                {
-                    break;
-                }
-                if process_update(
+                if record_received(
                     recorder.as_ref(),
                     &attachment.agent_id,
                     attachment.runtime_generation,
@@ -108,7 +112,7 @@ pub(crate) fn spawn_update_task(
             None => recording.await,
         }
     });
-    task.abort_handle()
+    (task.abort_handle(), stopped)
 }
 
 async fn restore_assembly(
@@ -135,7 +139,7 @@ async fn restore_assembly(
     }
 }
 
-async fn process_update(
+async fn record_received(
     recorder: &dyn AgentUpdateRecorder,
     agent_id: &AgentId,
     runtime_generation: u64,
@@ -143,6 +147,47 @@ async fn process_update(
     update: ConversationUpdate,
     pending: &mut Option<layer3_adapter::RuntimeOutputReceipt>,
 ) -> Result<(), AgentConversationError> {
+    let observation = TerminalObservation::dequeue(&update);
+    if !matches!(update, ConversationUpdate::RuntimeOutput { .. }) && pending.is_some() {
+        let started = observation.as_ref().map(|trace| {
+            trace.phase(Stage::PrefixFlushStarted, Outcome::Pending, None);
+            tokio::time::Instant::now()
+        });
+        let result = flush_output(recorder, agent_id, runtime_generation, assembly, pending).await;
+        if let Some(trace) = &observation {
+            let outcome = result
+                .as_ref()
+                .err()
+                .map_or(Outcome::Ok, conversation_result);
+            trace.phase(Stage::PrefixFlushFinished, outcome, started);
+        }
+        result?;
+    }
+
+    process_update(
+        recorder,
+        agent_id,
+        runtime_generation,
+        assembly,
+        update,
+        pending,
+        observation,
+    )
+    .await
+}
+
+async fn process_update(
+    recorder: &dyn AgentUpdateRecorder,
+    agent_id: &AgentId,
+    runtime_generation: u64,
+    assembly: &mut AgentMessageAssembly,
+    update: ConversationUpdate,
+    pending: &mut Option<layer3_adapter::RuntimeOutputReceipt>,
+    mut observation: Option<TerminalObservation>,
+) -> Result<(), AgentConversationError> {
+    if let Some(trace) = &observation {
+        trace.phase(Stage::TerminalRecordStarted, Outcome::Pending, None);
+    }
     let receipt = match &update {
         ConversationUpdate::RuntimeOutput { receipt, .. } => Some(receipt),
         _ => None,
@@ -155,10 +200,16 @@ async fn process_update(
             update.clone(),
             now_rfc3339(),
         );
-        let result = if receipt.is_some() {
-            crate::telemetry::agent_output::observe(attempt).await
-        } else {
-            attempt.await
+        let recording = async {
+            if receipt.is_some() {
+                crate::telemetry::agent_output::observe(attempt).await
+            } else {
+                attempt.await
+            }
+        };
+        let result = match &mut observation {
+            Some(trace) => trace.record(recording).await,
+            None => recording.await,
         };
         match result {
             Ok(result) => {
@@ -169,7 +220,13 @@ async fn process_update(
                 )) {
                     // The task is durably failed, but its refused output has not
                     // been recorded. Leave the native journal receipt unacked.
+                    if let Some(trace) = &observation {
+                        trace.finish(None, Some(&AgentConversationError::CapacityExceeded));
+                    }
                     return Err(AgentConversationError::CapacityExceeded);
+                }
+                if let Some(trace) = &observation {
+                    trace.finish(Some(&outcome), None);
                 }
                 if let Some(source) = result.committed {
                     acknowledge(&source, receipt, pending).await?;
@@ -188,10 +245,16 @@ async fn process_update(
                 return Ok(());
             }
             Err(AgentConversationError::Unavailable(detail)) => {
+                if let Some(trace) = &mut observation {
+                    trace.retry();
+                }
                 tracing::warn!(agent_id = %agent_id, %detail, "agent update persistence is unavailable");
                 tokio::time::sleep(UPDATE_RETRY_DELAY).await;
             }
             Err(error) => {
+                if let Some(trace) = &observation {
+                    trace.finish(None, Some(&error));
+                }
                 tracing::error!(agent_id = %agent_id, %error, "agent update recorder stopped");
                 return Err(error);
             }
@@ -267,6 +330,7 @@ pub(crate) async fn record_update(
         assembly,
         update,
         &mut None,
+        None,
     )
     .await
 }

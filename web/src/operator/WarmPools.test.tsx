@@ -6,72 +6,7 @@ import { Operations } from './Operations';
 import { WarmPools } from './WarmPools';
 import { operatorClient, warmPool } from './testFixtures';
 
-/** The cell of `row` under the column headed `header`. */
-function cell(row: HTMLElement, header: string) {
-  const table = row.closest('table')!;
-  const index = within(table)
-    .getAllByRole('columnheader')
-    .findIndex((column) => column.textContent === header);
-  return within(row).getAllByRole('cell')[index]!;
-}
-
-describe('warm pool tables', () => {
-  it('names each column, draws the status badge and edits the target in its own cell', async () => {
-    render(<WarmPools client={operatorClient()} />);
-    const row = await screen.findByRole('row', { name: 'Warm pool 1000 millicores / 4096 MiB' });
-    const table = screen.getByRole('table', { name: 'Current runtime pools' });
-    expect(
-      within(table)
-        .getAllByRole('columnheader')
-        .map((column) => column.textContent),
-    ).toEqual(['Size', 'Status', 'Desired', 'Ready', 'Pending', 'Target', 'Actions']);
-    expect(within(cell(row, 'Status')).getByText('Pending').closest('.badge')).toHaveAttribute(
-      'data-tone',
-      'active',
-    );
-    expect(within(cell(row, 'Target')).getByLabelText('Ready Sandbox target')).toHaveValue(3);
-    expect(within(row).getByRole('button', { name: 'Disable pool' })).toBeEnabled();
-    // A settled, observed pool has nothing to say beneath its row.
-    expect(table.querySelector('.table__note')).toBeNull();
-    expect(screen.getAllByText(/Set a target to 0 to disable spare capacity/)).toHaveLength(1);
-  });
-
-  it('says what the controller has not confirmed in the pool’s note row', async () => {
-    const client = operatorClient();
-    client.admin.listWarmPools.mockResolvedValue({
-      items: [{ ...warmPool, observed: false, ready_replicas: null, status: 'unavailable' }],
-      default_cpu_millis: 1000,
-      default_memory_mib: 1024,
-      default_image: warmPool.image,
-      available: true,
-    });
-    render(<WarmPools client={client} />);
-    const row = await screen.findByRole('row', { name: /Warm pool/ });
-    expect(within(cell(row, 'Status')).getByText('Unavailable').closest('.badge')).toHaveAttribute(
-      'data-tone',
-      'warning',
-    );
-    const note = row.nextElementSibling!;
-    expect(note).toHaveClass('table__note');
-    expect(note).toHaveTextContent('Waiting for the controller to confirm current capacity.');
-  });
-
-  it('says an empty current runtime has no pools in the table, keeping its headers', async () => {
-    const client = operatorClient();
-    client.admin.listWarmPools.mockResolvedValue({
-      items: [],
-      default_cpu_millis: 1000,
-      default_memory_mib: 1024,
-      default_image: warmPool.image,
-      available: true,
-    });
-    render(<WarmPools client={client} />);
-    expect(
-      await screen.findByRole('cell', { name: /No warm pools configured for the current runtime/ }),
-    ).toBeVisible();
-    expect(screen.getAllByRole('columnheader')).toHaveLength(7);
-  });
-});
+import { cell } from './warmPoolTestHelpers';
 
 describe('native warm pool operations', () => {
   it('gates the view by platform configuration capability and revokes the form immediately', async () => {
@@ -108,7 +43,8 @@ describe('native warm pool operations', () => {
     expect(cell(observed!, 'Desired')).toHaveTextContent('3');
     expect(cell(observed!, 'Ready')).toHaveTextContent('2');
     expect(cell(observed!, 'Pending')).toHaveTextContent('1');
-    expect(within(waiting!).getAllByText('Unknown')).toHaveLength(2);
+    expect(cell(waiting!, 'Ready')).toHaveTextContent('Unknown');
+    expect(cell(waiting!, 'Pending')).toHaveTextContent('Unknown');
   });
 
   it('shows current-image pools by default and collapses disabled previous runtime records', async () => {
@@ -135,7 +71,7 @@ describe('native warm pool operations', () => {
       available: true,
     });
     render(<WarmPools client={client} />);
-    await screen.findByText('Current default configuration');
+    await screen.findByText('Default configuration');
     const summary = screen.getByText('Previous runtime pools (1)');
     expect(summary.closest('details')).not.toHaveAttribute('open');
     const cards = screen.getAllByRole('row', { name: /Warm pool/ });
@@ -180,6 +116,8 @@ describe('native warm pool operations', () => {
     const card = within(history).getByRole('row', { name: /Warm pool/ });
     expect(within(card).queryByRole('button', { name: 'Update target' })).not.toBeInTheDocument();
     await user.click(within(card).getByRole('button', { name: 'Disable pool' }));
+    expect(client.admin.resizeWarmPool).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Confirm disable' }));
     expect(client.admin.resizeWarmPool).toHaveBeenCalledWith('previous', {
       expected_revision: 1,
       target_replicas: 0,
@@ -225,7 +163,122 @@ describe('native warm pool operations', () => {
     expect(
       screen.getByText(/No warm pools configured for the current runtime/),
     ).toBeInTheDocument();
-    expect(screen.queryByText('Current default configuration')).not.toBeInTheDocument();
+    expect(screen.queryByText('Used for new default-size Agents')).not.toBeInTheDocument();
+  });
+
+  it('lists the seeded shared desktop pool on its own with a target to resize', async () => {
+    const client = operatorClient();
+    const user = userEvent.setup();
+    const desktopImage = 'registry.example/desktop-runtime@sha256:' + 'e'.repeat(64);
+    const desktop = {
+      ...warmPool,
+      id: 'desktop',
+      machine: true,
+      image: desktopImage,
+      config_sha256: 'e'.repeat(64),
+      cpu_millis: 2000,
+      memory_mib: 8192,
+    };
+    client.admin.listWarmPools.mockResolvedValue({
+      items: [warmPool, desktop],
+      default_cpu_millis: warmPool.cpu_millis,
+      default_memory_mib: warmPool.memory_mib,
+      default_config_sha256: warmPool.config_sha256,
+      default_image: warmPool.image,
+      machine_image: desktopImage,
+      available: true,
+    });
+    client.admin.resizeWarmPool.mockResolvedValue({ ...desktop, revision: 2, target_replicas: 5 });
+    render(<WarmPools client={client} />);
+    const table = await screen.findByRole('table', { name: 'Shared desktop pool' });
+    const desktopSection = screen.getByRole('region', { name: 'Shared desktop runtime' });
+    const reference = within(desktopSection).getByText(/desktop-runtime · sha256:/);
+    expect(within(desktopSection).getByText(desktopImage)).not.toBeVisible();
+    await user.click(reference);
+    expect(within(desktopSection).getByText(desktopImage)).toBeVisible();
+    expect(
+      within(table)
+        .getAllByRole('columnheader')
+        .map((column) => column.textContent),
+    ).toEqual([
+      'Size',
+      'Status',
+      'Desired',
+      'Ready',
+      'Provider target',
+      'Pending',
+      'Target',
+      'Actions',
+    ]);
+    const row = within(table).getByRole('row', { name: 'Warm pool 2000 millicores / 8192 MiB' });
+    expect(
+      within(screen.getByRole('table', { name: 'Current runtime pools' })).getAllByRole('row', {
+        name: /Warm pool/,
+      }),
+    ).toHaveLength(1);
+    expect(screen.queryByText(/Previous runtime pools/)).not.toBeInTheDocument();
+    // Only the current Agent runtime is configured from the board; this pool is seeded.
+    expect(screen.getAllByText('Configure a warm pool')).toHaveLength(1);
+    expect(within(row).getByRole('button', { name: 'Disable pool' })).toBeEnabled();
+    fireEvent.change(within(row).getByLabelText('Ready Sandbox target'), {
+      target: { value: '5' },
+    });
+    await user.click(within(row).getByRole('button', { name: 'Update target' }));
+    expect(client.admin.resizeWarmPool).toHaveBeenCalledWith('desktop', {
+      expected_revision: 1,
+      target_replicas: 5,
+    });
+    await screen.findByText('Target saved.');
+    const resized = within(screen.getByRole('table', { name: 'Shared desktop pool' })).getByRole(
+      'row',
+      { name: 'Warm pool 2000 millicores / 8192 MiB' },
+    );
+    expect(cell(resized, 'Desired')).toHaveTextContent('5');
+    expect(client.admin.configureWarmPool).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { machine_image: 'registry.example/desktop-runtime@sha256:' + 'f'.repeat(64) },
+    { machine_image: null },
+  ])('keeps a desktop pool for another image under previous runtime pools: %j', async (config) => {
+    const client = operatorClient();
+    const user = userEvent.setup();
+    const oldImage = 'registry.example/desktop-runtime@sha256:' + 'e'.repeat(64);
+    client.admin.listWarmPools.mockResolvedValue({
+      items: [
+        warmPool,
+        {
+          ...warmPool,
+          id: 'old-desktop',
+          machine: true,
+          image: oldImage,
+          target_replicas: 0,
+          ready_replicas: 0,
+          status: 'disabled',
+        },
+      ],
+      default_cpu_millis: warmPool.cpu_millis,
+      default_memory_mib: warmPool.memory_mib,
+      default_config_sha256: warmPool.config_sha256,
+      default_image: warmPool.image,
+      available: true,
+      ...config,
+    });
+    render(<WarmPools client={client} />);
+    const summary = await screen.findByText('Previous runtime pools (1)');
+    await user.click(summary);
+    const previous = within(
+      screen.getByRole('table', { name: 'Shared desktop runtime previous pools' }),
+    ).getByRole('row', { name: /Warm pool/ });
+    expect(previous).toHaveTextContent(oldImage);
+    expect(within(previous).queryByRole('button', { name: 'Update target' })).toBeNull();
+    if (config.machine_image) {
+      expect(
+        await screen.findByRole('cell', { name: /No shared desktop pool is recorded/ }),
+      ).toBeVisible();
+    } else {
+      expect(screen.queryByRole('table', { name: 'Shared desktop pool' })).toBeNull();
+    }
   });
 
   it('stages resources while infrastructure is unavailable and replays an uncertain create exactly', async () => {
@@ -266,6 +319,8 @@ describe('native warm pool operations', () => {
     const user = userEvent.setup();
     render(<WarmPools client={client} />);
     await user.click(await screen.findByRole('button', { name: 'Disable pool' }));
+    expect(client.admin.resizeWarmPool).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Confirm disable' }));
     await waitFor(() =>
       expect(client.admin.resizeWarmPool).toHaveBeenCalledWith('pool-1', {
         expected_revision: 1,
@@ -328,6 +383,8 @@ describe('native warm pool operations', () => {
     client.admin.resizeWarmPool.mockRejectedValue(new TypeError('Disconnected'));
     render(<WarmPools client={client} />);
     await user.click(await screen.findByRole('button', { name: 'Disable pool' }));
+    expect(client.admin.resizeWarmPool).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Confirm disable' }));
     await screen.findByText(/Read the current target before/);
     expect(screen.getByRole('row', { name: /Warm pool/ })).toHaveTextContent('Pending');
     expect(screen.getByRole('button', { name: 'Disable pool' })).toBeDisabled();
@@ -389,6 +446,8 @@ describe('native warm pool operations', () => {
     await screen.findByRole('row', { name: /Warm pool/ });
     await user.click(screen.getByRole('button', { name: 'Refresh pools' }));
     await user.click(screen.getByRole('button', { name: 'Disable pool' }));
+    expect(client.admin.resizeWarmPool).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Confirm disable' }));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Disable pool' })).toBeDisabled(),
     );

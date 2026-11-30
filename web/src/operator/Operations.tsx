@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, type RefObject } from 'react';
 import { useOperationsTab } from './useOperationsTab';
 import { PageHeader } from '../ui/PageHeader';
+import { revealHorizontalItem, useRevealHorizontalItem } from '../ui/revealHorizontalItem';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import type { Capability } from '../auth/types';
 import type { OperatorClient } from './client';
 import { Sandboxes } from './Sandboxes';
+import { BindingHolds } from './BindingHolds';
 import { PlatformSettings } from './PlatformSettings';
 import { WarmPools } from './WarmPools';
 import { Activity } from './Activity';
@@ -20,15 +22,20 @@ export function Operations({
   client,
   capabilities,
   principal = anonymousReportOwner,
+  bindingDiagnostics = false,
 }: {
   readonly client: OperatorClient;
   readonly capabilities: readonly Capability[];
   readonly principal?: UsageReportOwner;
+  readonly bindingDiagnostics?: boolean;
 }) {
   const available = operatorViews.filter((view) => capabilities.includes(view.capability));
   const [selected, setSelected] = useOperationsTab();
   const selectedView = available.find((view) => view.id === selected) ?? available[0];
   const id = useId();
+  const tabListRef = useRef<HTMLDivElement>(null);
+  const tabButtons = useRef(new Map<string, HTMLButtonElement>());
+  const availableIds = available.map((view) => view.id).join(',');
   const hasSandboxes = available.some((view) => view.id === 'sandboxes');
   const prefetchDefault = hasSandboxes && selectedView?.id !== 'sandboxes';
   const prefetchRelease = useRef<(() => void) | undefined>(undefined);
@@ -36,6 +43,13 @@ export function Operations({
     if (prefetchDefault) retainDefaultReport(prefetchRelease, client.adminUsageMetrics, principal);
   };
   useDocumentTitle('Operations');
+  useRevealHorizontalItem({
+    containerRef: tabListRef,
+    itemsRef: tabButtons,
+    activeKey: selectedView?.id,
+    enabled: selectedView !== undefined,
+    layoutKey: availableIds,
+  });
   useEffect(() => {
     // The visible dashboard owns its selected report. Keeping a second default
     // owner here would continue polling it after the user changes filters.
@@ -59,17 +73,24 @@ export function Operations({
           headingId={`${id}-heading`}
         />
       </div>
-      <div className="operator-tabs" role="tablist" aria-label="Operations views">
+      <div className="operator-tabs" role="tablist" aria-label="Operations views" ref={tabListRef}>
         {available.map((view, index) => (
           <button
             key={view.id}
+            ref={(element) => {
+              if (element === null) tabButtons.current.delete(view.id);
+              else tabButtons.current.set(view.id, element);
+            }}
             id={`${id}-${view.id}`}
             type="button"
             role="tab"
             aria-selected={selectedView.id === view.id}
             aria-controls={`${id}-panel`}
             tabIndex={selectedView.id === view.id ? 0 : -1}
-            onClick={() => setSelected(view.id)}
+            onClick={() => {
+              setSelected(view.id);
+              revealHorizontalItem(tabListRef.current, tabButtons.current.get(view.id));
+            }}
             onMouseEnter={() => {
               if (view.id === 'sandboxes') warmDefault();
             }}
@@ -92,7 +113,11 @@ export function Operations({
               const target = available[next];
               if (target !== undefined) {
                 setSelected(target.id);
-                document.getElementById(`${id}-${target.id}`)?.focus();
+                const button =
+                  tabButtons.current.get(target.id) ??
+                  document.getElementById(`${id}-${target.id}`);
+                button?.focus();
+                revealHorizontalItem(tabListRef.current, button);
               }
             }}
           >
@@ -107,7 +132,12 @@ export function Operations({
         aria-labelledby={`${id}-${selectedView.id}`}
       >
         {selectedView.id === 'sandboxes' ? (
-          <Sandboxes client={client} canControl={canControl} principal={principal} />
+          <>
+            {bindingDiagnostics && principal.principal !== undefined && (
+              <BindingHolds key={principal.cacheKey} client={client} />
+            )}
+            <Sandboxes client={client} canControl={canControl} principal={principal} />
+          </>
         ) : null}
         {selectedView.id === 'settings' ? (
           <PlatformSettings
@@ -116,7 +146,12 @@ export function Operations({
           />
         ) : null}
         {selectedView.id === 'warm_pools' ? <WarmPools client={client} /> : null}
-        {selectedView.id === 'activity' ? <Activity client={client} /> : null}
+        {selectedView.id === 'activity' ? (
+          <Activity
+            client={client}
+            canSearchActors={capabilities.includes('read_user_directory')}
+          />
+        ) : null}
       </div>
     </section>
   );

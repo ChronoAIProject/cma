@@ -15,9 +15,12 @@ mod parent_wake_tests;
 
 mod claims;
 mod execution;
+mod lifecycle_publication;
+mod retry_hint_capture;
+mod scheduled_wait;
 
-struct BootstrapHarness {
-    harness: Harness,
+struct BootstrapHarness<S = InMemorySandboxStore> {
+    harness: Harness<S>,
     ready_parent: Sandbox,
     ready_workspace: Workspace,
 }
@@ -28,6 +31,12 @@ impl BootstrapHarness {
     }
 
     async fn with_readiness(readiness: Option<Arc<tokio::sync::Notify>>) -> Self {
+        Self::with_store(Arc::new(InMemorySandboxStore::default()), readiness).await
+    }
+}
+
+impl<S: FixtureStore> BootstrapHarness<S> {
+    async fn with_store(store: Arc<S>, readiness: Option<Arc<tokio::sync::Notify>>) -> Self {
         let original = Harness::new(Arc::new(EmptyAgentSkillResolver)).await;
         let mut ready_parent = original
             .store
@@ -54,7 +63,6 @@ impl BootstrapHarness {
         parent.lifecycle.runtime_generation_high_water = 0;
         parent.work =
             SandboxWorkState::new(SandboxWorkStep::ProvisionRuntime, rfc3339_at(original.now));
-        let store = Arc::new(InMemorySandboxStore::default());
         store
             .admit_sandbox(
                 SandboxAdmission::new(
@@ -126,7 +134,9 @@ impl BootstrapHarness {
             .store
             .admit_agent(AgentAdmission {
                 binding: None,
-                created_by: None,
+                created_by: first.map(|_| layer2_core::resource_access::ResourceActor::Human {
+                    subject: h.workspace.owner.clone(),
+                }),
                 owner: h.workspace.owner.clone(),
                 workspace_id: h.workspace.id.clone(),
                 agent_id: AgentId::generate(),
@@ -140,8 +150,11 @@ impl BootstrapHarness {
                     RuntimeCapability::Resources,
                 ]),
                 title: None,
-                first_message: first
-                    .map(|text| FirstMessageRecord::new(&key, text, &stamp).unwrap()),
+                first_message: first.map(|text| {
+                    let mut message = FirstMessageRecord::new(&key, text, &stamp).unwrap();
+                    message.purpose = Some(layer2_core::sandbox::FirstMessagePurpose::Task);
+                    message
+                }),
                 origin,
                 creation_key: key,
                 event_at: stamp,
@@ -155,7 +168,25 @@ impl BootstrapHarness {
         created.creation().agent.clone()
     }
 
+    async fn activate_sandbox(&self) {
+        let h = &self.harness;
+        // Publishing a ready Workspace requires an installing or active Sandbox.
+        let current = h
+            .store
+            .get_sandbox(&h.workspace.sandbox_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut parent = self.ready_parent.clone();
+        parent.revision = current.revision + 1;
+        h.store
+            .save_sandbox(current.revision, parent)
+            .await
+            .unwrap();
+    }
+
     async fn ready(&self) {
+        self.activate_sandbox().await;
         let h = &self.harness;
         let current = h
             .store
@@ -168,18 +199,6 @@ impl BootstrapHarness {
         workspace.revision = current.revision + 1;
         h.store
             .save_workspace(current.revision, workspace)
-            .await
-            .unwrap();
-        let current = h
-            .store
-            .get_sandbox(&h.workspace.sandbox_id)
-            .await
-            .unwrap()
-            .unwrap();
-        let mut parent = self.ready_parent.clone();
-        parent.revision = current.revision + 1;
-        h.store
-            .save_sandbox(current.revision, parent)
             .await
             .unwrap();
     }

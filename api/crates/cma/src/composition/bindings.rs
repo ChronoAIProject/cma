@@ -1,4 +1,6 @@
 use super::*;
+use crate::sandbox::LiveSandboxPolicy;
+use axum::Router;
 use layer2_core::sandbox::binding::{BindingPolicy, BindingResources, BindingService};
 
 pub(crate) struct BindingComposition {
@@ -118,7 +120,8 @@ pub(super) fn responses(
             .with_bindings(layer2_core::sandbox::binding::BindingAccessService::new(
                 stores.sandbox_model.clone(),
             ))
-            .with_retained_context_lookup(features.retained_context_lookup);
+            .with_retained_context_lookup(features.retained_context_lookup)
+            .with_control_receipt_lookup(features.control_receipt_lookup);
     if let Some(gateway) = gateway {
         state = state.with_event_router(super::event_routing::CmaEventRouter::new(
             stores.sandbox_model.clone(),

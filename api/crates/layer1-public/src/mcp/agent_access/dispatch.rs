@@ -26,6 +26,16 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
         if call.name == "describe_deliverable" {
             return super::deliverables::invoke(state, capability, id, call.arguments).await;
         }
+        if call.name == super::computer_recovery::NAME {
+            return super::computer_recovery::invoke(
+                state,
+                capability,
+                &requester,
+                id,
+                call.arguments,
+            )
+            .await;
+        }
         if call.name != TOOL {
             return rpc_error(id, -32602, "Unknown tool");
         }
@@ -48,7 +58,7 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
                     AgentAccessError::NotFound | AgentAccessError::Forbidden => {
                         "This Agent can no longer request access"
                     }
-                    AgentAccessError::OwnerAuthorityRequired | AgentAccessError::ServiceConnectionRequired => {
+                    AgentAccessError::OwnerAuthorityRequired | AgentAccessError::ServiceConnectionRequired | AgentAccessError::StaleGithubApproval => {
                         "The owner must authorize the requested service and backing resources"
                     }
                     AgentAccessError::Unavailable => {
@@ -126,6 +136,12 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
                     .as_array_mut()
                     .expect("static tool list")
                     .push(super::deliverables::tool());
+            }
+            if state.computer_recovery.is_some() {
+                tools["tools"]
+                    .as_array_mut()
+                    .expect("static tool list")
+                    .push(super::computer_recovery::tool());
             }
             result(id, tools)
         }

@@ -5,8 +5,9 @@ edition.workspace = true
 publish = false
 
 [features]
-# Enables deterministic public-boundary synchronization used only by CMA's
-# composed WebSocket tests. It is absent from ordinary and release builds.
+qualification-hooks = ["layer2-core/qualification-hooks"]
+# Enables deterministic synchronization in composed CMA tests.
+# It is absent from ordinary and release builds.
 test-support = []
 
 [dependencies]

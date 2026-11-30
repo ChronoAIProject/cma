@@ -1,14 +1,85 @@
 //! Ordinary worker writes retain the claim captured before the effect.
 
 use layer2_core::sandbox::store::{ClaimedWork, SandboxStoreError, WorkAuthority};
+use layer2_core::sandbox::Workspace;
 use mongodb::bson::{doc, Document};
+use tokio::time::Instant;
 
 use super::sandbox_mongo::MongoSandboxStore;
+use super::work_claim_authority::without_ledger_maintenance;
 
 pub(super) mod workspace;
 
+pub(super) fn workspace_deadline(
+    workspace: &Workspace,
+) -> Result<Option<Instant>, SandboxStoreError> {
+    let chain = WorkAuthority::current()?;
+    if !chain.iter().any(|authority| {
+        matches!(authority.claimed(), ClaimedWork::Workspace(claimed)
+            if claimed.id == workspace.id
+                && claimed.owner == workspace.owner
+                && claimed.sandbox_id == workspace.sandbox_id
+                && claimed.work.step == workspace.work.step
+                && claimed.work.lease.as_ref().is_some_and(|lease| workspace.work.owns(&lease.holder, lease.fence)))
+    }) {
+        return Ok(None);
+    }
+    chain
+        .iter()
+        .map(WorkAuthority::deadline)
+        .try_fold(None, |shortest, deadline| {
+            deadline.map(|until| Some(shortest.map_or(until, |old: Instant| old.min(until))))
+        })
+}
+
+pub(super) async fn retry_workspace_write<T, F>(
+    deadline: Option<Instant>,
+    stage: &'static str,
+    mut write: impl FnMut() -> F,
+) -> Result<T, SandboxStoreError>
+where
+    F: std::future::Future<Output = Result<T, FenceError>>,
+{
+    let Some(deadline) = deadline else {
+        return write().await.map_err(FenceError::into_domain);
+    };
+    tokio::time::timeout_at(deadline, async {
+        for attempt in 0..super::sandbox_mongo::TRANSACTION_ATTEMPTS {
+            super::contention::backoff(attempt).await;
+            WorkAuthority::current()?;
+            match write().await {
+                Err(FenceError::Driver(error))
+                    if attempt + 1 < super::sandbox_mongo::TRANSACTION_ATTEMPTS
+                        && super::sandbox_mongo::is_transient(&error) =>
+                {
+                    tracing::debug!(
+                        stage,
+                        attempt = attempt + 1,
+                        remaining_ms = deadline
+                            .saturating_duration_since(Instant::now())
+                            .as_millis() as u64,
+                        "Retrying known-aborted Workspace transaction"
+                    );
+                }
+                Err(FenceError::Driver(error)) => {
+                    // The shared transaction opener wraps a durable fence
+                    // refusal in a driver custom error.
+                    return Err(error
+                        .get_custom::<SandboxStoreError>()
+                        .cloned()
+                        .unwrap_or_else(|| FenceError::Driver(error).into_domain()));
+                }
+                result => return result.map_err(FenceError::into_domain),
+            }
+        }
+        unreachable!("the final transaction attempt returns its result")
+    })
+    .await
+    .map_err(|_| SandboxStoreError::Conflict)?
+}
+
 pub(super) fn sandbox(filter: Document, id: &str) -> Result<Document, SandboxStoreError> {
-    constrain(filter, id, true)
+    constrain(without_ledger_maintenance(filter), id, true)
 }
 
 pub(super) fn workspace(filter: Document, id: &str) -> Result<Document, SandboxStoreError> {
@@ -78,7 +149,12 @@ pub(super) fn for_collection(
     rows: &mongodb::Collection<Document>,
     filter: Document,
 ) -> Result<Document, SandboxStoreError> {
-    let mut conditions = vec![super::work_schema::for_collection(rows, filter)];
+    let filter = super::work_schema::for_collection(rows, filter);
+    let mut conditions = vec![if rows.name() == "sandboxes" {
+        without_ledger_maintenance(filter)
+    } else {
+        filter
+    }];
     for authority in WorkAuthority::current()? {
         let (id, claim) = match authority.claimed() {
             ClaimedWork::Sandbox(row) if rows.name() == "sandboxes" => (
@@ -100,14 +176,53 @@ pub(super) fn for_collection(
     })
 }
 
+/// Preserve driver labels until the transaction root decides whether an abort
+/// permits a fresh snapshot. Domain authority refusals are never retry evidence.
+#[derive(Debug)]
+pub(super) enum FenceError {
+    Domain(SandboxStoreError),
+    Driver(mongodb::error::Error),
+}
+
+impl From<SandboxStoreError> for FenceError {
+    fn from(error: SandboxStoreError) -> Self {
+        Self::Domain(error)
+    }
+}
+
+impl From<mongodb::error::Error> for FenceError {
+    fn from(error: mongodb::error::Error) -> Self {
+        Self::Driver(error)
+    }
+}
+
+impl FenceError {
+    pub(super) fn into_domain(self) -> SandboxStoreError {
+        match self {
+            Self::Domain(error) => error,
+            Self::Driver(_) => {
+                SandboxStoreError::Unavailable("work authority fence unavailable".into())
+            }
+        }
+    }
+
+    fn into_driver(self) -> mongodb::error::Error {
+        match self {
+            Self::Domain(error) => mongodb::error::Error::custom(error),
+            Self::Driver(error) => error,
+        }
+    }
+}
+
 /// Each worker transaction writes its original authority row. This includes
 /// transactions that publish only to a parent/child or an event collection.
 /// A competing renewal/takeover then conflicts with the same transaction;
 /// revision CAS on a different aggregate is never substituted for work custody.
-pub(super) async fn fence(
+/// Typed transaction callers retain the original driver error and all labels.
+pub(super) async fn fence_transaction(
     store: &MongoSandboxStore,
     session: &mut mongodb::ClientSession,
-) -> Result<(), SandboxStoreError> {
+) -> Result<(), FenceError> {
     for authority in WorkAuthority::current()? {
         let (rows, identity) = match authority.claimed() {
             ClaimedWork::Sandbox(row) => (
@@ -115,8 +230,8 @@ pub(super) async fn fence(
                 super::work_claim_authority::sandbox_claim(row)?,
             ),
             ClaimedWork::Workspace(row) => {
-                if !super::work_lease_parent::fence_parent(store, row, session).await? {
-                    return Err(SandboxStoreError::Conflict);
+                if !super::work_lease_parent::fence_parent_transaction(store, row, session).await? {
+                    return Err(SandboxStoreError::Conflict.into());
                 }
                 (
                     &store.workspaces,
@@ -134,10 +249,9 @@ pub(super) async fn fence(
                 doc! {"$inc":{"work_publication_fence":1_i64}},
             )
             .session(&mut *session)
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            .await?;
         if result.matched_count != 1 {
-            return Err(SandboxStoreError::Conflict);
+            return Err(SandboxStoreError::Conflict.into());
         }
     }
     Ok(())
@@ -152,15 +266,19 @@ pub(super) async fn scope<T>(
     STORE.scope(store.clone(), work).await
 }
 
+pub(super) fn is_scoped() -> bool {
+    STORE.try_with(|_| ()).is_ok()
+}
+
 /// The shared transaction entry point covers dependent Agent, event, metering
 /// and parent writers invoked by a worker, including nested service calls.
 pub(super) async fn fence_current(
     session: &mut mongodb::ClientSession,
 ) -> Result<(), mongodb::error::Error> {
     if let Ok(store) = STORE.try_with(Clone::clone) {
-        fence(&store, session)
+        fence_transaction(&store, session)
             .await
-            .map_err(mongodb::error::Error::custom)?;
+            .map_err(FenceError::into_driver)?;
     }
     Ok(())
 }

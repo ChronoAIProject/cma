@@ -1,6 +1,7 @@
-import { useId, useState } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { Picker } from '../ui/Picker';
+import { Button } from '../ui/Button';
 import { IconPersonalizationOutline16 } from '../ui/icons';
 import { navigationStatuses, type NavigationView } from './navigationStatuses';
 export { navigationStatuses, type NavigationView } from './navigationStatuses';
@@ -10,10 +11,12 @@ export function NavigationFilters({
   scopeSummary,
   scopeActive = false,
   view,
+  onView,
+  open,
+  onOpenChange,
   status,
   onStatus,
   onClear,
-  onManageEnvironments,
 }: {
   readonly scope?: ReactNode;
   /** The chosen scope in words, for the summary line when it is not the default. */
@@ -21,15 +24,28 @@ export function NavigationFilters({
   /** Whether the scope differs from the default, Personal. */
   readonly scopeActive?: boolean;
   readonly view: NavigationView;
+  readonly onView: (view: NavigationView) => void;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
   readonly status: string;
   readonly onStatus: (status: string) => void;
   readonly onClear?: () => void;
-  readonly onManageEnvironments?: () => void;
 }) {
-  const [open, setOpen] = useState(false);
   const panelId = useId();
   const summaryId = useId();
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const statusFieldRef = useRef<HTMLDivElement>(null);
+  const restoreFocusAfterClear = useRef(false);
   const filtered = scopeActive || status !== 'all';
+  useLayoutEffect(() => {
+    if (!restoreFocusAfterClear.current || filtered) return;
+    restoreFocusAfterClear.current = false;
+    // Keep keyboard focus on a persistent filter control when Clear filters unmounts.
+    const statusTrigger = open
+      ? statusFieldRef.current?.querySelector<HTMLButtonElement>('.picker__anchor:not(:disabled)')
+      : null;
+    (statusTrigger ?? toggleRef.current)?.focus();
+  }, [filtered, open]);
   const summary = [
     scopeActive ? scopeSummary : undefined,
     status === 'all'
@@ -42,10 +58,24 @@ export function NavigationFilters({
   return (
     <div className="navigation-filters">
       <div className="navigation-filters__bar">
-        <span className="navigation-filters__heading">
-          {view === 'agent' ? 'Tasks' : 'Environments'}
-        </span>
+        <div className="navigation-filters__views" role="group" aria-label="Navigation view">
+          {(['agent', 'sandbox'] as const).map((option) => (
+            <Button
+              key={option}
+              size="sm"
+              aria-pressed={view === option}
+              data-navigation-mode={option}
+              onClick={() => {
+                restoreFocusAfterClear.current = false;
+                onView(option);
+              }}
+            >
+              {option === 'agent' ? 'Tasks' : 'Environments'}
+            </Button>
+          ))}
+        </div>
         <button
+          ref={toggleRef}
           type="button"
           className="navigation-filters__toggle"
           aria-label="Filter"
@@ -53,7 +83,7 @@ export function NavigationFilters({
           aria-expanded={open}
           aria-controls={panelId}
           aria-describedby={described ? summaryId : undefined}
-          onClick={() => setOpen((wasOpen) => !wasOpen)}
+          onClick={() => onOpenChange(!open)}
         >
           <IconPersonalizationOutline16 />
           {filtered ? <span className="navigation-filters__dot" aria-hidden="true" /> : null}
@@ -79,7 +109,7 @@ export function NavigationFilters({
             {scope}
           </div>
         )}
-        <div className="navigation-filters__field">
+        <div ref={statusFieldRef} className="navigation-filters__field">
           <span className="navigation-filters__label" aria-hidden="true">
             Status
           </span>
@@ -88,28 +118,24 @@ export function NavigationFilters({
             placement="navigation-filters__picker"
             value={status}
             options={navigationStatuses(view)}
-            onChange={onStatus}
+            onChange={(next) => {
+              restoreFocusAfterClear.current = false;
+              onStatus(next);
+            }}
           />
         </div>
         {!filtered || onClear === undefined ? null : (
-          <button type="button" className="navigation-filters__clear" onClick={onClear}>
+          <button
+            type="button"
+            className="navigation-filters__clear"
+            onClick={() => {
+              restoreFocusAfterClear.current = true;
+              onClear();
+            }}
+          >
             Clear filters
           </button>
         )}
-        {view === 'agent' && onManageEnvironments ? (
-          <div className="navigation-filters__actions">
-            <button
-              type="button"
-              className="navigation-filters__manage"
-              onClick={() => {
-                setOpen(false);
-                onManageEnvironments();
-              }}
-            >
-              Manage environments
-            </button>
-          </div>
-        ) : null}
       </div>
     </div>
   );

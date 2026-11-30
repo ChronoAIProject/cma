@@ -80,6 +80,7 @@ pub(in crate::store) async fn fixture(
         snapshot,
         proof,
         target_runtime_version: "image-latest".into(),
+        released_runtime: None,
         automatic: false,
         requested_at: NOW.into(),
     }
@@ -235,7 +236,74 @@ async fn mongo_unpublished_recovery_refuses_a_concurrent_agent_revision() {
     client.database(&name).drop().await.unwrap();
 }
 
-fn home(id: &layer2_core::SandboxId) -> SandboxHome {
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn mongo_unpublished_recovery_refuses_a_release_superseded_after_proof() {
+    use crate::store::released_runtimes::MongoReleasedRuntimes;
+    use layer2_core::released_runtime::{
+        CandidateState, PromotionEvidence, ReleasedLane, ReleasedLaneRecord,
+    };
+    use layer3_adapter::{ReleasedLaneRevisions, ReleasedRuntime};
+
+    let (client, name, mut store) = database().await;
+    let lanes = MongoReleasedRuntimes::open(&client.database(&name), "recovery-test");
+    lanes.initialize().await.unwrap();
+    store.released_lanes = Some(lanes.clone());
+    let image = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
+    let next = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    let first = ReleasedLaneRecord::bootstrap(ReleasedLane::Agent, image.clone(), NOW).unwrap();
+    lanes.bootstrap(first.clone()).await.unwrap();
+    let mut request = fixture(&store, "sbx_recovery_release").await;
+    request.target_runtime_version = image.clone();
+    request.released_runtime = Some(ReleasedRuntime {
+        revision: first.active.revision,
+        agent: image,
+        machine: None,
+        lane_revisions: Some(ReleasedLaneRevisions {
+            agent: first.active.revision,
+            machine: None,
+        }),
+    });
+
+    let prepared = first
+        .enable_following()
+        .unwrap()
+        .observe(next.clone(), "promotion".into(), NOW)
+        .unwrap()
+        .settle("promotion", CandidateState::Ready)
+        .unwrap();
+    lanes.replace(&first, prepared.clone(), None).await.unwrap();
+    let evidence = PromotionEvidence {
+        image: next,
+        observation_id: "promotion".into(),
+        lane_revision: prepared.revision,
+    };
+    let (promoted, transition) = prepared.promote(&evidence, NOW).unwrap();
+    let mut session = lanes.session().await.unwrap();
+    lanes
+        .record_promotion(&prepared, promoted, transition, &mut session)
+        .await
+        .unwrap();
+    session.commit_transaction().await.unwrap();
+
+    let id = &request.snapshot.sandbox.id;
+    assert!(matches!(
+        store
+            .admit_unpublished_runtime_recovery(request.clone())
+            .await,
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert_eq!(
+        store
+            .unpublished_runtime_recovery_snapshot(id)
+            .await
+            .unwrap(),
+        request.snapshot
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+pub(in crate::store) fn home(id: &layer2_core::SandboxId) -> SandboxHome {
     use layer3_adapter::agent_sandbox::*;
     let policy = HomeVolumePolicy {
         mode: HomeVolumeMode::NativeVctFullHomeV2,
@@ -255,6 +323,7 @@ fn home(id: &layer2_core::SandboxId) -> SandboxHome {
     let request = NativePoolClaimRequest {
         pool: NativePoolBinding {
             spec: NativePoolSpec {
+                cold_canary: false,
                 image: RuntimeImage {
                     uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
                     labels: std::collections::BTreeMap::from([
@@ -330,6 +399,7 @@ async fn mongo_no_agent_stalled_revival_keeps_retained_source_and_reserved_gener
             sandbox_id: sandbox.id.clone(),
             expected_revision: sandbox.revision,
             expected_runtime: sandbox.runtime.clone(),
+            native_retirement_finality: false,
             retain_runtime: true,
             interruption_cause: Default::default(),
             observed_at: NOW.into(),
@@ -390,6 +460,7 @@ async fn mongo_no_agent_stalled_revival_keeps_retained_source_and_reserved_gener
             snapshot,
             proof,
             target_runtime_version: "released-image".into(),
+            released_runtime: None,
             automatic: false,
             requested_at: NOW.into(),
         })

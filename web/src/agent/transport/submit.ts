@@ -1,7 +1,11 @@
 import { ApiError, type Cma, type V2ResponseReceipt, type AnswerContext } from '@cma/client';
 import type { AgentTransportJournal } from './journal';
 import type { InputRecord } from './journalRecord';
+import { responseBody, sameInput } from './inputRefusal';
+import { inputRefusalRecoveryEnabled } from './recoveryConfig';
 import { transientRequestFailure, type RequestRecovery } from './requestRecovery';
+
+export const inputRateLimited = 'The message was rate limited. Try sending it again shortly.';
 
 interface SubmissionOptions {
   readonly answerContext?: AnswerContext;
@@ -9,6 +13,7 @@ interface SubmissionOptions {
   readonly authorize?: () => Promise<void>;
   readonly recovery?: RequestRecovery;
   readonly onAccepted: (receipt: V2ResponseReceipt) => void;
+  readonly onRetained?: (key: string) => void;
   /** Correlation only; identity and journal acceptance still follow separately. */
   readonly onReceiptObserved?: (receipt: V2ResponseReceipt) => void;
 }
@@ -19,26 +24,134 @@ export function submitAgentInput(
   journal: AgentTransportJournal,
   input: string,
   options: SubmissionOptions,
-): Promise<void> {
+): Promise<'refused' | void> {
   options.signal?.throwIfAborted();
   const recovering = journal.read()?.state === 'pending';
-  return submit(sdk, journal, journal.retain(input, options.answerContext), options, recovering);
+  if (!recovering && inputRetryAt(journal) !== undefined) return Promise.resolve('refused');
+  const retained = journal.retain(input, options.answerContext);
+  options.onRetained?.(retained.key);
+  if (recovering) {
+    return recoverAgentInput(sdk, journal, options, false).then((confirmed) => {
+      if (!confirmed) throw unconfirmedInput();
+      if (confirmed === 'refused') return confirmed;
+    });
+  }
+  return submit(sdk, journal, retained, options);
 }
 
 /** Explicit recovery never changes a pending key/body or silently switches to v1. */
-export function recoverAgentInput(
+export async function recoverAgentInput(
   sdk: Cma,
   journal: AgentTransportJournal,
   options: SubmissionOptions,
-): Promise<void> {
+  explicit = true,
+): Promise<boolean | 'refused'> {
   options.signal?.throwIfAborted();
   const retained = journal.read();
-  if (retained === null) return Promise.resolve();
+  if (retained === null) return false;
   if (retained.state === 'accepted') {
     options.onAccepted(retained.receipt);
-    return Promise.resolve();
+    return true;
   }
-  return submit(sdk, journal, retained, options, true);
+  const lookup = () =>
+    reconcileInput(
+      sdk,
+      journal,
+      retained,
+      options,
+      async (receipt) => {
+        await options.authorize?.();
+        options.signal?.throwIfAborted();
+        acceptInput(journal, retained, receipt);
+        options.onAccepted(receipt);
+      },
+      explicit,
+    );
+  return options.recovery ? options.recovery.retry(lookup) : lookup();
+}
+
+export function inputRetryAt(journal: AgentTransportJournal): number | undefined {
+  return inputRefusalRecoveryEnabled ? journal.inputRefusal.retryAt() : undefined;
+}
+
+function requireRetained(journal: AgentTransportJournal, input: InputRecord) {
+  if (!sameInput(journal.read(), input)) {
+    throw new Error('The retained input changed while its receipt was being recovered.');
+  }
+}
+
+function acceptInput(
+  journal: AgentTransportJournal,
+  input: InputRecord,
+  receipt: V2ResponseReceipt,
+) {
+  requireRetained(journal, input);
+  journal.accepted(input.key, receipt);
+  journal.inputRefusal.clear(input);
+}
+
+async function reconcileInput(
+  sdk: Cma,
+  journal: AgentTransportJournal,
+  input: InputRecord,
+  options: SubmissionOptions,
+  confirm: (receipt: V2ResponseReceipt) => Promise<void>,
+  explicit = false,
+): Promise<boolean | 'refused'> {
+  const canRelease = inputRefusalRecoveryEnabled && journal.inputRefusal.matches(input);
+  const canRetry = explicit && journal.inputRefusal.canRetryAborted(input);
+  const receipt = await findReceipt(
+    sdk,
+    journal,
+    input,
+    options.signal,
+    options.recovery?.timeoutMs,
+    canRelease || canRetry,
+  );
+  if (receipt) {
+    await confirm(receipt);
+    return true;
+  }
+  if (receipt !== null || (!canRelease && !canRetry)) return false;
+
+  await options.authorize?.();
+  options.signal?.throwIfAborted();
+  if (canRetry && journal.inputRefusal.consumeAborted(input)) {
+    const result = await submit(sdk, journal, input, options);
+    return result === 'refused' ? result : journal.read()?.state === 'accepted';
+  }
+  if (!canRelease || !journal.inputRefusal.matches(input)) return false;
+  journal.refused(input.key);
+  journal.inputRefusal.clear(input);
+  return 'refused';
+}
+
+async function findReceipt(
+  sdk: Cma,
+  journal: AgentTransportJournal,
+  input: InputRecord,
+  signal?: AbortSignal,
+  timeoutMs?: number,
+  requireJson?: boolean,
+) {
+  requireRetained(journal, input);
+  const status = await sdk.responsesV2.findAgentInputReceipt(journal.agentId, responseBody(input), {
+    idempotencyKey: input.key,
+    signal,
+    timeoutMs: timeoutMs ?? 5000,
+    ...(requireJson ? { requireJson } : {}),
+  });
+  if (status === null) return null;
+  const receipt = status?.receipt;
+  return receipt?.response_id
+    ? { responseId: receipt.response_id, commandId: receipt.command_id }
+    : undefined;
+}
+
+function unconfirmedInput(): Error {
+  return new Error(
+    'The original message is still awaiting confirmation. Check the pending request again.',
+  );
 }
 
 async function submit(
@@ -46,8 +159,7 @@ async function submit(
   journal: AgentTransportJournal,
   input: InputRecord,
   options: SubmissionOptions,
-  uncertainAdmission: boolean,
-): Promise<void> {
+): Promise<'refused' | void> {
   const request = new AbortController();
   const abort = () => request.abort(options.signal?.reason);
   options.signal?.addEventListener('abort', abort, { once: true });
@@ -55,7 +167,7 @@ async function submit(
   let receiptObserved = false;
   let knownReceipt: V2ResponseReceipt | undefined;
   let confirmationFailure: unknown;
-  let contentionRetries = 0;
+  let uncertainAdmission = false;
   const confirm = async (receipt: V2ResponseReceipt) => {
     try {
       await options.authorize?.();
@@ -64,90 +176,77 @@ async function submit(
       throw error;
     }
     options.signal?.throwIfAborted();
-    requireRetained();
-    journal.accepted(input.key, receipt);
+    acceptInput(journal, input, receipt);
     options.onAccepted(receipt);
     acknowledged = true;
     request.abort();
   };
-  const requireRetained = () => {
-    const retained = journal.read();
-    if (
-      retained?.state !== 'pending' ||
-      retained.key !== input.key ||
-      retained.input !== input.input ||
-      retained.answerContext?.turn_sequence !== input.answerContext?.turn_sequence ||
-      retained.answerContext?.answer_sequence !== input.answerContext?.answer_sequence
-    )
-      throw new Error('The retained input changed while its receipt was being recovered.');
-  };
   try {
     const send = () =>
-      sdk.responsesV2.createForAgent(
-        journal.agentId,
-        {
-          input: input.input,
-          stream: true,
-          ...(input.answerContext ? { answer_context: input.answerContext } : {}),
+      sdk.responsesV2.createForAgent(journal.agentId, responseBody(input), {
+        idempotencyKey: input.key,
+        signal: request.signal,
+        timeoutMs: options.recovery?.timeoutMs,
+        async onReceipt(receipt) {
+          receiptObserved = true;
+          knownReceipt = receipt;
+          options.onReceiptObserved?.(receipt);
+          // Closing this reader does not cancel an admitted Agent turn. The
+          // independent Agent tail continues tools, approvals, text and Thinking.
+          await confirm(receipt);
         },
-        {
-          idempotencyKey: input.key,
-          signal: request.signal,
-          timeoutMs: options.recovery?.timeoutMs,
-          async onReceipt(receipt) {
-            receiptObserved = true;
-            knownReceipt = receipt;
-            options.onReceiptObserved?.(receipt);
-            // Closing this reader does not cancel an admitted Agent turn. The
-            // independent Agent tail continues tools, approvals, text and Thinking.
-            await confirm(receipt);
-          },
-          onEvent() {},
-        },
+        onEvent() {},
+      });
+    const lookup = async () => {
+      await options.authorize?.();
+      request.signal.throwIfAborted();
+      const result = await reconcileInput(
+        sdk,
+        journal,
+        input,
+        { ...options, signal: request.signal },
+        confirm,
       );
+      if (!result) throw unconfirmedInput();
+      if (result === 'refused') return result;
+    };
     const attemptRequest = async (retry: number) => {
-      if (retry > 0) {
-        if (knownReceipt !== undefined) {
-          requireRetained();
-          await confirm(knownReceipt);
-          return;
-        }
-        await options.authorize?.();
-        options.signal?.throwIfAborted();
-        requireRetained();
-      }
-      for (;;) {
-        try {
-          await send();
-          break;
-        } catch (error) {
-          if (confirmationFailure !== undefined) throw confirmationFailure;
-          // A failed POST may already have committed. Later admission refusal
-          // cannot disprove that earlier outcome; retain custody across recovery.
-          uncertainAdmission ||=
-            transientRequestFailure(error) ||
-            (error instanceof ApiError &&
-              error.status === 409 &&
-              error.code === 'agent_command_admission_conflict');
-          // Contention retries also keep the original intent. This code does
-          // not authorize re-keying or treating generic 409 as no admission.
-          if (
-            receiptObserved ||
-            contentionRetries >= 3 ||
-            !(error instanceof ApiError) ||
-            error.status !== 409 ||
-            error.code !== 'agent_command_admission_conflict'
-          )
-            throw error;
-          await retryDelay(50 * 2 ** contentionRetries++, request.signal);
-          await options.authorize?.();
+      if (retry > 0) return knownReceipt ? confirm(knownReceipt) : lookup();
+      try {
+        await send();
+      } catch (error) {
+        if (confirmationFailure !== undefined) throw confirmationFailure;
+        // Any retry now looks up this key. Failures after dispatch cannot release custody.
+        uncertainAdmission =
+          transientRequestFailure(error) ||
+          (error instanceof ApiError &&
+            error.status === 409 &&
+            error.code === 'agent_command_admission_conflict');
+        if (
+          !receiptObserved &&
+          error instanceof ApiError &&
+          error.status === 409 &&
+          error.code === 'agent_command_admission_aborted'
+        ) {
           request.signal.throwIfAborted();
-          requireRetained();
+          journal.inputRefusal.rememberAborted(input);
         }
+        if (
+          inputRefusalRecoveryEnabled &&
+          !receiptObserved &&
+          error instanceof ApiError &&
+          error.status === 429 &&
+          error.code === 'rate_limited'
+        ) {
+          request.signal.throwIfAborted();
+          if (journal.inputRefusal.remember(input, error.retryAfterMs)) return lookup();
+        }
+        throw error;
       }
     };
-    if (options.recovery) await options.recovery.retry(attemptRequest);
-    else await attemptRequest(0);
+    return options.recovery
+      ? await options.recovery.retry(attemptRequest)
+      : await attemptRequest(0);
   } catch (error) {
     if (!acknowledged) {
       if (
@@ -166,20 +265,4 @@ async function submit(
     options.signal?.removeEventListener('abort', abort);
     request.abort();
   }
-}
-
-function retryDelay(milliseconds: number, signal: AbortSignal): Promise<void> {
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const abort = () => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', abort);
-      reject(signal.reason);
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', abort);
-      resolve();
-    }, milliseconds);
-    signal.addEventListener('abort', abort, { once: true });
-  });
 }

@@ -8,6 +8,7 @@ use axum::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use cmaeg::{
+    activity::{ActivityStore, ObservedActivity},
     channels::resolver::ChannelResolver,
     http::callbacks,
     ingress::{
@@ -119,6 +120,9 @@ async fn record(State(state): State<Backend>) -> Response {
 pub struct Fixture {
     pub platform: String,
     pub state: IngressState,
+    pub records: Arc<RecordClient>,
+    pub record_origin: String,
+    pub activity: Arc<ActivityStore>,
     pub backend: Backend,
     pub recorder: Arc<Recorder>,
     pub id: ChannelId,
@@ -139,11 +143,11 @@ impl Fixture {
     }
     /// A Telegram relay channel served with `CMAEG_MEDIA_ENABLED=true`.
     pub async fn with_media(edit: impl FnOnce(&mut Value), config: IngressConfig) -> Self {
-        Self::build("telegram", edit, config, true).await
+        Self::build("telegram", edit, config, true, |state| state).await
     }
     /// A channel whose single relay source serves `platform` (a protocol value).
     pub async fn on(platform: &str, edit: impl FnOnce(&mut Value), config: IngressConfig) -> Self {
-        Self::build(platform, edit, config, false).await
+        Self::build(platform, edit, config, false, |state| state).await
     }
     /// [`Fixture::on`] served with `CMAEG_MEDIA_ENABLED=true`.
     pub async fn on_with_media(
@@ -151,13 +155,21 @@ impl Fixture {
         edit: impl FnOnce(&mut Value),
         config: IngressConfig,
     ) -> Self {
-        Self::build(platform, edit, config, true).await
+        Self::build(platform, edit, config, true, |state| state).await
+    }
+
+    pub async fn with_ingress(
+        edit: impl FnOnce(&mut Value),
+        configure: impl FnOnce(IngressState) -> IngressState,
+    ) -> Self {
+        Self::build("telegram", edit, IngressConfig::default(), false, configure).await
     }
     async fn build(
         platform: &str,
         edit: impl FnOnce(&mut Value),
         config: IngressConfig,
         media_enabled: bool,
+        configure: impl FnOnce(IngressState) -> IngressState,
     ) -> Self {
         let signer = Signer::shared();
         let backend = Backend {
@@ -211,16 +223,28 @@ impl Fixture {
         let id = pointer.seal_id(&keys).unwrap();
         *backend.blob.lock().unwrap() =
             seal_blob(&keys, definition.to_blob_json().to_string().as_bytes()).unwrap();
-        let resolver = ChannelResolver::new(records, keys.clone(), ChannelCacheConfig::default());
+        let resolver =
+            ChannelResolver::new(records.clone(), keys.clone(), ChannelCacheConfig::default());
         let recorder = Arc::new(Recorder::default());
-        let state = IngressState::new(resolver, keys, config, recorder.clone())
-            .unwrap()
-            .with_media_enabled(media_enabled);
+        let state = configure(
+            IngressState::new(resolver, keys, config, recorder.clone())
+                .unwrap()
+                .with_media_enabled(media_enabled),
+        );
+        let store = Arc::new(ActivityStore::new(
+            (*records).clone(),
+            state.master_keys.clone(),
+        ));
+        let observer = Arc::new(ObservedActivity::new(store.clone(), state.activity.clone()));
+        let state = state.with_activity_observer(observer);
         let (gateway, app) = serve(callbacks::router(state.clone())).await;
         Self {
             platform: platform.to_owned(),
             url: format!("{gateway}/v1/callbacks/{id}"),
             state,
+            records,
+            record_origin: base,
+            activity: store,
             backend,
             recorder,
             id,
@@ -254,7 +278,7 @@ impl Fixture {
         self.request(body, &token).send().await.unwrap()
     }
 }
-async fn serve(router: Router) -> (String, JoinHandle<()>) {
+pub async fn serve(router: Router) -> (String, JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     (
@@ -400,4 +424,18 @@ pub async fn problem(response: reqwest::Response, status: u16, reason: &str) {
     if status == 401 {
         assert_eq!(body["code"], "callback_invalid");
     }
+}
+
+/// Run a telemetry case without other callbacks changing its global counters.
+pub fn run_isolated(name: &str) {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--ignored"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

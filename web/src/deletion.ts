@@ -1,11 +1,16 @@
+import { DeletionBlocked } from './agent/stopDeletion';
 import type { CmaWebClient } from './api/client';
-import type { AgentEvent, Failure, SandboxEvent } from './api/types';
+import type { AgentEvent, AgentStatus, Failure, SandboxEvent } from './api/types';
+import { agentDeletionReason, type AgentDeletionPermissions } from './agent/deletionEligibility';
+export type { AgentDeletionPermissions } from './agent/deletionEligibility';
 import type { TreeAction } from './shell/Tree';
 import type { ProvisioningStep } from './sandbox/progress';
 import { readSandboxHistory } from './sandbox/eventHistory';
+import { sandboxRetirementFailed, sandboxRetirementWaitExceeded } from './sandbox/lifecycle';
 import {
   sandboxDeletionReason,
   sandboxHasParkedRuntimeUpdate,
+  workspaceDeletionReason,
 } from './sandbox/deletionEligibility';
 
 export type DeleteAction = Extract<
@@ -16,13 +21,30 @@ export interface DeletionRequest {
   readonly action: DeleteAction;
   readonly key: string;
   readonly accepted: boolean;
+  readonly acceptedAt?: string;
+  readonly deleteSent?: boolean;
+  readonly stop?: {
+    readonly key: string;
+    readonly phase: 'requested' | 'accepted' | 'blocked';
+    readonly sandboxId: string;
+    readonly workspaceId: string;
+    readonly worktreeId: string;
+  };
 }
 export interface DeletionObservation {
   readonly name: string;
   readonly sandboxId?: string;
   readonly complete: boolean;
   readonly inProgress?: boolean;
+  readonly retirementDelayed?: boolean;
+  readonly retirementFailed?: boolean;
   readonly stopsRuntimeUpdate?: boolean;
+  readonly agent?: {
+    readonly status: AgentStatus;
+    readonly workspaceId: string;
+    readonly worktreeId: string;
+  };
+  readonly stopsAgent?: boolean;
   readonly blocked?: string;
   readonly failure?: Failure;
   readonly steps: readonly ProvisioningStep[];
@@ -61,15 +83,21 @@ export async function observeDeletion(
   accepted: boolean,
   previous: readonly SandboxEvent[] = [],
   previousAgentEvents: readonly AgentEvent[] = [],
+  authority?: {
+    readonly viewerId: string;
+    readonly permissions: AgentDeletionPermissions;
+    readonly stopBeforeDelete?: boolean;
+  },
 ): Promise<DeletionObservation> {
   if (action.kind === 'delete_sandbox') {
     const sandbox = await client.readSandbox(action.sandboxId, { signal });
     if (sandbox.id !== action.sandboxId)
       throw new Error('Deletion status referred to another Sandbox.');
     const complete = sandbox.status === 'retired';
-    const inProgress = sandbox.status === 'retiring';
+    const retirementFailed = sandboxRetirementFailed(sandbox);
+    const inProgress = sandbox.status === 'retiring' && !retirementFailed;
     const events =
-      accepted || complete || inProgress
+      accepted || complete || inProgress || retirementFailed
         ? await readSandboxHistory(client, sandbox.id, signal, previous)
         : [];
     const completed = new Set(
@@ -85,9 +113,12 @@ export async function observeDeletion(
       .find(
         (event) =>
           event.kind.type === 'work_step_failed' &&
-          ['stop_agents', 'revoke_retirement_credentials', 'teardown_runtime'].includes(
-            String((event.kind.step as { kind?: string } | undefined)?.kind),
-          ),
+          [
+            'stop_agents',
+            'revoke_retirement_credentials',
+            'teardown_runtime',
+            'mark_retired',
+          ].includes(String((event.kind.step as { kind?: string } | undefined)?.kind)),
       );
     const failureStep = (latestFailure?.kind.step as { kind?: string } | undefined)?.kind;
     const failure =
@@ -99,6 +130,8 @@ export async function observeDeletion(
       observedAt: new Date().toISOString(),
       complete,
       inProgress,
+      retirementDelayed: sandboxRetirementWaitExceeded(sandbox),
+      retirementFailed,
       stopsRuntimeUpdate: sandboxHasParkedRuntimeUpdate(sandbox),
       events,
       failure,
@@ -129,12 +162,7 @@ export async function observeDeletion(
       observedAt: new Date().toISOString(),
       complete,
       events,
-      blocked:
-        sandbox.status === 'paused'
-          ? 'Resume the Sandbox before deleting this Workspace.'
-          : sandbox.lifecycle?.checkpoint !== undefined
-            ? 'Wait for the Sandbox to finish saving.'
-            : undefined,
+      blocked: workspaceDeletionReason(sandbox, workspace),
       failure: workspace.status === 'failed' ? workspace.failure : undefined,
       steps: [
         step('Stop Agents', complete || !live, accepted || workspace.status === 'removing'),
@@ -146,7 +174,31 @@ export async function observeDeletion(
   }
   const agent = await client.readAgent(action.agentId, { signal });
   if (agent.id !== action.agentId || agent.worktree.agentId !== agent.id)
-    throw new Error('Deletion status referred to another Agent or Worktree.');
+    throw new DeletionBlocked('Deletion status referred to another Agent or Worktree.');
+  const stopsAgent = !['stopped', 'failed', 'deleted'].includes(agent.status);
+  let blocked = stopsAgent
+    ? 'Stop this Agent before deleting it and its Worktree.'
+    : agent.sandbox.status === 'paused'
+      ? 'Resume the Sandbox before deleting this Agent.'
+      : undefined;
+  if (authority) {
+    signal.throwIfAborted();
+    const parent = await client.readSandbox(agent.sandbox.id, { signal });
+    if (
+      parent.id !== agent.sandbox.id ||
+      agent.worktree.sandboxId !== parent.id ||
+      agent.worktree.workspaceId !== agent.workspace.id
+    )
+      throw new DeletionBlocked('Deletion status referred to another parent or Worktree.');
+    signal.throwIfAborted();
+    blocked = agentDeletionReason(
+      agent.status,
+      authority.permissions,
+      parent,
+      authority.viewerId,
+      authority.stopBeforeDelete,
+    );
+  }
   const complete = agent.status === 'deleted' && agent.worktree.status === 'removed';
   const agentEvents = [...previousAgentEvents];
   if (accepted || complete) {
@@ -180,22 +232,21 @@ export async function observeDeletion(
           String(event.kind.step),
         ),
     );
+  const failure =
+    latestFailure !== undefined && !complete && !completed.has(latestFailure.kind.step)
+      ? (latestFailure.kind.failure as Failure)
+      : undefined;
   return {
     sandboxId: agent.sandbox.id,
+    agent: { status: agent.status, workspaceId: agent.workspace.id, worktreeId: agent.worktree.id },
+    stopsAgent,
     name: agent.title?.trim() || 'Untitled agent',
     observedAt: new Date().toISOString(),
     complete,
     events: [],
     agentEvents,
-    failure:
-      latestFailure !== undefined && !complete && !completed.has(latestFailure.kind.step)
-        ? (latestFailure.kind.failure as Failure)
-        : undefined,
-    blocked: !['stopped', 'failed', 'deleted'].includes(agent.status)
-      ? 'Stop this Agent before deleting it and its Worktree.'
-      : agent.sandbox.status === 'paused'
-        ? 'Resume the Sandbox before deleting this Agent.'
-        : undefined,
+    failure,
+    blocked,
     steps: [
       step('Confirm Agent stopped', closed, accepted),
       step('Remove Agent files', homeRemoved, closed),

@@ -43,6 +43,7 @@ export const ActivityDeliverySchema = object({
   outcome: text,
   observed_at: text,
   confirmed_at: optional(nullable(text)),
+  answer_response_id: optional(nullable(text)),
   platform_message_id: optional(nullable(text)),
   recipients: array(ActivityRecipientSchema),
 });
@@ -82,12 +83,14 @@ export const ActivityConsumerSchema = object({
   consumer_id: text,
   display_name: optional(nullable(text)),
   agent_id: optional(nullable(text)),
+  execution_reference: optional(nullable(text)),
   provider: optional(nullable(text)),
   conversation_id: optional(nullable(text)),
   state: ConsumerStateSchema,
   dispatched_at: optional(nullable(text)),
   accepted_at: optional(nullable(text)),
   produced_at: optional(nullable(text)),
+  produced_by: optional(nullable(text)),
   completed_at: optional(nullable(text)),
   response_id: optional(nullable(text)),
   deliveries: array(ActivityDeliverySchema),
@@ -107,6 +110,7 @@ export type QuotedContextSummary = Output<typeof QuotedContextSummarySchema>;
 export const ChannelActivitySchema = object({
   quoted_context: optional(nullable(QuotedContextSummarySchema)),
   event_id: text,
+  source_refusal: optional(nullable(text)),
   /** Payload category only; absent on historical receipts. */
   kind: optional(nullable(text)),
   /** CloudEvent type; event data is never included. */

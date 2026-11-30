@@ -529,10 +529,50 @@ class Proc(unittest.TestCase):
 
     def test_only_exact_supervisor_relay_source_and_argv_are_allowed(self):
         source = (SOURCE.parent / "runtime_control_relay.py").read_bytes()
+        self.assertEqual(m.sha(source), m.RELAY_SOURCE)
+        self.assertIn("e595835b6314ff0770fdf97817d6920295ea384a5ac3bfdd0476b90c81b79a4f", m.RELAY_SOURCES)
         argv = [b"/usr/bin/python3", b"-I", b"-u", b"-c", source]
         self.assertTrue(m.relay_command(b"\0".join(argv) + b"\0"))
         for changed in (argv + [b"extra"], [b"python3", *argv[1:]], [*argv[:-1], source + b"\n"], [*argv[:-1], b"print('unrelated')"]):
             self.assertFalse(m.relay_command(b"\0".join(changed) + b"\0"))
+
+    def test_recognized_relay_requires_runtime_python_and_no_agent_scope_or_children(self):
+        source = (SOURCE.parent / "runtime_control_relay.py").read_bytes()
+        argv = [b"/usr/bin/python3", b"-I", b"-u", b"-c", source]
+        pid = os.getpid() + 1
+        relay = process(pid, 0)
+        processes = {pid: relay}
+        interpreter = os.path.realpath("/usr/bin/python3")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            proc = root / str(pid)
+            proc.mkdir()
+            (proc / "cmdline").write_bytes(b"\0".join(argv) + b"\0")
+            (proc / "environ").touch()
+            executable = proc / "exe"
+            executable.symlink_to(interpreter)
+            with patch.dict(m.__dict__, PROC=str(root), DEADLINE=float("inf")), \
+                    patch.object(m, "proc_identity", return_value=relay) as identity:
+                self.assertEqual(m.services(processes), [relay])
+                identity.assert_called_once_with(pid)
+                identity.reset_mock()
+
+                executable.unlink()
+                executable.symlink_to(root / "translated-interpreter")
+                with self.assertRaisesRegex(m.Refused, "^relay_executable_mismatch$"):
+                    m.services(processes)
+                executable.unlink()
+                executable.symlink_to(interpreter)
+
+                (proc / "environ").write_bytes(b"CODEX_HOME=/fixture/agent\0")
+                with self.assertRaisesRegex(m.Refused, "^relay_agent_scope$"):
+                    m.services(processes)
+                (proc / "environ").write_bytes(b"")
+
+                with self.assertRaisesRegex(m.Refused, "^relay_child_process$"):
+                    m.services({**processes, pid + 1: process(pid + 1, pid)})
+                identity.assert_not_called()
 
     def test_source_stdio_refuses_missing_extra_shared_or_named_endpoints(self):
         with tempfile.TemporaryDirectory() as temporary:

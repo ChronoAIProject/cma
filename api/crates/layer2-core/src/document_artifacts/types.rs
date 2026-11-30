@@ -20,6 +20,10 @@ pub enum DocumentError {
     AccountDeletionInProgress,
     #[error("share recipient is unavailable")]
     ShareRecipientUnavailable,
+    #[error("Choose a CMA user with a valid recipient identifier")]
+    InvalidShareRecipient,
+    #[error("Recipient lookup is temporarily unavailable. Try again.")]
+    RecipientDirectoryUnavailable,
     #[error("Document request is invalid")]
     Invalid,
     #[error("Document is unavailable to this caller")]
@@ -48,6 +52,12 @@ pub enum DocumentAccess {
     Owner,
     Read,
     Comment,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DocumentShareRecipient {
+    pub subject: crate::SubjectId,
+    pub display_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,14 +254,49 @@ impl DocumentListing {
 #[async_trait::async_trait]
 pub trait DocumentStore: Send + Sync {
     async fn get(&self, id: &str) -> Result<Option<StoredDocument>, DocumentError>;
+    /// Read the immutable owner-deletion receipt for this identity.
+    async fn tombstone(
+        &self,
+        _id: &str,
+    ) -> Result<Option<super::DocumentTombstone>, DocumentError> {
+        Ok(None)
+    }
+    /// Atomically fence the live owner/revision and retain the deletion receipt.
+    async fn delete(
+        &self,
+        _owner: &str,
+        _tombstone: &super::DocumentTombstone,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unavailable)
+    }
     /// Insert exactly once; false means the deterministic identity already exists.
     async fn insert(&self, record: &StoredDocument) -> Result<bool, DocumentError>;
+    /// Publish a new Document with its reserved source on stores that track publication.
+    /// False asks the caller to resolve the response from the persisted creation.
+    async fn insert_source(
+        &self,
+        record: &StoredDocument,
+        _source: &super::DocumentSourceWrite,
+    ) -> Result<bool, DocumentError> {
+        self.insert(record).await
+    }
     /// Replace only the same owner/id at the exact revision; never upsert.
     async fn compare_exchange(
         &self,
         expected_revision: u64,
         record: &StoredDocument,
     ) -> Result<bool, DocumentError>;
+    /// Publish a Markdown edit with its reserved source and exact operation receipt.
+    /// False asks the caller to reload the aggregate and check its durable receipt.
+    async fn compare_exchange_source(
+        &self,
+        expected_revision: u64,
+        record: &StoredDocument,
+        _source: &super::DocumentSourceWrite,
+        _receipt_key: &str,
+    ) -> Result<bool, DocumentError> {
+        self.compare_exchange(expected_revision, record).await
+    }
     /// Persist a grant while checking the recipient at the same atomic boundary.
     async fn compare_exchange_grant(
         &self,
@@ -273,6 +318,16 @@ pub trait DocumentStore: Send + Sync {
 pub trait DocumentBlobStore: Send + Sync {
     /// Write immutable content at the server-generated content-addressed key.
     async fn put(&self, key: &str, bytes: Vec<u8>) -> Result<(), DocumentError>;
+    async fn put_source(
+        &self,
+        write: &super::DocumentSourceWrite,
+        bytes: Vec<u8>,
+    ) -> Result<(), DocumentError> {
+        if write.generation() != 1 {
+            return Err(DocumentError::Unavailable);
+        }
+        self.put(&write.source.object_key(), bytes).await
+    }
     /// Implementations must bound reads at MAX_DOCUMENT_BYTES and never follow caller URLs.
     async fn get(&self, key: &str) -> Result<Vec<u8>, DocumentError>;
 }

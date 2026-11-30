@@ -1,5 +1,6 @@
 //! Public registration receipts and their transaction-fenced capacity counter.
 
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -49,58 +50,72 @@ const EXISTING_EVIDENCE: &[(&str, &str)] = &[
 ];
 
 pub struct MongoRegistrationCapacityStore {
+    initial_settings: super::settings_defaults::InitialSettings,
     client: Client,
     database: Database,
     admissions: Collection<Document>,
     settings: Collection<Document>,
-    activated: AtomicBool,
+    activated: std::sync::Arc<AtomicBool>,
+    activation_required: bool,
 }
 
 impl MongoRegistrationCapacityStore {
-    /// The first open gate establishes the cohort boundary once. Later gate
-    /// closure retains tracking, so new sign-ins cannot become existing consumers.
+    pub(crate) fn activation_observation(&self) -> std::sync::Arc<AtomicBool> {
+        self.activated.clone()
+    }
+
+    #[cfg(test)]
     pub(crate) async fn open(
         client: &Client,
         database: &str,
         writes_enabled: bool,
     ) -> Result<Self, StoreError> {
+        Self::open_with_defaults(client, database, writes_enabled, Default::default()).await
+    }
+
+    /// Activation establishes the cohort boundary once and survives gate closure.
+    pub(crate) async fn open_with_defaults(
+        client: &Client,
+        database: &str,
+        writes_enabled: bool,
+        initial_settings: super::settings_defaults::InitialSettings,
+    ) -> Result<Self, StoreError> {
         let database = client.database(database);
         require_transaction_topology(&database).await?;
         schema::initialize_collections(&database, &[ADMISSIONS, SETTINGS]).await?;
         let admissions: Collection<Document> = majority_collection(&database, ADMISSIONS);
+        let settings = majority_collection(&database, SETTINGS);
+        let mut activation_unreadable = false;
         if writes_enabled {
-            let now = layer2_core::seconds_from_rfc3339(&layer2_core::now_rfc3339())
-                .and_then(|now| i64::try_from(now).ok())
-                .ok_or_else(|| unavailable("registration activation clock is unavailable"))?;
-            match admissions
-                .update_one(
-                    capacity_key(),
-                    doc! {"$setOnInsert": {
-                        "document_schema_version":DOCUMENT_SCHEMA_VERSION,
-                        "count":0_i64,"activated_at":now,
-                    }},
-                )
-                .upsert(true)
-                .await
-            {
-                Ok(_) => {}
-                Err(error) if is_duplicate_key(&error) => {}
-                Err(error) => return Err(unavailable(&format!("activate registration: {error}"))),
+            match activation::activate(client, &admissions, &settings, initial_settings).await {
+                Ok(()) => {}
+                Err(StoreError::Malformed(_)) => activation_unreadable = true,
+                Err(error) => return Err(error),
             }
         }
         let marker = admissions
             .find_one(capacity_key())
             .await
             .map_err(|error| unavailable(&format!("read registration activation: {error}")))?;
-        if let Some(marker) = &marker {
-            registration_count(marker)?;
+        if activation_unreadable
+            || marker
+                .as_ref()
+                .is_some_and(|row| registration_count(row).is_err())
+        {
+            tracing::error!(
+                collection = ADMISSIONS,
+                record = "registration_capacity",
+                "Registration authority quarantined"
+            );
         }
         Ok(Self {
+            initial_settings,
             client: client.clone(),
-            settings: majority_collection(&database, SETTINGS),
+            settings,
             database,
             admissions,
-            activated: AtomicBool::new(marker.is_some()),
+            activated: std::sync::Arc::new(AtomicBool::new(marker.is_some())),
+            activation_required: writes_enabled,
         })
     }
 
@@ -148,6 +163,10 @@ impl MongoRegistrationCapacityStore {
             None => query.await,
         }
         .map_err(AttemptError::Driver)?;
+        if let Some(document) = &document {
+            super::settings::read_settings(document.clone())
+                .map_err(|_| AttemptError::Unreadable)?;
+        }
         document
             .as_ref()
             .map(super::admission_ceilings::from_document)
@@ -168,7 +187,29 @@ impl MongoRegistrationCapacityStore {
         {
             return Ok(true);
         }
-        let limit = self.limit(Some(&mut *session)).await?;
+        let protected =
+            super::settings_barrier::acquire(&self.settings, self.initial_settings, session)
+                .await
+                .map_err(|error| match error {
+                    super::settings_barrier::Error::Driver(error) => AttemptError::Driver(error),
+                    super::settings_barrier::Error::Unreadable => AttemptError::Unreadable,
+                })?;
+        let limit = super::admission_ceilings::from_document(protected.document())
+            .map_err(|_| AttemptError::Unreadable)?
+            .ceilings
+            .registrations;
+        let active = activation::read(&self.admissions, Some(&mut *session))
+            .await
+            .map_err(|error| match error {
+                activation::Error::Driver(error) => AttemptError::Driver(error),
+                activation::Error::Unreadable(_) => AttemptError::Unreadable,
+            })?;
+        if !active {
+            return Ok(limit.is_none()
+                && !self.activation_required
+                && !self.activated.load(Ordering::Relaxed));
+        }
+        self.activated.store(true, Ordering::Relaxed);
         // The counter is O(1) and lives in the fence itself. Every successful
         // first registration, including unlimited admission, increments it.
         let mut filter = capacity_key();
@@ -209,19 +250,6 @@ impl MongoRegistrationCapacityStore {
 
 #[async_trait::async_trait]
 impl RegistrationCapacity for MongoRegistrationCapacityStore {
-    async fn tracking_active(&self) -> Result<bool, StoreError> {
-        if self.activated.load(Ordering::Relaxed) {
-            return Ok(true);
-        }
-        let active = activation::read(&self.admissions, None)
-            .await
-            .map_err(activation::Error::into_store_error)?;
-        if active {
-            self.activated.store(true, Ordering::Relaxed);
-        }
-        Ok(active)
-    }
-
     async fn existing_subject(&self, subject: &SubjectId) -> Result<bool, StoreError> {
         self.known_subject(subject, None)
             .await
@@ -229,17 +257,6 @@ impl RegistrationCapacity for MongoRegistrationCapacityStore {
     }
 
     async fn admit(&self, subject: &SubjectId) -> Result<bool, StoreError> {
-        if !self.tracking_active().await? {
-            // No cohort rows are written before activation. A retained ceiling
-            // without its activation fence cannot safely admit new registrations.
-            return match self.limit(None).await {
-                Ok(None) => Ok(true),
-                Ok(Some(_)) | Err(AttemptError::Unreadable) => Ok(false),
-                Err(AttemptError::Driver(error)) => {
-                    Err(unavailable(&format!("read registration ceiling: {error}")))
-                }
-            };
-        }
         for attempt in 0..ATTEMPTS {
             super::contention::backoff(attempt).await;
             let mut session =
@@ -269,11 +286,11 @@ impl RegistrationCapacity for MongoRegistrationCapacityStore {
                     }
                 },
                 Err(AttemptError::Unreadable) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     return Ok(false);
                 }
                 Err(AttemptError::Driver(error)) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     if is_transient(&error) || is_duplicate_key(&error) {
                         continue;
                     }
@@ -301,8 +318,10 @@ impl RegistrationCapacity for MongoRegistrationCapacityStore {
         limit: Result<Option<u32>, ()>,
     ) -> Result<bool, StoreError> {
         let limit = match limit {
-            Ok(None) => return Ok(true),
-            Ok(Some(limit)) => limit,
+            Ok(None) if !self.activation_required && !self.activated.load(Ordering::Relaxed) => {
+                return Ok(true)
+            }
+            Ok(limit) => limit,
             Err(()) => return Ok(false),
         };
         let row = self
@@ -310,11 +329,10 @@ impl RegistrationCapacity for MongoRegistrationCapacityStore {
             .find_one(capacity_key())
             .await
             .map_err(|error| unavailable(&format!("read registration count: {error}")))?;
-        let count = row.as_ref().map(registration_count).transpose()?;
-        if count.is_some() {
-            self.activated.store(true, Ordering::Relaxed);
-        }
-        Ok(count.is_some_and(|count| count < u64::from(limit)))
+        let Some(row) = row else { return Ok(false) };
+        self.activated.store(true, Ordering::Relaxed);
+        Ok(registration_count(&row)
+            .is_ok_and(|count| count < limit.map_or(i64::MAX as u64, u64::from)))
     }
 
     async fn admit_with_limit(
@@ -324,7 +342,6 @@ impl RegistrationCapacity for MongoRegistrationCapacityStore {
     ) -> Result<bool, StoreError> {
         match limit {
             Err(()) => Ok(false),
-            Ok(None) if !self.tracking_active().await? => Ok(true),
             _ => self.admit(subject).await,
         }
     }
@@ -350,8 +367,9 @@ pub(crate) fn registration_count(document: &Document) -> Result<u64, StoreError>
         Some(Bson::Int64(value)) => u64::try_from(*value).ok(),
         _ => None,
     };
-    unsigned("activated_at").ok_or_else(|| unavailable("registration activation is invalid"))?;
-    unsigned("count").ok_or_else(|| unavailable("registration count is invalid"))
+    unsigned("activated_at")
+        .ok_or_else(|| StoreError::Malformed("registration activation is invalid".into()))?;
+    unsigned("count").ok_or_else(|| StoreError::Malformed("registration count is invalid".into()))
 }
 
 #[cfg(test)]
@@ -364,14 +382,16 @@ fn read_count(document: &Document) -> Result<u64, StoreError> {
 pub(crate) async fn is_public(
     admissions: &Collection<Document>,
     owner: &SubjectId,
-    session: &mut ClientSession,
+    session: Option<&mut ClientSession>,
 ) -> Result<bool, mongodb::error::Error> {
-    admissions
+    let query = admissions
         .find_one(registration_key(owner))
-        .projection(doc! {"_id":1})
-        .session(session)
-        .await
-        .map(|row| row.is_some())
+        .projection(doc! {"_id":1});
+    let receipt = match session {
+        Some(session) => query.session(session).await?,
+        None => query.await?,
+    };
+    Ok(receipt.is_some())
 }
 
 fn unavailable(message: &str) -> StoreError {

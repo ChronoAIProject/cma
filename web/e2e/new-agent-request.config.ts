@@ -20,7 +20,15 @@ if (
 export default defineConfig({
   projects: browserProjects(),
   testDir: '.',
-  testMatch: ['new-agent-request.check.ts', 'task-draft-ownership.check.ts'],
+  testMatch: [
+    'new-agent-request.check.ts',
+    'task-draft-ownership.check.ts',
+    'task-templates.check.ts',
+    'public-journeys.check.ts',
+    'home-simplification.check.ts',
+    'preparation-simplification.check.ts',
+    'preparation-route-transition.check.ts',
+  ],
   workers: 1,
   retries: 0,
   forbidOnly: true,

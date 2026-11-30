@@ -60,7 +60,9 @@ impl ReportingStore {
         let mut sandboxes = BTreeMap::new();
         let mut cursor = self
             .collection("sandboxes")
-            .find(doc! {"_id":{"$in":&ids}})
+            .find(super::super::sandbox_quarantine::exclude(
+                doc! {"_id":{"$in":&ids}},
+            ))
             .max_time(DB_DEADLINE)
             .session(&mut *session)
             .await
@@ -118,7 +120,7 @@ impl ReportingStore {
         }
         let mut cursor = self
             .collection("sandboxes")
-            .find(filter)
+            .find(super::super::sandbox_quarantine::exclude(filter))
             .sort(doc! {"_id":1})
             .limit(200)
             .max_time(DB_DEADLINE)
@@ -156,7 +158,31 @@ impl Inventory {
                     .is_some_and(|r| &r.runtime_version == v)
             })
             && (filters.search.is_empty()
-                || self.state.name.to_lowercase().starts_with(&filters.search)
-                || self.state.sandbox_id.as_str().starts_with(&filters.search))
+                || self
+                    .state
+                    .name
+                    .trim_start()
+                    .to_lowercase()
+                    .starts_with(&filters.search)
+                || matches_sandbox_id_search(self.state.sandbox_id.as_str(), &filters.search))
     }
+}
+
+fn matches_sandbox_id_search(id: &str, search: &str) -> bool {
+    if id.starts_with(search) {
+        return true;
+    }
+    let Some(opaque_id) = id.strip_prefix("sbx_").filter(|opaque_id| {
+        opaque_id.len() == 32 && opaque_id.bytes().all(|byte| byte.is_ascii_hexdigit())
+    }) else {
+        return false;
+    };
+    if opaque_id.starts_with(search) {
+        return true;
+    }
+    // Usage renders long IDs with a literal ellipsis. Require both displayed
+    // ends so an abbreviated value selects exactly the visible identity.
+    search.split_once('…').is_some_and(|(prefix, suffix)| {
+        prefix.len() == 14 && suffix.len() == 8 && id.starts_with(prefix) && id.ends_with(suffix)
+    })
 }

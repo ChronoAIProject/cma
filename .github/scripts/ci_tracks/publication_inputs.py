@@ -1,48 +1,44 @@
-"""Shared release inputs that can change whether any current image publishes."""
+"""Publication inputs that select images from outside their build contexts."""
 
-from pathlib import PurePosixPath
+import re
+import subprocess
 
-# These families run outside the image source snapshot. A gate or publisher
-# repair must create a fresh publication opportunity even if image bytes match.
-# Include the complete pinned scanner bundle: its inventory is itself a gate.
-PREFIXES = (
-    '.github/scripts/image_',
-    '.github/scripts/image-content-',
-    '.github/scripts/image-secret-scanner/',
-    '.github/image-secret-classifications/',
-    '.github/scripts/staging_cd_build',
-    '.github/scripts/staging_cd_publish',
-    '.github/scripts/staging_cd_publication',
-)
-FILES = frozenset({
-    '.github/workflows/staging-release.yml',
-    '.github/scripts/install-image-gitleaks.sh',
-    '.github/scripts/api-cargo-cache.py',
-    '.github/scripts/release_image_publication.py',
-    '.github/scripts/staging_cd_artifacts.py',
-    '.github/scripts/staging_cd_cache_context.py',
-    '.github/scripts/staging_cd_common.py',
-    '.github/scripts/staging_cd_contract.py',
-    '.github/scripts/staging_cd_compatibility.py',
-    '.github/scripts/staging_cd_finalize.py',
-    '.github/scripts/staging_cd_github.py',
-    '.github/scripts/staging_cd_receipts.py',
-    '.github/scripts/staging_cd_registry.py',
-    '.github/scripts/staging_cd_reservations.py',
-    '.github/scripts/staging_cd_timing.py',
-    '.github/scripts/staging_cd_versions.py',
-    'api/crates/layer3-adapter/runtime-versions.json',
-})
+VERSION_FILE = 'api/crates/layer3-adapter/runtime-versions.json'
+RECIPE = 'api/crates/layer4-runtime/Dockerfile'
+CONTRACT_FILES = frozenset({VERSION_FILE, RECIPE})
+CONTRACT_IMAGES = frozenset({'cma-agent-manager', 'cma-runtime', 'cma-runtime-omarchy'})
+DEBIAN_SNAPSHOT = re.compile(r'^ARG DEBIAN_SNAPSHOT=[0-9]{8}T[0-9]{6}Z$', re.MULTILINE)
 
 
-def affects_publication(paths):
-    for path in paths:
-        # Standalone regression files are not executed by the publisher. Files
-        # in the pinned scanner bundle still count through its manifest above.
-        name = PurePosixPath(path).name
-        if (PurePosixPath(path).parent.as_posix() == '.github/scripts'
-                and (name.startswith('test_') or name.endswith(('_tests.py', '-tests.py')))):
-            continue
-        if path in FILES or path.startswith(PREFIXES):
-            return True
-    return False
+def packaging_signature(recipe):
+    from docker_inputs import instructions
+
+    # All recipe text except the one global package-index default must match.
+    # Comparing labels across all stages cannot establish either target's labels.
+    declarations = list(DEBIAN_SNAPSHOT.finditer(recipe))
+    if len(declarations) != 1:
+        return None
+    declaration = declarations[0]
+    prefix = recipe[:declaration.start()]
+    if any(op != 'ARG' for op, _ in instructions(prefix)):
+        return None
+    return prefix + 'ARG DEBIAN_SNAPSHOT' + recipe[declaration.end():]
+
+
+def contract_images(paths, read_recipes=None):
+    # Publisher, scanner and gate code is not an image input. A lane whose
+    # latest final contains every input change stays current; staging
+    # allocation retries a lane whose latest attempt did not finalize.
+    touched = CONTRACT_FILES & set(paths)
+    if not touched:
+        return frozenset()
+    if VERSION_FILE not in touched and read_recipes is not None:
+        try:
+            previous, current = read_recipes()
+            previous_signature = packaging_signature(previous)
+            if previous_signature is not None and previous_signature == packaging_signature(current):
+                return frozenset()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            # An unavailable or ambiguous declaration cannot narrow the group.
+            pass
+    return CONTRACT_IMAGES

@@ -11,8 +11,8 @@ fn allocation_namespace_grants_are_optional_but_exact_and_confined() {
         .get_array("privileges")
         .unwrap()
         .clone();
-    // Allocation buckets and read-observer custody are independent opt-ins.
-    assert_eq!(full.len(), legacy.len() + 2);
+    // Separately activated collections do not change existing runtime authority.
+    assert_eq!(full.len(), legacy.len() + OPTIONAL_COLLECTIONS.len());
     validate(&status(full.clone()), "cma").unwrap();
     validate(&status(legacy.clone()), "cma").unwrap();
     cma_service_auth::mongodb_authority::verify_shared_schema(
@@ -55,7 +55,7 @@ pub(super) async fn verify_runtime() {
         options::{ClientOptions, Credential},
         Client,
     };
-    let uri = std::env::var("CMA_IM_TEST_MONGODB_URI").unwrap();
+    let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
     let admin = Client::with_uri_str(&uri).await.unwrap();
     let name = format!("allocation_authority_{}", uuid::Uuid::new_v4().simple());
     let db = admin.database(&name);

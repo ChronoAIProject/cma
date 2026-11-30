@@ -9,15 +9,24 @@ impl NativeWarmPools {
             .native_pools()
             .ok_or(WarmPoolError::Unavailable)?;
         let home = self.home.as_ref().ok_or(WarmPoolError::Unavailable)?;
+        let released = self.released_images();
         let image = if target.machine {
-            let Some((image, _)) = &self.machine else {
+            let Some((image, _)) = released.machine else {
                 return Ok(false);
             };
+            // Desktop has exactly one deployment-selected immutable plan.
+            // Agent pools retain support for operator-configured other sizes.
+            if target.plan.spec.cold_canary
+                || target.plan.spec.cpu_millis != self.default_capacity.cpu_millis
+                || target.plan.spec.memory_mib != self.default_capacity.memory_mib
+            {
+                return Ok(false);
+            }
             image
         } else {
-            &self.image
+            released.agent
         };
-        current_plan(provider, image, home, target)
+        current_plan(provider, &image, home, target)
     }
 }
 

@@ -7,14 +7,17 @@ use super::{
 };
 use layer2_core::{
     rfc3339_at,
-    sandbox::store::{
-        InactivityPauseCause, PageRequest, SandboxInactivityPauseRequest, SandboxStoreError,
+    sandbox::{
+        store::{
+            InactivityPauseCause, PageRequest, SandboxInactivityPauseRequest, SandboxStoreError,
+        },
+        Sandbox, SandboxStatus,
     },
     SandboxId,
 };
 use layer3_adapter::{agent_sandbox::NativePoolClaim, HomeVolumeAttachment, RuntimeObservation};
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     time::{Duration, SystemTime},
 };
 
@@ -129,6 +132,17 @@ impl Sweep {
                     reconciler
                         .binding_holds
                         .retain_authority(&self.authority.items);
+                    let held = reconciler.binding_holds.held_sandbox_ids();
+                    let live_inventory: HashSet<&str> = self
+                        .inventory
+                        .iter()
+                        .map(|observed| observed.sandbox_id.as_str())
+                        .collect();
+                    self.authority.items.retain(|id, sandbox| {
+                        !terminal_retired_without_binding(sandbox)
+                            || held.contains(id.as_str())
+                            || live_inventory.contains(id.as_str())
+                    });
                     self.phase = Phase::Bindings;
                 }
                 return Ok(items);
@@ -252,8 +266,7 @@ impl Sweep {
             Phase::Policy => {
                 self.explicit_updates_only = !self.platform_stop
                     && reconciler.automatic_pause_threshold(now).await?.is_none();
-                self.phase = if !self.explicit_updates_only || reconciler.runtime_version.is_some()
-                {
+                self.phase = if !self.explicit_updates_only || reconciler.released.is_some() {
                     Phase::Candidates
                 } else {
                     Phase::Complete
@@ -437,6 +450,26 @@ impl SandboxReconciler {
         }
         Ok(Some(policy.inactivity_pause_after_seconds))
     }
+}
+
+/// `SandboxStatus::Retired` is terminal with no outgoing transitions. Once a
+/// validated authority record is retired without a runtime, suspended runtime,
+/// operation, loss-recovery obligation, unreleased home, active hold, or live
+/// provider runtime advertising its ID, `Phase::Bindings` has nothing to adopt
+/// or recover and can skip the per-row reread.
+fn terminal_retired_without_binding(sandbox: &Sandbox) -> bool {
+    sandbox.status == SandboxStatus::Retired
+        && sandbox.runtime.is_none()
+        && sandbox.lifecycle.suspended_runtime.is_none()
+        && sandbox.lifecycle.operation.is_none()
+        && !sandbox.requires_runtime_loss_recovery()
+        && sandbox.lifecycle.home.as_ref().is_none_or(|home| {
+            home.released
+                && home
+                    .native_pool
+                    .as_deref()
+                    .is_none_or(|native| native.cleaned)
+        })
 }
 
 #[cfg(test)]

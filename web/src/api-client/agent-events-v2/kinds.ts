@@ -10,11 +10,14 @@ import {
   nullable,
   optional,
   positiveInteger,
+  signedInt32,
   tagged,
   text,
   type Output,
   type Parser,
 } from '../schema.js';
+import { externalApprovalKind, type ExternalApprovalKind } from './external-approval.js';
+import { record } from '../schema.js';
 import { strict } from './schema.js';
 
 const failure = strict({ class: text, detail: text });
@@ -54,6 +57,10 @@ export const v2AgentEventKind = tagged({
   tool_output_reported: kind('tool_output_reported', {
     call_id: text,
     output: strict({ text, truncated: boolean }),
+  }),
+  tool_exit_code_reported: kind('tool_exit_code_reported', {
+    call_id: text,
+    exit_code: signedInt32,
   }),
   approval_requested: kind('approval_requested', {
     approval_id: text,
@@ -98,4 +105,15 @@ export const v2AgentEventKind = tagged({
   stopped: kind('stopped', { reason: text }),
   deleted: kind('deleted', {}),
 });
-export type V2AgentEventKind = Output<typeof v2AgentEventKind>;
+export type V2AgentEventKind = Output<typeof v2AgentEventKind> | ExternalApprovalKind;
+
+export function negotiatedAgentEventKind(
+  value: unknown,
+  externalApprovals = false,
+): V2AgentEventKind {
+  const type = record(value).type;
+  return externalApprovals &&
+    (type === 'external_approval_requested' || type === 'external_approval_resolved')
+    ? externalApprovalKind(value)
+    : v2AgentEventKind(value);
+}

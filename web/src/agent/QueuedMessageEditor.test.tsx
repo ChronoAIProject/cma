@@ -55,7 +55,12 @@ it('preserves existing uploaded references without reuploading or inventing imag
 
 it('uploads a pasted image once, keeps existing files, and waits for its server path before saving', async () => {
   let complete!: (value: UploadedAttachment) => void;
-  const file = new File(['image bytes'], 'pasted.png', { type: 'image/png' });
+  const file = new File(['image bytes'], '画像.png', { type: 'image/png' });
+  const receipt = {
+    ...uploaded(file),
+    name: '__.png',
+    path: '/home/attachments/agent/att_new/__.png',
+  };
   const create = vi.fn(() => 'blob:new-preview'),
     revoke = vi.fn();
   vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke }));
@@ -81,11 +86,11 @@ it('uploads a pasted image once, keeps existing files, and waits for its server 
   await waitFor(() => expect(upload).toHaveBeenCalledOnce());
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   expect(create).toHaveBeenCalledExactlyOnceWith(file);
-  await act(async () => complete(uploaded(file)));
+  await act(async () => complete(receipt));
   await userEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(splitAttachmentMessage(save.mock.calls[0]![0])?.files).toEqual([
     saved,
-    { name: file.name, path: uploaded(file).path, media_type: file.type, size_bytes: file.size },
+    { name: file.name, path: receipt.path, media_type: file.type, size_bytes: file.size },
   ]);
   unmount();
   expect(revoke).toHaveBeenCalledWith('blob:new-preview');

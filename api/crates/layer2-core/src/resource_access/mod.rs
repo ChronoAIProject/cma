@@ -11,11 +11,13 @@ mod identity;
 mod inventory;
 mod inventory_memberships;
 pub(crate) use inventory_memberships::InventoryMemberships;
+mod agent_projection;
 mod lineage;
 mod observation;
 mod personal;
 mod personal_inventory;
 mod policy;
+pub mod revocations;
 mod sandbox_inventory;
 mod service;
 mod share;
@@ -46,9 +48,9 @@ pub use share_command::{
 };
 pub use sharing_service::ShareCommand;
 pub use store::{
-    OrganizationOwnershipEvidence, PersonalAgentInventoryFence, ResourceAccessSnapshot,
-    ResourceAccessStore, ResourceAccessStoreError, ResourcePolicyFence, ResourcePolicyRecord,
-    ResourceTarget,
+    OrganizationOwnershipEvidence, PersonalAgentInventoryFence, PersonalAgentOrphanFence,
+    ResourceAccessSnapshot, ResourceAccessStore, ResourceAccessStoreError, ResourcePolicyFence,
+    ResourcePolicyRecord, ResourceTarget,
 };
 
 #[cfg(test)]

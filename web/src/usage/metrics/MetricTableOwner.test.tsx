@@ -14,6 +14,8 @@ it('keeps owner ranking and loaded totals while inventory pages and sorts change
     admin: true,
     active: true,
     measured: false,
+    allocationMetric: 'cpu' as const,
+    onAllocationMetricChange: vi.fn(),
     onSort: vi.fn(),
     onDetail: vi.fn(),
     onFailure: vi.fn(),
@@ -68,6 +70,7 @@ it.each([
       memory_gib_hours: value,
       disk_gib_hours: value,
       complete: index === 1,
+      unknown_seconds: index === 1 ? 0 : 3600,
     },
   }));
   api.sandboxes.mockResolvedValue({
@@ -85,6 +88,8 @@ it.each([
     admin: false,
     active: true,
     measured: false,
+    allocationMetric: 'cpu' as const,
+    onAllocationMetricChange: vi.fn(),
     onSort: vi.fn(),
     onDetail: vi.fn(),
     onFailure: vi.fn(),
@@ -98,7 +103,7 @@ it.each([
       .getAllByRole('button', { name: /Subtotal/ })
       .map((b) => b.textContent),
   ).toEqual(supplied.map((row) => row.name));
-  expect(within(table).getAllByText('Partial history')).toHaveLength(2);
+  expect(within(table).getAllByText('Missing intervals confirmed')).toHaveLength(2);
   await actor.click(screen.getByRole('button', { name: 'Next usage page' }));
   await waitFor(() =>
     expect(api.sandboxes).toHaveBeenLastCalledWith(

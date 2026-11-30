@@ -3,23 +3,97 @@ import { useEffect, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxSummary } from '../api/types';
 import { routePath } from '../routing/routes';
+import { DocsLink } from '../services/DocsLink';
 import { allSandboxes } from '../shell/navigation';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { Table, TableCell } from '../ui/Table';
 import { statusLabel } from '../vocabulary/status';
+import { IconWarningOutline16 } from '../ui/icons';
+import { sandboxLifecycleLabel } from './lifecycle';
 import type { useSandboxCapacity } from './useSandboxCapacity';
 import './SandboxCapacityPanel.css';
 
 export function SandboxCapacityPanel({
   client,
   capacity,
+  presentation,
+  onEnvironments,
 }: {
   readonly client: CmaWebClient;
   readonly capacity: ReturnType<typeof useSandboxCapacity>;
+  readonly presentation?: 'home';
+  readonly onEnvironments?: () => void;
 }) {
   const [manage, setManage] = useState(false);
   const value = capacity.value;
+  if (presentation === 'home') {
+    if (!capacity.error && value && value.available > 1)
+      return manage ? (
+        <EnvironmentInventory client={client} onClose={() => setManage(false)} />
+      ) : null;
+    const near = !capacity.error && value?.available === 1;
+    return (
+      <section
+        className="sandbox-capacity-home"
+        data-state={capacity.error ? 'unknown' : near ? 'near' : value ? 'full' : 'loading'}
+        aria-label="Sandbox capacity"
+      >
+        {capacity.error ? (
+          <div className="sandbox-capacity-home__message" role="alert">
+            <IconWarningOutline16 />
+            <div>
+              <strong>Capacity could not be checked</strong>
+              <p>
+                {capacity.error}. Your draft is kept.{' '}
+                {value
+                  ? 'The last observation is stale; available slots are unconfirmed.'
+                  : 'Available slots are unconfirmed.'}
+              </p>
+            </div>
+          </div>
+        ) : !value ? (
+          <p role="status">Checking Sandbox capacity…</p>
+        ) : near ? (
+          <p className="sandbox-capacity-home__near">
+            <span>1 slot left</span>
+          </p>
+        ) : (
+          <div className="sandbox-capacity-home__message">
+            <IconWarningOutline16 />
+            <div>
+              <strong>Environment limit reached</strong>
+              {(value.counts_by_status.retiring ?? 0) > 0 ? (
+                <p>Deletions still using slots: {value.counts_by_status.retiring}</p>
+              ) : null}
+            </div>
+          </div>
+        )}
+        {!near ? (
+          <div className="sandbox-capacity__actions">
+            <Button variant="outline" size="sm" onClick={onEnvironments ?? (() => setManage(true))}>
+              Environments
+            </Button>
+            {capacity.error ? (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={capacity.loading}
+                onClick={() => void capacity.refresh()}
+              >
+                Check again
+              </Button>
+            ) : (
+              <Button size="sm" disabled={capacity.loading} onClick={() => void capacity.refresh()}>
+                Refresh Sandbox capacity
+              </Button>
+            )}
+          </div>
+        ) : null}
+        {manage ? <EnvironmentInventory client={client} onClose={() => setManage(false)} /> : null}
+      </section>
+    );
+  }
   return (
     <section className="card sandbox-capacity" aria-label="Sandbox capacity">
       {capacity.error ? (
@@ -51,7 +125,12 @@ export function SandboxCapacityPanel({
               {value.counts_by_status.retiring === 1
                 ? 'environment is being deleted and still uses a slot.'
                 : 'environments are being deleted and still use slots.'}{' '}
-              Slots become available when deletion is confirmed.
+              Slots become available after runtime and credential cleanup is confirmed.
+            </p>
+          ) : null}
+          {(value.retiring_released ?? 0) > 0 ? (
+            <p className="notice__detail">
+              Deletions that have released their slots: {value.retiring_released}
             </p>
           ) : null}
         </>
@@ -63,6 +142,7 @@ export function SandboxCapacityPanel({
         <Button size="sm" disabled={capacity.loading} onClick={() => void capacity.refresh()}>
           Refresh Sandbox capacity
         </Button>
+        <DocsLink view="environments-and-capacity">Help with environments and capacity</DocsLink>
       </div>
       {manage ? <EnvironmentInventory client={client} onClose={() => setManage(false)} /> : null}
     </section>
@@ -128,8 +208,10 @@ function EnvironmentInventory({
               </TableCell>
               <TableCell>
                 {sandbox.status === 'retiring'
-                  ? 'Deleting — still uses one Sandbox slot'
-                  : statusLabel(sandbox.status)}
+                  ? sandbox.lifecycle?.result?.ownerSlotReleased
+                    ? 'Deleting · Sandbox slot released'
+                    : 'Deleting · Sandbox slot in use'
+                  : sandboxLifecycleLabel(sandbox)}
               </TableCell>
             </tr>
           ))}

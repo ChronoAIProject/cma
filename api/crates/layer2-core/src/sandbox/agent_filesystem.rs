@@ -20,6 +20,8 @@ use std::time::SystemTime;
 mod browser;
 #[path = "agent_browser_control_service.rs"]
 mod browser_control;
+#[path = "computer_recovery/service.rs"]
+mod computer_recovery;
 #[path = "agent_environment_service.rs"]
 mod environment;
 
@@ -27,6 +29,8 @@ mod read;
 mod read_check;
 mod scope;
 use scope::{public_path, require_home_mutation};
+mod write_target;
+pub use write_target::FileWriteTarget;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AgentFileError {
@@ -36,6 +40,8 @@ pub enum AgentFileError {
     Access(#[from] ResourceAccessError),
     #[error("invalid file path or request")]
     Invalid,
+    #[error("file or directory name exceeds 255 UTF-8 bytes")]
+    NameTooLong,
     #[error("file or directory does not exist")]
     NotFound,
     #[error("file exceeds the permitted size")]
@@ -93,6 +99,8 @@ pub struct AgentFileService {
     task_experience: Arc<super::task_experience::TaskExperiencePolicy>,
     environment_cache: Option<Arc<environment::ObservationCache>>,
     read_timings: bool,
+    computer_recovery: bool,
+    recovery_desktop_admitted: bool,
 }
 impl AgentFileService {
     pub fn new(access: Arc<ResourceAccessService>, adapter: Arc<dyn SandboxAdapter>) -> Arc<Self> {
@@ -102,6 +110,8 @@ impl AgentFileService {
             task_experience: Default::default(),
             environment_cache: None,
             read_timings: false,
+            computer_recovery: false,
+            recovery_desktop_admitted: false,
         })
     }
 
@@ -115,6 +125,8 @@ impl AgentFileService {
             task_experience: policy,
             environment_cache: self.environment_cache.clone(),
             read_timings: self.read_timings,
+            computer_recovery: self.computer_recovery,
+            recovery_desktop_admitted: self.recovery_desktop_admitted,
         })
     }
 
@@ -125,6 +137,8 @@ impl AgentFileService {
             task_experience: self.task_experience.clone(),
             environment_cache: enabled.then(|| Arc::new(environment::ObservationCache::new())),
             read_timings: self.read_timings,
+            computer_recovery: self.computer_recovery,
+            recovery_desktop_admitted: self.recovery_desktop_admitted,
         })
     }
 
@@ -190,6 +204,7 @@ impl AgentFileService {
         expected_sha256: Option<String>,
         content_base64: String,
         directory: bool,
+        write_target: Option<&FileWriteTarget>,
     ) -> Result<AgentFileWriteReceipt, AgentFileError> {
         let authorized = self
             .authorize(
@@ -203,6 +218,9 @@ impl AgentFileService {
                 },
             )
             .await?;
+        if let Some(target) = write_target {
+            target.check(self, context, agent_id, &authorized).await?;
+        }
         let request = runtime_request(
             &authorized.snapshot.lineage.sandbox,
             agent_id,
@@ -301,7 +319,8 @@ impl AgentFileService {
         id: &AgentId,
         capability: ResourceCapability,
         purpose: AccessPurpose,
-    ) -> Result<(), AgentFileError> {
+        capture_write_target: bool,
+    ) -> Result<Option<FileWriteTarget>, AgentFileError> {
         let authorized = self
             .authorize(
                 &context.caller,
@@ -312,7 +331,8 @@ impl AgentFileService {
                 purpose,
             )
             .await?;
-        self.access
+        let current = self
+            .access
             .current_read_snapshot(
                 &authorized,
                 &ResourceTarget::Agent {
@@ -321,7 +341,9 @@ impl AgentFileService {
                 capability,
             )
             .await?;
-        Ok(())
+        Ok(capture_write_target
+            .then(|| FileWriteTarget::capture(context, authorized, &current.lineage.sandbox))
+            .flatten())
     }
 
     async fn authorize(

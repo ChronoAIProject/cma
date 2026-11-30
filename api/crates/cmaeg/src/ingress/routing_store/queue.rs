@@ -9,6 +9,11 @@ use std::sync::Arc;
 /// A partial enqueue is recoverable from the immutable admission root and must
 /// return an error until every target has durable scheduling custody.
 pub trait AdmissionQueue: Send + Sync {
+    /// Existing plans may still be recovered while new roots are paused.
+    fn check_admission(&self) -> Result<(), AdmissionError> {
+        Ok(())
+    }
+
     /// Only the participating writer supplies a deployment-scoped recovery index.
     /// Test queues and legacy writers keep the original record format.
     fn index_deployment(&self) -> Option<&str> {
@@ -19,6 +24,13 @@ pub trait AdmissionQueue: Send + Sync {
 }
 
 impl PlanStore {
+    pub(super) fn check_admission(&self) -> Result<(), AdmissionError> {
+        if let Some(queue) = &self.admission_queue {
+            queue.check_admission()?;
+        }
+        Ok(())
+    }
+
     /// Install only with the coordinated replica writer switch. Absence keeps
     /// the existing admission format and scheduler behavior unchanged.
     pub fn with_admission_queue(mut self, queue: Arc<dyn AdmissionQueue>) -> Self {

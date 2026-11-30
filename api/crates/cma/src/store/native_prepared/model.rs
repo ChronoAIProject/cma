@@ -13,6 +13,36 @@ use layer2_core::{AgentProfileId, SandboxProfileId, ServiceId, SubjectId, Worksp
 use layer3_adapter::HomeVolumePolicy;
 use serde::{Deserialize, Serialize};
 
+/// Preparation identity of the prepared Agent home with the current guidance.
+/// Revision 4 named the document guidance. Revision 5 names the explicit Codex
+/// stream limits (#2406) for `managed_v3`: the same profile content renders
+/// different `config.toml` bytes. `PREPARED_HOME_CONFIG_SHA256` in the tests
+/// pins those bytes, so a rendering change cannot keep an old identity by
+/// accident. Revisions 6..=11 assign distinct monotonic identities for managed
+/// guidance versions v4..=v9 under the current renderer.
+pub(crate) const PREPARED_AGENT_REVISION: u32 = 5;
+
+pub(crate) fn current_revision_for_prompt(prompt: &str) -> Option<u32> {
+    use crate::agent_lifecycle::guidance;
+    if prompt == guidance::managed_v9() {
+        Some(11)
+    } else if prompt == guidance::managed_v8() {
+        Some(10)
+    } else if prompt == guidance::managed_v7() {
+        Some(9)
+    } else if prompt == guidance::managed_v6() {
+        Some(8)
+    } else if prompt == guidance::managed_v5() {
+        Some(7)
+    } else if prompt == guidance::managed_v4() {
+        Some(6)
+    } else if prompt == guidance::managed_v3() {
+        Some(PREPARED_AGENT_REVISION)
+    } else {
+        None
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NativePreparedPlan {
@@ -38,10 +68,11 @@ impl NativePreparedPlan {
         }
         let agent = AgentProfileSnapshot {
             id: AgentProfileId("agp_native_prepared_default".into()),
-            // New guidance gets a new preparation identity. Replenish unclaimed
-            // older homes; never replay changed bytes into an owned Agent home.
-            revision: if agent.system_prompt == crate::agent_lifecycle::guidance::managed_v3() {
-                4
+            // New guidance or newly rendered home bytes get a new preparation
+            // identity. Replenish unclaimed older homes; never replay changed
+            // bytes into an owned Agent home.
+            revision: if let Some(revision) = current_revision_for_prompt(&agent.system_prompt) {
+                revision
             } else if agent.system_prompt == crate::agent_lifecycle::guidance::managed_v2() {
                 3
             } else {
@@ -91,8 +122,39 @@ impl NativePreparedPlan {
         &self.warm
     }
 
+    pub(crate) fn for_runtime(&self, image: &str) -> Result<Self, SandboxStoreError> {
+        let mut plan = self.clone();
+        if plan.warm.runtime_version != image {
+            plan.warm.runtime_version = image.into();
+            if plan.machine() {
+                let profile = &mut plan.warm.profile;
+                profile.content.runtime_image = Some(image.into());
+                profile.digest = digest(&profile.content)?;
+            }
+            plan.validate()?;
+        }
+        Ok(plan)
+    }
+
     pub(crate) fn machine(&self) -> bool {
         !self.warm.profile.content.environment_variables.is_empty()
+    }
+
+    /// Whether this process renders the prepared Agent home byte for byte for
+    /// the configured managed admission instructions. The runtime refuses a
+    /// home replay whose bytes differ from the prepared ones, so a home from
+    /// an earlier renderer or a different managed guidance version is never
+    /// claimed.
+    pub(crate) fn renders_current_home_for(&self, expected_instructions: &str) -> bool {
+        let agent = &self.warm.workspaces[0].agents[0];
+        current_revision_for_prompt(expected_instructions).is_some_and(|revision| {
+            agent.revision == revision && agent.content.system_prompt == expected_instructions
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn renders_current_home(&self) -> bool {
+        self.renders_current_home_for(crate::agent_lifecycle::guidance::managed_v3())
     }
 
     pub(crate) fn validate(&self) -> Result<(), SandboxStoreError> {

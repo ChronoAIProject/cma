@@ -99,7 +99,7 @@ def run(binary, application, directory, test_name):
     environment["CMAEG_HOST_APPLICATION"] = str(application)
     environment.update(MONGO_INITDB_ROOT_USERNAME="contract-admin",
                        MONGO_INITDB_ROOT_PASSWORD=secrets.token_hex(24),
-                       CMA_IM_REPLICA_KEY=secrets.token_hex(64))
+                       CMA_AUTHENTICATED_REPLICA_KEY=secrets.token_hex(64))
     started = time.monotonic()
     digest = hashlib.sha256()
     with binary.open("rb") as handle:
@@ -118,6 +118,12 @@ def run(binary, application, directory, test_name):
     result.update(timed_out=False, censored=True, failure_phase=None, error_class=None,
                   exit_code=None, termination_signal=None, output_sha256=None)
     try:
+        # A pinned digest makes a repeated pull safe; one registry hiccup must
+        # not fail the fixture before any container exists.
+        phase = "image_pull"
+        command(["bash", str(Path(__file__).resolve().parent.parent / "pull-pinned-image.sh"), IMAGE],
+                environment, timeout=700)
+        phase = "container_create"
         # A failed/timed-out docker run may still have created the named container.
         attempted = True
         command(["docker", "run", "--detach", "--name", container, "--label", f"{label}={suffix}",
@@ -125,10 +131,10 @@ def run(binary, application, directory, test_name):
                  "--pids-limit", "256", "--tmpfs", "/data/db:rw,size=1073741824",
                  "--tmpfs", "/data/configdb:rw,size=16777216",
                  "--env", "MONGO_INITDB_ROOT_USERNAME", "--env", "MONGO_INITDB_ROOT_PASSWORD",
-                 "--env", "CMA_IM_REPLICA_KEY", "--entrypoint", "sh", IMAGE, "-c",
-                 'umask 077; printf "%s" "$CMA_IM_REPLICA_KEY" > /tmp/replica-key; '
+                 "--env", "CMA_AUTHENTICATED_REPLICA_KEY", "--entrypoint", "sh", IMAGE, "-c",
+                 'umask 077; printf "%s" "$CMA_AUTHENTICATED_REPLICA_KEY" > /tmp/replica-key; '
                  'chown mongodb:mongodb /tmp/replica-key; exec docker-entrypoint.sh mongod '
-                 '--replSet cma-im-contract --keyFile /tmp/replica-key '
+                 '--replSet cma-authenticated-contract --keyFile /tmp/replica-key '
                  '--wiredTigerCacheSizeGB 0.25 --oplogSize 64'],
                 environment, timeout=60)
         phase = "mongo_initialize"
@@ -149,7 +155,7 @@ def run(binary, application, directory, test_name):
         if host != "127.0.0.1" or not port.isdigit():
             raise FixtureError("nonlocal_mongo_refused")
         password = environment["MONGO_INITDB_ROOT_PASSWORD"]
-        environment["CMA_IM_TEST_MONGODB_URI"] = f"mongodb://contract-admin:{password}@{endpoint}/admin?directConnection=true"
+        environment["CMA_AUTHENTICATED_TEST_MONGODB_URI"] = f"mongodb://contract-admin:{password}@{endpoint}/admin?directConnection=true"
         phase = "test_spawn"
         temporary = tempfile.mkdtemp(prefix="process-fixture-", dir=directory)
         environment["TMPDIR"] = temporary

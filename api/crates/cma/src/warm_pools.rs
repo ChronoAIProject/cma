@@ -1,10 +1,10 @@
 //! Operator-owned native pool targets; Kubernetes observations never replace durable authority.
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use layer1_public::rest::admin::warm_pools::{
-    ConfigureWarmPoolBody, ResizeWarmPoolBody, WarmPoolAdministration, WarmPoolError, WarmPoolList,
-    WarmPoolView,
+    ConfigureWarmPoolBody, ResizeWarmPoolBody, WarmPoolAdministration, WarmPoolError,
+    WarmPoolFailure, WarmPoolList, WarmPoolView,
 };
 use layer2_core::{Caller, Capability};
 use layer3_adapter::{
@@ -14,12 +14,27 @@ use layer3_adapter::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod apply;
+use apply::{reconcile_claimed, PoolApply};
+mod candidate;
+mod cold_retirement;
 mod current;
 mod defaults;
+mod failure;
+pub(crate) use failure::PoolFailure;
+mod fixed_prewarm;
+pub(crate) use fixed_prewarm::observe_fixed_spare;
+mod holds;
+mod inventory;
+pub(crate) use holds::DefaultPoolHolds;
+mod released;
 mod retirement;
-mod startup;
+pub(crate) use retirement::RetirementScan;
+pub(crate) mod startup;
 mod supervision;
-mod telemetry;
+pub(crate) mod telemetry;
+mod versions;
+mod view;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct PoolTarget {
@@ -27,6 +42,12 @@ pub(crate) struct PoolTarget {
     pub id: String,
     #[serde(default)]
     pub activated_at: Option<mongodb::bson::DateTime>,
+    /// Independent order of immutable Standard policy plans within a released image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_plan_activated_at: Option<mongodb::bson::DateTime>,
+    /// Independent order of immutable Desktop plans within a released image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_plan_activated_at: Option<mongodb::bson::DateTime>,
     /// Separate release order; schema 2 keeps older reconcilers from claiming machine pools.
     #[serde(default)]
     pub machine: bool,
@@ -43,55 +64,57 @@ pub(crate) struct PoolTarget {
     pub target_replicas: u32,
     pub applied_revision: i64,
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconciliation_failure: Option<WarmPoolFailure>,
     pub lease: Option<String>,
     pub lease_until: mongodb::bson::DateTime,
     pub reconcile_after: mongodb::bson::DateTime,
+    /// The operator's desired machine count, written by a resize of the
+    /// current machine plan and inherited by the next machine release.
+    /// Retirement zeroes `target_replicas` but keeps this record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator_replicas: Option<OperatorReplicas>,
 }
 
-impl PoolTarget {
-    pub fn view(&self, live: Option<&NativePoolStatus>, available: bool) -> WarmPoolView {
-        let exact = live.filter(|status| self.binding.as_ref() == Some(&status.binding));
-        let observed = exact.is_some_and(|status| {
-            status.observed && status.desired_replicas == self.target_replicas
-        });
-        let ready = exact
-            .filter(|_| observed)
-            .map(|status| status.ready_replicas);
-        let status = if !available || self.error.is_some() {
-            "unavailable"
-        } else if self.applied_revision != self.revision || !observed {
-            "pending"
-        } else if self.target_replicas == 0 && ready == Some(0) {
-            "disabled"
-        } else if ready.is_some_and(|count| count >= self.target_replicas) {
-            "ready"
-        } else {
-            "pending"
-        };
-        WarmPoolView {
-            id: self.id.clone(),
-            revision: self.revision as u64,
-            image: self.plan.spec.image.uri.clone(),
-            config_sha256: self.plan.config_sha256.clone(),
-            cpu_millis: self.plan.spec.cpu_millis,
-            memory_mib: self.plan.spec.memory_mib,
-            target_replicas: self.target_replicas,
-            ready_replicas: ready,
-            observed,
-            status: status.into(),
-            resource_name: self.binding.as_ref().map(|binding| binding.name.clone()),
-            error: self.error.clone().or_else(|| {
-                (!available).then(|| "Native warm pool inventory is unavailable.".into())
-            }),
-        }
-    }
+/// One operator decision about machine capacity; `at` orders decisions
+/// across releases, including retired tombstones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct OperatorReplicas {
+    pub replicas: u32,
+    pub at: mongodb::bson::DateTime,
 }
 
 #[async_trait]
 pub(crate) trait PoolTargetStore: Send + Sync {
+    async fn candidate_protected(&self, _target: &PoolTarget) -> Result<bool, WarmPoolError> {
+        Ok(false)
+    }
+    async fn begin_candidate_effect(&self, _target: &PoolTarget) -> Result<bool, WarmPoolError> {
+        Ok(false)
+    }
+    async fn candidate_pending(&self, _target: &PoolTarget) -> Result<bool, WarmPoolError> {
+        Ok(false)
+    }
+    async fn confirm_candidate_barrier(&self, _target: &PoolTarget) -> Result<(), WarmPoolError> {
+        Err(WarmPoolError::Unavailable)
+    }
     async fn activate(&self, _id: &str) -> Result<(), WarmPoolError> {
         Err(WarmPoolError::Unavailable)
     }
+    async fn corrupt_default_target(
+        &self,
+        _plan: &NativePoolConfiguration,
+    ) -> Result<bool, WarmPoolError> {
+        Ok(false)
+    }
+    async fn default_pin_conflicts(
+        &self,
+        _plan: &NativePoolConfiguration,
+        _machine: bool,
+    ) -> Result<bool, WarmPoolError> {
+        Ok(false)
+    }
+    #[cfg(test)]
     async fn retirement_homes(
         &self,
         _target: &PoolTarget,
@@ -99,11 +122,17 @@ pub(crate) trait PoolTargetStore: Send + Sync {
     ) -> Result<Option<Vec<layer3_adapter::HomeVolumeAttachment>>, WarmPoolError> {
         Err(WarmPoolError::Unavailable)
     }
-    async fn retirement_drain_homes(
+    async fn scan_retirement_drain(
         &self,
         _target: &PoolTarget,
         _image: &str,
-    ) -> Result<Option<Vec<layer3_adapter::HomeVolumeAttachment>>, WarmPoolError> {
+    ) -> Result<RetirementScan, WarmPoolError> {
+        Err(WarmPoolError::Unavailable)
+    }
+    async fn defer_quarantined_retirement(
+        &self,
+        _target: &PoolTarget,
+    ) -> Result<(), WarmPoolError> {
         Err(WarmPoolError::Unavailable)
     }
     async fn begin_retirement(&self, _target: &PoolTarget) -> Result<PoolTarget, WarmPoolError> {
@@ -115,11 +144,68 @@ pub(crate) trait PoolTargetStore: Send + Sync {
     async fn list(&self) -> Result<Vec<PoolTarget>, WarmPoolError>;
     async fn find(&self, id: &str) -> Result<Option<PoolTarget>, WarmPoolError>;
     async fn insert(&self, target: PoolTarget) -> Result<PoolTarget, WarmPoolError>;
+    async fn insert_with_create_fence(
+        &self,
+        target: PoolTarget,
+    ) -> Result<PoolTarget, WarmPoolError> {
+        self.insert(target).await
+    }
+    async fn authorize_provider_create(&self, _target: &PoolTarget) -> Result<(), WarmPoolError> {
+        Ok(())
+    }
+    async fn prepare_fixed_pool(
+        &self,
+        _active: &PoolTarget,
+        _target: Option<PoolTarget>,
+        _generation: i64,
+    ) -> Result<(), WarmPoolError> {
+        Err(WarmPoolError::Unavailable)
+    }
+    async fn activate_fixed_pools(
+        &self,
+        _targets: &[PoolTarget],
+        _provider: &dyn layer3_adapter::agent_sandbox::NativePoolControl,
+        _target_fencing: bool,
+        _generation: i64,
+    ) -> Result<(), WarmPoolError> {
+        Err(WarmPoolError::Unavailable)
+    }
+    async fn fixed_preparation(&self, _target: &PoolTarget) -> Result<Option<bool>, WarmPoolError> {
+        Ok(None)
+    }
+    async fn begin_fixed_preparation(
+        &self,
+        _target: &PoolTarget,
+        _active: &PoolTarget,
+        _generation: i64,
+    ) -> Result<bool, WarmPoolError> {
+        Ok(false)
+    }
+    async fn withdraw_fixed_preparation(&self, _target: &PoolTarget) -> Result<(), WarmPoolError> {
+        Err(WarmPoolError::Unavailable)
+    }
+    async fn pool_creates_fenced(&self, _epoch: uuid::Uuid) -> Result<bool, WarmPoolError> {
+        Ok(false)
+    }
+    async fn remove_unbound_retired(
+        &self,
+        _target: &PoolTarget,
+        _epoch: uuid::Uuid,
+    ) -> Result<(), WarmPoolError> {
+        Err(WarmPoolError::Unavailable)
+    }
     async fn resize(
         &self,
         id: &str,
         body: &ResizeWarmPoolBody,
+        operator_choice: bool,
     ) -> Result<PoolTarget, WarmPoolError>;
+    /// The newest recorded operator machine decision, retired targets included.
+    async fn latest_machine_operator_replicas(
+        &self,
+    ) -> Result<Option<OperatorReplicas>, WarmPoolError> {
+        Err(WarmPoolError::Unavailable)
+    }
     async fn claim(&self) -> Result<Option<PoolTarget>, WarmPoolError>;
     async fn claim_target(&self, _id: &str) -> Result<Option<PoolTarget>, WarmPoolError> {
         Err(WarmPoolError::Unavailable)
@@ -135,28 +221,19 @@ pub(crate) trait PoolTargetStore: Send + Sync {
         binding: &NativePoolBinding,
     ) -> Result<(), WarmPoolError>;
     async fn finish(&self, target: &PoolTarget, success: bool) -> Result<(), WarmPoolError>;
+    async fn finish_with_failure(
+        &self,
+        target: &PoolTarget,
+        _failure: PoolFailure,
+    ) -> Result<(), WarmPoolError> {
+        self.finish(target, false).await
+    }
 }
 
 /// Build metadata for the deployment-owned pinned CMA runtime, never a user image.
 /// Both cold allocation and administrated warm pools use this same contract.
 pub(crate) fn deployment_image(uri: String) -> RuntimeImage {
-    RuntimeImage {
-        uri,
-        labels: BTreeMap::from([
-            (
-                layer3_adapter::RUNTIME_CONTRACT_LABEL.into(),
-                layer3_adapter::RUNTIME_CONTRACT_VERSION.to_string(),
-            ),
-            (
-                layer3_adapter::runtime_bootstrap::RUNTIME_BOOTSTRAP_LABEL.into(),
-                "1".into(),
-            ),
-            (
-                layer3_adapter::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL.into(),
-                "2".into(),
-            ),
-        ]),
-    }
+    layer3_adapter::released_image(uri)
 }
 
 const SYSTEM_ACTOR: &str = "cma-system";
@@ -170,12 +247,19 @@ pub(crate) const RELEASE_SETTLE: Duration = Duration::from_secs(120);
 pub(crate) struct NativeWarmPools {
     store: Arc<dyn PoolTargetStore>,
     adapter: Arc<dyn SandboxAdapter>,
-    image: RuntimeImage,
+    released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
     home: Option<HomeVolumePolicy>,
     default_capacity: layer3_adapter::SandboxCapacity,
     default_target: u32,
-    machine: Option<(RuntimeImage, u32)>,
+    machine_target: u32,
     target_fencing: bool,
+    allow_empty_startup: bool,
+    pool_create_cutover_epoch: Option<uuid::Uuid>,
+    fixed_pool_prewarm: [Option<String>; 2],
+    fixed_prewarm_generation: Option<i64>,
+    default_holds: Arc<DefaultPoolHolds>,
+    versions: Option<Arc<versions::RuntimeVersions>>,
+    cold_retirements: Option<Arc<cold_retirement::Worker>>,
 }
 
 impl NativeWarmPools {
@@ -188,17 +272,30 @@ impl NativeWarmPools {
         default_target: u32,
         machine: Option<(String, u32)>,
     ) -> Arc<Self> {
+        let (released, machine_target) = released::pinned(image, machine);
         Arc::new(Self {
             store,
             adapter,
-            image: deployment_image(image),
+            released,
             home,
             default_capacity,
             default_target,
-            machine: machine.map(|(image, target)| (deployment_image(image), target)),
+            machine_target,
             target_fencing: false,
+            allow_empty_startup: false,
+            pool_create_cutover_epoch: None,
+            fixed_pool_prewarm: Default::default(),
+            fixed_prewarm_generation: None,
+            default_holds: Arc::default(),
+            versions: None,
+            cold_retirements: None,
         })
         .with_target_fencing(false)
+    }
+
+    pub(crate) fn with_runtime_versions(mut self: Arc<Self>) -> Arc<Self> {
+        Arc::make_mut(&mut self).versions = versions::RuntimeVersions::new().map(Arc::new);
+        self
     }
 
     /// The integrator binds this to the default-off AM replica writer gate.
@@ -206,31 +303,9 @@ impl NativeWarmPools {
         Arc::make_mut(&mut self).target_fencing = enabled;
         self
     }
-
-    async fn reconcile_one(&self) -> Result<bool, WarmPoolError> {
-        let Some(provider) = self.adapter.native_pools() else {
-            return Ok(false);
-        };
-        let Some(target) = self.store.claim().await? else {
-            return Ok(false);
-        };
-        if target.retiring || !self.current_plan(&target)? {
-            return self.retire_claimed(provider, target).await;
-        }
-        reconcile_claimed(self.store.as_ref(), provider, target, self.target_fencing).await
-    }
-
-    fn default_config_sha256(&self) -> Option<String> {
-        default_config_sha256(
-            self.adapter.native_pools(),
-            &self.image,
-            self.home.as_ref(),
-            &self.default_capacity,
-        )
-    }
 }
 
-fn default_config_sha256(
+pub(super) fn default_config_sha256(
     provider: Option<&dyn layer3_adapter::agent_sandbox::NativePoolControl>,
     image: &RuntimeImage,
     home: Option<&HomeVolumePolicy>,
@@ -238,6 +313,7 @@ fn default_config_sha256(
 ) -> Option<String> {
     provider?
         .plan(&NativePoolSpec {
+            cold_canary: false,
             image: image.clone(),
             cpu_millis: capacity.cpu_millis,
             memory_mib: capacity.memory_mib,
@@ -251,34 +327,7 @@ fn default_config_sha256(
 impl WarmPoolAdministration for NativeWarmPools {
     async fn list(&self, caller: &Caller) -> Result<WarmPoolList, WarmPoolError> {
         authorize(caller)?;
-        let targets = self.store.list().await?;
-        let inventory = match self.adapter.native_pools() {
-            Some(provider) if self.home.is_some() => {
-                tokio::time::timeout(Duration::from_secs(8), provider.inventory())
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-            }
-            _ => None,
-        };
-        let available = inventory.is_some();
-        let live = inventory.unwrap_or_default();
-        Ok(WarmPoolList {
-            items: targets
-                .iter()
-                .map(|target| {
-                    let status = live
-                        .iter()
-                        .find(|status| target.binding.as_ref() == Some(&status.binding));
-                    target.view(status, available)
-                })
-                .collect(),
-            default_image: self.image.uri.clone(),
-            default_cpu_millis: self.default_capacity.cpu_millis,
-            default_memory_mib: self.default_capacity.memory_mib,
-            default_config_sha256: self.default_config_sha256(),
-            available,
-        })
+        self.inventory().await
     }
 
     async fn configure(
@@ -301,13 +350,17 @@ impl WarmPoolAdministration for NativeWarmPools {
         if let Some(existing) = self.store.find(&id).await? {
             return replay(existing, &body).map(|target| target.view(None, true));
         }
+        if self.default_holds.lane(false) {
+            return Err(WarmPoolError::Conflict);
+        }
         let provider = self
             .adapter
             .native_pools()
             .ok_or(WarmPoolError::Unavailable)?;
         let plan = provider
             .plan(&NativePoolSpec {
-                image: self.image.clone(),
+                cold_canary: false,
+                image: self.released_images().agent,
                 cpu_millis: body.cpu_millis,
                 memory_mib: body.memory_mib,
                 home: self.home.clone().ok_or(WarmPoolError::Unavailable)?,
@@ -316,6 +369,8 @@ impl WarmPoolAdministration for NativeWarmPools {
         let target = PoolTarget {
             id,
             activated_at: None,
+            agent_plan_activated_at: None,
+            machine_plan_activated_at: None,
             machine: false,
             retiring: false,
             retired: false,
@@ -328,11 +383,13 @@ impl WarmPoolAdministration for NativeWarmPools {
             binding: None,
             applied_revision: 0,
             error: None,
+            reconciliation_failure: None,
             lease: None,
             lease_until: mongodb::bson::DateTime::from_millis(0),
             reconcile_after: mongodb::bson::DateTime::from_millis(0),
+            operator_replicas: None,
         };
-        let target = replay(self.store.insert(target).await?, &body)?;
+        let target = replay(self.insert_target(target).await?, &body)?;
         Ok(target.view(None, true))
     }
 
@@ -349,13 +406,21 @@ impl WarmPoolAdministration for NativeWarmPools {
         {
             return Err(WarmPoolError::Invalid);
         }
-        if body.target_replicas > 0 {
-            let target = self.store.find(id).await?.ok_or(WarmPoolError::NotFound)?;
+        // Only a resize of the current machine plan is the operator's desired
+        // machine count; zeroing superseded capacity merely drains it.
+        let target = self.store.find(id).await?.ok_or(WarmPoolError::NotFound)?;
+        if self.default_holds.lane(target.machine) {
+            return Err(WarmPoolError::Conflict);
+        }
+        let operator_choice = if body.target_replicas > 0 {
             if !self.current_plan(&target)? {
                 return Err(WarmPoolError::Conflict);
             }
-        }
-        let target = self.store.resize(id, &body).await?;
+            target.machine
+        } else {
+            target.machine && matches!(self.current_plan(&target), Ok(true))
+        };
+        let target = self.store.resize(id, &body, operator_choice).await?;
         Ok(target.view(None, true))
     }
 }
@@ -371,6 +436,8 @@ fn default_target(plan: NativePoolConfiguration, requested: ConfigureWarmPoolBod
     PoolTarget {
         id: target_id(SYSTEM_ACTOR, &key),
         activated_at: None,
+        agent_plan_activated_at: None,
+        machine_plan_activated_at: None,
         machine: false,
         retiring: false,
         retired: false,
@@ -383,9 +450,11 @@ fn default_target(plan: NativePoolConfiguration, requested: ConfigureWarmPoolBod
         binding: None,
         applied_revision: 0,
         error: None,
+        reconciliation_failure: None,
         lease: None,
         lease_until: mongodb::bson::DateTime::from_millis(0),
         reconcile_after: mongodb::bson::DateTime::from_millis(0),
+        operator_replicas: None,
     }
 }
 
@@ -413,51 +482,7 @@ async fn reconcile_one(
     let Some(target) = store.claim().await? else {
         return Ok(false);
     };
-    reconcile_claimed(store, provider, target, false).await
-}
-
-async fn reconcile_claimed(
-    store: &dyn PoolTargetStore,
-    provider: &dyn layer3_adapter::agent_sandbox::NativePoolControl,
-    mut target: PoolTarget,
-    target_fencing: bool,
-) -> Result<bool, WarmPoolError> {
-    if target.retiring {
-        return Err(WarmPoolError::Conflict);
-    }
-    let result = async {
-        if target.binding.is_none() {
-            // Zero capacity until the original pool/template UIDs have durable acknowledgement.
-            let status = provider
-                .configure_planned(&target.plan, 0)
-                .await
-                .map_err(|_| WarmPoolError::Unavailable)?;
-            store.bind(&target, &status.binding).await?;
-            target.binding = Some(status.binding);
-        }
-        let binding = target.binding.as_ref().ok_or(WarmPoolError::Conflict)?;
-        if target_fencing {
-            provider
-                .resize_fenced(
-                    binding,
-                    &layer3_adapter::agent_sandbox::NativePoolTarget {
-                        target_id: target.id.clone(),
-                        revision: target.revision,
-                        replicas: target.target_replicas,
-                    },
-                )
-                .await
-        } else {
-            provider.resize(binding, target.target_replicas).await
-        }
-        .map_err(|_| WarmPoolError::Unavailable)?;
-        Ok::<(), WarmPoolError>(())
-    };
-    let success = matches!(
-        tokio::time::timeout(Duration::from_secs(30), result).await,
-        Ok(Ok(()))
-    );
-    store.finish(&target, success).await?;
-    telemetry::applied(&target, success);
-    Ok(true)
+    reconcile_claimed(store, provider, target, false)
+        .await
+        .map(|_| true)
 }

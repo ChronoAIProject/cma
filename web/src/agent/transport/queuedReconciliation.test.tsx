@@ -106,6 +106,31 @@ it.each(['queued', 'starting'] as const)(
   },
 );
 
+it('keeps review visible for an admitted command and stops automatic status reads', async () => {
+  const h = reconciliationHarness();
+  h.setRows([1]);
+  const hook = renderHook(() => useQueuedInputs(h.session, true, false, '0', identity));
+  await advance();
+  h.setRows([]);
+  h.command.mockImplementation(async (id) =>
+    json({ ...status(id, 'starting'), review_required: true }),
+  );
+  await advance(4000);
+  const queue = hook.result.current;
+  expect(queue.outcomes[0]).toMatchObject({ kind: 'review', terminal: false });
+  const conversation: ConversationState = {
+    ...empty,
+    messages: [
+      { id: 'event', commandId: 'cmd_1', role: 'user', content: 'Message 1', status: 'complete' },
+    ],
+  };
+  expect(queuePresentation(conversation, [], queue).outcomes[0]?.kind).toBe('review');
+  await advance(60000);
+  expect(h.command).toHaveBeenCalledTimes(1);
+  expect(h.fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
+  hook.unmount();
+});
+
 it('retains and fairly drains restored history beyond the batch bound, with at most two command reads in flight', async () => {
   const h = reconciliationHarness();
   h.journal.queuedInputs.remember(Array.from({ length: 25 }, (_, i) => `cmd_${i + 1}`));

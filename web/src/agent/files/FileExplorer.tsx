@@ -1,50 +1,65 @@
-import { useFileNavigation } from './useFileNavigation';
+import { useFileNavigation, type FileNavigationMemory } from './useFileNavigation';
 import { FileRoots } from './FilePaths';
 import { absoluteFilePath } from './filePath';
-import { homeFilePath } from '../fileChanges';
+import { homeFilePath, type FileChange } from '../fileChanges';
 import { ChangedFiles } from './ChangedFiles';
-import type { FileChange } from '../fileChanges';
+import { saveAgentDownload } from '../saveDelivery';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AgentFileError,
-  MAX_FILE_BYTES,
   PREVIEW_BYTES,
   fileBase64,
   type AgentFileContent,
   type AgentFileEntry,
+  type AgentFileError,
   type AgentFilesClient,
 } from '../../api/agentFiles';
-import { Alert } from '../../ui/Alert';
-import { Button } from '../../ui/Button';
-import { FileCreateForm } from './FileCreateForm';
-import { FileExplorerFrame, FileLocation } from './FileExplorerFrame';
+import { useFileAccessState } from './fileAccessState';
+import { FileCreateForm, fileNameIssue } from './FileCreateForm';
+import {
+  FileExplorerAlerts,
+  FileExplorerFrame,
+  FileLocation,
+  UploadRecoveryAlert,
+} from './FileExplorerFrame';
 import { FileToolbar } from './FileToolbar';
 import { FileRail } from './FileRail';
-import { FilePreview, textContent } from './FilePreview';
+import { canPreviewFile, FilePreview, imageType, textContent } from './FilePreview';
+import { ImagePreview } from './ImagePreview';
+import { useDownloadInterruption } from './useDownloadInterruption';
+import { useInitialFileListing } from './useInitialFileListing';
+import { useFileUpload } from './useFileUpload';
 import './AgentFiles.css';
 
 export function FileExplorer({
   client,
   agentId,
+  viewerId,
   readOnly,
   onClose,
   onAccessChanged,
+  beginDownload,
   panel = false,
   embedded = false,
   active = true,
+  preserveListing = false,
   initialDirectory: suppliedDirectory,
+  navigationMemory,
   changes,
 }: {
   readonly initialDirectory?: string;
+  readonly navigationMemory?: FileNavigationMemory;
   readonly changes?: ReadonlyMap<string, FileChange>;
   readonly panel?: boolean;
   readonly embedded?: boolean;
   readonly active?: boolean;
+  readonly preserveListing?: boolean;
   readonly client: AgentFilesClient;
   readonly agentId: string;
+  readonly viewerId?: string;
   readonly readOnly: boolean;
   readonly onClose: () => void;
-  readonly onAccessChanged?: () => void;
+  readonly onAccessChanged?: (downloadMessage?: string) => void;
+  readonly beginDownload?: () => (message: string) => void;
 }) {
   const knownDirectory =
     suppliedDirectory === undefined
@@ -54,18 +69,21 @@ export function FileExplorer({
   const [directories, setDirectories] = useState<ReadonlyMap<string, readonly AgentFileEntry[]>>(
     new Map(),
   );
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  const [loading, setLoading] = useState<ReadonlySet<string>>(new Set([initialDirectory]));
+  const [loading, setLoading] = useState<ReadonlySet<string>>(
+    new Set([navigationMemory?.read() ?? initialDirectory]),
+  );
   const [hidden, setHidden] = useState(false);
-  const { initialRoot, rootPath, directory, setRootPath, setDirectory, touch } =
-    useFileNavigation(initialDirectory);
+  const { initialRoot, rootPath, directory, expanded, navigate, setDirectory, touch } =
+    useFileNavigation(initialDirectory, navigationMemory);
   const [selected, setSelected] = useState<AgentFileEntry>();
   const [content, setContent] = useState<AgentFileContent>();
+  const [largeImage, setLargeImage] = useState<Blob>();
+  const [imageView, setImageView] = useState<'inline' | 'expanded' | 'returned'>('inline');
   const [draft, setDraft] = useState<string>();
   const [reading, setReading] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [denied, setDenied] = useState(false);
-  const [error, setError] = useState<string>();
+  const [downloading, setDownloading] = useState(false);
+  const { recovery, dismissRecovery, upload } = useFileUpload(client, agentId, viewerId);
   const [notice, setNotice] = useState<string>();
   const [create, setCreate] = useState<'file' | 'directory'>();
   const [name, setName] = useState('');
@@ -74,49 +92,74 @@ export function FileExplorer({
     action: (currentFile?: AgentFileEntry) => void;
   }>();
   const lifetime = useRef<AbortController | undefined>(undefined);
+  const listingRequest = useRef<AbortController | undefined>(undefined);
   const readRequest = useRef<AbortController | undefined>(undefined);
   const mutation = useRef(false);
-  const dirty = draft !== undefined && content !== undefined && draft !== textContent(content);
-  const blocked = readOnly || denied;
-
-  const failure = useCallback(
-    (cause: unknown) => {
-      if (lifetime.current?.signal.aborted) return;
-      setError(
-        cause instanceof AgentFileError && cause.code === 'file_runtime_unsupported'
-          ? 'File browsing requires the latest Sandbox runtime. The owner can update it from Sandbox details when the Agent is idle.'
-          : cause instanceof Error
-            ? cause.message
-            : 'Files could not be accessed. Try again.',
-      );
-      if (
-        cause instanceof AgentFileError &&
-        ([401, 403].includes(cause.status) || cause.code === 'resource_not_found')
-      ) {
-        lifetime.current?.abort();
-        readRequest.current?.abort();
-        setDenied(true);
-        setLoading(new Set());
-        setReading(false);
-        setBusy(false);
-        setDirectories(new Map());
-        setContent(undefined);
-        setDraft(undefined);
-        setSelected(undefined);
-        onAccessChanged?.();
-      }
+  const dismissInteractive = useCallback(() => {
+    setCreate(undefined);
+    setName('');
+    setConfirm(undefined);
+  }, []);
+  const clearSelection = useCallback(() => {
+    setSelected(undefined);
+    setContent(undefined);
+    setLargeImage(undefined);
+    setImageView('inline');
+    setDraft(undefined);
+  }, []);
+  const handleDenied = useCallback(
+    (cause: AgentFileError, download: boolean) => {
+      lifetime.current?.abort();
+      listingRequest.current?.abort();
+      readRequest.current?.abort();
+      dismissInteractive();
+      setLoading(new Set());
+      setReading(false);
+      setBusy(false);
+      setDirectories(new Map());
+      clearSelection();
+      if (download) onAccessChanged?.(cause.message);
+      else onAccessChanged?.();
     },
-    [onAccessChanged],
+    [clearSelection, dismissInteractive, onAccessChanged],
   );
+  const {
+    denied,
+    error,
+    blockReason,
+    blocked,
+    setError,
+    markRuntimeReady,
+    markListingSuccess,
+    markListingFailure,
+    failure,
+  } = useFileAccessState({
+    readOnly,
+    onDenied: handleDenied,
+    onRuntimeUnavailable: dismissInteractive,
+  });
+  const beginInterruptionNotice = useDownloadInterruption(setError, beginDownload);
+  const dirty = draft !== undefined && content !== undefined && draft !== textContent(content);
+  const imageMime = selected && imageType(selected.name);
+  const imageSource =
+    largeImage ??
+    (imageMime && content ? `data:${imageMime};base64,${content.content_base64}` : undefined);
+  const closeImage = () => setImageView('returned');
+
   const load = useCallback(
     async (path: string, signal: AbortSignal) => {
-      if (signal.aborted) return;
+      if (signal.aborted) return false;
       setLoading((value) => new Set([...value, path]));
       try {
         const entries = await client.list(agentId, path, { signal });
-        if (!signal.aborted) setDirectories((value) => new Map(value).set(path, entries));
+        if (!signal.aborted) {
+          setDirectories((value) => new Map(value).set(path, entries));
+          markListingSuccess(path);
+        }
+        return !signal.aborted;
       } catch (cause) {
-        if (!signal.aborted) failure(cause);
+        if (!signal.aborted) markListingFailure(path, cause);
+        return false;
       } finally {
         if (!signal.aborted)
           setLoading((value) => {
@@ -126,26 +169,32 @@ export function FileExplorer({
           });
       }
     },
-    [agentId, client, failure],
+    [agentId, client, markListingFailure, markListingSuccess],
+  );
+  useInitialFileListing(
+    active,
+    preserveListing,
+    initialRoot,
+    navigationMemory,
+    load,
+    listingRequest,
   );
   useEffect(() => {
     if (!active) return;
     const request = new AbortController();
     lifetime.current = request;
-    queueMicrotask(() => {
-      if (!request.signal.aborted) void load(initialRoot, request.signal);
-    });
     return () => {
       request.abort();
       readRequest.current?.abort();
     };
-  }, [load, active, initialRoot]);
+  }, [load, active, initialRoot, navigationMemory]);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(undefined), 4000);
     return () => clearTimeout(timer);
   }, [notice]);
-
+  const navigateDirectory = (path: string, root = false) =>
+    navigate(path, root, lifetime.current?.signal, directories.has(path), load);
   const guardDraft = (action: () => void) => {
     if (mutation.current) return;
     touch();
@@ -157,20 +206,29 @@ export function FileExplorer({
     readRequest.current?.abort();
     const request = new AbortController();
     readRequest.current = request;
+    clearSelection();
     setSelected(file);
-    setContent(undefined);
-    setDraft(undefined);
     setError(undefined);
-    if (file.size_bytes > PREVIEW_BYTES) {
+    if (!canPreviewFile(file)) {
       setReading(false);
       return;
     }
     setReading(true);
     try {
+      const mime = imageType(file.name);
+      if (mime && file.size_bytes > PREVIEW_BYTES) {
+        const blob = await client.download(agentId, file.path, { signal: request.signal });
+        if (!request.signal.aborted) {
+          markRuntimeReady();
+          setLargeImage(blob.slice(0, blob.size, mime));
+        }
+        return;
+      }
       const value = await client.read(agentId, file.path, { signal: request.signal });
       if (!request.signal.aborted) {
+        markRuntimeReady();
         setContent(value);
-        setDraft(textContent(value));
+        if (!mime) setDraft(textContent(value));
       }
     } catch (cause) {
       if (!request.signal.aborted) failure(cause);
@@ -178,7 +236,7 @@ export function FileExplorer({
       if (!request.signal.aborted) setReading(false);
     }
   };
-  const run = async (action: (signal: AbortSignal) => Promise<void>) => {
+  const run = async (action: (signal: AbortSignal) => Promise<void>, download = false) => {
     const signal = lifetime.current?.signal;
     if (!active || mutation.current || !signal || signal.aborted || denied) return;
     mutation.current = true;
@@ -187,14 +245,11 @@ export function FileExplorer({
     try {
       await action(signal);
     } catch (cause) {
-      if (!signal.aborted) failure(cause);
+      if (!signal.aborted) failure(cause, download);
     } finally {
       mutation.current = false;
       setBusy(false);
     }
-  };
-  const refresh = async (path: string, signal: AbortSignal) => {
-    await load(path, signal);
   };
   const save = () => {
     if (blocked || !selected || !content || draft === undefined || !dirty) return;
@@ -218,24 +273,26 @@ export function FileExplorer({
         content_base64: encoded,
       });
       setNotice('File saved.');
-      await refresh(pending.file.path.split('/').slice(0, -1).join('/'), signal);
+      await load(pending.file.path.split('/').slice(0, -1).join('/'), signal);
     });
   };
   const download = () => {
     if (!selected) return;
     const file = selected;
     void run(async (signal) => {
-      const blob = await client.download(agentId, file.path, { signal });
-      if (signal.aborted) return;
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = file.name;
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    });
+      const finishInterruption = beginInterruptionNotice(signal);
+      setDownloading(true);
+      setNotice(undefined);
+      try {
+        const blob = await client.download(agentId, file.path, { signal });
+        signal.throwIfAborted();
+        markRuntimeReady();
+        saveAgentDownload(blob, file.name);
+      } finally {
+        finishInterruption();
+        setDownloading(false);
+      }
+    }, true);
   };
   const remove = (path: string, folder: boolean) => {
     if (blocked) return;
@@ -250,37 +307,27 @@ export function FileExplorer({
           if (signal.aborted) return;
           if (clearsSelection) {
             readRequest.current?.abort();
-            setSelected(undefined);
-            setContent(undefined);
-            setDraft(undefined);
+            clearSelection();
           }
           const parent = path.split('/').slice(0, -1).join('/');
           if (folder) {
             setDirectory(parent);
             setDirectories(
               (current) =>
-                new Map(
-                  [...current].filter(([key]) => key !== path && !key.startsWith(`${path}/`)),
-                ),
+                new Map([...current].filter(([k]) => k !== path && !k.startsWith(`${path}/`))),
             );
           }
           setNotice('Deleted.');
-          await refresh(parent, signal);
+          await load(parent, signal);
         });
       },
     });
   };
   const createFile = () => {
-    if (
-      blocked ||
-      !create ||
-      !name.trim() ||
-      /[/\\]/.test(name) ||
-      [...name].some((character) => character.charCodeAt(0) < 32) ||
-      name === '.' ||
-      name === '..'
-    ) {
-      setError('Enter a file or folder name without path separators.');
+    if (blocked || !create) return;
+    const issue = fileNameIssue(name);
+    if (issue) {
+      setError(issue);
       return;
     }
     const path = (directory ? `${directory}/` : '') + name;
@@ -290,7 +337,7 @@ export function FileExplorer({
       if (signal.aborted) return;
       setCreate(undefined);
       setName('');
-      await refresh(directory, signal);
+      await load(directory, signal);
       if (signal.aborted) return;
       if (!folder)
         await openFile({ path, name, kind: 'file', hidden: name.startsWith('.'), size_bytes: 0 });
@@ -301,30 +348,12 @@ export function FileExplorer({
     if (blocked || !files.length) return;
     touch();
     void run(async (signal) => {
-      for (const file of files) {
-        if (signal.aborted) return;
-        if (file.size > MAX_FILE_BYTES) throw new Error(`${file.name} must be 32 MiB or smaller.`);
-        if (
-          /[/\\]/.test(file.name) ||
-          [...file.name].some((character) => character.charCodeAt(0) < 32)
-        )
-          throw new Error('The filename is invalid.');
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        await client.write(
-          agentId,
-          {
-            path: (directory ? `${directory}/` : '') + file.name,
-            content_base64: fileBase64(bytes),
-          },
-          { signal },
-        );
-        await refresh(directory, signal);
-      }
+      await upload(files, directory, signal, () => load(directory, signal));
+      await load(directory, signal);
       if (!signal.aborted)
         setNotice(`${files.length} file${files.length === 1 ? '' : 's'} uploaded.`);
     });
   };
-
   if (!active) return <p role="status">Checking file access. Your unsaved changes are kept.</p>;
   return (
     <FileExplorerFrame
@@ -332,6 +361,22 @@ export function FileExplorer({
       embedded={embedded}
       busy={busy}
       onClose={() => guardDraft(onClose)}
+      expanded={
+        imageView === 'expanded' && selected && imageSource
+          ? {
+              title: selected.name,
+              content: (
+                <ImagePreview
+                  expanded
+                  name={selected.name}
+                  source={imageSource}
+                  onToggle={closeImage}
+                />
+              ),
+              onClose: closeImage,
+            }
+          : undefined
+      }
     >
       <FileRoots directory={knownDirectory} />
       <ChangedFiles
@@ -348,11 +393,11 @@ export function FileExplorer({
         hidden={hidden}
         onHidden={setHidden}
         busy={busy}
-        blocked={blocked}
+        blockReason={blockReason}
         denied={denied}
         onRefresh={() => {
           const signal = lifetime.current?.signal;
-          if (signal) void refresh(directory, signal);
+          if (signal) void load(directory, signal);
         }}
         onCreate={(kind) =>
           guardDraft(() => {
@@ -362,56 +407,29 @@ export function FileExplorer({
         }
         onUpload={uploadFiles}
       />
-      {error ? (
-        <Alert
-          tone="error"
-          actions={
-            <Button size="sm" onClick={() => setError(undefined)}>
-              Dismiss
-            </Button>
+      <FileExplorerAlerts
+        error={error}
+        notice={notice}
+        downloading={downloading}
+        confirm={confirm?.text}
+        onDismissError={() => setError(undefined)}
+        onDismissNotice={() => setNotice(undefined)}
+        onCancel={() => setConfirm(undefined)}
+        onConfirm={() => {
+          setConfirm(undefined);
+          confirm?.action(selected);
+        }}
+      />
+      {recovery && !busy && !blocked ? (
+        <UploadRecoveryAlert
+          directory={recovery.directory}
+          onCheck={() =>
+            void run((signal) => navigate(recovery.directory, true, signal, false, load))
           }
-        >
-          {error}
-        </Alert>
+          onDismiss={() => dismissRecovery(recovery.id)}
+        />
       ) : null}
-      {notice ? (
-        <Alert
-          tone="success"
-          actions={
-            <Button size="sm" onClick={() => setNotice(undefined)}>
-              Dismiss
-            </Button>
-          }
-        >
-          {notice}
-        </Alert>
-      ) : null}
-      {confirm ? (
-        <Alert
-          tone="warning"
-          actions={
-            <>
-              <Button size="sm" onClick={() => setConfirm(undefined)}>
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                variant="danger"
-                onClick={() => {
-                  const action = confirm.action;
-                  setConfirm(undefined);
-                  action(selected);
-                }}
-              >
-                Confirm
-              </Button>
-            </>
-          }
-        >
-          {confirm.text}
-        </Alert>
-      ) : null}
-      {create ? (
+      {create && !blocked ? (
         <FileCreateForm
           kind={create}
           name={name}
@@ -442,22 +460,9 @@ export function FileExplorer({
           hidden={hidden}
           selected={selected?.path}
           disabled={busy || denied}
-          onRoot={() => {
-            setRootPath('');
-            if (lifetime.current && !directories.has('')) void load('', lifetime.current.signal);
-          }}
+          onRoot={() => void navigateDirectory('', true)}
           onFile={(file) => guardDraft(() => void openFile(file))}
-          onDirectory={(path) => {
-            setDirectory(path);
-            setExpanded((value) => {
-              const next = new Set(value);
-              if (next.has(path)) next.delete(path);
-              else next.add(path);
-              return next;
-            });
-            const signal = lifetime.current?.signal;
-            if (!directories.has(path) && signal) void load(path, signal);
-          }}
+          onDirectory={(path) => void navigateDirectory(path)}
         />
         <FilePreview
           file={selected}
@@ -466,6 +471,9 @@ export function FileExplorer({
           loading={reading}
           busy={busy}
           readOnly={blocked}
+          imageSource={imageSource}
+          focusExpandImage={!panel && imageView === 'returned'}
+          onExpandImage={() => setImageView('expanded')}
           onDraft={setDraft}
           onSave={save}
           onReload={() => {

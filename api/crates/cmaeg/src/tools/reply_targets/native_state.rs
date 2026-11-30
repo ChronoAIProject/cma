@@ -9,14 +9,14 @@ use crate::{
 use cmaeg_core::seal::MasterKeyRing;
 use std::{sync::Arc, time::Duration};
 
-pub(super) fn state(
+pub(crate) fn state(
     records: RecordClient,
     keys: Arc<MasterKeyRing>,
     provider: &HttpServer,
 ) -> ToolsState {
     let (delivery, _) = tokio::sync::mpsc::channel(16);
     ToolsState {
-        commonmark_relay_enabled: false,
+        commonmark_relay: Default::default(),
         discord_thread_history: None,
         telegram_topics: None,
         discord_threads: None,

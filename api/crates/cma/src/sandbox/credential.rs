@@ -14,12 +14,18 @@ pub(crate) use issuance::{
 };
 pub(crate) mod owner_tokens;
 mod provided;
+mod retirement_reauthorization;
+mod retirement_settlement;
 pub(crate) use contracts::*;
+pub(super) use retirement_reauthorization::retain_strongest_refusal;
 
 pub(crate) struct ManagedSandboxCredentials {
     issuer: Arc<KeyIssuer>,
     tokens: Arc<dyn OwnerTokenSource>,
     custody: Arc<dyn SandboxCredentialCustody>,
+    exact_connections: Option<Arc<crate::trigger::CmaServiceConnectionBroker>>,
+    retirement_receipts_enabled: bool,
+    retirement_reauthorization_enabled: bool,
 }
 
 impl ManagedSandboxCredentials {
@@ -32,7 +38,20 @@ impl ManagedSandboxCredentials {
             issuer,
             tokens,
             custody,
+            exact_connections: None,
+            retirement_receipts_enabled: false,
+            retirement_reauthorization_enabled: false,
         })
+    }
+
+    pub(crate) fn with_exact_connections(
+        mut self: Arc<Self>,
+        broker: Arc<crate::trigger::CmaServiceConnectionBroker>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("credential controller is configured before use")
+            .exact_connections = Some(broker);
+        self
     }
 
     async fn owner_token(&self, sandbox: &Sandbox) -> Result<SecretValue, CredentialError> {
@@ -70,23 +89,42 @@ impl ManagedSandboxCredentials {
             }
             return Ok(());
         }
-        let token = self.owner_token(sandbox).await?;
+        let recovery = sandbox.work.retirement_credential_recovery.is_some()
+            || self.uses_retirement_reauthorization(sandbox);
+        let token = if recovery {
+            None
+        } else {
+            Some(self.owner_token(sandbox).await?)
+        };
+        let mut failure = None;
         for revocation in revocations {
-            self.issuer
-                .revoke(&revocation.provider_key_id, token.expose())
+            if let Some(token) = &token {
+                self.issuer
+                    .revoke(&revocation.provider_key_id, token.expose())
+                    .await
+                    .map_err(classify_issuer)?;
+            } else if let Err(error) = self
+                .revoke_managed_key(sandbox, &revocation.provider_key_id)
                 .await
-                .map_err(classify_issuer)?;
+            {
+                retain_strongest_refusal(&mut failure, error);
+                continue;
+            }
             self.custody
                 .delete_revocation(&sandbox.id, &revocation.provider_key_id)
                 .await
                 .map_err(custody_error)?;
         }
-        Ok(())
+        failure.map_or(Ok(()), Err)
     }
 }
 
 #[async_trait::async_trait]
 impl SandboxCredentialController for ManagedSandboxCredentials {
+    fn uses_retirement_reauthorization(&self, sandbox: &Sandbox) -> bool {
+        self.retirement_reauthorization_enabled && sandbox.allows_retirement_credential_recovery()
+    }
+
     async fn issue(
         &self,
         sandbox: &Sandbox,
@@ -98,6 +136,17 @@ impl SandboxCredentialController for ManagedSandboxCredentials {
         {
             return Err(CredentialError::Security(
                 "credential generation does not cover the current service access".into(),
+            ));
+        }
+        if sandbox
+            .credential
+            .service_scope
+            .as_ref()
+            .is_some_and(|scope| scope.connection.is_some())
+            && self.exact_connections.is_none()
+        {
+            return Err(CredentialError::Unavailable(
+                "selected connection issuance is unavailable".into(),
             ));
         }
         if sandbox.work.authority_protocol.is_some()
@@ -159,11 +208,14 @@ impl SandboxCredentialController for ManagedSandboxCredentials {
         if !sandbox.credential.source.is_managed() {
             return Ok(());
         }
-        let token = self.owner_token(sandbox).await?;
-        self.issuer
-            .revoke(provider_key_id, token.expose())
-            .await
-            .map_err(classify_issuer)
+        self.revoke_managed_key(sandbox, provider_key_id).await
+    }
+
+    async fn retirement_authority_version(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Option<layer2_core::sandbox::RetirementAuthorityVersion>, CredentialError> {
+        self.retirement_owner_version(sandbox).await
     }
 
     async fn settle_revocations(&self, sandbox: &Sandbox) -> Result<(), CredentialError> {
@@ -182,7 +234,7 @@ impl SandboxCredentialController for ManagedSandboxCredentials {
                 ));
             }
             if intent.state == IssuanceState::Unknown {
-                return Err(CredentialError::Uncertain);
+                self.settle_unknown_retirement(sandbox, &intent).await?;
             }
         }
         self.settle_queued(sandbox).await
@@ -197,6 +249,7 @@ fn owned_material(
         && material.sandbox_id == sandbox.id
         && material.source == sandbox.credential.source
         && material.matches_source()
+        && material.matches_connection(sandbox)
     {
         Ok(material)
     } else {

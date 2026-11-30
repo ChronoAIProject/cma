@@ -6,6 +6,7 @@ import {
   TransportError,
   ValidationError,
   errorFromResponse,
+  type TaskAcceptanceIntent,
   type V2ResponseEvent,
 } from '../index.js';
 import {
@@ -22,6 +23,65 @@ import {
 } from './responses-v2-fixtures.js';
 
 describe('Responses v2 durable streams', () => {
+  const declaration = {
+    version: 1,
+    action: {
+      type: 'declare',
+      requirements: [
+        { id: 'plan', required: true, evidence: { kind: 'plan_step', title: 'Write report' } },
+        {
+          id: 'output',
+          required: true,
+          evidence: {
+            kind: 'deliverable',
+            resource: { kind: 'live_file', path: 'out/report.csv' },
+          },
+        },
+      ],
+    },
+  } as const satisfies TaskAcceptanceIntent;
+  const retry = {
+    version: 1,
+    action: { type: 'retry', task_id: 'cmd_original', after_turn_sequence: 3 },
+  } as const satisfies TaskAcceptanceIntent;
+
+  it.each([declaration, retry])(
+    'sends the exact versioned task action through the SDK',
+    async (task) => {
+      const t = harness();
+      t.fetch.mockResolvedValueOnce(sse());
+      const body = { input: 'Write the report', stream: true, task_acceptance: task } as const;
+      const options = { onEvent: t.onEvent, idempotencyKey: 'contract-key' };
+      await expect(t.client.responsesV2.createForAgent(agentId, body, options)).resolves.toEqual(
+        completed,
+      );
+      expect(t.fetch).toHaveBeenCalledOnce();
+      const [url, init] = t.fetch.mock.calls[0]!;
+      expect(String(url)).toBe(`https://cma.example/api/v2/agents/${agentId}/responses`);
+      expect(new Headers(init?.headers).get('idempotency-key')).toBe('contract-key');
+      expect(JSON.parse(String(init?.body))).toEqual(body);
+    },
+  );
+
+  it.each([
+    { task_acceptance: { ...declaration, version: 2 } },
+    { task_acceptance: { ...declaration, action: { ...declaration.action, requirements: [] } } },
+    { task_acceptance: { ...retry, action: { ...retry.action, after_turn_sequence: 0 } } },
+    { task_acceptance: { ...retry, action: { ...retry.action, future_field: true } } },
+    { task_acceptance: declaration, future_field: true },
+  ])('rejects invalid task requests before calling the transport', async (fields) => {
+    const t = harness();
+    const body = {
+      input: 'Write the report',
+      stream: true,
+      ...fields,
+    } as unknown as typeof request;
+    await expect(
+      t.client.responsesV2.createForAgent(agentId, body, { onEvent: t.onEvent }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(t.fetch).not.toHaveBeenCalled();
+  });
+
   it('retains the receipt before any frame and sends the same stable key through both aliases', async () => {
     const t = harness();
     const order: string[] = [];
@@ -79,27 +139,41 @@ describe('Responses v2 durable streams', () => {
     );
     expect(await t.client.responsesV2.create(request, { onEvent: t.onEvent })).toEqual(completed);
   });
-  it('keeps an admitted receipt on premature EOF and resumes explicitly without another POST', async () => {
+  it('recovers premature EOF from the acknowledged cursor with one POST', async () => {
     const t = harness();
     const receipt = vi.fn();
+    const recovery = vi.fn();
     t.fetch
-      .mockResolvedValueOnce(sse(wire(events().slice(0, 5))))
+      .mockResolvedValueOnce(sse(wire(events().slice(0, 5)), { 'x-request-id': 'post-read' }))
       .mockResolvedValueOnce(sse(wire(events().slice(5))));
     await expect(
       t.client.responsesV2.create(request, {
         idempotencyKey: 'retained-key',
         onReceipt: receipt,
+        onRecovery: recovery,
         onEvent: t.onEvent,
       }),
-    ).rejects.toBeInstanceOf(TransportError);
-    expect(receipt).toHaveBeenCalledWith({ responseId, commandId: 'cmd_opaque' });
-    await t.client.responsesV2.replay(responseId, { startingAfter: 4, onEvent: t.onEvent });
+    ).resolves.toEqual(completed);
+    expect(receipt).toHaveBeenCalledExactlyOnceWith({ responseId, commandId: 'cmd_opaque' });
+    expect(recovery).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        initiatingRequestId: 'post-read',
+        interruptedRequestId: 'post-read',
+        startingAfter: 4,
+        attempt: 1,
+        reason: 'premature_eof',
+      }),
+    );
     expect(t.fetch.mock.calls.map(([, init]) => init!.method)).toEqual(['POST', 'GET']);
+    expect(String(t.fetch.mock.calls[1]![0])).toContain(
+      `/responses/${responseId}/events?starting_after=4`,
+    );
+    expect(new Headers(t.fetch.mock.calls[1]![1]!.headers).has('idempotency-key')).toBe(false);
     expect(t.onEvent.mock.calls.map(([event]) => event.sequence_number)).toEqual([
       0, 1, 2, 3, 4, 5, 6, 7, 8,
     ]);
   });
-  it('reports a connection error without converting it into durable failure', async () => {
+  it('resumes after an in-band observation error without acknowledging it as durable', async () => {
     const t = harness();
     const error = {
       type: 'error',
@@ -108,14 +182,39 @@ describe('Responses v2 durable streams', () => {
       message: 'Reconnect',
       param: null,
     };
-    t.fetch.mockResolvedValueOnce(sse(wire([events()[0]!, error])));
+    const recovery = vi.fn();
+    t.fetch
+      .mockResolvedValueOnce(
+        sse(wire([events()[0]!, error]), { 'x-request-id': 'observation-read' }),
+      )
+      .mockResolvedValueOnce(sse(wire(events().slice(1))));
     await expect(
-      t.client.responsesV2.create(request, { onEvent: t.onEvent }),
+      t.client.responsesV2.create(request, { onEvent: t.onEvent, onRecovery: recovery }),
+    ).resolves.toEqual(completed);
+    expect(t.onEvent.mock.calls.map(([event]) => event)).toEqual(events());
+    expect(recovery).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        reason: 'observation_error',
+        startingAfter: 0,
+        initiatingRequestId: 'observation-read',
+      }),
+    );
+    expect(t.fetch.mock.calls.map(([, init]) => init!.method)).toEqual(['POST', 'GET']);
+  });
+  it('preserves explicit replay connection errors', async () => {
+    const t = harness();
+    const error = {
+      type: 'error',
+      sequence_number: 1,
+      code: 'response_observation_unavailable',
+      message: 'Reconnect',
+      param: null,
+    };
+    t.fetch.mockResolvedValueOnce(sse(wire([error])));
+    await expect(
+      t.client.responsesV2.replay(responseId, { startingAfter: 0, onEvent: t.onEvent }),
     ).rejects.toBeInstanceOf(TransportError);
-    expect(t.onEvent.mock.calls.map(([event]) => event.type)).toEqual([
-      'response.created',
-      'error',
-    ]);
+    expect(t.onEvent.mock.calls.map(([event]) => event.type)).toEqual(['error']);
     expect(t.fetch).toHaveBeenCalledOnce();
   });
   it.each([

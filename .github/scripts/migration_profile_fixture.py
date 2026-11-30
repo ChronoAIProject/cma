@@ -8,6 +8,7 @@ migration matrix. No raw Mongo document writes or credential access occur in
 this fixture; the ephemeral browser cookie stays in the private run directory
 with mode 0600 and is removed by the runner's cleanup.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -27,6 +28,33 @@ COLLECTIONS = PROFILE_COLLECTIONS + AUTH_COLLECTIONS
 CREATE_INTERVAL_SECONDS = 6.25
 
 
+def retained_activity(row):
+    record = dict(row)
+    if 'actor_reference' in record:
+        actor = record.get('actor')
+        reference = record.pop('actor_reference')
+        if not isinstance(actor, str) or reference != 'actor-' + hashlib.sha256(
+                b'cma:operator-activity:actor:v1\0' + actor.encode()).hexdigest()[:16]:
+            raise RuntimeError('platform settings activity changed across image switch')
+    return record
+
+
+def usage_snapshot(value, page=False):
+    """Exclude only the observation clocks projected by SandboxUsageView.
+
+    Persisted timestamps, allocation, identity and totals still compare exactly.
+    Raw HTTP receipts retain the clocks for separate timing inspection.
+    """
+    if not isinstance(value, dict) or type(value.get('as_of')) is not int or value['as_of'] < 0:
+        raise RuntimeError('invalid usage observation timestamp')
+    result = {key: field for key, field in value.items() if key != 'as_of'}
+    if page:
+        if not isinstance(value.get('items'), list):
+            raise RuntimeError('invalid usage page')
+        result['items'] = [usage_snapshot(row) for row in value['items']]
+    return result
+
+
 class RateLimited(RuntimeError):
     """An explicit rate-limit failure for disposable fixture traffic."""
 
@@ -36,6 +64,8 @@ class RateLimited(RuntimeError):
 
 
 class Fixture:
+    browser_type = BrowserFixture
+
     def __init__(self, base, output):
         if urlsplit(base).hostname != '127.0.0.1':
             raise ValueError('fixture requires a local API port-forward')
@@ -50,7 +80,7 @@ class Fixture:
         identity = os.environ.get('MATRIX_IDENTITY_URL', '')
         self.browser = None
         if identity:
-            self.browser = BrowserFixture(base, identity, os.environ['MATRIX_AUTH_STATE_FILE'])
+            self.browser = self.browser_type(base, identity, os.environ['MATRIX_AUTH_STATE_FILE'])
             self.cookies = self.browser.start(self.stage)
 
     def request(self, method, route, body=None, key=None, status=200, bearer=None,
@@ -227,10 +257,10 @@ class Fixture:
         usage_page = self.request('GET', '/api/v1/usage/sandboxes')
         admin_page = self.admin_request('GET', '/api/v1/admin/usage/sandboxes')
         usage = {
-            'owner': {key: value for key, value in owner_usage.items() if key != 'as_of'},
-            'admin': {key: value for key, value in admin_usage.items() if key != 'as_of'},
-            'owner_page': {key: value for key, value in usage_page.items() if key != 'as_of'},
-            'admin_page': {key: value for key, value in admin_page.items() if key != 'as_of'},
+            'owner': usage_snapshot(owner_usage),
+            'admin': usage_snapshot(admin_usage),
+            'owner_page': usage_snapshot(usage_page, page=True),
+            'admin_page': usage_snapshot(admin_page, page=True),
         }
         if stage in ('old-write', 'new-write'):
             before = self.admin_request('GET', '/api/v1/admin/settings')
@@ -270,15 +300,16 @@ class Fixture:
                         if item.get('action') == 'configure'
                         and item.get('target') == {'kind': 'resource', 'id': 'platform_settings'}]
             activity.sort(key=lambda item: item['id'])
-            if activity != sorted(expected['activity'], key=lambda item: item['id']):
+            if [retained_activity(row) for row in activity] != [
+                    retained_activity(row) for row in sorted(expected['activity'], key=lambda item: item['id'])]:
                 raise RuntimeError('platform settings activity changed across image switch')
         return {'settings': settings, 'usage': usage, 'activity': activity}
 
 
-def main(extension=None):
+def main(extension=None, fixture_type=Fixture):
     os.umask(0o077)
     stage = os.environ['MATRIX_STAGE']
-    fixture = Fixture(os.environ['MATRIX_API_URL'], Path.cwd())
+    fixture = fixture_type(os.environ['MATRIX_API_URL'], Path.cwd())
     try:
         rows = fixture.write(stage) if stage in ('old-write', 'new-write') else fixture.read(stage)
         extra = extension(fixture).exercise(stage, rows) if extension else None

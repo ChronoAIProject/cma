@@ -12,7 +12,7 @@ use crate::store::{
     trigger_first_messages,
 };
 use layer2_core::sandbox::{
-    agent_io::{AdmittedAgentCommand, AgentActor, CommandLedgerError},
+    agent_io::{AdmittedAgentCommand, CommandLedgerError},
     store::SandboxStoreError,
     AgentLogEntry, AgentLogKind, FirstMessageDelivery,
 };
@@ -33,7 +33,7 @@ pub(in crate::store) async fn project(
 ) -> Result<Option<Receipt>, TransactionLogError> {
     if !command.status.is_terminal()
         || command.work.dispatch.is_some()
-        || !matches!(command.receipt.envelope.actor, AgentActor::Trigger { .. })
+        || !command.receipt.envelope.is_first_message()
     {
         return Ok(None);
     }
@@ -66,6 +66,9 @@ pub(in crate::store) async fn project(
     if first.state != FirstMessageDelivery::Queued {
         return Ok(None);
     }
+    store
+        .fence_agent_effect(&current.id, scope.session())
+        .await?;
     let mut next = current.clone();
     next.conversation
         .first_message
@@ -100,6 +103,13 @@ pub(in crate::store) async fn project(
         fingerprint: publication::request_digest(command)?,
         appended_at: at.into(),
     };
+    let mut fields = agent_replacement_fields(&next)?;
+    crate::store::agent_conversation_store::carry_checkpoint_fields(
+        &row,
+        &current,
+        &next,
+        &mut fields,
+    )?;
     let recorded = Box::pin(writer_commit::publish_existing(
         store,
         scope,
@@ -113,7 +123,7 @@ pub(in crate::store) async fn project(
         },
         AggregateUpdate {
             filter: doc! {"_id":current.id.as_str(),"channel_history_seal":{"$exists":false}},
-            fields: agent_replacement_fields(&next)?,
+            fields,
         },
     ))
     .await?;

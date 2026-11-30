@@ -2,13 +2,15 @@ import { Fragment, useRef, useState } from 'react';
 import type { WarmPoolView } from '@cma/client';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
-import { Input } from '../ui/Input';
+import { Modal } from '../ui/Modal';
+import { ValidatedNumberInput } from './ValidatedNumberInput';
 import { TableActions, TableCell, TableNote } from '../ui/Table';
 import type { StatusTone } from '../vocabulary/status';
 import type { OperatorClient } from './client';
 import { operatorFailure, type OperatorFailure } from './failure';
 import { FailureNotice } from './records';
 import { validPoolNumber } from './WarmPoolFields';
+import { WarmPoolImage } from './WarmPoolImage';
 
 const STATUS = {
   pending: { label: 'Pending', tone: 'active' },
@@ -26,6 +28,7 @@ export function warmPoolColumns(previousRuntime: boolean) {
     { header: 'Status' },
     { header: 'Desired', align: 'end' as const },
     { header: 'Ready', align: 'end' as const },
+    { header: 'Provider target', align: 'end' as const },
     { header: 'Pending', align: 'end' as const },
     // A previous runtime is never prewarmed again, so it has no target to edit.
     ...(previousRuntime ? [] : [{ header: 'Target' }]),
@@ -44,12 +47,18 @@ export function WarmPoolRow({
   pool,
   previousRuntime = false,
   currentDefault = false,
+  defaultConfiguration = false,
+  matchingSize = false,
+  runtimeVersion,
   onChanged,
 }: {
   readonly client: OperatorClient;
   readonly pool: WarmPoolView;
   readonly previousRuntime?: boolean;
   readonly currentDefault?: boolean;
+  readonly defaultConfiguration?: boolean;
+  readonly matchingSize?: boolean;
+  readonly runtimeVersion?: string | undefined;
   readonly onChanged: (pool: WarmPoolView) => void;
 }) {
   const [target, setTarget] = useState(String(pool.target_replicas));
@@ -58,7 +67,13 @@ export function WarmPoolRow({
   const [review, setReview] = useState(false);
   const [failure, setFailure] = useState<OperatorFailure>();
   const [saved, setSaved] = useState(false);
+  const [disableRequested, setDisableRequested] = useState(false);
+  const disableConfirmation = useRef(false);
   const submitting = useRef(false);
+  const cancelDisable = () => {
+    disableConfirmation.current = false;
+    setDisableRequested(false);
+  };
   const needsReview = review || revision !== pool.revision;
   async function save(replicas: number) {
     if (submitting.current || needsReview || (previousRuntime && replicas !== 0)) return;
@@ -115,10 +130,14 @@ export function WarmPoolRow({
       <tr aria-label={`Warm pool ${label}`}>
         <TableCell>
           <span className="warm-pool-size">{label}</span>
-          {previousRuntime ? <code className="warm-pool-reference">{pool.image}</code> : null}
+          {previousRuntime ? <WarmPoolImage image={pool.image} version={runtimeVersion} /> : null}
           {currentDefault ? (
-            <span className="warm-pool-tag">Current default configuration</span>
+            <span className="warm-pool-tag">Used for new default-size Agents</span>
           ) : null}
+          {!currentDefault && defaultConfiguration ? (
+            <span className="warm-pool-tag">Default configuration</span>
+          ) : null}
+          {matchingSize ? <span className="warm-pool-tag">For matching size</span> : null}
           {pool.config_sha256 ? (
             <details className="warm-pool-config">
               <summary>Pool configuration</summary>
@@ -131,6 +150,7 @@ export function WarmPoolRow({
         </TableCell>
         <TableCell align="end">{pool.target_replicas}</TableCell>
         <TableCell align="end">{ready ?? 'Unknown'}</TableCell>
+        <TableCell align="end">{pool.provider_target_replicas ?? 'Unknown'}</TableCell>
         <TableCell align="end">{pending ?? 'Unknown'}</TableCell>
         {previousRuntime ? null : (
           <TableCell>
@@ -141,15 +161,14 @@ export function WarmPoolRow({
                 if (validPoolNumber(target)) void save(Number(target));
               }}
             >
-              <Input
+              <ValidatedNumberInput
                 aria-label="Ready Sandbox target"
-                type="number"
                 required
                 min={0}
                 max={1000}
                 step={1}
                 value={target}
-                disabled={busy || needsReview}
+                disabled={busy || needsReview || disableRequested}
                 onChange={(event) => {
                   setTarget(event.target.value);
                   setSaved(false);
@@ -161,6 +180,7 @@ export function WarmPoolRow({
                 disabled={
                   busy ||
                   needsReview ||
+                  disableRequested ||
                   !validPoolNumber(target) ||
                   Number(target) === pool.target_replicas
                 }
@@ -173,8 +193,11 @@ export function WarmPoolRow({
         <TableActions>
           <Button
             size="sm"
-            disabled={busy || needsReview || pool.target_replicas === 0}
-            onClick={() => void save(0)}
+            disabled={busy || needsReview || disableRequested || pool.target_replicas === 0}
+            onClick={() => {
+              disableConfirmation.current = true;
+              setDisableRequested(true);
+            }}
           >
             Disable pool
           </Button>
@@ -204,6 +227,40 @@ export function WarmPoolRow({
           </div>
         </TableNote>
       ) : null}
+      <Modal
+        open={disableRequested}
+        title="Disable warm pool"
+        onClose={cancelDisable}
+        footer={
+          <div className="operator-actions">
+            <Button onClick={cancelDisable}>Cancel</Button>
+            <Button
+              variant="primary"
+              disabled={busy || needsReview || pool.target_replicas === 0}
+              onClick={() => {
+                // The closing dialog can retain its old handler during its exit animation.
+                if (
+                  !disableConfirmation.current ||
+                  busy ||
+                  needsReview ||
+                  pool.target_replicas === 0
+                )
+                  return;
+                cancelDisable();
+                void save(0);
+              }}
+            >
+              Confirm disable
+            </Button>
+          </div>
+        }
+      >
+        <p>
+          Disable pool {pool.id} ({label}), reducing its target from {pool.target_replicas} to 0?
+          This removes spare capacity for new work. Claimed Sandboxes keep running.
+        </p>
+        {needsReview ? <p>Read the current target before confirming this change.</p> : null}
+      </Modal>
     </Fragment>
   );
 }

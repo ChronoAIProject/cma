@@ -16,6 +16,10 @@ use tokio::sync::{broadcast, Mutex};
 
 #[path = "batch.rs"]
 mod batch;
+#[path = "history_backfill.rs"]
+mod history_backfill;
+#[path = "receipt.rs"]
+mod receipt;
 #[path = "refresh.rs"]
 mod refresh;
 #[cfg(test)]
@@ -28,6 +32,8 @@ type Contexts = BTreeMap<(String, String), (String, i64)>;
 
 #[derive(Clone)]
 pub struct ActivityStore {
+    pub history: Arc<super::history::ActivityHistory>,
+    execution_attribution_enabled: bool,
     records: RecordClient,
     keys: Arc<MasterKeyRing>,
     writes: Arc<[Mutex<()>; 64]>,
@@ -54,12 +60,22 @@ impl ActivityStore {
     pub fn new(records: RecordClient, keys: Arc<MasterKeyRing>) -> Self {
         let (updates, _) = broadcast::channel(256);
         Self {
+            history: Arc::new(super::history::ActivityHistory::new(
+                None,
+                keys.clone(),
+                Default::default(),
+            )),
+            execution_attribution_enabled: false,
             records,
             keys,
             writes: Arc::new(std::array::from_fn(|_| Mutex::new(()))),
             updates,
             contexts: Arc::default(),
         }
+    }
+    pub(crate) fn with_execution_attribution(mut self, enabled: bool) -> Self {
+        self.execution_attribution_enabled = enabled;
+        self
     }
     pub fn subscribe(&self) -> broadcast::Receiver<String> {
         self.updates.subscribe()
@@ -88,6 +104,13 @@ impl ActivityStore {
         });
         has_more |= items.len() > LIMIT;
         items.truncate(LIMIT);
+        for consumer in items.iter_mut().flat_map(|row| &mut row.consumers) {
+            // A projected field is never authoritative storage.
+            consumer.execution_reference = None;
+            if !self.execution_attribution_enabled {
+                consumer.execution_attributions.clear();
+            }
+        }
         let cursor = URL_SAFE_NO_PAD.encode(
             serde_json::to_vec(&Cursor {
                 record: record_hash(record),
@@ -141,28 +164,9 @@ impl ActivityStore {
         activity: &cmaeg_core::activity::Activity,
         received: time::OffsetDateTime,
     ) -> Result<(), RecordError> {
-        let _guard = self.writes[stripe(record)].lock().await;
-        let mut day = received.unix_timestamp().div_euclid(86400);
-        if day < today() - RETENTION_DAYS + 1 {
-            return Err(malformed());
-        }
         let received_at = received
             .format(&time::format_description::well_known::Rfc3339)
             .map_err(invalid)?;
-        // Source retries may cross midnight. Find the retained first receipt
-        // before choosing a daily bucket, so replay never looks newly received.
-        let retained = try_join_all(
-            (0..RETENTION_DAYS).map(|offset| self.read(owner, record, today() - offset)),
-        )
-        .await?;
-        if let Some((bucket, _)) = retained.into_iter().flatten().find(|(bucket, _)| {
-            bucket
-                .items
-                .iter()
-                .any(|row| row.event_id == activity.event_id.as_str())
-        }) {
-            day = bucket.day;
-        }
         let mut actor = activity.actor.clone();
         actor.id = bounded(&actor.id, 512);
         actor.display_name = actor.display_name.map(|v| bounded(&v, 256));
@@ -181,42 +185,19 @@ impl ActivityStore {
         };
         let row = ChannelActivity {
             quoted_context: super::model::QuotedContextSummary::from_activity(activity),
-            event_id: activity.event_id.to_string(),
             kind: Some(kind.into()),
             event_type,
             source_occurred_at,
-            source: activity.source.clone(),
-            actor,
-            conversation,
-            occurred_at: activity.occurred_at.clone(),
-            received_at,
-            consumers: Vec::new(),
+            ..ChannelActivity::metadata(
+                activity.event_id.to_string(),
+                activity.source.clone(),
+                actor,
+                conversation,
+                activity.occurred_at.clone(),
+                received_at,
+            )
         };
-        self.modify_inner(owner, record, day, move |bucket| {
-            if let Some(existing) = bucket.items.iter_mut().find(|r| r.event_id == row.event_id) {
-                for consumer in &row.consumers {
-                    if !existing
-                        .consumers
-                        .iter()
-                        .any(|c| c.consumer_id == consumer.consumer_id)
-                    {
-                        existing.consumers.push(consumer.clone());
-                    }
-                }
-            } else {
-                bucket.items.push(row.clone());
-            }
-        })
-        .await?;
-        let mut contexts = self.contexts.lock().unwrap();
-        if contexts.len() >= 4096 {
-            contexts.pop_first();
-        }
-        contexts.insert(
-            (record.into(), activity.event_id.to_string()),
-            (owner.into(), day),
-        );
-        Ok(())
+        self.persist_receipt(owner, record, row, received).await
     }
 
     pub(crate) async fn observe(&self, record: &str, event: &str, change: &Change) {
@@ -239,6 +220,9 @@ impl ActivityStore {
         event: &str,
         change: &Change,
     ) -> Result<(), RecordError> {
+        if change.execution_attribution.is_some() && !self.execution_attribution_enabled {
+            return Ok(());
+        }
         let context = self
             .contexts
             .lock()
@@ -246,6 +230,10 @@ impl ActivityStore {
             .get(&(record.into(), event.into()))
             .cloned();
         if let Some((owner, day)) = context.filter(|(_, day)| *day > today() - RETENTION_DAYS) {
+            self.history
+                .change(&owner, record, event, change)
+                .await
+                .map_err(history_error)?;
             return self
                 .modify(&owner, record, day, |bucket| {
                     if let Some(row) = bucket.items.iter_mut().find(|row| row.event_id == event) {
@@ -269,6 +257,10 @@ impl ActivityStore {
         if channel.record_id.as_str() != record {
             return Err(malformed());
         }
+        self.history
+            .change(&channel.owner.subject, record, event, change)
+            .await
+            .map_err(history_error)?;
         for offset in 0..RETENTION_DAYS {
             let day = today() - offset;
             let Some((bucket, _)) = self.read(&channel.owner.subject, record, day).await? else {
@@ -401,6 +393,10 @@ impl ActivityStore {
             "channel activity contention".into(),
         ))
     }
+}
+
+fn history_error(error: super::history::Error) -> RecordError {
+    RecordError::Unavailable(error.to_string())
 }
 
 fn identifier(owner: &str, record: &str, day: i64) -> String {

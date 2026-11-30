@@ -25,7 +25,15 @@ const NOW: &str = "2026-09-17T00:00:00Z";
 
 async fn working(store: &MongoSandboxStore, id: &str) -> Agent {
     let (parent, current) = fixture(store, id).await;
-    let mut mutation = update(&current, "owner input");
+    start_turn(store, &parent, &current).await
+}
+
+async fn start_turn(
+    store: &MongoSandboxStore,
+    parent: &layer2_core::sandbox::Sandbox,
+    current: &Agent,
+) -> Agent {
+    let mut mutation = update(current, "owner input");
     mutation
         .agent
         .transition(AgentStatus::Working, NOW.into(), None)
@@ -44,7 +52,7 @@ async fn working(store: &MongoSandboxStore, id: &str) -> Agent {
             content: "owner input".into(),
         },
     ];
-    mutation.admission_guard = Some(SandboxMutationGuard::capture(&parent));
+    mutation.admission_guard = Some(SandboxMutationGuard::capture(parent));
     store
         .commit_agent_conversation(mutation.clone())
         .await
@@ -398,3 +406,6 @@ async fn checkpoint_bounds_corruption_and_history_seal_fail_closed() {
     assert_eq!(store.get_agent(&current.id).await.unwrap(), Some(current));
     client.database(&name).drop().await.unwrap();
 }
+
+#[path = "typed_fence_tests.rs"]
+mod typed_fence;

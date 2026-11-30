@@ -2,7 +2,7 @@ use super::acp::{
     ingress::identity, Bridge, CALL_DEADLINE, RETAINED_HISTORY_IDLE_DEADLINE, SIGN_IN_DEADLINE,
 };
 use super::update_relay::UpdateRelay;
-use super::HostedAgentOpenSettings;
+use super::{HostedAgentOpenSettings, HostedOpenReplyLoss};
 use crate::ingress_budget::diagnostic::text;
 use crate::AdapterError;
 
@@ -22,12 +22,13 @@ impl Bridge {
         cwd: String,
         settings: HostedAgentOpenSettings,
         updates: &UpdateRelay,
+        open_reply_loss: Option<&dyn HostedOpenReplyLoss>,
     ) -> crate::Result<()> {
         let protected = settings.channel_tool.is_some()
             || settings.provider_tool.is_some()
             || settings.access_tool.is_some();
         let mut phase = "settings_validation";
-        self.handshake_inner(resume, cwd, settings, updates, &mut phase)
+        self.handshake_inner(resume, cwd, settings, updates, open_reply_loss, &mut phase)
             .await
             .map_err(|error| {
                 if protected {
@@ -44,6 +45,7 @@ impl Bridge {
         cwd: String,
         settings: HostedAgentOpenSettings,
         updates: &UpdateRelay,
+        open_reply_loss: Option<&dyn HostedOpenReplyLoss>,
         phase: &mut &'static str,
     ) -> crate::Result<()> {
         validate_settings(&cwd, &settings)?;
@@ -87,6 +89,33 @@ impl Bridge {
                     .map(|binding| binding.acp_server()),
             )
             .collect();
+        // An earlier attempt may have initialized this exact bridge and opened
+        // the conversation before it was interrupted, leaving no identifier to
+        // rejoin. Adopt only the single completed open the runtime proves for
+        // this Agent's binding; its exact receipt is verified again below.
+        let resume = match (&greeting, resume, settings.open_completion) {
+            (Greeting::Existing, None, Some(protocol)) => {
+                *phase = "open_adoption";
+                let digest = super::acp_open_completion::binding_digest_with_policy(
+                    &cwd,
+                    &tool_servers,
+                    self.ingress.as_ref(),
+                )?;
+                match self.current_open_completion(protocol, &digest).await? {
+                    super::acp_open_completion::CurrentOpen::Adopt(conversation) => {
+                        tracing::info!("adopting the completed open of an interrupted attempt");
+                        Some(conversation)
+                    }
+                    super::acp_open_completion::CurrentOpen::InFlight => {
+                        return Err(AdapterError::Unavailable(text(
+                            "an earlier open of this conversation is still completing",
+                        )))
+                    }
+                    super::acp_open_completion::CurrentOpen::Unproven => None,
+                }
+            }
+            (_, resume, _) => resume,
+        };
         *phase = "open_completion";
         let completion = if let (Greeting::Existing, Some(conversation), Some(protocol)) =
             (&greeting, resume.as_deref(), settings.open_completion)
@@ -244,6 +273,16 @@ impl Bridge {
                     .await?;
                 let conversation =
                     super::acp_session_identity::read(&started, self.json_pools.is_some())?;
+                if let (Some(claim), Some(protocol)) = (open_reply_loss, settings.open_completion) {
+                    self.drop_proven_open_reply(
+                        claim,
+                        protocol,
+                        &conversation,
+                        &cwd,
+                        &tool_servers,
+                    )
+                    .await?;
+                }
                 timing
                     .subphase(
                         "fresh_new",

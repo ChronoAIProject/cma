@@ -46,6 +46,11 @@ function cancelOpening(client: CmaWebClient, value: Opening): void {
   value.request.abort();
 }
 
+export function discardOpeningReads(client: CmaWebClient, agentId: string): void {
+  const opening = openings.get(client);
+  if (opening?.agent === agentId) cancelOpening(client, opening);
+}
+
 /** Counts only: no account, Agent, credential or transcript data is exposed. */
 export const openingReadDiagnostics = () => ({ ...counts });
 

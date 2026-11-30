@@ -143,7 +143,7 @@ impl AgentOperationService {
             if expected_revision
                 .is_some_and(|revision| revision != current.conversation.preferences.revision)
             {
-                return Err(AgentOperationError::Conflict);
+                return Err(AgentOperationError::PreferencesRevisionMismatch);
             }
             if current.work.step != super::AgentWorkStep::None
                 || current.status != AgentStatus::Ready
@@ -215,11 +215,10 @@ impl AgentOperationService {
                 .await
             {
                 Ok(_) => {
-                    let mut recovery = SettingsRecoveryOnDrop {
-                        runtimes: self.runtimes.clone(),
-                        target: target.clone(),
-                        armed: true,
-                    };
+                    let mut recovery = super::agent_runtime::ReconnectOnDrop::new(
+                        self.runtimes.clone(),
+                        target.clone(),
+                    );
                     let result = self
                         .dispatch_prepared(PreparedAgentOperation {
                             target,
@@ -242,24 +241,6 @@ impl AgentOperationService {
                 Err(error) => return Err(error),
             }
         }
-        Err(AgentOperationError::Conflict)
-    }
-}
-
-struct SettingsRecoveryOnDrop {
-    runtimes: std::sync::Arc<dyn super::AgentRuntimeRegistry>,
-    target: super::AgentRuntimeTarget,
-    armed: bool,
-}
-
-impl Drop for SettingsRecoveryOnDrop {
-    fn drop(&mut self) {
-        if self.armed {
-            let runtimes = self.runtimes.clone();
-            let target = self.target.clone();
-            tokio::spawn(async move {
-                let _ = runtimes.request_reconnect(&target).await;
-            });
-        }
+        Err(AgentOperationError::ConfigurationAdmissionConflict)
     }
 }

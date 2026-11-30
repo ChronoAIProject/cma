@@ -25,6 +25,8 @@ class AllocationServer(GitHub):
         self.latency, self.active, self.peak = latency, 0, 0
         self.lock = threading.Lock()
         self.collision = self.ambiguous = self.corrupt_readback = False
+        # (returncode, stdout, stderr) of a push the server answers without writing.
+        self.rejection = None
         pending = []
         for index, source in enumerate(self.sources[:-1] if reserved else []):
             for component in components:
@@ -65,6 +67,8 @@ class AllocationServer(GitHub):
             return {"ref": "refs/tags/" + name, "object": {"type": "tag",
                     "sha": "0" * 40 if self.corrupt_readback else self.refs[name]}}
         if path.startswith("actions/runs/"):
+            if "/jobs?" in path:
+                return {"total_count": 0, "jobs": []}
             return {"id": int(path.split("/")[2]), "run_attempt": 1, "event": "push", "status": "completed",
                     "head_branch": "develop", "repository": {"full_name": "ChronoAIProject/cma"}}
         index = self.sources.index(path.split("/")[1]) if path.startswith("commits/") else int(path.split("/")[1]) - 1
@@ -87,6 +91,8 @@ class AllocationServer(GitHub):
             assert args[1] == "push" and "--force" not in args
             self.delay()
             updates = [arg.split(":refs/tags/", 1) for arg in args if ":refs/tags/" in arg]
+            if self.rejection is not None:
+                return subprocess.CompletedProcess(args, *self.rejection)
             if self.collision or any(name in self.refs for _oid, name in updates):
                 return subprocess.CompletedProcess(args, 1, "", "")
             self.refs.update({name: oid for oid, name in updates})

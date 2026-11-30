@@ -6,6 +6,9 @@ SIGTERM only to ACP Node, allowing native app-server's stdin EOF shutdown. It
 never signals a native process or process group, nor invokes lifecycle APIs.
 """
 BRIDGES = {
+    "11c84d6c37f3b2e15020405a2301df3ed8c16ed2d9b05c3a3a43620bba78a7d4",
+    "ddb625f66a5a14d94df3512a525c4a674a359e564602c09085769c8b61e2bca1",
+    "e26bce27dbdcf4d665e081b4a81762542795e2af6453da2a2f050fab5110f484",
     "8f0c023269496f9ad21aa2958491772fefe65011b9aebaf674c67d2aaa9fbcf4",
     "fc9f74358c6ce5aeda4ac164c1daf83c513fb0f18df4b75f3d20bd0816fc6fa7",
     "113762e08aaa46cbea8ec3710e334024d13f1cc026a1c264130d5e642e0748c4",
@@ -26,22 +29,30 @@ LAUNCHER_NATIVES = {
     },
 }
 BRIDGE_PATH = "/usr/local/lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js"
-RELAY_SOURCE = "e595835b6314ff0770fdf97817d6920295ea384a5ac3bfdd0476b90c81b79a4f"
-DESKTOP_SOURCE = "6910bdac6a24cc971f95bc0d2d10f19635a225e6a9f04b333d3555b4cec7ed7e"
+RELAY_SOURCE = "50b1c236010050ec957ecec7ce6b52cc79edb58e2eaafefd3da7b9043b213032"
+RELAY_SOURCES = {
+    RELAY_SOURCE,
+    "e595835b6314ff0770fdf97817d6920295ea384a5ac3bfdd0476b90c81b79a4f",
+}
+DESKTOP_SOURCE = "e7eab92f35acef315b47e8cddec219006e3dda409834836a5bcf2eab3ab0aa00"
 # Retained Openbox/XFCE/Omarchy homes coexist with newly admitted desktop Machines.
-OMARCHY_DESKTOP_SOURCE = "7b290d8bcf9d95de46c43d069d8b1e73def32f55cfc2ede3e04b7720bc6e439e"
+OMARCHY_DESKTOP_SOURCE = "4544b0e5e66adfebc4da6d13a42e79c51133c72488fc8be5d41bf4e64e8948a3"
 DESKTOP_SOURCES = {
     DESKTOP_SOURCE, OMARCHY_DESKTOP_SOURCE,
+    "6910bdac6a24cc971f95bc0d2d10f19635a225e6a9f04b333d3555b4cec7ed7e",
+    "7b290d8bcf9d95de46c43d069d8b1e73def32f55cfc2ede3e04b7720bc6e439e",
     "c03e804c28de395c7501001f390346f2c2ad29349eab2e17cf9929e7902bcf99",
     "b2b88eaf39c2bf6e6018e2a6185d5461cbaabe1f66fa76562c898c24914af609",
     "3127c5d454316efaf7e147665f871825aae2eda00cea250d2f89fd18f351263d",
 }
 DESKTOP_PATH = "/usr/local/bin/cma-desktop-session"
+RUNTIME_PATH = "/usr/local/bin/layer4-runtime"
+DESKTOP_GUARDIAN = b"--desktop-generation-guardian"
 
 
 def relay_command(command):
     argv = command.rstrip(b"\0").split(b"\0")
-    return len(argv) == 5 and argv[:4] == [b"/usr/bin/python3", b"-I", b"-u", b"-c"] and sha(argv[4]) == RELAY_SOURCE
+    return len(argv) == 5 and argv[:4] == [b"/usr/bin/python3", b"-I", b"-u", b"-c"] and sha(argv[4]) in RELAY_SOURCES
 
 
 def services(processes):
@@ -53,9 +64,10 @@ def services(processes):
         try:
             if not relay_command(read(f"{PROC}/{pid}/cmdline", 32768, True)):
                 continue
-            require(os.readlink(f"{PROC}/{pid}/exe") == os.path.realpath("/usr/bin/python3")
-                    and b"CODEX_HOME" not in environment(pid)
-                    and not any(p["ppid"] == pid for p in processes.values()), "relay_identity")
+            require(os.readlink(f"{PROC}/{pid}/exe") == os.path.realpath("/usr/bin/python3"),
+                    "relay_executable_mismatch")
+            require(b"CODEX_HOME" not in environment(pid), "relay_agent_scope")
+            require(not any(p["ppid"] == pid for p in processes.values()), "relay_child_process")
             result.append(proc_identity(pid))
         except FileNotFoundError:
             pass
@@ -63,29 +75,52 @@ def services(processes):
     return result + desktop_services(processes)
 
 
+def desktop_command(pid):
+    return read(f"{PROC}/{pid}/cmdline", 32768, True).rstrip(b"\0").split(b"\0")
+
+
 def desktop_services(processes):
     roots = []
+    launcher_command = [b"/bin/bash", DESKTOP_PATH.encode()]
     for pid, item in processes.items():
         if item["ppid"] != 1 or item["sid"] != pid:
             continue
         try:
-            command = read(f"{PROC}/{pid}/cmdline", 32768, True).rstrip(b"\0").split(b"\0")
-            if command != [b"/bin/bash", DESKTOP_PATH.encode()]:
+            command = desktop_command(pid)
+            launcher = pid
+            if command == [RUNTIME_PATH.encode(), DESKTOP_GUARDIAN]:
+                # The runtime holds the guardian's private control pipe for this generation.
+                require(os.readlink(f"{PROC}/1/exe") == os.readlink(f"{PROC}/{pid}/exe") == RUNTIME_PATH,
+                        "desktop_identity")
+                stdin = stdin_owner(pid, 1, (1, pid))
+                require(stdin["reader"].startswith("pipe:["), "desktop_identity")
+                launchers = [child for child, process in processes.items()
+                             if process["ppid"] == pid and process["sid"] == pid
+                             and desktop_command(child) == launcher_command]
+                require(len(launchers) == 1, "desktop_identity")
+                launcher = launchers[0]
+            elif command != launcher_command:
                 continue
-            require(os.readlink(f"{PROC}/{pid}/exe") == os.path.realpath("/bin/bash")
+            require(os.readlink(f"{PROC}/{launcher}/exe") == os.path.realpath("/bin/bash")
                     and digest_file(DESKTOP_PATH) in DESKTOP_SOURCES, "desktop_identity")
-            env = environment(pid)
+            env = environment(launcher)
             require(env.get(b"DISPLAY") == b":99" and env.get(b"HOME") == HOME.encode()
                     and b"CODEX_HOME" not in env, "desktop_environment")
-            roots.append({**proc_identity(pid), "desktopRoot": True})
+            root = proc_identity(pid)
+            require(all(root[key] == item[key] for key in ("start", "ppid", "sid")), "desktop_changed")
+            if launcher != pid:
+                child = proc_identity(launcher)
+                require(child["start"] == processes[launcher]["start"] and child["ppid"] == child["sid"] == pid,
+                        "desktop_changed")
+                root["desktopLauncher"] = child
+            roots.append({**root, "desktopRoot": True})
         except FileNotFoundError:
             pass
     require(len(roots) <= 1, "desktop_limit")
     if not roots:
         return []
     root = roots[0]
-    # The runtime makes this exact launcher a child subreaper. Even browser
-    # helpers that double-fork remain in its tree; unrelated siblings never do.
+    # The launcher or its guardian acts as the subreaper for desktop helpers.
     tree = descendants([root["pid"]], processes)
     require(len(tree) <= 256, "desktop_limit")
     return roots + [{k: processes[pid][k] for k in ("pid", "start", "ppid", "sid")}
@@ -246,7 +281,7 @@ def inspect(request):
         supervisors = []
         for pid in agent_processes:
             try:
-                if os.readlink(f"{PROC}/{pid}/exe") == "/usr/local/bin/layer4-runtime":
+                if os.readlink(f"{PROC}/{pid}/exe") == RUNTIME_PATH:
                     supervisors.append(pid)
             except FileNotFoundError:
                 pass

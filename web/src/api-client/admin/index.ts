@@ -1,3 +1,11 @@
+import { autoPausePreview, pauseIdleNow, pauseIdleNowRequest } from './auto-pause.js';
+export type { AutoPausePreview, PauseIdleNow } from './auto-pause.js';
+import {
+  pendingHomesReconciliation,
+  reconcilePendingHomesRequest,
+  type ReconcilePendingHomesRequest,
+} from './pending-homes.js';
+export type * from './pending-homes.js';
 import {
   warmPoolList,
   warmPoolView,
@@ -7,6 +15,10 @@ import {
 } from './warm-pools.js';
 export type * from './warm-pools.js';
 import type { ResolvedConfig } from '../config.js';
+import { bindingHoldOverview } from './binding-holds.js';
+import * as runtimeMigration from './runtime-migration.js';
+export type * from './runtime-migration.js';
+export type * from './binding-holds.js';
 import { platformSpend, spendObservationRequest, type SpendObservationRequest } from './spend.js';
 import {
   admissionCeilingsState,
@@ -17,7 +29,7 @@ import {
   changeAdmissionRequest,
   type ChangeAdmissionRequest,
 } from './admission.js';
-import { ProtocolError, ValidationError } from '../errors.js';
+import { ApiError, ProtocolError, ValidationError } from '../errors.js';
 import type { OperationOptions } from '../http.js';
 import { sandboxEvent } from '../instances/events.js';
 import { sandbox, type SandboxStatus } from '../instances/types.js';
@@ -42,7 +54,6 @@ import {
   integer,
   nullable,
   object,
-  optional,
   text,
   type Output,
 } from '../schema.js';
@@ -57,6 +68,7 @@ import {
 } from './settings.js';
 import {
   activityAction,
+  activityChannel,
   activityRecord,
   activitySummary,
   adminPage,
@@ -65,6 +77,8 @@ import {
   adminSandboxDetail,
   adminSandboxSummary,
   type ActivityAction,
+  type ActivityChannel,
+  type ActivityResult,
 } from './types.js';
 
 export type * from './types.js';
@@ -87,28 +101,13 @@ export interface AdminProfileListOptions extends PageOptions {
 export interface ActivityListOptions extends PageOptions {
   readonly actor?: string;
   readonly action?: ActivityAction;
+  readonly channel?: ActivityChannel;
+  readonly result?: ActivityResult;
+  readonly recordedFrom?: string;
+  readonly recordedBefore?: string;
+  readonly excludeSuccessfulReads?: boolean;
 }
 
-const autoPauseBatch = {
-  failed: optional(integer),
-  next: optional(nullable(text)),
-  enabled: optional(boolean),
-  policy_revision: optional(integer),
-};
-const autoPausePreview = object({ candidates: integer, ...autoPauseBatch });
-export type AutoPausePreview = Output<typeof autoPausePreview>;
-const pauseIdleNowRequest = object({
-  confirmed: boolean,
-  cursor: optional(text),
-  limit: optional(integer),
-});
-const pauseIdleNow = object({
-  scheduled: integer,
-  already_satisfied: integer,
-  skipped: integer,
-  ...autoPauseBatch,
-});
-export type PauseIdleNow = Output<typeof pauseIdleNow>;
 const setSandboxAlwaysOnRequest = object({ always_on: boolean, expected_revision: integer });
 export type SetSandboxAlwaysOnRequest = Output<typeof setSandboxAlwaysOnRequest>;
 
@@ -137,6 +136,13 @@ function bound(options: { readonly limit?: number; readonly cursor?: string }) {
 /** Public operator endpoints. Settings writes use revision CAS; no command is automatically retried. */
 export class Administration {
   constructor(readonly config: ResolvedConfig) {}
+
+  bindingHolds(options: OperationOptions = {}) {
+    return read(this.config, '/api/v1/admin/runtime-binding-holds', bindingHoldOverview, {
+      ...options,
+      cache: 'no-store',
+    });
+  }
 
   listWarmPools(options: OperationOptions = {}) {
     return read(this.config, '/api/v1/admin/warm-pools', warmPoolList, options);
@@ -249,6 +255,18 @@ export class Administration {
       },
     );
   }
+  runtimeActivity(id: string, options: OperationOptions = {}) {
+    return runtimeMigration.readRuntimeActivity(this.config, id, options);
+  }
+
+  migrateSandboxRuntime(
+    id: string,
+    body: runtimeMigration.CustomRuntimeMigrationRequest,
+    options: OperationOptions = {},
+  ) {
+    return runtimeMigration.requestRuntimeMigration(this.config, id, body, options);
+  }
+
   listProfiles(options: AdminProfileListOptions = {}) {
     bound(options);
     return read(
@@ -291,6 +309,18 @@ export class Administration {
       method: 'POST',
       body: input(spendObservationRequest, body),
     });
+  }
+  reconcilePendingHomes(body: ReconcilePendingHomesRequest, options: OperationOptions = {}) {
+    return read(
+      this.config,
+      '/api/v1/admin/admission/pending-homes/reconcile',
+      pendingHomesReconciliation,
+      {
+        ...options,
+        method: 'POST',
+        body: input(reconcilePendingHomesRequest, body),
+      },
+    );
   }
   readAdmission(options: OperationOptions = {}) {
     return read(this.config, '/api/v1/admin/admission', admissionControlRead, options);
@@ -391,31 +421,65 @@ export class Administration {
   readRuntimeInventory(options: OperationOptions = {}) {
     return read(this.config, '/api/v1/admin/runtime-inventory', runtimeInventory, options);
   }
+  searchActivityActors(textQuery: string, options: OperationOptions = {}) {
+    return read(
+      this.config,
+      query('/api/v1/admin/activity/actors', { q: textQuery }),
+      array(object({ subject: text, display_name: nullable(text) })),
+      options,
+    );
+  }
   /** Table fields only; use listActivity for the complete retained audit details. */
   listActivitySummary(options: ActivityListOptions = {}) {
     bound(options);
     if (options.action !== undefined) input(activityAction, options.action);
-    return read(
-      this.config,
-      query('/api/v1/admin/activity', {
-        view: 'summary',
-        actor: options.actor,
-        action: options.action,
-        cursor: options.cursor,
-        limit: options.limit,
-      }),
-      adminPage(activitySummary),
-      options,
-    );
+    if (options.channel !== undefined) input(activityChannel, options.channel);
+    const request = (excludeSuccessfulReads: boolean) =>
+      read(
+        this.config,
+        query('/api/v1/admin/activity', {
+          view: 'summary',
+          actor: options.actor,
+          action: options.action,
+          channel: options.channel,
+          result: options.result,
+          recorded_from: options.recordedFrom,
+          recorded_before: options.recordedBefore,
+          exclude_successful_reads: excludeSuccessfulReads ? 'true' : undefined,
+          cursor: options.cursor,
+          limit: options.limit,
+        }),
+        adminPage(activitySummary),
+        options,
+      );
+    if (options.excludeSuccessfulReads !== true) return request(false);
+    return request(true).catch((error: unknown) => {
+      // Older Agent Managers reject unknown query options during a mixed rollout.
+      if (
+        error instanceof ApiError &&
+        error.status === 400 &&
+        error.code === 'invalid_admin_request' &&
+        !options.signal?.aborted
+      ) {
+        return request(false);
+      }
+      throw error;
+    });
   }
   listActivity(options: ActivityListOptions = {}) {
     bound(options);
     if (options.action !== undefined) input(activityAction, options.action);
+    if (options.channel !== undefined) input(activityChannel, options.channel);
     return read(
       this.config,
       query('/api/v1/admin/activity', {
         actor: options.actor,
         action: options.action,
+        channel: options.channel,
+        result: options.result,
+        recorded_from: options.recordedFrom,
+        recorded_before: options.recordedBefore,
+        exclude_successful_reads: options.excludeSuccessfulReads === true ? 'true' : undefined,
         cursor: options.cursor,
         limit: options.limit,
       }),

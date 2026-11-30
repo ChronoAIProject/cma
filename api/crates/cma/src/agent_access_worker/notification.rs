@@ -107,9 +107,15 @@ impl AgentAccessWorker {
         ) {
             self.advance(record, Phase::Succeeded).await?;
         } else if status.status.is_terminal() {
-            self.store
-                .fail_access_request(lease, "agent_notification_not_delivered")
-                .await?;
+            if record.progress.hot_update.is_some() {
+                self.store
+                    .settle_access_notification(lease, record, &status.receipt.command_id)
+                    .await?;
+            } else {
+                self.store
+                    .fail_access_request(lease, "agent_notification_not_delivered")
+                    .await?;
+            }
         }
         Ok(())
     }
@@ -154,6 +160,9 @@ fn notification_ready(
                     scope.revision == expected_scope
                         && scope.authorized_by == record.requester.owner
                         && scope.services == approved
+                        && record
+                            .approved_connection()
+                            .is_none_or(|connection| scope.connection.as_ref() == Some(connection))
                         && Some(scope.credential_generation_floor)
                             == record.progress.grant_generation_floor
                 })

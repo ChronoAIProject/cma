@@ -13,13 +13,15 @@ use super::sandbox_mongo::{signed, unsigned, MongoSandboxStore};
 pub(super) use layer2_core::sandbox::store::NORMAL_AGENT_LOG_ENTRIES;
 pub(super) const NORMAL_AGENT_LOG_BYTES: usize = 64 * 1024 * 1024;
 const STOP_RESERVE_ENTRIES: u64 = 64;
-const STOP_RESERVE_BYTES: usize = 512 * 1024;
+// A forced terminal publication may also finalize one published assistant message.
+pub(super) const STOP_RESERVE_BYTES: usize =
+    512 * 1024 + layer2_core::sandbox::MAX_DURABLE_AGENT_MESSAGE_BYTES;
 const DELETE_RESERVE_ENTRIES: u64 = 64;
-const DELETE_RESERVE_BYTES: usize = 512 * 1024;
+pub(super) const DELETE_RESERVE_BYTES: usize = 512 * 1024;
 const STOP_AGENT_LOG_ENTRIES: u64 = NORMAL_AGENT_LOG_ENTRIES + STOP_RESERVE_ENTRIES;
-const STOP_AGENT_LOG_BYTES: usize = NORMAL_AGENT_LOG_BYTES + STOP_RESERVE_BYTES;
+pub(super) const STOP_AGENT_LOG_BYTES: usize = NORMAL_AGENT_LOG_BYTES + STOP_RESERVE_BYTES;
 const PHYSICAL_AGENT_LOG_ENTRIES: u64 = STOP_AGENT_LOG_ENTRIES + DELETE_RESERVE_ENTRIES;
-const PHYSICAL_AGENT_LOG_BYTES: usize = STOP_AGENT_LOG_BYTES + DELETE_RESERVE_BYTES;
+pub(super) const PHYSICAL_AGENT_LOG_BYTES: usize = STOP_AGENT_LOG_BYTES + DELETE_RESERVE_BYTES;
 const MAX_AGENT_LOG_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 pub(super) const INTEGRITY_FIELD: &str = "agent_log_integrity_v1";
 pub(super) const QUARANTINE_FIELD: &str = "agent_log_integrity_quarantine_v1";
@@ -75,6 +77,7 @@ impl LogSummary {
 }
 
 pub(crate) mod fleet;
+pub(super) mod inactivity;
 mod metadata;
 mod preparation;
 mod proof;
@@ -93,11 +96,14 @@ mod tests;
 pub(super) use layer2_core::sandbox::AgentLogCheckpoint as SemanticCheckpoint;
 pub(super) use metadata::parse_integrity;
 use metadata::{hash_raw, history_identity, LogIntegrity};
-pub(super) use proof::trusted_summary;
+pub(super) use proof::{trusted_summary, trusted_summary_at_head};
 pub(super) use scan::{
     scan_collection, scan_complete_log_with_policy, IntegrityFailurePolicy, ScanOptions,
 };
-pub(super) use scan::{scan_complete_log_with_session, scan_complete_log_with_snapshot_session};
+pub(super) use scan::{
+    scan_complete_log_with_session, scan_complete_log_with_snapshot_policy,
+    scan_complete_log_with_snapshot_session,
+};
 pub(super) use semantic::audit_checkpoint;
 
 pub(super) fn empty_summary() -> LogSummary {

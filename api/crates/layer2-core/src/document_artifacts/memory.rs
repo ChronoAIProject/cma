@@ -1,18 +1,146 @@
 //! Deterministic stores for domain and public-interface conformance tests only.
 use super::*;
-use std::collections::BTreeMap;
+use crate::{
+    DirectoryQuery, Page, PublicIdentity, RegisteredUser, StoreError, SubjectId, UserDirectory,
+    UserDirectoryStore,
+};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 use tokio::sync::Mutex;
 
+/// Explicit registered subjects for document sharing tests.
+pub struct MemoryRecipientDirectory {
+    subjects: Vec<SubjectId>,
+    pub unavailable: AtomicBool,
+}
+
+impl MemoryRecipientDirectory {
+    pub fn new(subjects: &[&str]) -> Arc<Self> {
+        Arc::new(Self {
+            subjects: subjects
+                .iter()
+                .map(|subject| SubjectId::new(*subject))
+                .collect(),
+            unavailable: AtomicBool::new(false),
+        })
+    }
+
+    fn check_available(&self) -> Result<(), StoreError> {
+        if self.unavailable.load(Ordering::SeqCst) {
+            Err(StoreError::Unavailable("test directory unavailable".into()))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn record(subject: &SubjectId) -> RegisteredUser {
+        RegisteredUser {
+            identity: PublicIdentity {
+                subject: subject.clone(),
+                display_name: Some(format!("Name {subject}")),
+                avatar_url: Some("https://example.invalid/avatar".into()),
+            },
+            first_seen_at: "2026-10-22T00:00:00Z".into(),
+            last_seen_at: "2026-10-22T00:00:00Z".into(),
+        }
+    }
+}
+
+pub fn recipient_directory(subjects: &[&str]) -> Arc<UserDirectory> {
+    UserDirectory::new(MemoryRecipientDirectory::new(subjects))
+}
+
+#[async_trait::async_trait]
+impl UserDirectoryStore for MemoryRecipientDirectory {
+    async fn observe(&self, _: &PublicIdentity) -> Result<(), StoreError> {
+        Err(StoreError::Unavailable(
+            "test directory is read-only".into(),
+        ))
+    }
+
+    async fn user(&self, subject: &SubjectId) -> Result<Option<RegisteredUser>, StoreError> {
+        self.check_available()?;
+        Ok(self
+            .subjects
+            .contains(subject)
+            .then(|| Self::record(subject)))
+    }
+
+    async fn list(&self, query: &DirectoryQuery) -> Result<Page<RegisteredUser>, StoreError> {
+        self.check_available()?;
+        let items = self
+            .subjects
+            .iter()
+            .map(Self::record)
+            .filter(|record| {
+                query.text.as_ref().is_none_or(|text| {
+                    record.identity.subject.as_str().contains(text)
+                        || record
+                            .identity
+                            .display_name
+                            .as_ref()
+                            .is_some_and(|name| name.contains(text))
+                })
+            })
+            .take(query.page.limit as usize)
+            .collect();
+        Ok(Page {
+            items,
+            next_cursor: None,
+        })
+    }
+}
+
 #[derive(Default)]
-pub struct MemoryDocuments(pub Mutex<BTreeMap<String, StoredDocument>>);
+pub struct MemoryDocuments(
+    pub Mutex<BTreeMap<String, StoredDocument>>,
+    Mutex<BTreeMap<String, (DocumentTombstone, StoredDocument)>>,
+);
 #[async_trait::async_trait]
 impl DocumentStore for MemoryDocuments {
     async fn get(&self, id: &str) -> Result<Option<StoredDocument>, DocumentError> {
         Ok(self.0.lock().await.get(id).cloned())
     }
+    async fn tombstone(&self, id: &str) -> Result<Option<DocumentTombstone>, DocumentError> {
+        Ok(self
+            .1
+            .lock()
+            .await
+            .get(id)
+            .map(|(tombstone, _)| tombstone.clone()))
+    }
+    async fn delete(
+        &self,
+        owner: &str,
+        tombstone: &DocumentTombstone,
+    ) -> Result<bool, DocumentError> {
+        tombstone.validate()?;
+        let mut rows = self.0.lock().await;
+        let mut deleted = self.1.lock().await;
+        if tombstone.owner_hash != digest(owner.as_bytes()) {
+            return Err(DocumentError::Corrupt);
+        }
+        let id = &tombstone.receipt.id;
+        if !rows.get(id).is_some_and(|row| {
+            row.metadata.owner_subject == owner
+                && row.metadata.revision == tombstone.expected_revision
+        }) {
+            return Ok(false);
+        }
+        let audit = rows.remove(id).ok_or(DocumentError::Corrupt)?;
+        deleted.insert(id.clone(), (tombstone.clone(), audit));
+        Ok(true)
+    }
     async fn insert(&self, record: &StoredDocument) -> Result<bool, DocumentError> {
         let mut rows = self.0.lock().await;
-        if rows.contains_key(&record.metadata.id) {
+        if rows.contains_key(&record.metadata.id)
+            || self.1.lock().await.contains_key(&record.metadata.id)
+        {
             return Ok(false);
         }
         rows.insert(record.metadata.id.clone(), record.clone());

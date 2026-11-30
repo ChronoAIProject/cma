@@ -17,6 +17,7 @@ mod snapshot_tests;
 mod standing;
 #[cfg(test)]
 mod tests;
+pub(in crate::store) mod trigger_erasure;
 mod writes;
 
 pub(crate) const RECORDS: &str = "account_deletions";
@@ -227,5 +228,15 @@ async fn backoff(attempt: usize, jitter: u64) {
     if attempt > 0 {
         let delay = (10_u64 << (attempt - 1).min(3)) + (jitter.rotate_left(attempt as u32) & 15);
         tokio::time::sleep(Duration::from_millis(delay)).await;
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::auth::account_standing::SnapshotSource for MongoAccountDeletionStore {
+    async fn active_hashes(&self) -> Result<BTreeSet<String>, AccountDeletionError> {
+        MongoAccountDeletionStore::active_hashes(self).await
+    }
+    async fn erasing(&self, subject: &SubjectId) -> Result<bool, AccountDeletionError> {
+        MongoAccountDeletionStore::erasing(self, subject).await
     }
 }

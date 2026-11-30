@@ -11,6 +11,8 @@ export default defineConfig({
     'documents.check.ts',
     'documents-unsaved.check.ts',
     'documents-legacy-history.check.ts',
+    'documents-creation.check.ts',
+    'documents-read-failure.check.ts',
   ],
   workers: 1,
   retries: 0,

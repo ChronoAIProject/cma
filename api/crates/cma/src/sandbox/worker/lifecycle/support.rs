@@ -150,7 +150,8 @@ impl SandboxWorker {
         } else {
             None
         };
-        let recorded_failure = if failure.is_retryable() {
+        let park_rotation = self.should_park_rotation(&sandbox, decision);
+        let recorded_failure = if failure.is_retryable() && !park_rotation {
             next.retry_lifecycle(
                 rfc3339_at(now + decision.delay),
                 &lease.holder,
@@ -192,6 +193,32 @@ impl SandboxWorker {
                 failure: recorded_failure,
             }
         };
+        if let Some(refusal) = failure.reopen_refusal {
+            if !self.reopen_output_refusal_enabled(&sandbox) {
+                return Err(SandboxStoreError::Conflict);
+            }
+            let result = self
+                .dependencies
+                .store
+                .park_sandbox_reopen_refusal(
+                    SandboxLifecycleMutation {
+                        guard: SandboxMutationGuard::capture(&sandbox),
+                        sandbox: next,
+                        agents: Vec::new(),
+                        agent_scope: SandboxLifecycleAgentScope::Touched,
+                        appended_at: stamp,
+                        events: vec![event],
+                    },
+                    *refusal,
+                )
+                .await;
+            if result == Err(SandboxStoreError::Conflict) {
+                if let Some(source) = &self.config.released {
+                    source.refresh_after_stale().await;
+                }
+            }
+            return result;
+        }
         self.commit_lifecycle_phase(
             &sandbox,
             next,
@@ -205,6 +232,20 @@ impl SandboxWorker {
             telemetry.published();
         }
         Ok(())
+    }
+
+    pub(super) fn should_park_rotation(
+        &self,
+        sandbox: &Sandbox,
+        decision: layer2_core::sandbox::work_retry::WorkRetryDecision,
+    ) -> bool {
+        decision.parked
+            && Self::is_image_rotation(sandbox)
+            && sandbox.runtime_update_request().is_some_and(|request| {
+                request.completed_at.is_none()
+                    && sandbox.admitted_runtime_update_target()
+                        == Some(request.target_version.as_str())
+            })
     }
 
     pub(super) async fn lifecycle_state_matches(
@@ -258,6 +299,7 @@ pub(super) fn replacement_runtime_version(sandbox: &Sandbox, deployed: &str) -> 
                 .as_ref()
                 .map(|binding| binding.runtime_version.clone())
         })
+        .or_else(|| sandbox.effective_custom_runtime_image().map(str::to_owned))
         .or_else(|| sandbox.profile.content.runtime_image.clone())
         .unwrap_or_else(|| deployed.to_owned())
 }

@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelEditor, type Channel } from '../ChannelEditor';
 import { RelayCapabilitiesContext, type RelayDiscovery } from '../RelayCapabilities';
 import { customAttachmentDescription, customExecutionRequest } from './customExecution';
-import { channelDraft, channelRequest, defaultSource } from './model';
+import { channelDraft, newChannelDraft, channelRequest, defaultSource } from './model';
 
 const ready: RelayDiscovery = {
   status: 'ready',
@@ -18,7 +18,7 @@ const ready: RelayDiscovery = {
     platforms: [],
   },
 };
-const draft = { ...channelDraft(undefined, 'owner'), sources: [defaultSource('custom')] };
+const draft = { ...newChannelDraft('owner'), sources: [defaultSource('custom')] };
 afterEach(() => vi.unstubAllGlobals());
 
 it('opts eligible new Custom channels in without changing unsupported or non-Custom creates', () => {
@@ -68,6 +68,11 @@ it('waits for discovery, submits the automatic choice, and retains exact uncerta
   fireEvent.click(screen.getByRole('button', { name: 'Producer 1 connection type' }));
   fireEvent.click(screen.getByRole('menuitemradio', { name: 'Custom event' }));
   fireEvent.change(screen.getByLabelText('HMAC key ID'), { target: { value: 'test-key-id' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add HMAC credential' }));
+  fireEvent.change(screen.getByLabelText('HMAC 1 key ID'), { target: { value: 'test-key-id' } });
+  fireEvent.change(screen.getByLabelText('HMAC 1 secret'), {
+    target: { value: btoa('synthetic signing material') },
+  });
   expect(screen.getByRole('button', { name: 'Checking support…' })).toBeDisabled();
   expect(screen.queryByRole('checkbox', { name: /reliable delivery/i })).not.toBeInTheDocument();
   expect(fetcher).not.toHaveBeenCalled();
@@ -78,6 +83,7 @@ it('waits for discovery, submits the automatic choice, and retains exact uncerta
   expect(retry).toHaveBeenCalledOnce();
   expect(fetcher).not.toHaveBeenCalled();
   rendered.rerender(view(ready));
+  fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gpt-fixture' } });
   fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
   await screen.findByText('Unknown result');
   expect(JSON.parse(fetcher.mock.calls[0]![1].body)).toMatchObject({

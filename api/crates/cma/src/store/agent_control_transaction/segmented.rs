@@ -11,20 +11,26 @@ pub(super) async fn schedule(
     store: &MongoSandboxStore,
     operation: &ControlOperation,
 ) -> Result<AgentControlResult, AgentControlStoreError> {
-    for _ in 0..CONTROL_ATTEMPTS {
-        let mut session = store.client.start_session().await.map_err(unavailable)?;
-        let scope = TransactionScope::start(&mut session)
-            .await
-            .map_err(unavailable)?;
+    for attempt in 0..CONTROL_ATTEMPTS {
+        crate::store::contention::backoff(attempt).await;
+        let mut session = match store.client.start_session().await {
+            Ok(session) => session,
+            Err(error) if is_transient(&error) => continue,
+            Err(error) => return Err(unavailable(error)),
+        };
+        let scope = match TransactionScope::start(&mut session).await {
+            Ok(scope) => scope,
+            Err(error) if is_transient(&error) => continue,
+            Err(error) => return Err(unavailable(error)),
+        };
         let (result, receipt) = match apply(store, operation, scope).await {
             Ok(value) => value,
             Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                let _ = session.abort_transaction().await;
-                tokio::task::yield_now().await;
+                let _ = session.abort_guarded().await;
                 continue;
             }
             Err(error) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 return Err(match error {
                     ApplyError::Domain(error) => error,
                     ApplyError::Driver(error) => unavailable(error),
@@ -74,10 +80,21 @@ async fn apply(
     let current = crate::store::agents::read_agent(&row)
         .map_err(store_error)
         .map_err(ApplyError::Domain)?;
-    let planned = operation
-        .request
-        .plan(current.clone())
-        .map_err(ApplyError::Domain)?;
+    let planned = match operation.request.plan(current.clone()) {
+        Ok(planned) => planned,
+        // Only the mismatched stop reason needs the verified parent state.
+        Err(AgentControlStoreError::StopReasonConflict) => {
+            let snapshot = scope
+                .control_snapshot(store, operation.request.target())
+                .await?;
+            let planned = operation
+                .request
+                .replay_retirement_stop(&snapshot)
+                .map_err(ApplyError::Domain)?;
+            return Ok((planned, None));
+        }
+        Err(error) => return Err(ApplyError::Domain(error)),
+    };
     let AgentControlResult::Scheduled(next) = planned else {
         // Even an Existing result must pass the original complete lineage read.
         let session = scope.release();

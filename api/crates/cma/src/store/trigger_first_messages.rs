@@ -12,12 +12,10 @@ use super::sandbox_mongo::{
 mod admission;
 mod execution;
 mod projection;
-pub(in crate::store) mod refusal;
 mod replay;
 pub(in crate::store) use admission::attach;
 pub(in crate::store) use execution::{proof, proof_in_session, ready_for_claim, require_mutation};
 pub(in crate::store) use projection::project_terminal;
-pub(in crate::store) use refusal::reject_unclaimed;
 pub(in crate::store) const COLLECTION: &str = "trigger_first_message_bindings";
 pub(in crate::store) const FIELD: &str = "trigger_first_message_binding";
 
@@ -55,7 +53,7 @@ pub(in crate::store) async fn ensure_indexes(
 
 fn document(binding: &TriggerFirstMessageBinding) -> Result<Document, SandboxStoreError> {
     Ok(doc! {
-        "_id": binding.launch_id().as_str(), "document_schema_version":DOCUMENT_SCHEMA_VERSION,
+        "_id": binding.document_key(), "document_schema_version":DOCUMENT_SCHEMA_VERSION,
         "agent_id":binding.agent_id().as_str(), "command_id":binding.receipt().envelope.command_id.as_str(),
         "record":record_bson(binding).map_err(SandboxStoreError::Corrupt)?,
     })

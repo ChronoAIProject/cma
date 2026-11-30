@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{
@@ -10,17 +10,27 @@ use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentStatus, AgentWorkReceipt, AgentWorkStep, FirstMessageDelivery,
     Sandbox, SandboxEventKind, SandboxWorkStep, Worktree, WorktreeStatus,
 };
-use layer3_adapter::AgentOpenRequest;
+use layer3_adapter::{reopen_diagnostics::Trace, AgentOpenRequest};
 use tokio::sync::mpsc;
+use tokio::time::Instant;
 
-use super::super::support::{adapter_failure, runtime, WorkerFailure};
+use super::super::support::{runtime, WorkerFailure};
 use super::super::SandboxWorker;
-use super::checkpoint::{pinned_checkpoint, require_quiet_agent};
+use super::checkpoint::pinned_checkpoint;
+use super::reopen_refusal::within_deadline;
 use super::support::{lifecycle_lease, model_error};
 use crate::sandbox::live_agents::{LiveAgentAttachment, LiveAgentRegistryError};
 use crate::sandbox::runtime_mapping::{runtime_capabilities, runtime_options};
 
+#[path = "conversations_readback.rs"]
+mod readback;
+#[path = "conversations_validation.rs"]
+mod validation;
+use readback::measure_ready_readback;
+use validation::validate_reopen_set;
+
 const UPDATE_BUFFER: usize = 256;
+const REOPEN_LIMIT: Duration = Duration::from_secs(layer3_adapter::DEFAULT_TOTAL_TIMEOUT_SECONDS);
 
 impl SandboxWorker {
     pub(super) async fn reopen_lifecycle_conversations(
@@ -28,6 +38,9 @@ impl SandboxWorker {
         sandbox: Sandbox,
         now: SystemTime,
     ) -> Result<(), SandboxStoreError> {
+        if let Some(failure) = self.staging_runtime_update_refusal(&sandbox) {
+            return self.handle_lifecycle_failure(sandbox, failure, now).await;
+        }
         if let Err(failure) = self.reconcile_retired_runtime_paths(&sandbox, now).await {
             return self.handle_lifecycle_failure(sandbox, failure, now).await;
         }
@@ -73,20 +86,50 @@ impl SandboxWorker {
 
         let mut attachments = Vec::new();
         let mut receipts = BTreeMap::new();
+        let mut reopen_traces = Vec::new();
+        // Earlier restore phases have their own budgets, and an empty set has
+        // no conversation work to time out.
+        let deadline = if live.is_empty() {
+            Instant::now()
+        } else {
+            self.conversation_reopen_deadline(&sandbox).await?
+        };
         for agent in &live {
+            let refusal = match self.reopen_refusal_fence(&sandbox, agent).await {
+                Ok(refusal) => refusal,
+                Err(error) => {
+                    rollback_attachments(self, &attachments);
+                    return Err(error);
+                }
+            };
+            let prove_refusal = refusal.is_some();
             if let Some(relay) = self.reopen_relay.get() {
                 let relay = relay.upgrade().ok_or(SandboxStoreError::Conflict)?;
-                match relay.reopen_agent(&sandbox, &agent.id).await {
+                let trace = Trace::new(uuid::Uuid::new_v4(), "publisher");
+                match within_deadline(
+                    deadline,
+                    trace
+                        .clone()
+                        .run(relay.reopen_agent(&sandbox, &agent.id, prove_refusal)),
+                    refusal,
+                    true,
+                )
+                .await
+                {
                     Ok(mut receipt) => {
                         // Lifecycle validation uses the publisher's logical
                         // timestamp, which can differ from the remote clock.
                         receipt.completed_at = rfc3339_at(now);
                         receipts.insert(agent.id.clone(), receipt);
+                        reopen_traces.push(trace);
                     }
-                    Err(error) => {
+                    Err(failure) => {
+                        tracing::warn!(sandbox_id = %sandbox.id, agent_id = %agent.id,
+                            stage = "relayed_reopen", error = %failure.detail(),
+                            "Lifecycle conversation reopen failed");
                         return self
-                            .rollback_reopen(sandbox, attachments, adapter_failure(error), now)
-                            .await
+                            .rollback_reopen(sandbox, attachments, failure, now)
+                            .await;
                     }
                 }
                 continue;
@@ -106,6 +149,7 @@ impl SandboxWorker {
             );
             let authority_fence = agent.work.next_fence;
             let guard = AgentReopenGuard {
+                owner_restart: None,
                 sandbox: SandboxMutationGuard::capture(&sandbox),
                 agent_fence: authority_fence,
                 native_conversation_id: conversation_id.clone(),
@@ -119,12 +163,18 @@ impl SandboxWorker {
                 &conversation_id,
                 updates,
             );
-            let channel = match super::reopen_output::drain_while(
-                opening,
-                &mut receiver,
-                self.dependencies.updates.as_ref(),
-                &agent.id,
-                &guard,
+            let channel = match within_deadline(
+                deadline,
+                super::reopen_output::drain_while(
+                    opening,
+                    &mut receiver,
+                    self.dependencies.updates.as_ref(),
+                    &agent.id,
+                    &guard,
+                    prove_refusal,
+                ),
+                refusal,
+                false,
             )
             .await
             {
@@ -143,24 +193,33 @@ impl SandboxWorker {
                         )
                         .await
                 }
-                Err(error) => {
+                Err(failure) => {
+                    tracing::warn!(sandbox_id = %sandbox.id, agent_id = %agent.id,
+                        stage = "reconnect", error = %failure.detail(),
+                        "Lifecycle conversation reopen failed");
                     return self
-                        .rollback_reopen(sandbox, attachments, adapter_failure(error), now)
-                        .await
+                        .rollback_reopen(sandbox, attachments, failure, now)
+                        .await;
                 }
             };
             if let Some(settings) = &agent.conversation.settings {
-                if let Err(error) = super::reopen_output::drain_while(
-                    channel.input.send(settings.runtime_input()),
-                    &mut receiver,
-                    self.dependencies.updates.as_ref(),
-                    &agent.id,
-                    &guard,
+                if let Err(failure) = within_deadline(
+                    deadline,
+                    super::reopen_output::drain_while(
+                        channel.input.send(settings.runtime_input()),
+                        &mut receiver,
+                        self.dependencies.updates.as_ref(),
+                        &agent.id,
+                        &guard,
+                        false,
+                    ),
+                    None,
+                    false,
                 )
                 .await
                 {
                     return self
-                        .rollback_reopen(sandbox, attachments, adapter_failure(error), now)
+                        .rollback_reopen(sandbox, attachments, failure, now)
                         .await;
                 }
             }
@@ -292,6 +351,10 @@ impl SandboxWorker {
         events.push(SandboxEventKind::WorkStepCompleted {
             step: SandboxWorkStep::RunLifecycleOperation,
         });
+        let commit_timings: Vec<_> = reopen_traces
+            .iter()
+            .map(|trace| trace.phase("parent_ready_commit"))
+            .collect();
         let committed = self
             .commit_lifecycle_phase(
                 &sandbox,
@@ -302,19 +365,30 @@ impl SandboxWorker {
                 events,
             )
             .await;
+        for phase in commit_timings {
+            phase.finish(if committed.is_ok() {
+                "ok"
+            } else {
+                "commit_error"
+            });
+        }
         let durable = match committed {
             Ok(()) => true,
-            Err(error) => match self.lifecycle_state_matches(&next).await {
-                Ok(true) => true,
-                Ok(false) => {
-                    rollback_attachments(self, &attachments);
-                    return Err(error);
+            Err(error) => {
+                match measure_ready_readback(&reopen_traces, self.lifecycle_state_matches(&next))
+                    .await
+                {
+                    Ok(true) => true,
+                    Ok(false) => {
+                        rollback_attachments(self, &attachments);
+                        return Err(error);
+                    }
+                    Err(reconcile_error) => {
+                        rollback_attachments(self, &attachments);
+                        return Err(reconcile_error);
+                    }
                 }
-                Err(reconcile_error) => {
-                    rollback_attachments(self, &attachments);
-                    return Err(reconcile_error);
-                }
-            },
+            }
         };
         debug_assert!(durable);
         for attachment in &attachments {
@@ -348,6 +422,41 @@ impl SandboxWorker {
         Ok(worktrees)
     }
 
+    async fn conversation_reopen_deadline(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Instant, SandboxStoreError> {
+        let remaining = if sandbox.work.attempts == 0 {
+            REOPEN_LIMIT
+        } else {
+            let operation = sandbox
+                .lifecycle
+                .operation
+                .as_ref()
+                .ok_or(SandboxStoreError::Conflict)?;
+            let first_attempt = self
+                .dependencies
+                .store
+                .lifecycle_retry_started_at(&sandbox.id, &operation.authority().requested_at)
+                .await?;
+            if let Some(first_attempt) = first_attempt {
+                let seconds =
+                    layer2_core::seconds_from_rfc3339(&first_attempt).ok_or_else(|| {
+                        SandboxStoreError::Corrupt("invalid lifecycle retry timestamp".into())
+                    })?;
+                let started = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+                REOPEN_LIMIT.saturating_sub(
+                    SystemTime::now()
+                        .duration_since(started)
+                        .unwrap_or_default(),
+                )
+            } else {
+                REOPEN_LIMIT
+            }
+        };
+        Ok(Instant::now() + remaining)
+    }
+
     async fn rollback_reopen(
         &self,
         sandbox: Sandbox,
@@ -357,46 +466,6 @@ impl SandboxWorker {
     ) -> Result<(), SandboxStoreError> {
         rollback_attachments(self, &attachments);
         self.handle_lifecycle_failure(sandbox, failure, now).await
-    }
-}
-
-fn validate_reopen_set<'a>(
-    sandbox: &Sandbox,
-    agents: &'a [Agent],
-    checkpoint: Option<&layer2_core::sandbox::SandboxCheckpointRef>,
-) -> Result<Vec<&'a Agent>, WorkerFailure> {
-    let by_id = checkpoint
-        .into_iter()
-        .flat_map(|checkpoint| &checkpoint.conversations)
-        .map(|conversation| {
-            (
-                &conversation.agent_id,
-                conversation.conversation_id.as_str(),
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
-    let live = agents
-        .iter()
-        .filter(|agent| sandbox.restores_agent(agent))
-        .collect::<Vec<_>>();
-    let matches = live.iter().all(|agent| {
-        agent.status == AgentStatus::Paused
-            && require_quiet_agent(agent).is_ok()
-            && agent
-                .conversation
-                .conversation_id
-                .as_deref()
-                .is_some_and(|current| {
-                    sandbox.retained_home_recovery().is_some()
-                        || by_id.get(&agent.id).copied() == Some(current)
-                })
-    });
-    if matches {
-        Ok(live)
-    } else {
-        Err(WorkerFailure::terminal_security(
-            "restored live agents do not match the pinned checkpoint conversations",
-        ))
     }
 }
 

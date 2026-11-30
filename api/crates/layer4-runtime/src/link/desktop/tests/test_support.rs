@@ -9,15 +9,37 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub async fn start(config: crate::config::RuntimeConfig, token: String) -> Self {
+        Self::with_generation(
+            config,
+            token,
+            DesktopGeneration::legacy("display-test".into()),
+            None,
+        )
+        .await
+    }
+
+    pub async fn with_generation(
+        config: crate::config::RuntimeConfig,
+        token: String,
+        generation: DesktopGeneration,
+        mut held_handshake: Option<tokio::sync::oneshot::Sender<()>>,
+    ) -> Self {
         let supervisor =
-            Supervisor::new(config, crate::writer_fence::SupervisorBoundary::default()).unwrap();
+            Supervisor::new(config, crate::writer_fence::SupervisorBoundary::default())
+                .unwrap()
+                .with_ready_desktop_for_test(generation.token().into());
         let display = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let display_url = format!("ws://{}/display", display.local_addr().unwrap());
         let display_server = tokio::spawn(async move {
             let mut streams = tokio::task::JoinSet::new();
             loop {
                 let (stream, _) = display.accept().await.unwrap();
+                let held = held_handshake.take();
                 streams.spawn(async move {
+                    if let Some(started) = held {
+                        started.send(()).unwrap();
+                        std::future::pending::<()>().await;
+                    }
                     let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
                     while let Some(Ok(message)) = socket.next().await {
                         if message.is_close() {
@@ -41,7 +63,7 @@ impl Fixture {
                         upgrade(
                             ws,
                             receiver.clone(),
-                            "display-test".into(),
+                            generation.clone(),
                             display_url.clone(),
                             headers,
                         )

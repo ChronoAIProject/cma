@@ -30,6 +30,8 @@ mod model_catalog_tests;
 mod node_access_tests;
 #[path = "credential/provided_tests.rs"]
 mod provided_tests;
+#[path = "credential/retirement_reauthorization_tests.rs"]
+mod retirement_reauthorization_tests;
 
 #[derive(Default)]
 struct Tokens {
@@ -314,6 +316,7 @@ fn sandbox() -> layer2_core::sandbox::Sandbox {
 fn material(owner: SubjectId, provider_key_id: &str) -> CredentialMaterial {
     CredentialMaterial {
         source: Default::default(),
+        github_route: None,
         sandbox_id: SandboxId("sbx_credential_test".into()),
         owner,
         authority: SandboxCredentialAuthority {

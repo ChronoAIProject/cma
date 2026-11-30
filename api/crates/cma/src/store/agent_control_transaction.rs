@@ -1,5 +1,8 @@
 //! Majority-durable Mongo execution for agent control plans.
 
+use std::time::Duration;
+
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::store::{
     AgentControlResult, AgentControlStoreError, AgentDeleteRequest, AgentStopRequest,
     SandboxStoreError,
@@ -19,7 +22,19 @@ use super::sandbox_mongo::{
 };
 
 const CONTROL_ATTEMPTS: usize = 8;
+const CONTROL_WRITER_WAIT: Duration = Duration::from_secs(5);
+pub(super) mod restart;
+pub(super) mod restart_cancel;
+pub(super) mod restart_dispatch;
+mod restart_publication;
+mod restart_receipt;
+pub(super) mod restart_teardown;
 mod segmented;
+pub(super) use restart::schedule_restart;
+pub(super) use restart_dispatch::{
+    live_lease_expression as restart_live_lease_expression, load_restart_connection,
+    load_restart_work, prepare_restart_dispatch,
+};
 
 enum ApplyError {
     Domain(AgentControlStoreError),
@@ -65,12 +80,35 @@ async fn schedule_control(
     request: ControlRequest,
 ) -> Result<AgentControlResult, AgentControlStoreError> {
     let operation = ControlOperation::new(request);
+    // Use the same local queue as conversation publication and targeted
+    // commands. Mongo still fences concurrent writers on other replicas.
+    let _writer = if store.agent_control_write_coordination {
+        let deadline = tokio::time::Instant::now() + CONTROL_WRITER_WAIT;
+        Some(
+            store
+                .agent_writes
+                .lock_until(&operation.request.target().agent_id, deadline)
+                .await
+                .ok_or_else(|| {
+                    AgentControlStoreError::Unavailable(
+                        "timed out waiting for the Agent writer".into(),
+                    )
+                })?,
+        )
+    } else {
+        None
+    };
     let row = store
         .agents
         .find_one(doc! {"_id":operation.request.target().agent_id.as_str()})
         .await
         .map_err(unavailable)?
         .ok_or(AgentControlStoreError::NotFound)?;
+    if operation.request.target().expected_status == layer2_core::sandbox::AgentStatus::Starting
+        && row.contains_key(restart::ACTIVE_RESTART_FIELD)
+    {
+        return Box::pin(restart_cancel::schedule(store, &operation)).await;
+    }
     if super::agent_log_segments::read_format(&row)
         .map_err(store_error)?
         .is_some()
@@ -80,9 +118,7 @@ async fn schedule_control(
     let mut last_transient = None;
     let mut last_was_conflict = false;
     for attempt in 0..CONTROL_ATTEMPTS {
-        if attempt > 0 {
-            tokio::task::yield_now().await;
-        }
+        super::contention::backoff(attempt).await;
         let mut session = match store.client.start_session().await {
             Ok(session) => session,
             Err(error) if is_transient(&error) => {
@@ -105,7 +141,7 @@ async fn schedule_control(
                 .await
                 .map_err(ApplyError::from)
             {
-                Ok(current) => match operation.request.plan(current.agent.clone()) {
+                Ok(current) => match operation.request.plan_with_lineage(&current) {
                     Ok(AgentControlResult::Scheduled(_))
                         if current.sandbox.status
                             == layer2_core::sandbox::SandboxStatus::Rotating =>
@@ -120,13 +156,13 @@ async fn schedule_control(
                 },
                 Err(ApplyError::Domain(error)) => ControlAttempt::ReadOnly(Box::new(Err(error))),
                 Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     last_was_conflict = false;
                     last_transient = Some(error.to_string());
                     continue;
                 }
                 Err(ApplyError::Driver(error)) => {
-                    let _ = session.abort_transaction().await;
+                    let _ = session.abort_guarded().await;
                     return Err(unavailable(error));
                 }
             };
@@ -143,22 +179,22 @@ async fn schedule_control(
                 match replace_agent(store, &current, &next, &operation, &mut session).await {
                     Ok(true) => {}
                     Ok(false) => {
-                        let _ = session.abort_transaction().await;
+                        let _ = session.abort_guarded().await;
                         last_was_conflict = true;
                         continue;
                     }
                     Err(ApplyError::Domain(error)) => {
-                        let _ = session.abort_transaction().await;
+                        let _ = session.abort_guarded().await;
                         return Err(error);
                     }
                     Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                        let _ = session.abort_transaction().await;
+                        let _ = session.abort_guarded().await;
                         last_was_conflict = false;
                         last_transient = Some(error.to_string());
                         continue;
                     }
                     Err(ApplyError::Driver(error)) => {
-                        let _ = session.abort_transaction().await;
+                        let _ = session.abort_guarded().await;
                         return Err(unavailable(error));
                     }
                 }

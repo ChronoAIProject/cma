@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "targeted_control_approval_tests.rs"]
 mod approvals;
+#[path = "capacity_control_qualification.rs"]
+mod capacity_control_qualification;
 #[path = "targeted_control_failure_tests.rs"]
 mod failures;
 #[path = "targeted_control_fixtures.rs"]
@@ -17,6 +19,8 @@ mod inspection;
 mod interrupting_message;
 #[path = "targeted_control_public_tests.rs"]
 mod public;
+#[path = "targeted_control_receipt_tests.rs"]
+mod receipt;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]

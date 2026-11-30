@@ -9,6 +9,23 @@ use serde_json::json;
 const POD: &str = "/api/v1/namespaces/cma-test/pods/warm-pod";
 
 mod authority_tests;
+
+/// A wall-clock deadline lands either between polls, after a validated pending
+/// read (Pending), or during an outstanding fixture read (TimedOut); a loaded
+/// runner makes the second likelier. `agent_sandbox/claim_guard/tests.rs`
+/// proves that exact classification with a paused clock. Fixture tests assert
+/// a typed not-ready refusal and return the metric label it must record.
+fn not_ready_outcome(error: &AdapterError) -> &'static str {
+    match error {
+        AdapterError::NativeClaimNotReady(super::super::NativeClaimGuardReason::Pending) => {
+            "pending"
+        }
+        AdapterError::NativeClaimNotReady(super::super::NativeClaimGuardReason::TimedOut) => {
+            "timeout"
+        }
+        other => panic!("expected a typed not-ready refusal, got {other:?}"),
+    }
+}
 mod provenance_tests;
 
 async fn fixture(ready: bool) -> (Fixture, NativePoolClaim) {
@@ -54,6 +71,50 @@ async fn crash_loop_is_read_only_and_retains_the_assigned_claim_and_home() {
         fixture.client.observe_claim(&claim).await.unwrap().uid,
         claim.uid
     );
+}
+
+#[tokio::test]
+async fn native_claim_placement_deferral_recovers_on_the_same_claim_and_home() {
+    use super::super::NativeClaimGuardReason;
+
+    let (fixture, claim) = fixture(true).await;
+    let ready_pod = {
+        let mut state = fixture.state.lock().unwrap();
+        let pod = state.rows.get_mut(POD).unwrap();
+        let ready_pod = pod.clone();
+        pod["spec"] = json!({"containers":[{"name":"runtime","image":"image"}]});
+        pod["status"] = json!({
+            "phase":"Pending",
+            "conditions":[{"type":"PodScheduled","status":"False","reason":"Unschedulable",
+                "message":"private scheduler diagnostics"}]
+        });
+        state.calls.clear();
+        ready_pod
+    };
+    let error = fixture.client.adopt_home(&claim).await.unwrap_err();
+    assert_eq!(
+        error,
+        AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Unschedulable)
+    );
+    assert!(!error.to_string().contains("private scheduler diagnostics"));
+    {
+        let mut state = fixture.state.lock().unwrap();
+        assert!(state.calls.iter().all(|(call, _)| call.starts_with("GET ")));
+        state.rows.insert(POD.into(), ready_pod);
+        state.calls.clear();
+    }
+    let home = fixture.client.adopt_home(&claim).await.unwrap();
+    let origin = home.receipt.native_authority.unwrap();
+    assert_eq!(origin.claim, claim);
+    assert_eq!(origin.sandbox_uid, "member-uid");
+    assert_eq!(origin.pvc_uid, "pvc-uid");
+    assert!(fixture
+        .state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .all(|(call, _)| { !call.starts_with("POST ") && !call.starts_with("DELETE ") }));
 }
 
 #[tokio::test]
@@ -200,14 +261,11 @@ async fn authority_acknowledgement_timeout_keeps_published_home_for_replay() {
     .await
     .expect("authority observation must not wait five seconds")
     .unwrap_err();
-    assert_eq!(
-        error,
-        AdapterError::NativeClaimNotReady(super::super::NativeClaimGuardReason::Pending)
-    );
+    let outcome = not_ready_outcome(&error);
     assert!(handle.render().lines().any(|line| {
         line.starts_with("cma_native_claim_guard_total{")
             && line.contains("stage=\"home_authority\"")
-            && line.contains("outcome=\"pending\"")
+            && line.contains(&format!("outcome=\"{outcome}\""))
             && line.ends_with(" 1")
     }));
     let original_authority = fixture.row("sandboxclaims", &claim.name)["metadata"]["annotations"]

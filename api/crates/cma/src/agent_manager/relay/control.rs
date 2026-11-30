@@ -8,7 +8,7 @@ use axum::{
 };
 use std::net::SocketAddr;
 
-const DRAIN: &str = "/internal/agent-manager/v1/drain";
+pub(crate) const DRAIN: &str = "/internal/agent-manager/v1/drain";
 
 #[derive(Clone)]
 struct Control {
@@ -38,6 +38,44 @@ async fn admission(State(state): State<Control>, request: Request, next: Next) -
     if request.uri().path() != DRAIN {
         return next.run(request).await;
     }
+    if !verify_drain(&state.relay.authentication, &request) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let admission = request
+        .extensions()
+        .get::<crate::startup::Admission>()
+        .cloned();
+    drain_response(async {
+        match admission {
+            Some(admission) => admission.drain().await,
+            None => state.manager.drain().await,
+        }
+    })
+    .await
+}
+
+pub(crate) fn process_drain(
+    key: ring::hmac::Key,
+    drain: impl Fn() -> futures_util::future::BoxFuture<'static, Result<(), String>>
+        + Clone
+        + Send
+        + Sync
+        + 'static,
+) -> axum::Router {
+    let authentication = Arc::new(authentication::Authentication::new(key));
+    axum::Router::new().route(
+        DRAIN,
+        axum::routing::any(move |request: Request| async move {
+            if verify_drain(&authentication, &request) {
+                drain_response(drain()).await
+            } else {
+                StatusCode::FORBIDDEN.into_response()
+            }
+        }),
+    )
+}
+
+fn verify_drain(authentication: &authentication::Authentication, request: &Request) -> bool {
     if request.method() != Method::POST
         || !request
             .extensions()
@@ -45,25 +83,53 @@ async fn admission(State(state): State<Control>, request: Request, next: Next) -
             .is_some_and(|peer| peer.0.ip().is_loopback())
         || request.headers().get_all(PROOF).iter().count() != 1
     {
-        return StatusCode::FORBIDDEN.into_response();
+        tracing::warn!(
+            status = 403_u16,
+            reason = "invalid_request",
+            "local Agent Manager drain refused"
+        );
+        return false;
     }
     let proof = request
         .headers()
         .get(PROOF)
         .and_then(|value| value.to_str().ok())
         .and_then(|proof| {
-            state
-                .relay
-                .authentication
+            authentication
                 .verify(proof, &Method::POST, request.uri(), request.headers(), &[])
                 .ok()
         });
     if proof.is_none_or(|proof| proof.owner != drain_token() || proof.sender != "prestop") {
-        return StatusCode::FORBIDDEN.into_response();
+        tracing::warn!(
+            status = 403_u16,
+            reason = "invalid_proof",
+            "local Agent Manager drain refused"
+        );
+        return false;
     }
-    match state.manager.drain().await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    true
+}
+
+async fn drain_response(result: impl std::future::Future<Output = Result<(), String>>) -> Response {
+    let started = std::time::Instant::now();
+    match result.await {
+        Ok(()) => {
+            tracing::info!(
+                status = 204_u16,
+                elapsed_ms = started.elapsed().as_millis(),
+                "local Agent Manager drain completed"
+            );
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(_) => {
+            tracing::warn!(
+                status = 503_u16,
+                reason = "incomplete_drain",
+                elapsed_ms = started.elapsed().as_millis(),
+                "local Agent Manager drain refused"
+            );
+            StatusCode::SERVICE_UNAVAILABLE.into_response()
+        }
     }
 }
 
@@ -89,19 +155,22 @@ pub(crate) async fn prestop(config: &crate::config::Config) -> Result<(), String
     .await
 }
 
-pub(super) async fn drain_local(port: u16, key: ring::hmac::Key) -> Result<(), String> {
-    let authentication = authentication::Authentication::new(key);
+pub(crate) fn signed_drain_headers(key: ring::hmac::Key) -> Result<HeaderMap, String> {
     let uri: Uri = DRAIN.parse().unwrap();
-    let proof = authentication
-        .sign(
+    authentication::Authentication::new(key)
+        .signed_headers(
             "prestop",
             &drain_token(),
             &Method::POST,
             &uri,
-            &HeaderMap::new(),
+            HeaderMap::new(),
             &[],
         )
-        .map_err(|_| "cannot sign drain request")?;
+        .map_err(|_| "cannot sign drain request".into())
+}
+
+pub(super) async fn drain_local(port: u16, key: ring::hmac::Key) -> Result<(), String> {
+    let headers = signed_drain_headers(key)?;
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -110,13 +179,20 @@ pub(super) async fn drain_local(port: u16, key: ring::hmac::Key) -> Result<(), S
         .map_err(|_| "cannot construct drain client")?;
     let response = client
         .post(format!("http://127.0.0.1:{port}{DRAIN}"))
-        .header(PROOF, proof)
+        .headers(headers)
         .send()
         .await
         .map_err(|_| "local Agent Manager drain failed")?;
     if response.status() == StatusCode::NO_CONTENT {
         Ok(())
     } else {
-        Err("local Agent Manager rejected drain".into())
+        Err(format!(
+            "local Agent Manager rejected drain (HTTP {})",
+            response.status().as_u16()
+        ))
     }
 }
+
+#[cfg(test)]
+#[path = "control_tests.rs"]
+mod tests;

@@ -11,6 +11,8 @@ import {
   safeHttpUrl,
 } from './mediaSources';
 import { CodeBlock, CodeStreamingContext } from './CodeBlock';
+import { remarkLinkSemicolon } from './remarkLinkSemicolon';
+import { streamingCaret } from './streamingCaret';
 import './MessageContent.css';
 
 const components: Components = {
@@ -80,18 +82,46 @@ export const MessageContent = memo(function MessageContent({
   content,
   streaming = false,
   inertResources = false,
+  prefixUnverified = false,
 }: {
   readonly content: string;
   readonly streaming?: boolean;
   readonly inertResources?: boolean;
+  readonly prefixUnverified?: boolean;
 }) {
   const access = useContext(MessageMediaContext);
+  // A missing prefix can change the meaning of every subsequent Markdown delimiter.
+  if (prefixUnverified)
+    return (
+      <div className="agent-content" data-streaming={streaming ? '' : undefined}>
+        <p>
+          {content}
+          {streaming && content.trim() ? <span data-streaming-caret="" aria-hidden="true" /> : null}
+        </p>
+      </div>
+    );
   return (
     <CodeStreamingContext.Provider value={streaming}>
       <div className="agent-content" data-streaming={streaming ? '' : undefined}>
         {/* Default HTML handling preserves placeholders and markup as inert text. */}
         <Markdown
-          remarkPlugins={[remarkGfm, remarkCjkFriendly]}
+          remarkPlugins={[remarkGfm, remarkCjkFriendly, remarkLinkSemicolon]}
+          rehypePlugins={
+            streaming
+              ? [
+                  [
+                    streamingCaret,
+                    (href: string) => {
+                      const path = messageFilePath(href, access?.workingDirectory);
+                      const source = safeHttpUrl(href) ?? (access ? path : undefined);
+                      return (
+                        !inertResources && source !== undefined && Boolean(messageMediaType(source))
+                      );
+                    },
+                  ],
+                ]
+              : undefined
+          }
           components={inertResources ? inertComponents : components}
           urlTransform={(url) =>
             messageFilePath(url, access?.workingDirectory) === undefined

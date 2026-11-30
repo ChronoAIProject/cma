@@ -1,6 +1,6 @@
 //! Service-account client for the CMA gateway-record endpoints.
 
-use std::{fmt, time::Duration};
+use std::{fmt, sync::Arc, time::Duration};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use cmaeg_core::{channel::Secret, ids::RecordId};
@@ -13,6 +13,8 @@ pub(crate) use guarded::AdmissionRootWrite;
 
 #[path = "client_read.rs"]
 mod read;
+#[path = "client_retained_origins.rs"]
+mod retained_origins;
 pub(crate) use read::ReadFailure;
 
 const RECORD_PATH: &str = "/api/v1/gateway/channel-records";
@@ -82,11 +84,22 @@ impl fmt::Display for RecordError {
 impl std::error::Error for RecordError {}
 
 #[derive(Debug, Clone)]
+enum ChannelCreateAuthority {
+    Legacy,
+    Fenced(Arc<str>),
+    Quarantined,
+}
+
+#[derive(Debug, Clone)]
 pub struct RecordClient {
     database: Option<super::mongo::MongoRecords>,
     channel_mutation_custody: bool,
+    channel_create_authority: ChannelCreateAuthority,
+    channel_cancel_enabled: bool,
     client: Client,
     base_url: Url,
+    /// Earlier CMA origins whose sealed record URLs still name records here.
+    retained_origins: Arc<[Url]>,
     record_path: &'static str,
     record_kind: super::RecordKind,
     retention: super::retention::InteractionRetention,
@@ -130,8 +143,11 @@ impl RecordClient {
         Ok(Self {
             database: None,
             channel_mutation_custody: false,
+            channel_create_authority: ChannelCreateAuthority::Legacy,
+            channel_cancel_enabled: false,
             client,
             base_url,
+            retained_origins: Arc::from([]),
             record_path: RECORD_PATH,
             record_kind: super::RecordKind::Channel,
             retention: Default::default(),
@@ -151,6 +167,43 @@ impl RecordClient {
     }
     pub(crate) fn channel_mutation_custody(&self) -> bool {
         self.channel_mutation_custody
+    }
+
+    pub(crate) fn channel_creates_fenced(&self) -> bool {
+        matches!(
+            self.channel_create_authority,
+            ChannelCreateAuthority::Fenced(_)
+        )
+    }
+
+    pub(crate) fn require_channel_create_authority(&self) -> Result<(), RecordError> {
+        if matches!(
+            self.channel_create_authority,
+            ChannelCreateAuthority::Quarantined
+        ) {
+            return Err(RecordError::Unavailable(
+                "Channel create writer authority unavailable".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn quarantine_channel_creates(mut self) -> Self {
+        self.channel_create_authority = ChannelCreateAuthority::Quarantined;
+        // Keep the guarded path for mutations of already-created Channels.
+        self.channel_mutation_custody = true;
+        self
+    }
+
+    pub(crate) fn channel_cancellation_enabled(&self) -> bool {
+        self.channel_cancel_enabled && self.channel_creates_fenced()
+    }
+
+    pub(crate) fn with_channel_create_fences(mut self, issuer: &str, receipts: bool) -> Self {
+        self.channel_create_authority = ChannelCreateAuthority::Fenced(Arc::from(issuer));
+        self.channel_cancel_enabled = receipts;
+        self.channel_mutation_custody = true;
+        self
     }
     pub fn with_database(mut self, database: super::mongo::MongoRecords) -> Self {
         self.database = Some(database);

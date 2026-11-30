@@ -13,8 +13,81 @@ const start = () =>
     kind: { type: 'turn_started', turn_sequence: 1 },
   });
 const advance = (milliseconds: number) => act(() => vi.advanceTimersByTime(milliseconds));
-const notice = () => screen.queryByText(/No new activity observed here/);
+const notice = () => screen.queryByText('No new activity seen here');
 afterEach(() => vi.useRealTimers());
+
+it('advances elapsed time while text arrives every 100ms and measures silence from the last chunk', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(at));
+  const live = { threadId: 'agent', runId: '1', messageId: 'stream' };
+  let state = foldLiveEvent(
+    start(),
+    { ...live, type: 'TEXT_MESSAGE_START', role: 'assistant' },
+    'agent',
+  );
+  const view = render(<ActiveThinking conversation={state} />);
+  const appendChunk = () => {
+    state = foldLiveEvent(state, { ...live, type: 'TEXT_MESSAGE_CONTENT', delta: 'a' }, 'agent');
+    view.rerender(<ActiveThinking conversation={state} />);
+  };
+
+  for (let index = 0; index < 200; index++) {
+    advance(100);
+    appendChunk();
+  }
+
+  expect(state.messages.at(-1)?.content).toBe('a'.repeat(200));
+  expect(state.activeRunId).toBe('1');
+  expect(state.turnOutcomes?.['1']).toBeUndefined();
+  expect(view.container.querySelector('.thinking__elapsed')).toHaveTextContent('20s');
+  expect(notice()).not.toBeInTheDocument();
+
+  advance(threshold - 1);
+  expect(notice()).not.toBeInTheDocument();
+  advance(1);
+  expect(notice()?.parentElement).toHaveTextContent('No new activity seen here for 5m');
+  appendChunk();
+  expect(notice()).not.toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('Responding');
+  expect(view.container.querySelector('.thinking__elapsed')).toHaveTextContent('5m 20s');
+});
+
+it('shows the phase and recorded progress without treating reconnects as activity', () => {
+  const phaseStarted = '2026-11-01T00:01:00Z';
+  const toolOutput = '2026-11-01T00:02:00Z';
+  const control = (name: string) => screen.getByText(name).nextElementSibling;
+  let state = start();
+  const view = render(<ActiveThinking conversation={state} />);
+  fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
+  expect(control('Current phase')).toHaveTextContent('Waiting for a response');
+  expect(control('Phase started')?.querySelector('time')).toHaveAttribute('datetime', at);
+  expect(control('Last recorded progress')).toHaveTextContent('Unavailable');
+
+  state = foldAgentEvent(state, {
+    seq: 2,
+    appendedAt: phaseStarted,
+    kind: { type: 'tool_call_started', call_id: 'tool', title: 'Read file', status: 'running' },
+  });
+  view.rerender(<ActiveThinking conversation={state} />);
+  expect(control('Current phase')).toHaveTextContent('Running a tool');
+  expect(control('Phase started')?.querySelector('time')).toHaveAttribute('datetime', phaseStarted);
+
+  state = foldAgentEvent(state, {
+    seq: 3,
+    appendedAt: toolOutput,
+    kind: {
+      type: 'tool_output_reported',
+      call_id: 'tool',
+      output: { text: 'data', truncated: false },
+    },
+  });
+  view.rerender(<ActiveThinking conversation={{ ...state, agentCursor: 'reconnected' }} />);
+  expect(control('Phase started')?.querySelector('time')).toHaveAttribute('datetime', phaseStarted);
+  expect(control('Last recorded progress')?.querySelector('time')).toHaveAttribute(
+    'datetime',
+    toolOutput,
+  );
+});
 
 it('reports prolonged observed silence without changing accepted work or its tools', () => {
   vi.useFakeTimers();
@@ -25,13 +98,16 @@ it('reports prolonged observed silence without changing accepted work or its too
   };
   const before = structuredClone(state);
   render(<ActiveThinking conversation={state} />);
-  advance(threshold - 1);
+  advance(21_000);
+  expect(screen.getByText('21s')).toBeVisible();
+  expect(notice()).not.toBeInTheDocument();
+  advance(threshold - 21_001);
   expect(notice()).not.toBeInTheDocument();
   advance(1);
-  expect(notice()).toHaveTextContent('No new activity observed here for 5 minutes.');
-  expect(screen.getByText('Thinking')).toBeInTheDocument();
+  expect(notice()?.parentElement).toHaveTextContent('No new activity seen here for 5m');
+  expect(screen.queryByText('Running a tool')).not.toBeInTheDocument();
   advance(60_000);
-  expect(notice()).toHaveTextContent('6 minutes');
+  expect(notice()?.parentElement).toHaveTextContent('for 6m');
   expect(state).toEqual(before);
   expect(state.activeRunId).toBe('1');
   expect(state.turnOutcomes?.['1']).toBeUndefined();
@@ -81,7 +157,7 @@ it.each(['reply', 'reasoning', 'tool', 'plan'])(
       <ActiveThinking conversation={{ ...structuredClone(state), agentCursor: 'reconnected' }} />,
     );
     advance(60_000);
-    expect(notice()).toHaveTextContent('5 minutes');
+    expect(notice()?.parentElement).toHaveTextContent('for 5m');
   },
 );
 

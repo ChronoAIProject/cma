@@ -9,23 +9,28 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use layer2_core::{Capability, CoreError, PlatformSettings};
+use layer2_core::{
+    Caller, Capability, CoreError, PlatformSettings, PlatformSettingsService,
+    StoredPlatformSettings, UserDirectory,
+};
 
 mod budget;
 
 use crate::AuthenticatedCaller;
 
-use super::{AdminState, NotAnOperator};
+use super::NotAnOperator;
 use crate::rest::{problem_document, problem_response};
 
 mod body;
+mod projection;
 
 use body::SettingsJson;
 pub(crate) use body::{
     InactivitySettingsBody, MarketplaceSettingsBody, PatchRequest, PlatformDefaultsBody,
     PlatformLimitsBody, PlatformSettingsBody, ProfileReferenceBody, ReplaceRequest, ResetRequest,
-    RetentionSettingsBody, SettingsView, TriggerSettingsBody, UsageReportingSettingsBody,
+    RetentionSettingsBody, TriggerSettingsBody, UsageReportingSettingsBody,
 };
+pub(crate) use projection::{SettingChangeView, SettingsView};
 
 pub(crate) enum Failure {
     Body(StatusCode, &'static str, &'static str, &'static str),
@@ -124,29 +129,60 @@ impl IntoResponse for Failure {
     }
 }
 
-pub(super) fn routes() -> Router<Arc<AdminState>> {
+#[derive(Clone)]
+pub(crate) struct SettingsState {
+    service: Arc<PlatformSettingsService>,
+    users: Option<Arc<UserDirectory>>,
+}
+
+pub(super) fn routes<S: Clone + Send + Sync + 'static>(
+    service: Arc<PlatformSettingsService>,
+    users: Option<Arc<UserDirectory>>,
+) -> Router<S> {
     Router::new()
         .route(
             "/api/v1/admin/settings",
             get(read).put(replace).patch(patch),
         )
         .route("/api/v1/admin/settings/reset", post(reset))
+        .with_state(SettingsState { service, users })
+}
+
+pub(super) async fn view(
+    stored: StoredPlatformSettings,
+    service: &PlatformSettingsService,
+    users: &Option<Arc<UserDirectory>>,
+    caller: &Caller,
+) -> SettingsView {
+    let allowed = caller.require(Capability::ReadActivityLog).is_ok();
+    let names = if allowed && !stored.changes.is_empty() {
+        let mut subjects: Vec<_> = stored
+            .changes
+            .values()
+            .map(|change| change.actor.clone())
+            .collect();
+        subjects.sort_by(|a, b| a.0.cmp(&b.0));
+        subjects.dedup();
+        crate::rest::public_names::resolve(users, &subjects).await
+    } else {
+        Default::default()
+    };
+    SettingsView::new(stored, service, allowed, &names)
 }
 
 #[utoipa::path(get, path = "/api/v1/admin/settings", tag = "administration", responses((status = 200, body = SettingsView), (status = 403, body = crate::rest::ProblemDocument)))]
 pub(crate) async fn read(
-    State(state): State<Arc<AdminState>>,
+    State(SettingsState { service, users }): State<SettingsState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
 ) -> Result<Json<SettingsView>, Failure> {
-    Ok(Json(SettingsView::new(
-        state.settings.read(&caller).await?,
-        &state.settings,
-    )))
+    Ok(Json(
+        view(service.read(&caller).await?, &service, &users, &caller).await,
+    ))
 }
 
 #[utoipa::path(put, path = "/api/v1/admin/settings", tag = "administration", request_body = ReplaceRequest, responses((status = 200, body = SettingsView), (status = 409, body = crate::rest::ProblemDocument), (status = 503, body = crate::rest::ProblemDocument)))]
 pub(crate) async fn replace(
-    State(state): State<Arc<AdminState>>,
+    State(SettingsState { service, users }): State<SettingsState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     SettingsJson(body): SettingsJson<ReplaceRequest>,
 ) -> Result<Json<SettingsView>, Failure> {
@@ -155,57 +191,69 @@ pub(crate) async fn replace(
     let mut settings: PlatformSettings = body.settings.into();
     if !has_budget {
         // A predecessor client editing another section must not disable caps.
-        let current = state.settings.current().await?;
+        let current = service.current().await?;
         if current.revision != body.expected_revision {
             return Err(Failure::Conflict);
         }
         settings.model_budget = current.settings.model_budget;
     }
-    Ok(Json(SettingsView::new(
-        state
-            .settings
-            .configure_platform(&caller, body.expected_revision, &settings)
-            .await?,
-        &state.settings,
-    )))
+    Ok(Json(
+        view(
+            service
+                .configure_platform(&caller, body.expected_revision, &settings)
+                .await?,
+            &service,
+            &users,
+            &caller,
+        )
+        .await,
+    ))
 }
 
 #[utoipa::path(patch, path = "/api/v1/admin/settings", tag = "administration", request_body = PatchRequest, responses((status = 200, body = SettingsView), (status = 409, body = crate::rest::ProblemDocument), (status = 503, body = crate::rest::ProblemDocument)))]
 pub(crate) async fn patch(
-    State(state): State<Arc<AdminState>>,
+    State(SettingsState { service, users }): State<SettingsState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     SettingsJson(body): SettingsJson<PatchRequest>,
 ) -> Result<Json<SettingsView>, Failure> {
     caller.require(Capability::ConfigurePlatform)?;
-    let current = state.settings.current().await?;
+    let current = service.current().await?;
     if current.revision != body.expected_revision {
         return Err(Failure::Conflict);
     }
     let (expected_revision, settings) = body.apply(current.settings)?;
-    Ok(Json(SettingsView::new(
-        state
-            .settings
-            .configure_platform(&caller, expected_revision, &settings)
-            .await?,
-        &state.settings,
-    )))
+    Ok(Json(
+        view(
+            service
+                .configure_platform(&caller, expected_revision, &settings)
+                .await?,
+            &service,
+            &users,
+            &caller,
+        )
+        .await,
+    ))
 }
 
 #[utoipa::path(post, path = "/api/v1/admin/settings/reset", tag = "administration", request_body = ResetRequest, responses((status = 200, body = SettingsView), (status = 409, body = crate::rest::ProblemDocument), (status = 503, body = crate::rest::ProblemDocument)))]
 pub(crate) async fn reset(
-    State(state): State<Arc<AdminState>>,
+    State(SettingsState { service, users }): State<SettingsState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     SettingsJson(body): SettingsJson<ResetRequest>,
 ) -> Result<Json<SettingsView>, Failure> {
-    Ok(Json(SettingsView::new(
-        state
-            .settings
-            .configure_platform(
-                &caller,
-                body.expected_revision,
-                &PlatformSettings::default(),
-            )
-            .await?,
-        &state.settings,
-    )))
+    Ok(Json(
+        view(
+            service
+                .configure_platform(
+                    &caller,
+                    body.expected_revision,
+                    &PlatformSettings::default(),
+                )
+                .await?,
+            &service,
+            &users,
+            &caller,
+        )
+        .await,
+    ))
 }

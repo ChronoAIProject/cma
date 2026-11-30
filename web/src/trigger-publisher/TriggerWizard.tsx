@@ -51,7 +51,6 @@ export function TriggerWizard({
   const [step, setStep] = useState(initialStep);
   const [profiles, setProfiles] = useState<SelectedProfiles>({});
   const [reconciling, setReconciling] = useState(false);
-  const [imageResolving, setImageResolving] = useState(false);
   const [profilesKey, setProfilesKey] = useState('');
   const [profileErrors, setProfileErrors] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -64,6 +63,7 @@ export function TriggerWizard({
   const [profileReload, setProfileReload] = useState(0);
   const activeProfile = useRef<AbortController | undefined>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
+  const titleInput = useRef<HTMLInputElement>(null);
   const command = usePublisherCommand<CommandResult>(
     (result) => {
       onChange(result.document);
@@ -87,12 +87,13 @@ export function TriggerWizard({
     },
   );
   useEffect(() => {
-    onLock(command.locked || placementLocked || imageResolving);
+    onLock(command.locked || placementLocked);
     return () => onLock(false);
-  }, [command.locked, placementLocked, imageResolving, onLock]);
+  }, [command.locked, placementLocked, onLock]);
   const targetsKey = JSON.stringify(content.target);
   const profileRequestKey = `${targetsKey}:${String(profileReload)}`;
-  const profileBusy = reconciling || profilesKey !== profileRequestKey;
+  const profileBusy =
+    reconciling || (content.target.inline === undefined && profilesKey !== profileRequestKey);
   useEffect(() => {
     const request = new AbortController();
     activeProfile.current?.abort();
@@ -141,6 +142,15 @@ export function TriggerWizard({
   useEffect(() => {
     heading.current?.focus();
   }, [step]);
+  const titleValidation =
+    errors['presentation.title'] !== undefined
+      ? errors
+      : command.failure?.field === 'presentation.title'
+        ? command.failure
+        : undefined;
+  useEffect(() => {
+    if (step === 2 && titleValidation !== undefined) titleInput.current?.focus();
+  }, [step, titleValidation]);
   const update = (next: SetStateAction<TriggerContent>) => {
     setContent(next);
     setConfirmed(false);
@@ -178,7 +188,6 @@ export function TriggerWizard({
     return saved;
   };
   const save = (publish: boolean) => {
-    if (imageResolving) return;
     setErrors(allErrors);
     if (Object.keys(allErrors).length > 0) {
       setStep(Object.keys(validateStep(0, content, profiles)).length > 0 ? 0 : 2);
@@ -266,7 +275,6 @@ export function TriggerWizard({
             disabled={locked || unavailable}
             onChange={update}
             onSelect={select}
-            onImageResolving={setImageResolving}
           />
           {Object.keys(profileErrors).length === 0 ? null : (
             <Button
@@ -290,6 +298,7 @@ export function TriggerWizard({
         <PresentationStep
           value={content}
           errors={fieldErrors}
+          titleInput={titleInput}
           disabled={locked || unavailable}
           onChange={update}
         />
@@ -398,7 +407,7 @@ export function TriggerWizard({
       <footer className="trigger-actions">
         <Button
           icon={<IconChevronLeftOutline14 />}
-          disabled={locked || imageResolving || step === 0}
+          disabled={locked || step === 0}
           onClick={() => {
             setStep((value) => value - 1);
             setErrors({});
@@ -406,17 +415,14 @@ export function TriggerWizard({
         >
           Back
         </Button>
-        <Button
-          disabled={locked || imageResolving || unavailable || conflict}
-          onClick={() => save(false)}
-        >
+        <Button disabled={locked || unavailable || conflict} onClick={() => save(false)}>
           Save draft
         </Button>
         {step < 4 ? (
           <Button
             variant="primary"
             icon={<IconChevronRightOutline14 />}
-            disabled={locked || imageResolving || unavailable}
+            disabled={locked || unavailable}
             onClick={() => {
               const validation = validateStep(step, content, profiles);
               setErrors(validation);

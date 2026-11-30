@@ -8,7 +8,8 @@ use layer2_core::sandbox::agent_io::{
     AgentCommandWorker, CommandLedgerError, ScheduledAgentCommand,
 };
 use layer2_core::sandbox::store::{Page, PageRequest};
-use tokio::sync::watch;
+use layer2_core::AgentId;
+use tokio::sync::{broadcast, watch, Notify};
 use tokio::task::{Id, JoinError, JoinHandle, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior};
 
@@ -16,6 +17,7 @@ const PAGE_SIZE: u16 = 50;
 // At idle, at most four indexed discovery scans per second per replica. Existing
 // single-discovery, pagination and eight-command backpressure remain bounded.
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
+const CANCEL_WAKE_SPACING: Duration = Duration::from_millis(50);
 pub(super) const MAX_DEFERRED: usize = 4_096;
 
 pub(crate) struct CommandScheduler {
@@ -24,6 +26,8 @@ pub(crate) struct CommandScheduler {
     concurrency: usize,
     drain_timeout: Duration,
     reconcile_pacing: bool,
+    cancel_wake: Option<Arc<Notify>>,
+    turn_terminal: Option<broadcast::Sender<AgentId>>,
 }
 
 #[async_trait::async_trait]
@@ -67,11 +71,23 @@ impl CommandScheduler {
             concurrency: 8,
             drain_timeout: Duration::from_secs(25),
             reconcile_pacing: false,
+            cancel_wake: None,
+            turn_terminal: None,
         }
     }
 
     pub(crate) fn with_reconcile_pacing(mut self, enabled: bool) -> Self {
         self.reconcile_pacing = enabled;
+        self
+    }
+
+    pub(crate) fn with_cancel_wake(mut self, wake: Option<Arc<Notify>>) -> Self {
+        self.cancel_wake = wake;
+        self
+    }
+
+    pub(crate) fn with_turn_terminal_wake(mut self, wake: broadcast::Sender<AgentId>) -> Self {
+        self.turn_terminal = Some(wake);
         self
     }
 
@@ -90,12 +106,16 @@ impl CommandScheduler {
     ) -> JoinHandle<()> {
         let interval = self.interval;
         let drain_timeout = self.drain_timeout;
+        let cancel_wake = self.cancel_wake;
+        let turn_terminal = self.turn_terminal;
         let work = ScheduledWork::new(self.worker, self.concurrency, self.reconcile_pacing);
         crate::worker_supervision::spawn(
             work,
             activity,
             shutdown,
             move |work, activity, mut shutdown| {
+                let cancel_wake = cancel_wake.clone();
+                let mut turn_terminal = turn_terminal.as_ref().map(broadcast::Sender::subscribe);
                 Box::pin(async move {
                     work.activity = Some(activity.clone());
                     let telemetry = crate::telemetry::worker::Worker::start("agent_commands");
@@ -117,6 +137,7 @@ impl CommandScheduler {
                         if *shutdown.borrow() {
                             break;
                         }
+                        let next_cancel_scan = work.next_cancel_scan;
                         tokio::select! {
                             changed = shutdown.changed() => {
                                 if changed.is_err() || *shutdown.borrow() { break }
@@ -125,6 +146,28 @@ impl CommandScheduler {
                                 if let Some(result) = result { work.completed(result); }
                             }
                             _ = ticker.tick() => work.poll(),
+                            agent = async {
+                                if let Some(wake) = &mut turn_terminal {
+                                    wake.recv().await.ok()
+                                } else {
+                                    std::future::pending().await
+                                }
+                            } => {
+                                if let Some(agent) = agent {
+                                    work.turn_terminal(&agent);
+                                }
+                            }
+                            _ = async {
+                                tokio::time::sleep_until(next_cancel_scan).await;
+                                if let Some(wake) = &cancel_wake {
+                                    wake.notified().await;
+                                }
+                            }, if cancel_wake.is_some() && work.can_poll() => {
+                                if !*shutdown.borrow() {
+                                    work.poll();
+                                    work.next_cancel_scan = Instant::now() + CANCEL_WAKE_SPACING;
+                                }
+                            }
                         }
                         if !*shutdown.borrow() {
                             work.fill_slots();
@@ -157,7 +200,7 @@ impl CommandScheduler {
 
 enum TaskKind {
     Discover,
-    Command(ScheduledAgentCommand),
+    Command(ScheduledAgentCommand, bool),
 }
 enum TaskOutput {
     Discovered(Page<ScheduledAgentCommand>),
@@ -172,11 +215,12 @@ struct ScheduledWork {
     tasks: JoinSet<TaskResult>,
     kinds: HashMap<Id, TaskKind>,
     in_flight: BTreeSet<AgentCommandId>,
-    not_before: HashMap<AgentCommandId, Instant>,
+    not_before: HashMap<AgentCommandId, (Instant, Option<AgentId>)>,
     queued: VecDeque<ScheduledAgentCommand>,
     reconciliation: super::reconcile_schedule::ReconcileSchedule,
     polling: bool,
     cursor: Option<String>,
+    next_cancel_scan: Instant,
 }
 
 impl ScheduledWork {
@@ -197,14 +241,19 @@ impl ScheduledWork {
             reconciliation: super::reconcile_schedule::ReconcileSchedule::new(reconcile_pacing),
             polling: false,
             cursor: None,
+            next_cancel_scan: Instant::now(),
         }
+    }
+
+    fn can_poll(&self) -> bool {
+        !self.polling && self.queued.is_empty() && self.in_flight.len() < self.concurrency
     }
 
     fn poll(&mut self) {
         let now = Instant::now();
-        self.not_before.retain(|_, deadline| *deadline > now);
+        self.not_before.retain(|_, (deadline, _)| *deadline > now);
         self.reconciliation.prune(now);
-        if self.polling || !self.queued.is_empty() || self.in_flight.len() >= self.concurrency {
+        if !self.can_poll() {
             return;
         }
         let worker = self.worker.clone();
@@ -226,6 +275,18 @@ impl ScheduledWork {
         self.polling = true;
     }
 
+    fn turn_terminal(&mut self, agent: &AgentId) {
+        self.not_before
+            .retain(|_, (_, waiting_agent)| waiting_agent.as_ref() != Some(agent));
+        for kind in self.kinds.values_mut() {
+            if let TaskKind::Command(item, woken) = kind {
+                if item.turn_wait_agent.as_ref() == Some(agent) {
+                    *woken = true;
+                }
+            }
+        }
+    }
+
     fn fill_slots(&mut self) {
         while self.in_flight.len() < self.concurrency {
             let Some(item) = self.queued.pop_front() else {
@@ -235,17 +296,24 @@ impl ScheduledWork {
             if self
                 .not_before
                 .get(id)
-                .is_some_and(|deadline| *deadline > Instant::now())
+                .is_some_and(|(deadline, _)| *deadline > Instant::now())
                 || !self.in_flight.insert(id.clone())
             {
                 continue;
             }
             let worker = self.worker.clone();
             let work_id = id.clone();
-            let task = self
-                .tasks
-                .spawn(async move { worker.run_one(&work_id).await.map(TaskOutput::Completed) });
-            self.kinds.insert(task.id(), TaskKind::Command(item));
+            let dispatched = item.dispatched;
+            let task = self.tasks.spawn(async move {
+                let work = worker.run_one(&work_id);
+                let result = if dispatched {
+                    crate::telemetry::command_reconcile::observe_dispatched(&work_id, work).await
+                } else {
+                    work.await
+                };
+                result.map(TaskOutput::Completed)
+            });
+            self.kinds.insert(task.id(), TaskKind::Command(item, false));
         }
     }
 
@@ -267,7 +335,7 @@ impl ScheduledWork {
         crate::telemetry::worker::completed("agent_commands", phase, outcome);
         match self.kinds.remove(&id) {
             Some(TaskKind::Discover) => self.polling = false,
-            Some(TaskKind::Command(item)) => {
+            Some(TaskKind::Command(item, woken)) => {
                 let id = item.id;
                 self.in_flight.remove(&id);
                 let now = Instant::now();
@@ -280,21 +348,21 @@ impl ScheduledWork {
                     }
                     _ if item.dispatched => {
                         crate::telemetry::command_reconcile::Outcome::Error.record();
-                        let code = match &result {
-                            Ok((_, Err(error))) => error.code(),
-                            _ => "task_terminated",
-                        };
-                        tracing::warn!(
-                            code,
-                            "Dispatched command reconciliation failed; scheduling retry"
-                        );
+                        if result.is_err() {
+                            crate::telemetry::command_reconcile::retry_warning(
+                                &id,
+                                "task_terminated",
+                                None,
+                            );
+                        }
                         self.reconciliation.failed(&id, now)
                     }
                     _ => Duration::ZERO,
                 };
-                if !delay.is_zero() && self.not_before.len() < MAX_DEFERRED {
+                if !woken && !delay.is_zero() && self.not_before.len() < MAX_DEFERRED {
                     // Backoff belongs to discovery, not a scarce execution slot.
-                    self.not_before.insert(id, now + delay);
+                    self.not_before
+                        .insert(id, (now + delay, item.turn_wait_agent));
                 }
             }
             None => {}

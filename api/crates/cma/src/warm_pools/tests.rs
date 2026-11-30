@@ -1,8 +1,9 @@
 use super::*;
 use layer3_adapter::agent_sandbox::{
-    NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup, NativePoolControl,
+    NativePoolClaim, NativePoolClaimRequest, NativePoolCleanup, NativePoolControl, NativePoolDrain,
     NativePoolPodPolicy,
 };
+use std::collections::BTreeMap;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
@@ -10,6 +11,7 @@ use std::sync::{
 
 pub(crate) fn target() -> PoolTarget {
     let spec = NativePoolSpec {
+        cold_canary: false,
         image: RuntimeImage {
             uri: format!("registry.example/runtime@sha256:{}", "a".repeat(64)),
             labels: BTreeMap::from([
@@ -36,6 +38,8 @@ pub(crate) fn target() -> PoolTarget {
     PoolTarget {
         id: "wp_test".into(),
         activated_at: None,
+        agent_plan_activated_at: None,
+        machine_plan_activated_at: None,
         machine: false,
         retiring: false,
         retired: false,
@@ -64,9 +68,11 @@ pub(crate) fn target() -> PoolTarget {
         target_replicas: 3,
         applied_revision: 0,
         error: None,
+        reconciliation_failure: None,
         lease: Some("lease".into()),
         lease_until: mongodb::bson::DateTime::from_millis(i64::MAX),
         reconcile_after: mongodb::bson::DateTime::from_millis(0),
+        operator_replicas: None,
     }
 }
 
@@ -79,19 +85,35 @@ struct Memory {
 }
 #[async_trait]
 impl PoolTargetStore for Memory {
-    async fn retirement_drain_homes(
+    async fn scan_retirement_drain(
         &self,
         _: &PoolTarget,
         _: &str,
-    ) -> Result<Option<Vec<layer3_adapter::HomeVolumeAttachment>>, WarmPoolError> {
+    ) -> Result<RetirementScan, WarmPoolError> {
         self.calls.lock().unwrap().push("drain-scan".into());
-        Ok((!self
+        if self
             .drain_block
             .lock()
             .unwrap()
             .pop_front()
-            .unwrap_or(false))
-        .then_some(vec![]))
+            .unwrap_or(false)
+        {
+            Ok(RetirementScan::Blocked(PoolFailure::retirement(
+                "retained_allocation",
+                "A saved allocation still depends on the pool.",
+            )))
+        } else {
+            let definitions_removable = !self
+                .retirement_block
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(false);
+            Ok(RetirementScan::Ready {
+                drain: NativePoolDrain::default(),
+                definitions_removable,
+            })
+        }
     }
     async fn retirement_homes(
         &self,
@@ -137,10 +159,13 @@ impl PoolTargetStore for Memory {
         &self,
         id: &str,
         body: &ResizeWarmPoolBody,
+        operator_choice: bool,
     ) -> Result<PoolTarget, WarmPoolError> {
         self.calls.lock().unwrap().push(format!(
-            "store-resize:{id}:{}:{}",
-            body.expected_revision, body.target_replicas,
+            "store-resize:{id}:{}:{}{}",
+            body.expected_revision,
+            body.target_replicas,
+            if operator_choice { ":choice" } else { "" },
         ));
         let mut target = self.target.lock().unwrap();
         assert_eq!(id, target.id);
@@ -211,7 +236,7 @@ impl NativePoolControl for Provider {
     async fn drain_pool(
         &self,
         binding: &NativePoolBinding,
-        _: &[layer3_adapter::HomeVolumeAttachment],
+        _: &NativePoolDrain,
     ) -> layer3_adapter::Result<()> {
         self.calls.lock().unwrap().push("prove-drain".into());
         self.resize(binding, 0).await.map(|_| ())
@@ -433,40 +458,8 @@ fn inventory_identifies_original_and_current_default_policy_even_with_identical_
     );
 }
 
-#[test]
-fn readiness_requires_original_binding_and_observed_current_target() {
-    let mut original = target();
-    let provider = Provider {
-        calls: Arc::default(),
-        original: original.plan.clone(),
-        refuse_replaced_uid: AtomicBool::new(false),
-        retired: AtomicBool::new(false),
-    };
-    let mut live = NativePoolStatus {
-        binding: provider.binding(),
-        desired_replicas: 3,
-        ready_replicas: 3,
-        observed: true,
-    };
-    original.binding = Some(live.binding.clone());
-    original.applied_revision = original.revision;
-    assert_eq!(original.view(Some(&live), true).status, "ready");
-    live.binding.uid = "replacement".into();
-    assert_eq!(original.view(Some(&live), true).ready_replicas, None);
-    live.binding = original.binding.clone().unwrap();
-    live.observed = false;
-    assert_eq!(original.view(Some(&live), true).status, "pending");
-    live.observed = true;
-    live.desired_replicas = 2;
-    assert!(!original.view(Some(&live), true).observed);
-    let missing = original.view(None, false);
-    assert_eq!(missing.status, "unavailable");
-    assert_eq!(missing.ready_replicas, None);
-    live.desired_replicas = 0;
-    live.ready_replicas = 0;
-    original.target_replicas = 0;
-    assert_eq!(original.view(Some(&live), true).status, "disabled");
-}
+#[path = "view_tests.rs"]
+mod view;
 
 #[test]
 fn ordinary_and_inventory_only_users_cannot_manage_pools() {
@@ -485,32 +478,8 @@ fn ordinary_and_inventory_only_users_cannot_manage_pools() {
 #[path = "mongo_tests.rs"]
 mod mongo;
 
-#[test]
-fn deployment_owned_image_admits_native_cold_and_warm_contracts() {
-    let original = target().plan.spec;
-    let image = deployment_image(original.image.uri.clone());
-    layer3_adapter::runtime_bootstrap::admit_pool_image(&image).unwrap();
-    let mut cold = original.clone();
-    cold.image = image.clone();
-    cold.home.mode = layer3_adapter::HomeVolumeMode::NativeVctFullHomeV2;
-    cold.home.template_name.clear();
-    cold.home.template_generation.clear();
-    cold.validate().unwrap();
-    assert_eq!(image.uri, original.image.uri);
-    assert_eq!(
-        image.labels[layer3_adapter::runtime_bootstrap::RUNTIME_HOME_LAYOUT_LABEL],
-        "2"
-    );
-    // Historical pool metadata remains valid without the v2 capability.
-    cold.home.mode = layer3_adapter::HomeVolumeMode::NativeVctEmptyV1;
-    cold.image = original.image;
-    cold.validate().unwrap();
-    let deployment = layer3_adapter::hosted::HostedDeployment {
-        image,
-        ..Default::default()
-    };
-    deployment.contract().unwrap();
-}
+#[path = "image_contract_tests.rs"]
+mod image_contract_tests;
 
 #[path = "resize_tests.rs"]
 mod resize;
@@ -519,4 +488,7 @@ mod resize;
 mod retirement_tests;
 
 #[path = "startup_tests.rs"]
-mod startup_tests;
+pub(crate) mod startup_tests;
+
+#[path = "runtime_pointer_tests.rs"]
+pub(crate) mod runtime_pointer;

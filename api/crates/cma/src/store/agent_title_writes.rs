@@ -1,6 +1,7 @@
 //! Snapshot transactions for agent-title claims and durable completion.
 
 use crate::store::agent_log_telemetry::ScanCaller;
+use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
@@ -153,20 +154,20 @@ async fn run_title_mutation(
         };
         let receipt = match applied {
             Ok(TitleApply::Settled(outcome)) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 return Ok(outcome);
             }
             Ok(TitleApply::Written(receipt)) => receipt,
             Err(ApplyError::Domain(error)) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 return Err(error);
             }
             Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 continue;
             }
             Err(ApplyError::Driver(_)) => {
-                let _ = session.abort_transaction().await;
+                let _ = session.abort_guarded().await;
                 return Err(AgentTitleStoreError::Unavailable);
             }
         };
@@ -199,7 +200,7 @@ async fn apply_title(
     mutation: &TitleMutation,
     session: &mut mongodb::ClientSession,
 ) -> Result<TitleApply, ApplyError> {
-    let Some((current, state)) = load_agent(store, mutation.id(), session).await? else {
+    let Some((row, current, state)) = load_agent(store, mutation.id(), session).await? else {
         return match mutation {
             TitleMutation::Automatic { .. } => {
                 Ok(TitleApply::Settled(TitleOutcome::Automatic(false)))
@@ -221,6 +222,8 @@ async fn apply_title(
     let (next, entry, stored) = next_title_state(&current, mutation)?;
 
     let mut fields = agent_replacement_fields(&next).map_err(map_domain)?;
+    super::agent_conversation_store::carry_checkpoint_fields(&row, &current, &next, &mut fields)
+        .map_err(map_domain)?;
     let semantic = summary
         .semantic()
         .cloned()
@@ -336,7 +339,7 @@ async fn load_agent(
     store: &MongoSandboxStore,
     id: &AgentId,
     session: &mut mongodb::ClientSession,
-) -> Result<Option<(Agent, TitleState)>, ApplyError> {
+) -> Result<Option<(Document, Agent, TitleState)>, ApplyError> {
     let document = store
         .agents
         .find_one(doc! { "_id": id.as_str() })
@@ -348,7 +351,7 @@ async fn load_agent(
     };
     let agent = read_agent(&document).map_err(map_domain)?;
     let state = read_title_state(&document, &agent).map_err(ApplyError::Domain)?;
-    Ok(Some((agent, state)))
+    Ok(Some((document, agent, state)))
 }
 
 mod reconcile;
