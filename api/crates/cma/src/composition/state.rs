@@ -45,6 +45,8 @@ pub(crate) struct ControlPlaneComposition {
     pub router: Router,
     pub agent_manager: Option<Arc<crate::agent_manager::AgentManager>>,
     pub agent_relay: Option<Arc<crate::agent_manager::relay::Relay>>,
+    pub shard_router: Arc<crate::agent_manager::shard_router::ShardRouter>,
+    pub(super) shard_membership: Option<agent_manager::ShardMembership>,
     pub activity_worker: Option<crate::activity::queue::ActivityWorker>,
     pub workers: crate::worker_supervision::Workers,
     pub worker_observations: crate::store::worker_observations::Observations,
@@ -66,6 +68,15 @@ pub(crate) struct ControlPlaneComposition {
 }
 
 impl ControlPlaneComposition {
+    pub(crate) fn start_lifecycle_generation(
+        &mut self,
+        shutdown: &mut crate::shutdown::ShutdownCoordinator,
+    ) {
+        if let Some(membership) = self.shard_membership.take() {
+            membership.register(shutdown);
+        }
+    }
+
     /// Give the outbox the same stop signal and joined shutdown as the other execution workers.
     #[allow(dead_code)] // E1 calls this when D4's concrete worker is available.
     pub(crate) fn register_outbox_worker(
