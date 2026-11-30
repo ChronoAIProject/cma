@@ -159,3 +159,52 @@ async fn obsolete_status_in_either_projection_prevents_a_ready_cutover() {
     );
     db.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
+async fn ambiguous_provisioning_allocation_blocks_completion_without_consuming_evidence() {
+    let db = crate::tests::fixture().await;
+    schema::register(&db).await.unwrap();
+    let sandboxes = db.collection::<Document>(convergence::SANDBOXES);
+    let (runner, manifest) = runner(&db).await;
+    let mut row = sandbox("ambiguous-provision", "provisioning", "none");
+    row.insert("status", "active");
+    row.insert("shard_id", 42);
+    let reservation = doc! {"operation_id": "fixture-reservation", "generation": 3_i64};
+    row.get_document_mut("record")
+        .unwrap()
+        .insert("lifecycle", doc! {"runtime_provision": &reservation});
+    sandboxes.insert_one(row.clone()).await.unwrap();
+
+    assert_eq!(plan(&runner).await.unwrap()["postcondition_ready"], false);
+    assert_eq!(
+        run(&runner, manifest).await.unwrap_err(),
+        "migration postcondition unavailable"
+    );
+    assert_eq!(runner.status(manifest).await.unwrap()["completed"], false);
+    assert_eq!(rows(&db, convergence::SANDBOXES).await, vec![row]);
+    assert!(rows(&db, OUTBOX_DEBTS).await.is_empty());
+
+    sandboxes
+        .delete_one(doc! {"_id": "ambiguous-provision"})
+        .await
+        .unwrap();
+    assert_eq!(
+        run(&runner, manifest).await.unwrap()["outcome"],
+        "completed"
+    );
+    let mut live = sandbox("new-provision", "provisioning", "provision_runtime");
+    live.insert("shard_id", 42);
+    live.get_document_mut("record")
+        .unwrap()
+        .insert("lifecycle", doc! {"runtime_provision": reservation});
+    sandboxes.insert_one(live.clone()).await.unwrap();
+    assert_eq!(plan(&runner).await.unwrap()["postcondition_ready"], true);
+    assert_eq!(
+        run(&runner, manifest).await.unwrap()["outcome"],
+        "already_completed"
+    );
+    assert_eq!(rows(&db, convergence::SANDBOXES).await, vec![live]);
+    assert!(rows(&db, OUTBOX_DEBTS).await.is_empty());
+    db.drop().await.unwrap();
+}

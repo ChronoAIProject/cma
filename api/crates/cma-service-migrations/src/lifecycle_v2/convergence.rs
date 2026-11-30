@@ -29,13 +29,19 @@ pub(super) fn candidates() -> Document {
             {"status": {"$in": [INSTALLING, CREDENTIAL_ROTATING]}},
             {"status": PROVISIONING, "$or": [
                 {"work_pending": true, "record.work.step.kind": PROVISION_RUNTIME},
-                {"record.runtime": {"$ne": Bson::Null}},
-                {"record.lifecycle.runtime_provision": {"$ne": Bson::Null}},
+                allocation_evidence(),
             ]},
             {"status": REVIVING, "work_pending": true, "record.work.step.kind": RUN_LIFECYCLE_OPERATION,
              "record.lifecycle.operation.purpose": REVIVE},
         ],
     }
+}
+
+fn allocation_evidence() -> Document {
+    doc! {"$or": [
+        {"record.runtime": {"$ne": Bson::Null}},
+        {"record.lifecycle.runtime_provision": {"$ne": Bson::Null}},
+    ]}
 }
 
 pub(super) async fn inspect(db: &Database, completed: bool) -> Result<()> {
@@ -52,9 +58,16 @@ pub(super) async fn inspect(db: &Database, completed: bool) -> Result<()> {
     .await
     .map_err(database_error)?;
     if !completed {
-        schema::absent(db, SANDBOXES, candidates())
-            .await
-            .map_err(database_error)?;
+        schema::absent(
+            db,
+            SANDBOXES,
+            doc! {"$or": [candidates(), doc! {"$and": [
+                {"$or": [{"status": PROVISIONING}, {"record.status": PROVISIONING}]},
+                allocation_evidence(),
+            ]} ]},
+        )
+        .await
+        .map_err(database_error)?;
     }
     Ok(())
 }
