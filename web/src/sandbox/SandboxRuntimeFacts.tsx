@@ -97,16 +97,7 @@ export function SandboxRuntimeFacts({
     ...(target && target !== update?.latestVersion ? [['Requested runtime', target]] : []),
     ...(update === undefined
       ? []
-      : [
-          [
-            'Automatic updates',
-            !update.preservesHome
-              ? 'Not available for this Sandbox'
-              : sandboxStatus === 'failed' && !update.canUpdate
-                ? 'Unavailable while the Sandbox needs attention'
-                : `Daily at ${update.schedule.localTime} SGT (${update.schedule.timezone}), when idle`,
-          ],
-        ]),
+      : [['Automatic updates', automaticUpdatesText(update, sandboxStatus)]]),
   ];
   const text = rows.map(([name, value]) => `${name}: ${value}`).join('\n');
   return (
@@ -130,6 +121,29 @@ export function SandboxRuntimeFacts({
       {copyable ? <CopyFacts key={text} text={text} rows={rows.length * 2} /> : null}
     </div>
   );
+}
+
+function automaticUpdatesText(
+  update: SandboxRuntimeUpdate,
+  status: SandboxDetail['status'] | undefined,
+): string {
+  if (status === 'failed') return 'Unavailable while the Sandbox needs attention';
+  if (update.currentVersionConfirmed === false) {
+    return 'The current Desktop runtime could not be confirmed';
+  }
+  if (update.automaticUpdateEligible !== true) {
+    return (
+      update.automaticUpdateBlockedReason ??
+      (update.automaticUpdateEligible === false
+        ? 'Not available for this Sandbox'
+        : 'Eligibility not confirmed')
+    );
+  }
+  if (update.state === 'queued' || update.state === 'updating') {
+    return 'Waiting for the current runtime update to finish';
+  }
+  if (update.state === 'failed') return 'Waiting for the previous runtime update to be retried';
+  return `Daily at ${update.schedule.localTime} SGT (${update.schedule.timezone}), when idle`;
 }
 
 function selectDetails(element: HTMLTextAreaElement | null) {

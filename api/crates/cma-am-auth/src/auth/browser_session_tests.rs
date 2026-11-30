@@ -1,5 +1,8 @@
 use super::*;
-use crate::auth::persistence::{test_observer::ObservedAuthStore, MemoryAuthStore};
+use crate::auth::persistence::{
+    test_observer::{ObservedAuthStore, ReadGate},
+    MemoryAuthStore,
+};
 use axum::http::{header, HeaderMap};
 
 fn headers() -> HeaderMap {
@@ -64,11 +67,32 @@ async fn both_readers_preserve_absence_expiry_missing_subject_and_store_failure(
         assert_eq!(
             names,
             if joined {
-                vec!["join", "join", "join", "join"]
+                vec!["join", "join", "join", "login", "join"]
             } else {
-                vec!["login", "login", "login", "subject", "login"]
+                vec!["login", "login", "login", "subject", "login", "login"]
             }
         );
+    }
+}
+
+#[tokio::test]
+async fn both_readers_recheck_login_before_returning_the_retained_subject() {
+    for joined in [false, true] {
+        let store = Arc::new(MemoryAuthStore::default());
+        let login = login(false);
+        store.put_browser_login(login.clone()).await.unwrap();
+        let observed = Arc::new(ObservedAuthStore::new(store.clone(), Duration::ZERO));
+        let gate = Arc::new(ReadGate::default());
+        let operation = if joined { "login" } else { "subject" };
+        *observed.held_read.lock().unwrap() = Some((operation, gate.clone()));
+        let auth = auth(observed, joined);
+        let resolution = tokio::spawn(async move { auth.resolve_request(&headers()).await });
+        tokio::time::timeout(Duration::from_secs(2), gate.reached.notified())
+            .await
+            .unwrap();
+        store.delete_browser_login(&login.id).await.unwrap();
+        gate.release.notify_one();
+        assert!(resolution.await.unwrap().unwrap().is_none());
     }
 }
 

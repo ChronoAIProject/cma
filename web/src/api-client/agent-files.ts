@@ -53,10 +53,12 @@ export type AgentFileMutation = Output<typeof agentFileMutation>;
 /** Persistent /home files. Paths are relative; every request rechecks current access. */
 export class AgentFiles {
   constructor(private readonly config: ResolvedConfig) {}
-  async environment(agentId: string, options: OperationOptions = {}) {
+  async environment(agentId: string, options: OperationOptions = {}, recovery = false) {
     const value = await read(
       this.config,
-      `/api/v1/agents/${segment(agentId)}/environment`,
+      query(`/api/v1/agents/${segment(agentId)}/environment`, {
+        computer_recovery: recovery ? 'true' : undefined,
+      }),
       agentEnvironment,
       options,
     );

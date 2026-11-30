@@ -24,6 +24,7 @@ import { routePath, type AppRoute } from '../routing/routes';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { Alert } from '../ui/Alert';
 import { SessionSettings } from '../agent/SessionSettings';
+import { settingsApplyBlock } from '../agent/settingsApplyBlock';
 import { agentInitialized } from '../agent/modelReadiness';
 import type { UploadAttachment } from '../agent/attachments';
 import type { ApprovalDecision } from '../agent/controller';
@@ -47,7 +48,6 @@ interface Props {
 }
 
 export function SharedAgent({
-  authEpoch,
   viewerId,
   client,
   web,
@@ -433,8 +433,12 @@ export function SharedAgent({
             unknownUserName="Participant"
             emptyMessage="No messages yet."
             conversation={conversation}
-            turnPresentation={
-              observedLoaded && authEpoch !== undefined ? { status, authEpoch } : undefined
+            turnAvailability={
+              !['ready', 'working', 'waiting_approval'].includes(status) || historyError
+                ? 'covered'
+                : observedLoaded
+                  ? 'available'
+                  : 'unconfirmed'
             }
             approvalBusy={busy}
             approvalReadOnly={!can('resolve_approval')}
@@ -454,7 +458,7 @@ export function SharedAgent({
                   viewerId={viewerId}
                   active
                   runtimeReady={agentInitialized(status, detail.ready_at)}
-                  busy={busy || status !== 'ready'}
+                  applyBlockedBy={settingsApplyBlock(status, !!conversation?.activeRunId, busy)}
                   authorizeUpdate={authorizeSettings}
                 />
               ) : undefined

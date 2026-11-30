@@ -143,6 +143,21 @@ async fn call(app: &Router, path: &str, cookie: &str) -> Response {
         .await
         .unwrap()
 }
+
+async fn logout_call(app: &Router, cookie: &str) -> Response {
+    app.clone()
+        .oneshot(
+            Request::post("/auth/logout")
+                .header("origin", "https://cma.example")
+                .header("x-cma-logout", "1")
+                .header("sec-fetch-site", "same-origin")
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
 fn cookies(response: &Response) -> Vec<String> {
     response
         .headers()
@@ -150,6 +165,111 @@ fn cookies(response: &Response) -> Vec<String> {
         .iter()
         .map(|value| value.to_str().unwrap().to_owned())
         .collect()
+}
+
+#[tokio::test]
+async fn logout_confirmation_and_provenance_refusals_never_mutate_custody() {
+    let f = Fixture::new(StatusCode::OK, false).await;
+    let (callback, binding) = f.start(false, "/agent-manager").await;
+    let issued = call(&f.app, &callback, &binding).await;
+    let session = cookies(&issued)
+        .into_iter()
+        .find(|value| value.starts_with("cma_session="))
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let cookie = format!("{binding}; cma_login_sibling=sibling; {session}");
+    let session_id = SecretDigest::identify(AUTH_COOKIE_DOMAIN, session.split_once('=').unwrap().1);
+
+    for (method, trusted_metadata) in [("GET", false), ("GET", true), ("HEAD", false)] {
+        let mut request = Request::builder()
+            .method(method)
+            .uri("/auth/logout")
+            .header(header::COOKIE, &cookie);
+        if trusted_metadata {
+            request = request.header("sec-fetch-site", "same-origin");
+        }
+        let response = f
+            .app
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{method} trusted={trusted_metadata}"
+        );
+        assert!(
+            cookies(&response).is_empty(),
+            "{method} trusted={trusted_metadata} wrote a cookie"
+        );
+    }
+
+    let refusals = [
+        (None, Some("same-origin")),
+        (Some("https://cma.example/"), Some("same-origin")),
+        (Some("https://sibling.cma.example"), Some("same-origin")),
+        (Some("https://cma.example"), Some("cross-site")),
+    ];
+    for (origin, fetch_site) in refusals {
+        let mut request = Request::post("/auth/logout")
+            .header("x-cma-logout", "1")
+            .header(header::COOKIE, &cookie);
+        if let Some(origin) = origin {
+            request = request.header(header::ORIGIN, origin);
+        }
+        if let Some(fetch_site) = fetch_site {
+            request = request.header("sec-fetch-site", fetch_site);
+        }
+        let response = f
+            .app
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert!(cookies(&response).is_empty());
+    }
+
+    let duplicate_intent = f
+        .app
+        .clone()
+        .oneshot(
+            Request::post("/auth/logout")
+                .header(header::ORIGIN, "https://cma.example")
+                .header("x-cma-logout", "1")
+                .header("x-cma-logout", "1")
+                .header("sec-fetch-site", "same-origin")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(duplicate_intent.status(), StatusCode::FORBIDDEN);
+    assert!(cookies(&duplicate_intent).is_empty());
+
+    let duplicate = f
+        .app
+        .clone()
+        .oneshot(
+            Request::post("/auth/logout")
+                .header(header::ORIGIN, "https://cma.example")
+                .header(header::ORIGIN, "https://cma.example")
+                .header("x-cma-logout", "1")
+                .header("sec-fetch-site", "same-origin")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(duplicate.status(), StatusCode::FORBIDDEN);
+    assert!(cookies(&duplicate).is_empty());
+    assert!(f.store.browser_login(&session_id).await.unwrap().is_some());
 }
 
 #[tokio::test]
@@ -227,7 +347,7 @@ async fn logout_fences_processing_callbacks_on_another_replica_even_after_replay
             }
         );
         assert!(cookies(&replay).is_empty());
-        let logout = call(&f.second, "/auth/logout", &cookie).await;
+        let logout = logout_call(&f.second, &cookie).await;
         assert_eq!(logout.status(), StatusCode::SEE_OTHER);
         assert!(cookies(&logout)
             .iter()
@@ -275,7 +395,7 @@ async fn silent_exchange_failure_returns_without_authority_or_error_page() {
 #[tokio::test]
 async fn logout_suppresses_bare_navigation_and_keeps_marker_on_store_failure() {
     let f = Fixture::new(StatusCode::OK, false).await;
-    let logout = call(&f.app, "/auth/logout", "").await;
+    let logout = logout_call(&f.app, "").await;
     assert!(cookies(&logout)
         .iter()
         .any(|value| value.starts_with("cma_signed_out=")));
@@ -288,7 +408,7 @@ async fn logout_suppresses_bare_navigation_and_keeps_marker_on_store_failure() {
     assert_eq!(stopped.headers()[header::LOCATION], "/agents/agt_test");
     assert!(cookies(&stopped).is_empty());
     f.store.set_unavailable(true);
-    let failed = call(&f.app, "/auth/logout", "cma_session=fixture-browser").await;
+    let failed = logout_call(&f.app, "cma_session=fixture-browser").await;
     assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert!(cookies(&failed)
         .iter()
@@ -343,7 +463,7 @@ async fn consent_continuation_cannot_recreate_custody_deleted_by_logout() {
         next_cookie.split_once('=').unwrap().1,
         cookie.split_once('=').unwrap().1
     );
-    call(&f.second, "/auth/logout", &cookie).await;
+    logout_call(&f.second, &cookie).await;
     let response = call(
         &f.app,
         &format!("/auth/callback?state={next_state}&code=test-code"),
@@ -370,12 +490,7 @@ async fn failed_logout_preserves_handles_for_recovery_and_retry() {
         .await
         .unwrap();
     f.store.set_unavailable(true);
-    let failed = call(
-        &f.second,
-        "/auth/logout",
-        &format!("{cookie}; cma_session=older-session"),
-    )
-    .await;
+    let failed = logout_call(&f.second, &format!("{cookie}; cma_session=older-session")).await;
     assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(cookies(&failed).len(), 1);
     assert!(cookies(&failed)[0].starts_with("cma_signed_out="));
@@ -383,7 +498,7 @@ async fn failed_logout_preserves_handles_for_recovery_and_retry() {
         cookies(&failed)[0].ends_with("; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000")
     );
     f.store.set_unavailable(false);
-    let retried = call(&f.second, "/auth/logout", &cookie).await;
+    let retried = logout_call(&f.second, &cookie).await;
     assert_eq!(retried.status(), StatusCode::SEE_OTHER);
     f.release.notify_one();
     let response = pending.await.unwrap();

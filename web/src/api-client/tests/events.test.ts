@@ -62,6 +62,11 @@ const agentEvents = {
     call_id: 'call-1',
     output: { text: 'native-computer-proof\n', truncated: false },
   },
+  tool_exit_code_reported: {
+    type: 'tool_exit_code_reported',
+    call_id: 'call-1',
+    exit_code: -1,
+  },
   approval_resolved: { type: 'approval_resolved', approval_id: 'approval-1', decision: 'allow' },
   operation_delivery_changed: {
     type: 'operation_delivery_changed',

@@ -1,15 +1,17 @@
 import './AllocationHistory.css';
 import type { UsageMetricRow } from '@cma/client';
 import { Badge } from '../../ui/Badge';
-import { allocationCoverage } from './allocationCoverage';
+import { allocationCoverage, type AllocationScope } from './allocationCoverage';
 import { humanDuration } from './humanDuration';
 
 export function AllocationHistory({
   value,
+  scope,
 }: {
   readonly value: UsageMetricRow['allocated_period'];
+  readonly scope: AllocationScope;
 }) {
-  const history = allocationCoverage(value);
+  const history = allocationCoverage(value, scope);
   return (
     <details className="usage-allocation-history">
       <summary>
@@ -17,7 +19,9 @@ export function AllocationHistory({
           {history.label}
         </Badge>
         {history.coverage === 'missing' && (
-          <span>Confirmed missing duration: {history.missingDuration}</span>
+          <span>
+            {history.missingDurationLabel}: {history.missingDuration}
+          </span>
         )}
         {history.coverage === 'unverified' && <span>{history.description}</span>}
         {history.projection && <span>{history.projection}</span>}
@@ -30,7 +34,11 @@ export function AllocationHistory({
       </p>
       <dl className="usage-history-facts">
         <div>
-          <dt>Missing intervals</dt>
+          <dt>
+            {scope === 'sandboxes'
+              ? 'Missing intervals across Sandboxes'
+              : 'Missing intervals for this Sandbox'}
+          </dt>
           <dd>{history.missingDuration}</dd>
         </div>
         <div>
@@ -49,7 +57,9 @@ export function AllocationHistory({
           coverage.
         </p>
       )}
-      <p>Durations add up across Sandboxes and can exceed the report period.</p>
+      {scope === 'sandboxes' && (
+        <p>Durations add up across Sandboxes and can exceed the report period.</p>
+      )}
     </details>
   );
 }

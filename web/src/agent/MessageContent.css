@@ -148,19 +148,19 @@
   line-height: 18px;
 }
 
-.agent-content[data-streaming] > :last-child::after {
+.agent-content [data-streaming-caret] {
   display: inline-block;
   width: 5px;
   height: 14px;
   margin-left: 3px;
   vertical-align: -2px;
   background: var(--dsw-alias-state-business-primary);
-  content: '';
+  pointer-events: none;
   animation: agent-caret 1s steps(1) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-content[data-streaming] > :last-child::after {
+  .agent-content [data-streaming-caret] {
     animation: none;
   }
 }

@@ -27,7 +27,7 @@ impl IntoResponse for ResourceProblem {
             Store(ResourceAccessStoreError::Invalid) => (StatusCode::BAD_REQUEST, "invalid_share_command", "Share command or resource selector is invalid."),
             Store(ResourceAccessStoreError::Capacity) => (StatusCode::TOO_MANY_REQUESTS, "share_capacity", "This Sandbox has reached its active-share limit."),
             Access(AccessError::RevalidationRequired) | Membership(_) => (StatusCode::SERVICE_UNAVAILABLE, "organization_authority_unavailable", "Current organization authorization is unavailable. Retry after the identity provider recovers."),
-            Store(ResourceAccessStoreError::Unavailable | ResourceAccessStoreError::Corrupt) => (StatusCode::SERVICE_UNAVAILABLE, "resource_access_unavailable", "Resource access is temporarily unavailable. Retry the same command key to recover an unacknowledged result."),
+            OwnerAgentSandboxMissing | Store(ResourceAccessStoreError::Unavailable | ResourceAccessStoreError::Corrupt | ResourceAccessStoreError::AgentSandboxAbsent(_)) => (StatusCode::SERVICE_UNAVAILABLE, "resource_access_unavailable", "Resource access is temporarily unavailable. Retry the same command key to recover an unacknowledged result."),
         };
         super::problem_response(status, super::problem_document(status, code, detail, code))
     }

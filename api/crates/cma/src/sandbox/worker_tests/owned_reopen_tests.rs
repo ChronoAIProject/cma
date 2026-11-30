@@ -306,7 +306,8 @@ async fn uncommitted_owner_reopen_is_idempotent_and_rolls_back_on_lease_loss() {
                 .await
                 .unwrap();
             assert_eq!(observed_transport(&agent.id), Some(authority.token.clone()));
-            assert!(workers[owner].1.target_is_attached(&target));
+            assert!(workers[owner].1.target_is_staged(&target));
+            assert!(!workers[owner].1.target_is_attached(&target));
             assert!(!workers[owner].1.published_target_is_attached(&target));
             assert_eq!(
                 instances[caller]
@@ -326,7 +327,7 @@ async fn uncommitted_owner_reopen_is_idempotent_and_rolls_back_on_lease_loss() {
         })
         .await;
         authority.revoke();
-        until(|| !workers[owner].1.target_is_attached(&target)).await;
+        until(|| !workers[owner].1.target_is_staged(&target)).await;
         assert_eq!(
             harness
                 .store
@@ -364,7 +365,7 @@ async fn issue_1164_revoked_reopen_stage_cannot_remove_a_replacement_epoch() {
     transport_observation_scope(peer.reopen_agent(&parent, &agent.id, false))
         .await
         .unwrap();
-    assert!(workers[owner].1.target_is_attached(&retained));
+    assert!(workers[owner].1.target_is_staged(&retained));
     let coordinator = &instances[owner].coordinator;
     coordinator
         .handoff(&old_authority, async { Ok(()) })
@@ -375,11 +376,12 @@ async fn issue_1164_revoked_reopen_stage_cannot_remove_a_replacement_epoch() {
     transport_observation_scope(peer.reopen_agent(&parent, &agent.id, false))
         .await
         .unwrap();
-    assert!(workers[owner].1.target_is_attached(&retained));
+    assert!(workers[owner].1.target_is_staged(&retained));
+    assert!(!workers[owner].1.target_is_attached(&retained));
     assert!(!workers[owner].1.published_target_is_attached(&retained));
     // Allow the previous epoch's staged watcher to process revocation.
     tokio::time::sleep(Duration::from_millis(150)).await;
-    assert!(workers[owner].1.target_is_attached(&retained));
+    assert!(workers[owner].1.target_is_staged(&retained));
     next.revoke();
-    until(|| !workers[owner].1.target_is_attached(&retained)).await;
+    until(|| !workers[owner].1.target_is_staged(&retained)).await;
 }

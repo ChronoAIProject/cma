@@ -45,14 +45,44 @@ async function setup() {
     state.current = typeof next === 'function' ? next(state.current) : next;
   });
   const abort = new AbortController();
-  const start = () =>
-    readPreparation(h.client, 'agt_1', abort.signal, state, publish).then(
+  const start = (onAuthorizedRead?: (startedAt: number) => void) =>
+    readPreparation(
+      h.client,
+      'agt_1',
+      abort.signal,
+      state,
+      publish,
+      undefined,
+      onAuthorizedRead,
+    ).then(
       (value) => ({ value, error: undefined }),
       (error: unknown) => ({ value: undefined, error }),
     );
   h.currentUser.mockClear();
   return { ...h, state, detail, conversation, publish, abort, start };
 }
+
+it('reports the start of a successful exact Agent read and rejects a different resource', async () => {
+  const h = await setup();
+  const read = deferred<typeof h.detail>();
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(100);
+  const agent = vi.spyOn(h.client, 'readAgent').mockReturnValueOnce(read.promise);
+  const observed = vi.fn();
+  const result = h.start(observed);
+  await waitFor(() => expect(agent).toHaveBeenCalledOnce());
+  expect(observed).not.toHaveBeenCalled();
+  clock.mockReturnValue(200);
+  read.resolve({ ...h.detail, status: 'starting' });
+  await waitFor(() => expect(observed).toHaveBeenCalledExactlyOnceWith(100));
+  h.abort.abort();
+  await result;
+
+  const other = await setup();
+  vi.spyOn(other.client, 'readAgent').mockResolvedValue({ ...other.detail, id: 'another-agent' });
+  observed.mockClear();
+  expect((await other.start(observed)).error).toBeInstanceOf(Error);
+  expect(observed).not.toHaveBeenCalled();
+});
 
 it.each(['alice', 'bob'])(
   'uses one fresh account read for readiness publication and snapshot entry, then rechecks before returning history (%s)',

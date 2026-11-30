@@ -11,7 +11,7 @@ pub use failure::{OwnershipFailure, OwnershipFailureReason, OwnershipPhase};
 mod evidence;
 pub use evidence::{FirstOwnershipFailure, OwnershipEvidence, OwnershipReceiver};
 #[path = "receiver_settlement.rs"]
-mod settlement;
+pub(crate) mod settlement;
 pub use settlement::{ReceiverSettlementFailure, ReceiverSettlementWatch};
 
 #[async_trait::async_trait]
@@ -80,6 +80,13 @@ pub trait TransportAuthority: Send + Sync {
     async fn renew_for_challenge(&self) -> crate::Result<()>;
     /// Retain the first safe cause before signalling cancellation of the caller.
     async fn record_failure(&self, failure: OwnershipFailure);
+    fn observe_settlement_failure(
+        &self,
+        _receiver: &str,
+        _failure: OwnershipFailure,
+        _kind: ReceiverSettlementFailure,
+    ) {
+    }
     /// Finish a bounded diagnostic attempt before cancellation. Dropping the
     /// callback must still revoke, including when a live link aborts renewal.
     async fn record_failure_and_revoke(&self, failure: OwnershipFailure) {

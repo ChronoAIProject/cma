@@ -50,6 +50,7 @@ mod provider_endpoint;
 mod provider_http;
 mod provider_tools;
 mod provider_transport;
+pub(crate) use provider_transport::NativeHttpObservation;
 #[cfg(test)]
 mod released_selection_tests;
 mod reply;
