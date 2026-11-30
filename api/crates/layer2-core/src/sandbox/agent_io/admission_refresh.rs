@@ -147,9 +147,6 @@ pub(super) fn onboarding_setup_transition<'a>(
         at.clone(),
     )
     .ok()?;
-    if operation != &expected_operation {
-        return None;
-    }
     let dispatch = updated.conversation.first_message.as_ref()?;
     projected
         .conversation
@@ -162,6 +159,24 @@ pub(super) fn onboarding_setup_transition<'a>(
     // Operation, turn start, owner message, status and first-message receipt.
     projected.conversation.last_seq = agent.conversation.last_seq.checked_add(5)?;
     projected.transition(AgentStatus::Working, at, None).ok()?;
+    if operation.state == AgentOperationDelivery::WriteConfirmed {
+        let confirmed_at = operation.write_confirmed_at.clone()?;
+        projected
+            .conversation
+            .operation
+            .as_mut()?
+            .mark_write_confirmed(confirmed_at.clone())
+            .ok()?;
+        projected
+            .conversation
+            .first_message
+            .as_mut()?
+            .mark_write_confirmed(confirmed_at.clone())
+            .ok()?;
+        projected.conversation.last_seq = projected.conversation.last_seq.checked_add(2)?;
+        projected.revision = projected.revision.checked_add(1)?;
+        projected.updated_at = confirmed_at;
+    }
     (&projected == updated).then_some((updated, binding, operation))
 }
 
@@ -184,7 +199,17 @@ pub(super) fn onboarding_setup_command_matches(
                 && dispatch.turn_sequence == operation.turn_sequence
                 && dispatch.runtime_generation == operation.runtime_generation
                 && dispatch.fenced_at == operation.dispatch_fenced_at
-                && dispatch.delivery == AgentOperationDelivery::DispatchFenced
+                && matches!(
+                    dispatch.delivery,
+                    AgentOperationDelivery::DispatchFenced | AgentOperationDelivery::WriteConfirmed
+                )
+                && command.work.observation.as_ref().is_none_or(|observation| {
+                    matches!(
+                        observation.delivery,
+                        AgentOperationDelivery::DispatchFenced
+                            | AgentOperationDelivery::WriteConfirmed
+                    ) && observation.event_cursor >= dispatch.operation_sequence
+                })
         })
 }
 

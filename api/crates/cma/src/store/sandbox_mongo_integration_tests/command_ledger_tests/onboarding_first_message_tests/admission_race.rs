@@ -14,6 +14,8 @@ use tower::ServiceExt;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Order {
     SetupWins,
+    ConfirmedBeforeRefresh,
+    ConfirmedDuringProof,
     UserWins,
     TaskWins,
     Stop,
@@ -87,6 +89,10 @@ impl AgentCommandStore for RaceStore {
             }
             let result = self.inner.reserve_command(request).await;
             assert_eq!(result.unwrap_err(), CommandLedgerError::KnownAborted);
+            if self.order == Order::ConfirmedBeforeRefresh {
+                self.gate.release.notify_one();
+                self.task.lock().await.take().unwrap().await.unwrap();
+            }
             return Err(if self.order == Order::UnknownAbort {
                 CommandLedgerError::Unavailable
             } else {
@@ -123,6 +129,13 @@ impl AgentCommandStore for RaceStore {
         agent: &AgentId,
         operation: u64,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
+        if self.order == Order::ConfirmedDuringProof {
+            let task = self.task.lock().await.take();
+            if let Some(task) = task {
+                self.gate.release.notify_one();
+                task.await.unwrap();
+            }
+        }
         match self.order {
             Order::ProofUnavailable => Err(CommandLedgerError::Unavailable),
             Order::ProofCorrupt => Err(CommandLedgerError::Corrupt),
@@ -179,7 +192,13 @@ fn submit(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn onboarding_setup_fence_race_admits_one_public_append() {
-    for order in [Order::SetupWins, Order::UserWins, Order::LostCommitReply] {
+    for order in [
+        Order::SetupWins,
+        Order::ConfirmedBeforeRefresh,
+        Order::ConfirmedDuringProof,
+        Order::UserWins,
+        Order::LostCommitReply,
+    ] {
         Box::pin(admission_case(order)).await;
     }
 }
@@ -288,7 +307,9 @@ async fn admission_case(order: Order) {
         f.worker.run_one(&race.setup).await.unwrap();
     } else {
         race.gate.release.notify_one();
-        race.task.lock().await.take().unwrap().await.unwrap();
+        if let Some(task) = race.task.lock().await.take() {
+            task.await.unwrap();
+        }
     }
     if matches!(
         order,

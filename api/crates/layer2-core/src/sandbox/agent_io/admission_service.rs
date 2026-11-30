@@ -242,20 +242,28 @@ impl AgentCommandService {
                     // The store reports an uncertain commit as Unavailable.
                     // Refresh only after an acknowledged transaction abort.
                     expected.require_current_authority()?;
-                    let (fresh_authorized, mut fresh) = tokio::time::timeout_at(
+                    let allow_setup = attempt == 0 && matches!(source, CommandSubmissionSource::Api);
+                    let (mut fresh_authorized, mut fresh) = tokio::time::timeout_at(
                         retry_deadline,
                         Box::pin(self.prepare(context, credential, source, submission.clone())),
                     )
                     .await
                     .map_err(|_| CommandLedgerError::Unavailable)??;
-                    match Box::pin(self.prepare_refresh(
-                        &expected,
-                        refresh,
-                        &authorized,
-                        (&fresh_authorized, &mut fresh),
-                        retry_deadline,
-                        attempt == 0 && matches!(source, CommandSubmissionSource::Api),
-                    )).await {
+                    let mut decision = Box::pin(self.prepare_refresh(
+                        &expected, refresh, &authorized, (&fresh_authorized, &mut fresh), retry_deadline, allow_setup,
+                    )).await;
+                    if matches!(decision, Ok(recovery::RefreshDecision::ReloadSetup)) {
+                        // The setup ledger advanced after the first fresh Agent read.
+                        // Reauthorize once more before the single setup reservation.
+                        (fresh_authorized, fresh) = tokio::time::timeout_at(
+                            retry_deadline,
+                            Box::pin(self.prepare(context, credential, source, submission.clone())),
+                        ).await.map_err(|_| CommandLedgerError::Unavailable)??;
+                        decision = Box::pin(self.prepare_refresh(
+                            &expected, refresh, &authorized, (&fresh_authorized, &mut fresh), retry_deadline, allow_setup,
+                        )).await;
+                    }
+                    match decision {
                         Ok(decision @ (recovery::RefreshDecision::Retry | recovery::RefreshDecision::RetrySetup)) => {
                             setup_retried = decision == recovery::RefreshDecision::RetrySetup;
                             tracing::info!(agent_hash = %expected.admission_agent_hash(), attempt = attempt + 2,
@@ -264,7 +272,7 @@ impl AgentCommandService {
                             request = fresh;
                             continue;
                         }
-                        Ok(recovery::RefreshDecision::RecoverTerminal) => {
+                        Ok(recovery::RefreshDecision::RecoverTerminal | recovery::RefreshDecision::ReloadSetup) => {
                             authorized = fresh_authorized;
                             result = Err(CommandLedgerError::Conflict);
                         }

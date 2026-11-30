@@ -8,6 +8,7 @@ mod tests;
 pub(super) enum RefreshDecision {
     Retry,
     RetrySetup,
+    ReloadSetup,
     RecoverTerminal,
     Conflict,
 }
@@ -47,6 +48,7 @@ impl AgentCommandService {
             target_mismatches = refresh.target_mismatches(previous, fresh_authorized, fresh);
             (!target_mismatches.is_empty()).then_some("target")
         };
+        let mut setup_confirmation_advanced = false;
         let setup_retry = if allow_setup
             && refusal == Some("target")
             && matches!(refresh, RevisionRefresh::Retained)
@@ -63,9 +65,17 @@ impl AgentCommandService {
                 .await
                 .map_err(|_| CommandLedgerError::Unavailable)??;
                 command.as_ref().is_some_and(|command| {
-                    super::refresh::onboarding_setup_command_matches(
+                    let matches = super::refresh::onboarding_setup_command_matches(
                         binding, operation, agent, command,
-                    )
+                    );
+                    setup_confirmation_advanced = matches
+                        && operation.state
+                            == crate::sandbox::AgentOperationDelivery::DispatchFenced
+                        && command.work.observation.as_ref().is_some_and(|observed| {
+                            observed.delivery
+                                == crate::sandbox::AgentOperationDelivery::WriteConfirmed
+                        });
+                    matches
                 })
             } else {
                 false
@@ -75,6 +85,7 @@ impl AgentCommandService {
         };
         let decision = match refusal {
             None => RefreshDecision::Retry,
+            Some("target") if setup_confirmation_advanced => RefreshDecision::ReloadSetup,
             Some("target") if setup_retry => RefreshDecision::RetrySetup,
             Some(_) if same_scope && fresh.binding.is_none() => RefreshDecision::RecoverTerminal,
             Some(_) => RefreshDecision::Conflict,
@@ -91,6 +102,7 @@ impl AgentCommandService {
             refresh = match decision {
                 RefreshDecision::Retry => "retry",
                 RefreshDecision::RetrySetup => "retry_onboarding_setup",
+                RefreshDecision::ReloadSetup => "reload_confirmed_setup",
                 RefreshDecision::RecoverTerminal => "lookup",
                 RefreshDecision::Conflict => "refused",
             },
