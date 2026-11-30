@@ -210,6 +210,7 @@ async fn failed_provision_new_child_after_inspection_fences_admission() {
             proof,
             target_runtime_version: "image-latest".into(),
             released_runtime: None,
+            automatic_policy: None,
             automatic: false,
             requested_at: NOW.into(),
         })

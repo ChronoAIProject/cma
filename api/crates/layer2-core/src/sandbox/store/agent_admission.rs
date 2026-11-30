@@ -48,7 +48,7 @@ impl AgentAdmission {
         parent: &mut crate::sandbox::Sandbox,
         workspace: &Workspace,
         cause: crate::sandbox::SandboxReviveCause,
-        managed_runtime_version: Option<&str>,
+        runtime_target: Option<&crate::sandbox::AutomaticRuntimeUpdateTarget>,
     ) -> Result<Option<crate::sandbox::SandboxEventKind>, SandboxStoreError> {
         if self.admits_bootstrap(workspace, parent) {
             parent.revision = parent
@@ -63,9 +63,9 @@ impl AgentAdmission {
             Ok(None)
         } else {
             parent
-                .record_creation_admission_with_managed_runtime(
+                .record_creation_with_runtime_selection(
+                    runtime_target,
                     cause,
-                    managed_runtime_version,
                     self.event_at.clone(),
                 )
                 .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))

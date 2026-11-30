@@ -305,6 +305,8 @@ fn runtime_bindings_updates_profile_and_home_edge_cases_fail_closed() {
             target_version: other.plan.spec.image.uri.clone(),
             requested_at: "2026-11-29T00:00:00Z".into(),
             automatic: false,
+            automatic_enabled_revision: None,
+            automatic_policy_revision: None,
             started_at: None,
             completed_at: None,
             failure: None,

@@ -85,6 +85,8 @@ async fn run_case(count: usize, park: bool, machine: bool) {
                     target_version: target.into(),
                     requested_at: at.clone(),
                     automatic: false,
+                    automatic_enabled_revision: None,
+                    automatic_policy_revision: None,
                     started_at: None,
                     completed_at: None,
                     failure: None,

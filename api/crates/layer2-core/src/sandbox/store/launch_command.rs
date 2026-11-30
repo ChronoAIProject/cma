@@ -23,6 +23,7 @@ pub enum SandboxLaunchCommandKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxLaunchCommand {
     pub managed_runtime_version: Option<String>,
+    pub automatic_runtime_target: Option<crate::sandbox::AutomaticRuntimeUpdateTarget>,
     pub sandbox_id: SandboxId,
     pub owner: SubjectId,
     pub launch_id: String,
@@ -39,6 +40,7 @@ impl SandboxLaunchCommand {
     ) -> Self {
         Self {
             managed_runtime_version: None,
+            automatic_runtime_target: None,
             sandbox_id,
             owner,
             launch_id,
@@ -56,6 +58,7 @@ impl SandboxLaunchCommand {
     ) -> Self {
         Self {
             managed_runtime_version: None,
+            automatic_runtime_target: None,
             sandbox_id,
             owner,
             launch_id,
@@ -103,7 +106,8 @@ where
         command: SandboxLaunchCommand,
     ) -> Result<SandboxLaunchCommandResult, SandboxStoreError> {
         let mut command = command;
-        command.managed_runtime_version = self.managed_runtime_version();
+        command.managed_runtime_version = None;
+        command.automatic_runtime_target = None;
         validate_command(&command)?;
         for _ in 0..COMMAND_CAS_ATTEMPTS {
             let release = self.capture_released_runtime();
@@ -112,13 +116,9 @@ where
                 .await?
                 .filter(|sandbox| sandbox.owner == command.owner)
                 .ok_or(SandboxStoreError::NotFound)?;
-            command.managed_runtime_version = release
-                .as_ref()
-                .and_then(|release| {
-                    self.managed_runtime_for_release(&current, release)
-                        .map(|(_, target)| target)
-                })
-                .map(str::to_owned);
+            command.automatic_runtime_target = self
+                .plan_automatic_runtime_resume(&current, release.as_ref(), &command.requested_at)
+                .await;
             current.validate().map_err(|error| {
                 SandboxStoreError::Corrupt(format!("stored sandbox is invalid: {error}"))
             })?;
@@ -294,14 +294,16 @@ fn apply_revive(
     }
     let expected_revision = current.revision;
     let mut sandbox = current.clone();
-    if sandbox
-        .begin_revive_with_managed_runtime(
-            SandboxReviveCause::TriggerLaunch,
-            command.managed_runtime_version.as_deref(),
-            command.requested_at.clone(),
-        )
-        .is_err()
-    {
+    let cause = SandboxReviveCause::TriggerLaunch;
+    let at = command.requested_at.clone();
+    let result = if let Some(target) = &command.automatic_runtime_target {
+        target.admit_resume(&mut sandbox, cause, at)
+    } else if let Some(image) = &command.managed_runtime_version {
+        sandbox.begin_revive_with_managed_runtime(cause, Some(image), at)
+    } else {
+        sandbox.begin_revive(cause, at)
+    };
+    if result.is_err() {
         return Ok(PendingApplication::NotEligible(current));
     }
     sandbox.validate().map_err(|error| {

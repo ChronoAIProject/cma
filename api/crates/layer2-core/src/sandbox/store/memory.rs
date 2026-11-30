@@ -220,6 +220,12 @@ impl SandboxStore for InMemorySandboxStore {
         self.managed_runtime_version.clone()
     }
 
+    async fn read_automatic_runtime_update_policy(
+        &self,
+    ) -> Option<crate::sandbox::AutomaticRuntimeUpdatePolicy> {
+        self.lock().automatic_runtime_update_policy.clone()
+    }
+
     fn machine_runtime_update_scope_allows(&self, _id: &SandboxId) -> bool {
         !self.machine_runtime_update_scope_blocked
     }
@@ -251,6 +257,11 @@ impl SandboxStore for InMemorySandboxStore {
         request: crate::sandbox::SandboxUnpublishedRecoveryRequest,
     ) -> Result<Sandbox, SandboxStoreError> {
         let mut state = self.lock();
+        if request.automatic_policy.as_ref().is_some_and(|expected| {
+            state.automatic_runtime_update_policy.as_ref() != Some(expected)
+        }) {
+            return Err(SandboxStoreError::Conflict);
+        }
         #[cfg(test)]
         if let Some(expected) = &state.expected_recovery_release {
             assert_eq!(request.released_runtime.as_ref(), Some(expected));

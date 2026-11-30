@@ -188,6 +188,23 @@ pub trait SandboxStore: Send + Sync {
             })
     }
 
+    async fn read_automatic_runtime_update_policy(
+        &self,
+    ) -> Option<crate::sandbox::AutomaticRuntimeUpdatePolicy> {
+        None
+    }
+
+    async fn plan_automatic_runtime_resume(
+        &self,
+        sandbox: &Sandbox,
+        release: Option<&layer3_adapter::ReleasedRuntime>,
+        at: &str,
+    ) -> Option<crate::sandbox::AutomaticRuntimeUpdateTarget> {
+        let (_, image) = self.managed_runtime_for_release(sandbox, release?)?;
+        let policy = self.read_automatic_runtime_update_policy().await?;
+        crate::sandbox::AutomaticRuntimeUpdateTarget::for_resume(sandbox, image, at, policy)
+    }
+
     async fn refresh_released_runtime(&self) {}
 
     async fn unpublished_runtime_recovery_snapshot(
@@ -222,6 +239,18 @@ pub trait SandboxStore: Send + Sync {
         _lane: crate::released_runtime::ReleasedLane,
     ) -> Result<(), SandboxStoreError> {
         self.save_sandbox(expected_revision, sandbox).await
+    }
+
+    /// Persist a daily observation or request under the captured release and policy.
+    async fn save_automatic_runtime_update(
+        &self,
+        _expected_revision: u64,
+        _sandbox: Sandbox,
+        _release: &layer3_adapter::ReleasedRuntime,
+        _lane: crate::released_runtime::ReleasedLane,
+        _policy: &crate::sandbox::AutomaticRuntimeUpdatePolicy,
+    ) -> Result<(), SandboxStoreError> {
+        Err(SandboxStoreError::Conflict)
     }
 
     /// Bind a default image before the first dispatch of an unpooled generation.

@@ -427,3 +427,13 @@ fn agentless_idle(
         .values()
         .any(|command| command.envelope.sandbox_id == sandbox.id && command.queued()))
 }
+
+#[cfg(test)]
+impl InMemorySandboxStore {
+    pub(crate) fn set_automatic_runtime_update_policy(
+        &self,
+        policy: crate::sandbox::AutomaticRuntimeUpdatePolicy,
+    ) {
+        self.lock().automatic_runtime_update_policy = Some(policy);
+    }
+}

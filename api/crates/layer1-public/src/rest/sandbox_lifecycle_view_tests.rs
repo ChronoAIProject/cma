@@ -37,6 +37,8 @@ async fn parked_runtime_result_reaches_list_and_owner_detail_without_runtime_met
                 target_version: "runtime-target".into(),
                 requested_at: NOW.into(),
                 automatic: false,
+                automatic_enabled_revision: None,
+                automatic_policy_revision: None,
                 started_at: Some(NOW.into()),
                 completed_at: None,
                 failure: None,

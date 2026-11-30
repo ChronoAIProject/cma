@@ -146,6 +146,33 @@ impl UsageReportingSettings {
     }
 }
 
+/// The enablement revision fences requests across disable and re-enable.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUpdateSettings {
+    pub auto_update_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled_since: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled_revision: Option<u64>,
+}
+
+impl RuntimeUpdateSettings {
+    fn is_disabled(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn enablement(&self, settings_revision: u64) -> Option<(u64, &str)> {
+        let revision = self.enabled_revision?;
+        let since = self.enabled_since.as_deref()?;
+        (self.auto_update_enabled
+            && revision != 0
+            && revision <= settings_revision
+            && crate::seconds_from_rfc3339(since).is_some())
+        .then_some((revision, since))
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlatformSettings {
@@ -157,6 +184,8 @@ pub struct PlatformSettings {
     /// Presentation policy; omit the complete disabled section for strict predecessors.
     #[serde(default, skip_serializing_if = "UsageReportingSettings::is_disabled")]
     pub usage_reporting: UsageReportingSettings,
+    #[serde(default, skip_serializing_if = "RuntimeUpdateSettings::is_disabled")]
+    pub runtime_updates: RuntimeUpdateSettings,
     pub defaults: PlatformDefaults,
     pub inactivity: InactivitySettings,
     #[serde(default)]

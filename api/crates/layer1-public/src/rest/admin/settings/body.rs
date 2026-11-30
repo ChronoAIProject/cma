@@ -103,6 +103,7 @@ impl From<PlatformSettingsBody> for PlatformSettings {
         Self {
             model_budget: value.model_budget.map(Into::into).unwrap_or_default(),
             usage_reporting: value.usage_reporting.into(),
+            runtime_updates: Default::default(),
             defaults: value.defaults.into(),
             inactivity: value.inactivity.into(),
             checkpoints: Default::default(),

@@ -7,7 +7,8 @@ use crate::seconds_from_rfc3339;
 
 use super::{SandboxStore, SandboxStoreError, SandboxTransaction, SandboxTransactionStore};
 use crate::sandbox::{
-    Sandbox, SandboxEventKind, SandboxLifecycleOperation, SandboxReviveCause, SandboxStatus,
+    AutomaticRuntimeUpdateTarget, Sandbox, SandboxEventKind, SandboxLifecycleOperation,
+    SandboxReviveCause, SandboxStatus,
 };
 
 const COMMAND_CAS_ATTEMPTS: usize = 16;
@@ -23,6 +24,7 @@ pub struct SandboxLifecycleCommand {
     /// Optional authority fence for a system decision made from one snapshot.
     pub expected_revision: Option<u64>,
     pub managed_runtime_version: Option<String>,
+    pub automatic_runtime_target: Option<AutomaticRuntimeUpdateTarget>,
     pub sandbox_id: SandboxId,
     pub owner: SubjectId,
     pub requested_at: String,
@@ -44,6 +46,7 @@ impl SandboxLifecycleCommand {
         Self {
             expected_revision: None,
             managed_runtime_version: None,
+            automatic_runtime_target: None,
             sandbox_id,
             owner,
             requested_at,
@@ -60,6 +63,7 @@ impl SandboxLifecycleCommand {
         Self {
             expected_revision: None,
             managed_runtime_version: None,
+            automatic_runtime_target: None,
             sandbox_id,
             owner,
             requested_at,
@@ -106,7 +110,8 @@ where
         command: SandboxLifecycleCommand,
     ) -> Result<SandboxLifecycleCommandResult, SandboxStoreError> {
         let mut command = command;
-        command.managed_runtime_version = self.managed_runtime_version();
+        command.managed_runtime_version = None;
+        command.automatic_runtime_target = None;
         validate_command(&command)?;
         for _ in 0..COMMAND_CAS_ATTEMPTS {
             let release = self.capture_released_runtime();
@@ -115,13 +120,15 @@ where
                 .await?
                 .filter(|sandbox| sandbox.owner == command.owner)
                 .ok_or(SandboxStoreError::NotFound)?;
-            command.managed_runtime_version = release
-                .as_ref()
-                .and_then(|release| {
-                    self.managed_runtime_for_release(&current, release)
-                        .map(|(_, target)| target)
-                })
-                .map(str::to_owned);
+            if matches!(command.kind, SandboxLifecycleCommandKind::Revive { .. }) {
+                command.automatic_runtime_target = self
+                    .plan_automatic_runtime_resume(
+                        &current,
+                        release.as_ref(),
+                        &command.requested_at,
+                    )
+                    .await;
+            }
             current.validate().map_err(|error| {
                 SandboxStoreError::Corrupt(format!("stored sandbox is invalid: {error}"))
             })?;
@@ -337,14 +344,15 @@ fn apply_revive(
     let expected_revision = current.revision;
     let previous = current.status;
     let mut sandbox = current.clone();
-    if sandbox
-        .begin_revive_with_managed_runtime(
-            cause,
-            command.managed_runtime_version.as_deref(),
-            command.requested_at.clone(),
-        )
-        .is_err()
-    {
+    let at = command.requested_at.clone();
+    let result = if let Some(target) = &command.automatic_runtime_target {
+        target.admit_resume(&mut sandbox, cause, at)
+    } else if let Some(image) = &command.managed_runtime_version {
+        sandbox.begin_revive_with_managed_runtime(cause, Some(image), at)
+    } else {
+        sandbox.begin_revive(cause, at)
+    };
+    if result.is_err() {
         return Ok(SandboxLifecycleCommandApplication::NotEligible(current));
     }
     validate_candidate(&sandbox)?;

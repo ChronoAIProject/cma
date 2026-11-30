@@ -135,6 +135,8 @@ impl PlatformSettingsService {
         }
         let current = self.current().await?;
         let mut effective = settings.clone();
+        // Existing settings clients cannot submit runtime-update policy.
+        effective.runtime_updates = current.settings.runtime_updates.clone();
         let policy_changed = current.settings.inactivity.auto_pause_enabled
             != settings.inactivity.auto_pause_enabled
             || current.settings.inactivity.pause_after_seconds
@@ -168,6 +170,58 @@ impl PlatformSettingsService {
             SETTINGS_TARGET,
             stored.revision,
             Some((DetailKey::Setting, SETTINGS_TARGET)),
+        )
+        .await?;
+        Ok(stored)
+    }
+
+    /// Persist an approved policy change once the caller has fenced older writers.
+    pub async fn configure_runtime_updates(
+        &self,
+        caller: &Caller,
+        expected_revision: u64,
+        enabled: bool,
+    ) -> Result<StoredPlatformSettings, CoreError> {
+        caller.require(Capability::ConfigurePlatform)?;
+        let current = self.current().await?;
+        if current.revision != expected_revision {
+            return Err(store_failed(StoreError::RevisionConflict {
+                expected: expected_revision,
+                actual: current.revision,
+            }));
+        }
+        let mut settings = current.settings.clone();
+        let previous = &settings.runtime_updates;
+        let proposed = if enabled {
+            if previous.enablement(current.revision).is_some() {
+                return Ok(current);
+            }
+            crate::platform::RuntimeUpdateSettings {
+                auto_update_enabled: true,
+                enabled_since: Some(crate::now_rfc3339()),
+                enabled_revision: Some(expected_revision.checked_add(1).ok_or_else(|| {
+                    CoreError::InvalidState("platform settings revision exhausted".into())
+                })?),
+            }
+        } else {
+            crate::platform::RuntimeUpdateSettings::default()
+        };
+        if previous == &proposed {
+            return Ok(current);
+        }
+        settings.runtime_updates = proposed;
+        let changes = changes::changes(&current, &settings, caller);
+        let stored = self
+            .store
+            .replace_with_changes(expected_revision, &settings, &changes)
+            .await
+            .map_err(mutation_failed)?;
+        self.audit(
+            caller,
+            ActivityAction::Configure,
+            SETTINGS_TARGET,
+            stored.revision,
+            Some((DetailKey::Setting, "auto_runtime_update")),
         )
         .await?;
         Ok(stored)

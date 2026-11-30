@@ -399,6 +399,7 @@ pub struct InMemorySandboxStore {
 
 #[derive(Clone, Default)]
 struct State {
+    automatic_runtime_update_policy: Option<super::AutomaticRuntimeUpdatePolicy>,
     admission_control: crate::admission::AdmissionControl,
     admission_audit: Vec<crate::ActivityRecord>,
     admission_history: Vec<crate::admission::AdmissionChange>,

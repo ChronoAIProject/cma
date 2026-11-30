@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use layer2_core::sandbox::{SandboxPolicy, SandboxPolicySource};
+use layer2_core::sandbox::{AutomaticRuntimeUpdatePolicy, SandboxPolicy, SandboxPolicySource};
 use layer2_core::{CoreError, PlatformSettingsService, ServiceId, StoreError};
 
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
@@ -61,6 +61,13 @@ impl SandboxPolicySource for LiveSandboxPolicy {
             return Ok(false);
         };
         Ok(now >= started.saturating_add(stored.settings.inactivity.pause_after_seconds))
+    }
+
+    async fn automatic_runtime_update_policy(
+        &self,
+    ) -> Result<Option<AutomaticRuntimeUpdatePolicy>, StoreError> {
+        let stored = self.settings.current().await.map_err(settings_error)?;
+        Ok(AutomaticRuntimeUpdatePolicy::from_settings(&stored))
     }
 }
 

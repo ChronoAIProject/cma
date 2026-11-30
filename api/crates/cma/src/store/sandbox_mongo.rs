@@ -248,9 +248,10 @@ impl MongoSandboxStore {
     pub(super) async fn managed_resume_destination(
         &self,
         sandbox: &layer2_core::sandbox::Sandbox,
+        at: &str,
         session: &mut ClientSession,
-    ) -> Result<Option<String>, SandboxStoreError> {
-        use layer2_core::sandbox::store::SandboxStore;
+    ) -> Result<Option<layer2_core::sandbox::AutomaticRuntimeUpdateTarget>, SandboxStoreError> {
+        use layer2_core::sandbox::{store::SandboxStore, AutomaticRuntimeUpdateTarget};
         if sandbox.status != layer2_core::sandbox::SandboxStatus::Paused
             || sandbox
                 .runtime_update_request()
@@ -262,9 +263,26 @@ impl MongoSandboxStore {
         let Some((lane, version)) = self.managed_runtime_for_release(sandbox, &release) else {
             return Ok(None);
         };
+        let policy = super::settings_barrier::fence_runtime_update_if(
+            &self.budget_settings,
+            session,
+            |policy| {
+                AutomaticRuntimeUpdateTarget::for_resume(sandbox, version, at, policy.clone())
+                    .is_some()
+            },
+        )
+        .await
+        .map_err(|_| {
+            SandboxStoreError::Unavailable("automatic runtime update policy is unavailable".into())
+        })?;
+        let Some(policy) = policy else {
+            return Ok(None);
+        };
         self.fence_released_admission(&release, lane, session)
             .await?;
-        Ok(Some(version.into()))
+        Ok(AutomaticRuntimeUpdateTarget::for_resume(
+            sandbox, version, at, policy,
+        ))
     }
 
     pub(crate) fn with_agent_control_write_coordination(mut self, enabled: bool) -> Self {

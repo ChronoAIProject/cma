@@ -78,6 +78,8 @@ impl Sandbox {
                 target_version: target.into(),
                 requested_at: at.into(),
                 automatic,
+                automatic_enabled_revision: None,
+                automatic_policy_revision: None,
                 started_at: Some(at.into()),
                 completed_at: None,
                 failure: None,

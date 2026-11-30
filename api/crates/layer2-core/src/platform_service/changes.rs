@@ -72,6 +72,10 @@ pub(super) fn changes(
             before.inactivity.auto_pause_enabled != next.inactivity.auto_pause_enabled,
         ),
         (
+            "auto_runtime_update",
+            before.runtime_updates != next.runtime_updates,
+        ),
+        (
             "idle_threshold",
             before.inactivity.pause_after_seconds != next.inactivity.pause_after_seconds,
         ),

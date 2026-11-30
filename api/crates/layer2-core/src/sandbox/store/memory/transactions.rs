@@ -4,6 +4,16 @@ use super::*;
 #[async_trait]
 impl SandboxTransactionStore for InMemorySandboxStore {
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError> {
+        let released_image = match &transaction {
+            SandboxTransaction::SaveSandboxAndAppend {
+                sandbox,
+                released_runtime: Some(release),
+                ..
+            } => self
+                .managed_runtime_for_release(sandbox, release)
+                .map(|(_, image)| image.to_owned()),
+            _ => None,
+        };
         let mut state = self.lock();
         let mut candidate = state.clone();
         match transaction {
@@ -25,12 +35,39 @@ impl SandboxTransactionStore for InMemorySandboxStore {
             }
             SandboxTransaction::SaveSandboxAndAppend {
                 command_revival,
-                released_runtime,
+                released_runtime: _,
                 expected_revision,
                 sandbox,
                 event_at,
                 event,
             } => {
+                let current = candidate
+                    .sandboxes
+                    .get(&sandbox.id)
+                    .ok_or(SandboxStoreError::NotFound)?;
+                let runtime_target =
+                    if let Some(request) = current.newly_admitted_automatic_update(&sandbox) {
+                        let policy = candidate
+                            .automatic_runtime_update_policy
+                            .as_ref()
+                            .filter(|policy| policy.admits(request, &event_at))
+                            .ok_or(SandboxStoreError::Conflict)?;
+                        let image = released_image
+                            .as_deref()
+                            .filter(|image| *image == request.target_version)
+                            .ok_or(SandboxStoreError::Conflict)?;
+                        Some(
+                            crate::sandbox::AutomaticRuntimeUpdateTarget::for_resume(
+                                current,
+                                image,
+                                &event_at,
+                                policy.clone(),
+                            )
+                            .ok_or(SandboxStoreError::Conflict)?,
+                        )
+                    } else {
+                        None
+                    };
                 if let Some(proof) = &command_revival {
                     command_revival::validate(
                         &mut candidate,
@@ -38,10 +75,7 @@ impl SandboxTransactionStore for InMemorySandboxStore {
                         &sandbox,
                         &event_at,
                         &event,
-                        released_runtime.as_ref().and_then(|release| {
-                            self.managed_runtime_for_release(&sandbox, release)
-                                .map(|(_, target)| target)
-                        }),
+                        runtime_target,
                     )?;
                 }
                 let id = sandbox.id.clone();

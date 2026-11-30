@@ -105,6 +105,16 @@ impl SandboxStore for Store {
     async fn save_sandbox(&self, revision: u64, sandbox: Sandbox) -> Result<(), SandboxStoreError> {
         self.inner.save_sandbox(revision, sandbox).await
     }
+    async fn save_automatic_runtime_update(
+        &self,
+        revision: u64,
+        sandbox: Sandbox,
+        _: &layer3_adapter::ReleasedRuntime,
+        _: layer2_core::released_runtime::ReleasedLane,
+        _: &layer2_core::sandbox::AutomaticRuntimeUpdatePolicy,
+    ) -> Result<(), SandboxStoreError> {
+        self.inner.save_sandbox(revision, sandbox).await
+    }
     async fn unpublished_runtime_recovery_snapshot(
         &self,
         id: &SandboxId,

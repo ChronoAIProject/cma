@@ -276,7 +276,45 @@ pub(super) async fn apply_with_sources(
             }
             application
         }
-        MaintenanceRequest::Rotation(request) => apply_image_rotation(&current, &agents, request),
+        MaintenanceRequest::Rotation(request) => {
+            if let Some(update) = current
+                .runtime_update_request()
+                .filter(|update| update.automatic && update.started_at.is_none())
+            {
+                use crate::store::settings_barrier::{self, Error};
+                let policy =
+                    settings_barrier::runtime_update_policy_in(&store.budget_settings, session)
+                        .await
+                        .map_err(|error| match error {
+                            Error::Driver(error) => ApplyError::Driver(error),
+                            Error::Unreadable => {
+                                ApplyError::Domain(SandboxStoreError::Unavailable(
+                                    "automatic runtime update policy is unreadable".into(),
+                                ))
+                            }
+                        })?;
+                let Some(policy) =
+                    policy.filter(|policy| policy.covers(update, &request.requested_at))
+                else {
+                    return Ok(MaintenanceReceipt::refused(current, Refusal::PolicyChanged));
+                };
+                if !settings_barrier::fence_runtime_update_policy(
+                    &store.budget_settings,
+                    &policy,
+                    session,
+                )
+                .await
+                .map_err(|error| match error {
+                    Error::Driver(error) => ApplyError::Driver(error),
+                    Error::Unreadable => ApplyError::Domain(SandboxStoreError::Unavailable(
+                        "automatic runtime update policy is unreadable".into(),
+                    )),
+                })? {
+                    return Ok(MaintenanceReceipt::refused(current, Refusal::PolicyChanged));
+                }
+            }
+            apply_image_rotation(&current, &agents, request)
+        }
         MaintenanceRequest::FleetRotation(request, basis) => {
             layer2_core::sandbox::store::apply_scoped_image_rotation(
                 &current, &agents, request, basis,

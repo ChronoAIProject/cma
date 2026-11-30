@@ -9,13 +9,19 @@ impl SandboxReconciler {
         &self,
         id: &SandboxId,
         now: SystemTime,
-        automatic_updates: bool,
     ) -> Result<bool, SandboxStoreError> {
         let Some(release) = self.released.as_ref().map(|released| released.snapshot()) else {
             return Ok(false);
         };
         let stamp = rfc3339_at(now);
         for _ in 0..4 {
+            let policy = match self.policy.automatic_runtime_update_policy().await {
+                Ok(policy) => policy.filter(|policy| policy.enabled_at(&stamp)),
+                Err(_) => {
+                    tracing::warn!("automatic runtime update policy is unavailable");
+                    None
+                }
+            };
             let Some(mut sandbox) = self.store.get_sandbox(id).await? else {
                 return Ok(false);
             };
@@ -26,24 +32,30 @@ impl SandboxReconciler {
                 Err(error) => return Err(error),
             }
             let revision = sandbox.revision;
-            if !automatic_updates
+            if policy.is_none()
                 && sandbox
                     .runtime_update_request()
                     .is_none_or(|request| request.automatic || request.completed_at.is_some())
             {
                 return Ok(false);
             }
-            if automatic_updates {
+            if let Some(policy) = &policy {
                 if let Some((lane, target)) =
                     self.store.managed_runtime_for_release(&sandbox, &release)
                 {
                     if sandbox
-                        .check_daily_runtime_update(target, &stamp)
+                        .check_daily_runtime_update_since(target, &stamp, policy)
                         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
                     {
                         match self
                             .store
-                            .save_sandbox_against_release(revision, sandbox.clone(), &release, lane)
+                            .save_automatic_runtime_update(
+                                revision,
+                                sandbox.clone(),
+                                &release,
+                                lane,
+                                policy,
+                            )
                             .await
                         {
                             Ok(()) => {}
@@ -53,10 +65,13 @@ impl SandboxReconciler {
                     }
                 }
             }
-            let Some(request) = sandbox
-                .runtime_update_request()
-                .filter(|request| request.completed_at.is_none())
-            else {
+            let Some(request) = sandbox.runtime_update_request().filter(|request| {
+                request.completed_at.is_none()
+                    && (!request.automatic
+                        || policy
+                            .as_ref()
+                            .is_some_and(|policy| policy.covers(request, &stamp)))
+            }) else {
                 return Ok(false);
             };
             if request.started_at.is_none() && request.failure.is_none() {

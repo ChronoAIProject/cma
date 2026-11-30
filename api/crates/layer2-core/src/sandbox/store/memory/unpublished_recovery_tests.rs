@@ -106,6 +106,8 @@ fn stalled_reopen_fixture() -> (InMemorySandboxStore, SandboxId) {
                 target_version: "image-queued".into(),
                 requested_at: NOW.into(),
                 automatic: false,
+                automatic_enabled_revision: None,
+                automatic_policy_revision: None,
                 started_at: None,
                 completed_at: None,
                 failure: None,
@@ -192,6 +194,9 @@ async fn automatic_stalled_reopen_uses_the_qualified_release_and_refuses_a_held_
         ("image-latest", true),
     ] {
         let (store, id) = stalled_reopen_fixture();
+        store.set_automatic_runtime_update_policy(
+            crate::sandbox::runtime_image_policy::fixture_policy(NOW),
+        );
         if held {
             store.lock().held_runtime_target = Some(released.into());
         }
@@ -213,6 +218,21 @@ async fn automatic_stalled_reopen_uses_the_qualified_release_and_refuses_a_held_
             assert!(after.runtime_update_request().unwrap().automatic);
         }
     }
+}
+
+#[tokio::test]
+async fn parked_update_without_automatic_policy_preserves_the_home_and_target_evidence() {
+    let (store, id) = stalled_reopen_fixture();
+    let store = Arc::new(store);
+    let before = store.get_sandbox(&id).await.unwrap().unwrap();
+    let service = SandboxRuntimeUpdateService::new(store.clone(), "image-latest".into())
+        .with_unpublished_recovery(Arc::new(VerifyOriginalProcesses));
+    assert!(matches!(
+        service.recover_failed_unpublished(&id).await,
+        Err(crate::sandbox::SandboxRuntimeUpdateError::NotAvailable)
+    ));
+    assert_eq!(store.get_sandbox(&id).await.unwrap().unwrap(), before);
+    assert!(!store.lock().sandbox_events.contains_key(&id));
 }
 
 #[tokio::test]
@@ -279,6 +299,7 @@ async fn recovery_commit_preserves_admitted_queue_logs_and_original_child_rows()
         snapshot: before.clone(),
         target_runtime_version: "image-latest".into(),
         released_runtime: None,
+        automatic_policy: None,
         automatic: false,
         requested_at: NOW.into(),
     };
@@ -311,6 +332,7 @@ async fn native_verification_race_refuses_new_child_and_preserves_all_state() {
         snapshot: before.clone(),
         target_runtime_version: "image-latest".into(),
         released_runtime: None,
+        automatic_policy: None,
         automatic: false,
         requested_at: NOW.into(),
     };
@@ -364,6 +386,7 @@ async fn prior_publication_in_logs_cannot_be_hidden_by_an_older_agent_projection
                     snapshot: before.clone(),
                     target_runtime_version: "image-latest".into(),
                     released_runtime: None,
+                    automatic_policy: None,
                     automatic: false,
                     requested_at: NOW.into(),
                 };

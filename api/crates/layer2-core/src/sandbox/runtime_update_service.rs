@@ -1,12 +1,13 @@
-use layer3_adapter::recovery_diagnostics::{Observation, Reason, Stage};
 use std::sync::Arc;
 
 use super::store::{SandboxStore, SandboxStoreError};
 use super::{
     Sandbox, SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxRevivePhase,
-    SandboxStatus, SandboxUnpublishedRecoveryRequest, SandboxUnpublishedRecoveryVerifier,
+    SandboxStatus, SandboxUnpublishedRecoveryVerifier,
 };
 use crate::{released_runtime::ReleasedLane, Caller, Capability, SandboxId, SubjectId};
+
+mod recovery_admission;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SandboxRuntimeUpdateError {
@@ -87,15 +88,11 @@ impl SandboxRuntimeUpdateService {
         } else if !self.target_is_qualified(sandbox, target) {
             "An eligible runtime release is unavailable."
         } else {
-            match policy
-                .automatic_pause_allowed(&crate::rfc3339_at(std::time::SystemTime::now()))
-                .await
-            {
-                Ok(true) => return Some(Ok(())),
-                Ok(false) => {
-                    "Daily runtime updates are disabled or in their enablement grace period."
-                }
-                Err(_) => return None,
+            let at = crate::now_rfc3339();
+            match policy.automatic_runtime_update_policy().await {
+                Ok(Some(policy)) if policy.enabled_at(&at) => return Some(Ok(())),
+                Ok(_) => "Automatic runtime updates are disabled.",
+                Err(_) => "Automatic runtime update policy is unavailable.",
             }
         };
         Some(Err(reason))
@@ -219,86 +216,6 @@ impl SandboxRuntimeUpdateService {
         self.queue(id, target_version, None).await
     }
 
-    /// Automatic repair is available once per unresolved recovery incident after
-    /// ordinary retries stall or park/fail. Managed recovery uses the current
-    /// release. Custom recovery reuses the validated migration image authority.
-    pub async fn recover_failed_unpublished(
-        &self,
-        id: &SandboxId,
-    ) -> Result<Sandbox, SandboxRuntimeUpdateError> {
-        let sandbox = self
-            .store
-            .get_sandbox(id)
-            .await
-            .map_err(store_error)?
-            .ok_or(SandboxRuntimeUpdateError::NotFound)?;
-        let release = self.released.snapshot();
-        let latest = sandbox
-            .managed_runtime_lane()
-            .and_then(|lane| lane.version_in(&release))
-            .unwrap_or_default();
-        let target = self
-            .automatic_recovery_target(&sandbox, latest)
-            .ok_or(SandboxRuntimeUpdateError::NotAvailable)?;
-        let released_runtime = sandbox.has_managed_runtime_image().then(|| release.clone());
-        self.recover_unpublished(&sandbox, target, true, released_runtime)
-            .await
-            .map_err(store_error)
-    }
-
-    pub fn automatic_recovery_target<'a>(
-        &self,
-        sandbox: &'a Sandbox,
-        latest: &'a str,
-    ) -> Option<&'a str> {
-        let target = sandbox.automatic_unpublished_recovery_target_for_release(latest)?;
-        (!sandbox.has_managed_runtime_image() || self.target_is_qualified(sandbox, target))
-            .then_some(target)
-    }
-
-    async fn recover_unpublished(
-        &self,
-        sandbox: &Sandbox,
-        target: &str,
-        automatic: bool,
-        released_runtime: Option<layer3_adapter::ReleasedRuntime>,
-    ) -> Result<Sandbox, SandboxStoreError> {
-        let verifier = self
-            .recovery
-            .as_ref()
-            .ok_or(SandboxStoreError::InvalidTransaction(
-                "unpublished runtime recovery is unavailable",
-            ))?;
-        let mut snapshot_observation = Observation::new(Stage::Snapshot);
-        let snapshot = observed(
-            &mut snapshot_observation,
-            self.store
-                .unpublished_runtime_recovery_snapshot(&sandbox.id)
-                .await,
-        )?;
-        if snapshot.sandbox != *sandbox {
-            snapshot_observation.finish(Reason::StaleChildren);
-            return Err(SandboxStoreError::Conflict);
-        }
-        observed(&mut snapshot_observation, snapshot.validate())?;
-        drop(snapshot_observation);
-        let proof = verifier.verify(&snapshot).await?;
-        let mut admission = Observation::new(Stage::Admission);
-        observed(
-            &mut admission,
-            self.store
-                .admit_unpublished_runtime_recovery(SandboxUnpublishedRecoveryRequest {
-                    snapshot,
-                    proof,
-                    target_runtime_version: target.into(),
-                    released_runtime,
-                    automatic,
-                    requested_at: crate::now_rfc3339(),
-                })
-                .await,
-        )
-    }
-
     async fn queue(
         &self,
         id: &SandboxId,
@@ -349,13 +266,16 @@ impl SandboxRuntimeUpdateService {
                 let target = self
                     .explicit_recovery_target(&sandbox, Some(target_version), latest)
                     .ok_or(SandboxRuntimeUpdateError::NotAvailable)?;
+                if target != target_version {
+                    return Err(SandboxRuntimeUpdateError::TargetChanged);
+                }
                 if self.released.require_current(&released).is_err() {
                     superseded_release(&released).await;
                     continue;
                 }
                 let authoritative = (target == latest).then(|| released.clone());
                 match self
-                    .recover_unpublished(&sandbox, target, false, authoritative)
+                    .recover_unpublished(&sandbox, target, false, authoritative, None)
                     .await
                 {
                     Ok(recovered) => return Ok(recovered),
@@ -470,20 +390,4 @@ fn store_error(error: SandboxStoreError) -> SandboxRuntimeUpdateError {
         SandboxStoreError::InvalidTransaction(_) => SandboxRuntimeUpdateError::NotAvailable,
         _ => SandboxRuntimeUpdateError::Unavailable,
     }
-}
-
-fn observed<T>(
-    observation: &mut Observation,
-    result: Result<T, SandboxStoreError>,
-) -> Result<T, SandboxStoreError> {
-    observation.finish(match &result {
-        Ok(_) => Reason::Success,
-        Err(SandboxStoreError::Unavailable(_)) => Reason::Unavailable,
-        Err(SandboxStoreError::Conflict) => Reason::StaleChildren,
-        Err(SandboxStoreError::Corrupt(_) | SandboxStoreError::SequenceConflict) => {
-            Reason::CorruptHistory
-        }
-        Err(_) => Reason::Ineligible,
-    });
-    result
 }

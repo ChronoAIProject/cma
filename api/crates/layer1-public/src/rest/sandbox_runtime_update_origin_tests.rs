@@ -1,4 +1,4 @@
-use super::*;
+use super::{eligibility::EnabledSchedule, *};
 use crate::rest::sandbox_runtime_update::SandboxRuntimeUpdateView;
 use layer2_core::profiles::EnvironmentVariable;
 use layer2_core::sandbox::SandboxRuntimeImageOrigin::{ManagedMachine, UserSelected};
@@ -54,7 +54,7 @@ async fn managed_machine_view_resolves_machine_lane_and_decouples_update_scope()
         InMemorySandboxStore::default().with_managed_machine_runtime_version(machine_v2.clone()),
     );
     let enabled = SandboxRuntimeUpdateService::with_released(enabled_store, releases.clone())
-        .with_automatic_policy(Arc::new(SandboxPolicy::default()));
+        .with_automatic_policy(Arc::new(EnabledSchedule));
 
     // Outdated Shared Desktop with ManagedMachine origin -> available update on Machine lane.
     let outdated = shared_desktop_sandbox(&machine_v1, Some(ManagedMachine));
@@ -94,7 +94,7 @@ async fn managed_machine_view_resolves_machine_lane_and_decouples_update_scope()
             .with_machine_runtime_update_scope_blocked(true),
     );
     let scoped_off = SandboxRuntimeUpdateService::with_released(scoped_off_store, releases)
-        .with_automatic_policy(Arc::new(SandboxPolicy::default()));
+        .with_automatic_policy(Arc::new(EnabledSchedule));
     let view =
         serde_json::to_value(SandboxRuntimeUpdateView::new(&outdated, &scoped_off).await).unwrap();
     assert_eq!(view["image_origin"], "managed_machine");
@@ -159,7 +159,7 @@ async fn managed_machine_rest_read_reports_machine_lane_cleanly() {
     ));
     let service = Arc::new(
         SandboxRuntimeUpdateService::with_released(f.store.clone(), releases)
-            .with_automatic_policy(Arc::new(SandboxPolicy::default())),
+            .with_automatic_policy(Arc::new(EnabledSchedule)),
     );
     f.state = HierarchyState::new(
         SandboxService::new(

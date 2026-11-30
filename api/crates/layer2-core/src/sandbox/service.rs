@@ -81,6 +81,12 @@ pub trait SandboxPolicySource: Send + Sync {
     async fn automatic_pause_allowed(&self, _now: &str) -> Result<bool, StoreError> {
         Ok(true)
     }
+
+    async fn automatic_runtime_update_policy(
+        &self,
+    ) -> Result<Option<super::AutomaticRuntimeUpdatePolicy>, StoreError> {
+        Ok(None)
+    }
 }
 
 #[async_trait::async_trait]

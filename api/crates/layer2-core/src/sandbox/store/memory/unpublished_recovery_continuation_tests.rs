@@ -36,6 +36,7 @@ async fn terminal_only_recovery_preserves_deleted_rows_and_delivery_history() {
             snapshot: before.clone(),
             target_runtime_version: "image-latest".into(),
             released_runtime: None,
+            automatic_policy: None,
             automatic: false,
             requested_at: NOW.into(),
         })
@@ -161,6 +162,7 @@ async fn generic_saves_cannot_bypass_recovery_admission_or_quiescence_audit() {
         snapshot: snapshot.clone(),
         target_runtime_version: "image-latest".into(),
         released_runtime: None,
+        automatic_policy: None,
         automatic: false,
         requested_at: NOW.into(),
     };

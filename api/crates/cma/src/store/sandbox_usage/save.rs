@@ -7,14 +7,21 @@ use crate::store::sandbox_mongo::{
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::released_runtime::ReleasedLane;
+use layer2_core::sandbox::AutomaticRuntimeUpdatePolicy;
 use layer3_adapter::ReleasedRuntime;
+
+pub(in crate::store) type ReleaseAdmission<'a> = (
+    &'a ReleasedRuntime,
+    ReleasedLane,
+    Option<&'a AutomaticRuntimeUpdatePolicy>,
+);
 
 pub(in crate::store) async fn save(
     store: &MongoSandboxStore,
     expected: u64,
     sandbox: &Sandbox,
     acquisition: Option<&Document>,
-    release: Option<(&ReleasedRuntime, ReleasedLane)>,
+    release: Option<ReleaseAdmission<'_>>,
 ) -> Result<(), SandboxStoreError> {
     let at = sandbox.updated_at.clone();
     for _ in 0..TRANSACTION_ATTEMPTS {
@@ -74,7 +81,7 @@ async fn apply(
     sandbox: &Sandbox,
     at: &str,
     acquisition: Option<&Document>,
-    release: Option<(&ReleasedRuntime, ReleasedLane)>,
+    release: Option<ReleaseAdmission<'_>>,
 ) -> Result<(), TransactionEventError> {
     use TransactionEventError::{Domain, Driver};
     crate::store::work_publication::fence_transaction(store, session)
@@ -111,7 +118,25 @@ async fn apply(
         .await
         .map_err(Driver)?;
     }
-    if let Some((release, lane)) = release {
+    if let Some((release, lane, policy)) = release {
+        if let Some(policy) = policy {
+            use crate::store::settings_barrier::{self, Error};
+            let current = settings_barrier::fence_runtime_update_policy(
+                &store.budget_settings,
+                policy,
+                session,
+            )
+            .await
+            .map_err(|error| match error {
+                Error::Driver(error) => Driver(error),
+                Error::Unreadable => Domain(SandboxStoreError::Unavailable(
+                    "automatic runtime update policy is unreadable".into(),
+                )),
+            })?;
+            if !current {
+                return Err(Domain(SandboxStoreError::Conflict));
+            }
+        }
         store
             .fence_released_admission(release, lane, session)
             .await

@@ -371,6 +371,21 @@ async fn apply_with_sources(
     })?;
     let mutation =
         apply_unpublished_runtime_recovery(&current, request).map_err(ApplyError::Domain)?;
+    if let Some(policy) = &request.automatic_policy {
+        use crate::store::settings_barrier::{self, Error};
+        let current =
+            settings_barrier::fence_runtime_update_policy(&store.budget_settings, policy, session)
+                .await
+                .map_err(|error| match error {
+                    Error::Driver(error) => ApplyError::Driver(error),
+                    Error::Unreadable => ApplyError::Domain(SandboxStoreError::Unavailable(
+                        "automatic runtime update policy is unreadable".into(),
+                    )),
+                })?;
+        if !current {
+            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+        }
+    }
     if let Some(release) = &request.released_runtime {
         let (lane, _) = store
             .managed_runtime_for_release(&current.sandbox, release)

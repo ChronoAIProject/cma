@@ -328,8 +328,8 @@ async fn apply(
                 requested_at.clone(),
                 SandboxReviveCause::ExplicitRequest,
             );
-            command.managed_runtime_version = store
-                .managed_resume_destination(&current, session)
+            command.automatic_runtime_target = store
+                .managed_resume_destination(&current, &requested_at, session)
                 .await
                 .map_err(domain)?;
             match apply_sandbox_lifecycle_command(current.clone(), &command).map_err(domain)? {

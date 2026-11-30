@@ -215,12 +215,15 @@ pub use retained_runtime_transition::{
 };
 mod runtime_image_origin;
 pub use runtime_image_origin::SandboxRuntimeImageOrigin;
+pub mod runtime_image_dispatch;
+mod runtime_image_policy;
 mod runtime_update;
 mod runtime_update_resume;
 pub use runtime_update::{
     runtime_update_agents_are_idle, SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState,
 };
 mod runtime_update_service;
+pub use runtime_image_policy::{AutomaticRuntimeUpdatePolicy, AutomaticRuntimeUpdateTarget};
 pub use runtime_update_service::{SandboxRuntimeUpdateError, SandboxRuntimeUpdateService};
 mod runtime_recovery_agents;
 mod unpublished_recovery;

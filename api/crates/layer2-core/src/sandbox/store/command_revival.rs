@@ -41,10 +41,8 @@ impl<T: SandboxStore + SandboxTransactionStore + Send + Sync> CommandRevivalStor
             let command = revival(
                 &current,
                 &at,
-                release.as_ref().and_then(|release| {
-                    self.managed_runtime_for_release(&current, release)
-                        .map(|(_, target)| target)
-                }),
+                self.plan_automatic_runtime_resume(&current, release.as_ref(), &at)
+                    .await,
             );
             let application = apply_sandbox_lifecycle_command(current, &command)?;
             let SandboxLifecycleCommandApplication::Commit {
@@ -97,7 +95,7 @@ pub fn validate_command_revival_transition(
     candidate: &Sandbox,
     at: &str,
     event: &SandboxEventKind,
-    managed_runtime_version: Option<&str>,
+    target: Option<crate::sandbox::AutomaticRuntimeUpdateTarget>,
 ) -> Result<(), SandboxStoreError> {
     current
         .validate()
@@ -106,10 +104,7 @@ pub fn validate_command_revival_transition(
         expected_revision,
         sandbox,
         event: expected_event,
-    } = apply_sandbox_lifecycle_command(
-        current.clone(),
-        &revival(current, at, managed_runtime_version),
-    )?
+    } = apply_sandbox_lifecycle_command(current.clone(), &revival(current, at, target))?
     else {
         return Err(SandboxStoreError::Conflict);
     };
@@ -122,7 +117,7 @@ pub fn validate_command_revival_transition(
 fn revival(
     current: &Sandbox,
     at: &str,
-    managed_runtime_version: Option<&str>,
+    target: Option<crate::sandbox::AutomaticRuntimeUpdateTarget>,
 ) -> SandboxLifecycleCommand {
     let mut command = SandboxLifecycleCommand::revive(
         current.id.clone(),
@@ -130,6 +125,6 @@ fn revival(
         at.into(),
         SandboxReviveCause::AgentMessage,
     );
-    command.managed_runtime_version = managed_runtime_version.map(str::to_owned);
+    command.automatic_runtime_target = target;
     command
 }

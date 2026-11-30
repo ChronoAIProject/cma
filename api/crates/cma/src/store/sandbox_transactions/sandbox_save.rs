@@ -1,7 +1,27 @@
 //! Commit one fenced Sandbox state transition with its ledger event.
 use super::*;
 use crate::store::retirement_stop_wake;
-use layer2_core::sandbox::{agent_io::CommandRevivalAuthorization, Sandbox};
+use layer2_core::sandbox::{agent_io::CommandRevivalAuthorization, store::SandboxStore, Sandbox};
+
+pub(super) async fn fence_runtime_update(
+    store: &MongoSandboxStore,
+    request: &layer2_core::sandbox::SandboxRuntimeUpdateRequest,
+    at: &str,
+    session: &mut mongodb::ClientSession,
+) -> Result<layer2_core::sandbox::AutomaticRuntimeUpdatePolicy, ApplyError> {
+    use crate::store::settings_barrier::{self, Error};
+    settings_barrier::fence_runtime_update_if(&store.budget_settings, session, |policy| {
+        policy.admits(request, at)
+    })
+    .await
+    .map_err(|error| match error {
+        Error::Driver(error) => ApplyError::Driver(error),
+        Error::Unreadable => ApplyError::Domain(SandboxStoreError::Unavailable(
+            "automatic runtime update policy is unreadable".into(),
+        )),
+    })?
+    .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))
+}
 
 pub(super) async fn apply(
     store: &MongoSandboxStore,
@@ -57,8 +77,18 @@ pub(super) async fn apply(
         .validate_retirement_archive_successor(sandbox)
         .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
     channel_reuse::require(store, &current, sandbox, session).await?;
-    if revival.0.is_none() && current.runtime_update_request() != sandbox.runtime_update_request() {
-        if let (Some(release), Some(lane)) = (revival.1, current.managed_runtime_lane()) {
+    if revival.0.is_none() {
+        if let Some(request) = current.newly_admitted_automatic_update(sandbox) {
+            let release = revival
+                .1
+                .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+            let (lane, image) = store
+                .managed_runtime_for_release(&current, release)
+                .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+            if image != request.target_version {
+                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            }
+            fence_runtime_update(store, request, event_at, session).await?;
             store
                 .fence_released_admission(release, lane, session)
                 .await

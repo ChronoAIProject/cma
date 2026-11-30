@@ -1,5 +1,6 @@
 //! Settings writes serialize operator updates with liability in the caller's transaction.
 
+use layer2_core::sandbox::AutomaticRuntimeUpdatePolicy;
 use layer2_core::PlatformSettings;
 use mongodb::{
     bson::{doc, Document},
@@ -90,6 +91,54 @@ pub(super) async fn increment(
         return Err(Error::Unreadable);
     }
     Ok(())
+}
+
+/// Acquire a write on the same settings document used by the disable CAS.
+pub(super) async fn fence_runtime_update_policy(
+    collection: &Collection<Document>,
+    expected: &AutomaticRuntimeUpdatePolicy,
+    session: &mut ClientSession,
+) -> Result<bool, Error> {
+    if runtime_update_policy_in(collection, session)
+        .await?
+        .as_ref()
+        != Some(expected)
+    {
+        return Ok(false);
+    }
+    increment(collection, "runtime_update_policy_fence", session).await?;
+    Ok(true)
+}
+
+pub(super) async fn runtime_update_policy_in(
+    collection: &Collection<Document>,
+    session: &mut ClientSession,
+) -> Result<Option<AutomaticRuntimeUpdatePolicy>, Error> {
+    let Some(document) = collection
+        .find_one(doc! {"_id": "platform"})
+        .session(&mut *session)
+        .await
+        .map_err(Error::Driver)?
+    else {
+        return Ok(None);
+    };
+    let stored = super::settings::read_settings(document).map_err(|_| Error::Unreadable)?;
+    Ok(AutomaticRuntimeUpdatePolicy::from_settings(&stored))
+}
+
+pub(super) async fn fence_runtime_update_if(
+    collection: &Collection<Document>,
+    session: &mut ClientSession,
+    permits: impl FnOnce(&AutomaticRuntimeUpdatePolicy) -> bool,
+) -> Result<Option<AutomaticRuntimeUpdatePolicy>, Error> {
+    let Some(policy) = runtime_update_policy_in(collection, session)
+        .await?
+        .filter(permits)
+    else {
+        return Ok(None);
+    };
+    increment(collection, "runtime_update_policy_fence", session).await?;
+    Ok(Some(policy))
 }
 
 #[cfg(test)]

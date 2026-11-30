@@ -246,6 +246,7 @@ pub(super) async fn admitted_generation(
             proof,
             target_runtime_version: TARGET.into(),
             released_runtime: None,
+            automatic_policy: None,
             automatic: false,
             requested_at: rfc3339_at(now),
         })

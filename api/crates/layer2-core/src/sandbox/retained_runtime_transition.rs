@@ -219,6 +219,8 @@ impl Sandbox {
             target_version,
             requested_at: at.clone(),
             automatic: false,
+            automatic_enabled_revision: None,
+            automatic_policy_revision: None,
             started_at: Some(at),
             completed_at: None,
             failure: None,

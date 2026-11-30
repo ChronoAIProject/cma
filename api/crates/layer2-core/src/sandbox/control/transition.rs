@@ -26,7 +26,7 @@ pub fn plan_sandbox_control(
     record: &SandboxControlRecord,
     current: &Sandbox,
     at: &str,
-    managed_runtime_version: Option<&str>,
+    automatic_runtime_target: Option<crate::sandbox::AutomaticRuntimeUpdateTarget>,
 ) -> Result<SandboxControlPlan, SandboxControlError> {
     record.validate()?;
     current
@@ -84,7 +84,7 @@ pub fn plan_sandbox_control(
             });
         }
     };
-    command.managed_runtime_version = managed_runtime_version.map(str::to_owned);
+    command.automatic_runtime_target = automatic_runtime_target;
     Ok(
         match apply_sandbox_lifecycle_command(current.clone(), &command)
             .map_err(|_| SandboxControlError::Corrupt)?

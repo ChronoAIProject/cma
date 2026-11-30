@@ -21,6 +21,107 @@ async fn fixture() -> (mongodb::Client, String, Collection<Document>) {
 
 #[tokio::test]
 #[ignore = "requires a disposable Mongo replica set"]
+async fn disabled_and_reenabled_settings_refuse_stale_automatic_policy() {
+    let (client, name, collection) = fixture().await;
+    let mut settings = PlatformSettings::default();
+    settings.runtime_updates.auto_update_enabled = true;
+    settings.runtime_updates.enabled_since = Some("2026-01-02T00:00:00Z".into());
+    settings.runtime_updates.enabled_revision = Some(1);
+    collection
+        .insert_one(doc! {
+            "_id": "platform", "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+            "revision": 1_i64, "settings": mongodb::bson::serialize_to_bson(&settings).unwrap(),
+        })
+        .await
+        .unwrap();
+    let mut session = client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let admitted = runtime_update_policy_in(&collection, &mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        fence_runtime_update_policy(&collection, &admitted, &mut session)
+            .await
+            .unwrap()
+    );
+    let mut disabling = client.start_session().await.unwrap();
+    start_transaction(&mut disabling).await.unwrap();
+    let lost_cutover = collection
+        .update_one(
+            doc! {"_id": "platform", "revision": 1_i64},
+            doc! {"$unset": {"settings.runtime_updates": ""}, "$set": {"revision": 2_i64}},
+        )
+        .session(&mut disabling)
+        .await
+        .unwrap_err();
+    assert!(lost_cutover.contains_label("TransientTransactionError"));
+    disabling.abort_transaction().await.unwrap();
+    assert!(matches!(
+        commit_transaction(&mut session).await,
+        CommitOutcome::Committed
+    ));
+
+    collection
+        .update_one(
+            doc! {"_id": "platform"},
+            doc! {
+                "$unset": {"settings.runtime_updates": ""},
+                "$set": {"revision": 2_i64},
+            },
+        )
+        .await
+        .unwrap();
+    start_transaction(&mut session).await.unwrap();
+    assert!(
+        !fence_runtime_update_policy(&collection, &admitted, &mut session)
+            .await
+            .unwrap()
+    );
+    session.abort_transaction().await.unwrap();
+
+    settings.runtime_updates.enabled_revision = Some(3);
+    collection
+        .update_one(
+            doc! {"_id": "platform"},
+            doc! {"$set": {
+                "revision": 3_i64, "settings": mongodb::bson::serialize_to_bson(&settings).unwrap(),
+            }},
+        )
+        .await
+        .unwrap();
+    start_transaction(&mut session).await.unwrap();
+    assert!(
+        !fence_runtime_update_policy(&collection, &admitted, &mut session)
+            .await
+            .unwrap()
+    );
+    let current = runtime_update_policy_in(&collection, &mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.enabled_revision(), 3);
+    assert!(
+        fence_runtime_update_policy(&collection, &current, &mut session)
+            .await
+            .unwrap()
+    );
+    assert!(matches!(
+        commit_transaction(&mut session).await,
+        CommitOutcome::Committed
+    ));
+    assert_eq!(
+        platform(&client, &name)
+            .await
+            .get_i64("runtime_update_policy_fence")
+            .unwrap(),
+        2,
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable Mongo replica set"]
 async fn missing_settings_bootstrap_preserves_defaults_revision_and_rollback() {
     for enabled in [false, true] {
         let (client, name, settings) = fixture().await;

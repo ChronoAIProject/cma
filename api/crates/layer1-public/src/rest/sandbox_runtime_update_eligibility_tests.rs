@@ -1,22 +1,35 @@
 use super::*;
+use layer2_core::sandbox::{AutomaticRuntimeUpdatePolicy, SandboxPolicy, SandboxPolicySource};
+use layer2_core::{PlatformSettings, StoreError, StoredPlatformSettings};
+
+pub(super) struct EnabledSchedule;
+
+#[async_trait::async_trait]
+impl SandboxPolicySource for EnabledSchedule {
+    async fn current_sandbox_policy(&self) -> Result<SandboxPolicy, StoreError> {
+        Ok(SandboxPolicy::default())
+    }
+
+    async fn automatic_runtime_update_policy(
+        &self,
+    ) -> Result<Option<AutomaticRuntimeUpdatePolicy>, StoreError> {
+        let mut settings = PlatformSettings::default();
+        settings.runtime_updates.auto_update_enabled = true;
+        settings.runtime_updates.enabled_since = Some(NOW.into());
+        settings.runtime_updates.enabled_revision = Some(1);
+        Ok(AutomaticRuntimeUpdatePolicy::from_settings(
+            &StoredPlatformSettings {
+                revision: 1,
+                settings,
+                changes: Default::default(),
+            },
+        ))
+    }
+}
 
 #[tokio::test]
 async fn runtime_view_reports_daily_eligibility_for_a_current_managed_image() {
     use crate::rest::sandbox_runtime_update::SandboxRuntimeUpdateView;
-    use layer2_core::sandbox::{SandboxPolicy, SandboxPolicySource};
-
-    struct DisabledSchedule;
-
-    #[async_trait::async_trait]
-    impl SandboxPolicySource for DisabledSchedule {
-        async fn current_sandbox_policy(&self) -> Result<SandboxPolicy, layer2_core::StoreError> {
-            Ok(SandboxPolicy::default())
-        }
-
-        async fn automatic_pause_allowed(&self, _: &str) -> Result<bool, layer2_core::StoreError> {
-            Ok(false)
-        }
-    }
 
     let sandbox = native_runtime_update_sandbox(
         stored_sandbox("sbx_current", "owner", SandboxStatus::Active, 4),
@@ -29,11 +42,11 @@ async fn runtime_view_reports_daily_eligibility_for_a_current_managed_image() {
         .clone();
     for (policy, enabled) in [
         (
-            Arc::new(SandboxPolicy::default()) as Arc<dyn SandboxPolicySource>,
+            Arc::new(EnabledSchedule) as Arc<dyn SandboxPolicySource>,
             true,
         ),
         (
-            Arc::new(DisabledSchedule) as Arc<dyn SandboxPolicySource>,
+            Arc::new(SandboxPolicy::default()) as Arc<dyn SandboxPolicySource>,
             false,
         ),
     ] {
@@ -52,7 +65,6 @@ async fn runtime_view_reports_daily_eligibility_for_a_current_managed_image() {
 #[tokio::test]
 async fn failed_runtime_cannot_advertise_daily_schedule() {
     use crate::rest::sandbox_runtime_update::SandboxRuntimeUpdateView;
-    use layer2_core::sandbox::SandboxPolicy;
 
     let mut sandbox = native_runtime_update_sandbox(
         stored_sandbox("sbx_update", "owner", SandboxStatus::Active, 4),
@@ -66,7 +78,7 @@ async fn failed_runtime_cannot_advertise_daily_schedule() {
         .clone();
     let service =
         SandboxRuntimeUpdateService::new(Arc::new(InMemorySandboxStore::default()), image.clone())
-            .with_automatic_policy(Arc::new(SandboxPolicy::default()));
+            .with_automatic_policy(Arc::new(EnabledSchedule));
     assert_eq!(
         SandboxRuntimeUpdateView::new(&sandbox, &service)
             .await
@@ -101,7 +113,7 @@ async fn failed_runtime_cannot_advertise_daily_schedule() {
 #[tokio::test]
 async fn unconfirmed_desktop_runtime_blocks_daily_checks_and_schedule() {
     use crate::rest::sandbox_runtime_update::SandboxRuntimeUpdateView;
-    use layer2_core::sandbox::{SandboxPolicy, SandboxRuntimeImageOrigin};
+    use layer2_core::sandbox::SandboxRuntimeImageOrigin;
 
     let mut sandbox = native_runtime_update_sandbox(
         stored_sandbox("sbx_desktop", "owner", SandboxStatus::Active, 4),
@@ -121,7 +133,7 @@ async fn unconfirmed_desktop_runtime_blocks_daily_checks_and_schedule() {
 
     let service =
         SandboxRuntimeUpdateService::new(Arc::new(InMemorySandboxStore::default()), target)
-            .with_automatic_policy(Arc::new(SandboxPolicy::default()));
+            .with_automatic_policy(Arc::new(EnabledSchedule));
     let view = SandboxRuntimeUpdateView::new(&sandbox, &service).await;
     assert_eq!(view.current_version_confirmed, Some(false));
     assert_eq!(view.automatic_update_eligible, Some(false));
@@ -136,7 +148,6 @@ async fn paused_current_and_queued_managed_runtimes_keep_future_eligibility() {
     use crate::rest::sandbox_runtime_update::{
         SandboxRuntimeUpdateStatus, SandboxRuntimeUpdateView,
     };
-    use layer2_core::sandbox::SandboxPolicy;
 
     let mut sandbox = native_runtime_update_sandbox(
         stored_sandbox("sbx_paused", "owner", SandboxStatus::Active, 4),
@@ -164,7 +175,7 @@ async fn paused_current_and_queued_managed_runtimes_keep_future_eligibility() {
         .clone();
     let service =
         SandboxRuntimeUpdateService::new(Arc::new(InMemorySandboxStore::default()), current)
-            .with_automatic_policy(Arc::new(SandboxPolicy::default()));
+            .with_automatic_policy(Arc::new(EnabledSchedule));
     let view = SandboxRuntimeUpdateView::new(&sandbox, &service).await;
     assert_eq!(view.automatic_update_eligible, Some(true));
     assert!(!view.can_update);
@@ -174,7 +185,7 @@ async fn paused_current_and_queued_managed_runtimes_keep_future_eligibility() {
         .request_runtime_update(next.clone(), false, NOW.into())
         .unwrap());
     let service = SandboxRuntimeUpdateService::new(Arc::new(InMemorySandboxStore::default()), next)
-        .with_automatic_policy(Arc::new(SandboxPolicy::default()));
+        .with_automatic_policy(Arc::new(EnabledSchedule));
     let view = SandboxRuntimeUpdateView::new(&sandbox, &service).await;
     assert_eq!(view.state, SandboxRuntimeUpdateStatus::Queued);
     assert_eq!(view.automatic_update_eligible, Some(true));

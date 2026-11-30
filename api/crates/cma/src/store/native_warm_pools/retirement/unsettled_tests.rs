@@ -45,6 +45,8 @@ fn runtime_update_state(
             target_version,
             requested_at: "2026-11-29T00:00:00Z".into(),
             automatic: false,
+            automatic_enabled_revision: None,
+            automatic_policy_revision: None,
             started_at: Some("2026-11-29T00:01:00Z".into()),
             completed_at: None,
             failure,

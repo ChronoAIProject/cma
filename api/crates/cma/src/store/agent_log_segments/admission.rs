@@ -285,11 +285,11 @@ pub(in crate::store) async fn apply_catalogue(
         AgentOrigin::Trigger { .. } => SandboxReviveCause::TriggerLaunch,
     };
     let destination = store
-        .managed_resume_destination(&sandbox, scope.session())
+        .managed_resume_destination(&sandbox, &admission.event_at, scope.session())
         .await
         .map_err(ApplyError::Domain)?;
     let revival = admission
-        .record_parent_admission(&mut next_sandbox, &workspace, cause, destination.as_deref())
+        .record_parent_admission(&mut next_sandbox, &workspace, cause, destination.as_ref())
         .map_err(ApplyError::Domain)?;
     advance_workspace(store, &workspace, &next_workspace, scope.session()).await?;
     advance_sandbox(store, &sandbox, &next_sandbox, scope.session()).await?;

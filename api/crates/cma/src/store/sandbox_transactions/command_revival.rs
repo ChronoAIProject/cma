@@ -1,6 +1,6 @@
 use layer2_core::sandbox::agent_io::CommandRevivalAuthorization;
 use layer2_core::sandbox::store::{validate_command_revival_transition, SandboxStore};
-use layer2_core::sandbox::Sandbox;
+use layer2_core::sandbox::{AutomaticRuntimeUpdateTarget, Sandbox};
 use mongodb::ClientSession;
 
 use super::*;
@@ -39,14 +39,22 @@ pub(super) async fn fence(
         })?;
     proof.validate_snapshot(&snapshot).map_err(|_| conflict())?;
     let current = &snapshot.lineage.sandbox;
-    let selected = release.and_then(|release| store.managed_runtime_for_release(current, release));
-    if let (Some(release), Some((lane, _))) = (release, selected) {
+    let target = if let Some(request) = current.newly_admitted_automatic_update(candidate) {
+        let release = release.ok_or_else(conflict)?;
+        let (lane, image) = store
+            .managed_runtime_for_release(current, release)
+            .ok_or_else(conflict)?;
+        let policy = super::sandbox_save::fence_runtime_update(store, request, at, session).await?;
+        let target = AutomaticRuntimeUpdateTarget::for_resume(current, image, at, policy)
+            .ok_or_else(conflict)?;
         store
             .fence_released_admission(release, lane, session)
             .await
             .map_err(ApplyError::Domain)?;
-    }
-    let target = selected.map(|(_, target)| target);
+        Some(target)
+    } else {
+        None
+    };
     validate_command_revival_transition(current, candidate, at, event, target)
         .map_err(ApplyError::Domain)?;
     let command_id = proof.command().receipt.envelope.command_id.clone();

@@ -139,8 +139,53 @@ async fn operator_entry_points_require_only_platform_configuration() {
         service.resume_triggers(&unrelated).await,
         Err(CoreError::Forbidden)
     );
+    assert_eq!(
+        service.configure_runtime_updates(&unrelated, 0, true).await,
+        Err(CoreError::Forbidden)
+    );
     assert_eq!(*store.reads.lock().unwrap(), 0);
     assert!(activity.records.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn automatic_runtime_updates_use_an_independent_enablement_revision() {
+    let operator = caller([Capability::ConfigurePlatform]);
+    let (service, _, _) = service();
+    let first = service
+        .configure_runtime_updates(&operator, 0, true)
+        .await
+        .unwrap();
+    assert_eq!(first.settings.runtime_updates.enabled_revision, Some(1));
+    assert!(!first.settings.inactivity.auto_pause_enabled);
+    assert_eq!(first.changes["auto_runtime_update"].revision, 1);
+
+    let mut settings = PlatformSettings::default();
+    settings.inactivity.auto_pause_enabled = true;
+    let updated = service
+        .configure_platform(&operator, 1, &settings)
+        .await
+        .unwrap();
+    assert_eq!(
+        updated.settings.runtime_updates,
+        first.settings.runtime_updates
+    );
+    assert!(updated.settings.inactivity.auto_pause_enabled);
+    assert!(matches!(
+        service.configure_runtime_updates(&operator, 1, false).await,
+        Err(CoreError::InvalidState(_))
+    ));
+
+    let disabled = service
+        .configure_runtime_updates(&operator, 2, false)
+        .await
+        .unwrap();
+    assert!(!disabled.settings.runtime_updates.auto_update_enabled);
+    assert!(disabled.settings.inactivity.auto_pause_enabled);
+    let enabled = service
+        .configure_runtime_updates(&operator, 3, true)
+        .await
+        .unwrap();
+    assert_eq!(enabled.settings.runtime_updates.enabled_revision, Some(4));
 }
 
 #[tokio::test]

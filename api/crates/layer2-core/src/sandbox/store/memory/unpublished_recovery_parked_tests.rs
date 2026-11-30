@@ -188,11 +188,14 @@ async fn held_release_cannot_admit_an_agent_reopen_until_unheld() {
                 crate::Capability::UseOwnSandboxes
             }]),
         };
-        let request = || async {
-            if operator {
-                service.request_as_operator(&caller, &id, pinned).await
-            } else {
-                service.request(&caller, &id, pinned).await
+        let request = |target: &'static str| {
+            let (service, caller, id) = (&service, &caller, &id);
+            async move {
+                if operator {
+                    service.request_as_operator(caller, id, target).await
+                } else {
+                    service.request(caller, id, target).await
+                }
             }
         };
 
@@ -200,7 +203,7 @@ async fn held_release_cannot_admit_an_agent_reopen_until_unheld() {
         assert!(store.managed_runtime_target_is_held(latest));
         assert!(!service.target_is_qualified(&before.sandbox, latest));
         let can_update = service.can_update(&before.sandbox);
-        let result = request()
+        let result = request(latest)
             .await
             .map(|sandbox| sandbox.admitted_runtime_update_target().unwrap().to_owned());
         assert!(
@@ -230,7 +233,7 @@ async fn held_release_cannot_admit_an_agent_reopen_until_unheld() {
             service.retry_uses_latest(&before.sandbox, pinned, latest),
             pinned != latest
         );
-        let after = request().await.unwrap();
+        let after = request(latest).await.unwrap();
         assert_eq!(after.admitted_runtime_update_target(), Some(latest));
         assert_eq!(after.lifecycle.home, before.sandbox.lifecycle.home);
         let recovery = after.lifecycle.unpublished_recovery.as_ref().unwrap();
@@ -292,7 +295,6 @@ async fn agent_reopen_requires_a_nonempty_and_qualified_release() {
 
 #[tokio::test]
 async fn retrying_a_reopen_parked_on_a_superseded_target_recovers_onto_the_latest_runtime() {
-    // #2257: the owner's Retry sends the pinned target after the latest runtime moved on.
     for operator in [false, true] {
         let (store, id) = parked(None);
         let before = store
@@ -314,10 +316,23 @@ async fn retrying_a_reopen_parked_on_a_superseded_target_recovers_onto_the_lates
                 crate::Capability::UseOwnSandboxes
             }]),
         };
-        let after = if operator {
+        let stale = if operator {
             service.request_as_operator(&caller, &id, "image-v2").await
         } else {
             service.request(&caller, &id, "image-v2").await
+        };
+        assert!(matches!(
+            stale,
+            Err(crate::sandbox::SandboxRuntimeUpdateError::TargetChanged)
+        ));
+        assert_eq!(
+            store.get_sandbox(&id).await.unwrap().unwrap(),
+            before.sandbox
+        );
+        let after = if operator {
+            service.request_as_operator(&caller, &id, "image-v3").await
+        } else {
+            service.request(&caller, &id, "image-v3").await
         }
         .unwrap();
         assert_eq!(after.admitted_runtime_update_target(), Some("image-v3"));
@@ -414,6 +429,9 @@ async fn rotation_recovery_uses_qualified_managed_lane_for_retry_and_automatic_r
             store.lock().held_runtime_target = None;
 
             let after = if automatic {
+                store.set_automatic_runtime_update_policy(
+                    crate::sandbox::runtime_image_policy::fixture_policy(NOW),
+                );
                 assert_eq!(
                     service.automatic_recovery_target(&before.sandbox, "image-v3"),
                     Some("image-v3")
@@ -421,7 +439,11 @@ async fn rotation_recovery_uses_qualified_managed_lane_for_retry_and_automatic_r
                 service.recover_failed_unpublished(&id).await.unwrap()
             } else {
                 assert!(service.retry_uses_latest(&before.sandbox, "image-v2", "image-v3"));
-                service.request(&owner, &id, "image-v2").await.unwrap()
+                assert!(matches!(
+                    service.request(&owner, &id, "image-v2").await,
+                    Err(crate::sandbox::SandboxRuntimeUpdateError::TargetChanged)
+                ));
+                service.request(&owner, &id, "image-v3").await.unwrap()
             };
             assert_eq!(after.admitted_runtime_update_target(), Some("image-v3"));
             assert_eq!(after.runtime_update_request().unwrap().automatic, automatic);

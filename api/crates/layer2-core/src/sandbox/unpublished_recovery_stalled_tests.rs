@@ -174,6 +174,9 @@ fn automatic_stalled_recovery_preserves_queued_or_started_target_and_incident_bo
             );
         }
         requested.target_runtime_version = "image-v2".into();
+        assert!(apply_unpublished_runtime_recovery(&held, &requested).is_err());
+        requested.automatic_policy =
+            Some(crate::sandbox::runtime_image_policy::fixture_policy(NOW));
         let after = apply_unpublished_runtime_recovery(&held, &requested)
             .unwrap()
             .sandbox;
@@ -187,6 +190,7 @@ fn automatic_stalled_recovery_preserves_queued_or_started_target_and_incident_bo
             requested.snapshot = attempted.clone();
             assert!(apply_unpublished_runtime_recovery(&attempted, &requested).is_err());
             requested.automatic = false;
+            requested.automatic_policy = None;
             apply_unpublished_runtime_recovery(&attempted, &requested).unwrap();
         }
     }

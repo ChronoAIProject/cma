@@ -339,10 +339,7 @@ impl Sweep {
                     .candidates
                     .front()
                     .expect("candidate is retained until admission finishes");
-                if reconciler
-                    .reconcile_runtime_update(id, now, !self.explicit_updates_only)
-                    .await?
-                {
+                if reconciler.reconcile_runtime_update(id, now).await? {
                     self.next_candidate();
                 } else {
                     self.phase = Phase::IdlePause;

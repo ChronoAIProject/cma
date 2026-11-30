@@ -23,6 +23,10 @@ pub struct SandboxRuntimeUpdateRequest {
     pub requested_at: String,
     pub automatic: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic_enabled_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic_policy_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<String>,
@@ -42,6 +46,14 @@ impl SandboxRuntimeUpdateState {
         if let Some(request) = &self.request {
             if !valid_version(&request.target_version)
                 || seconds_from_rfc3339(&request.requested_at).is_none()
+                || request
+                    .automatic_enabled_revision
+                    .is_some_and(|revision| revision == 0 || !request.automatic)
+                || request.automatic_policy_revision.is_some_and(|revision| {
+                    request
+                        .automatic_enabled_revision
+                        .is_none_or(|enabled| enabled > revision)
+                })
                 || [&request.started_at, &request.completed_at]
                     .into_iter()
                     .flatten()
@@ -123,6 +135,29 @@ impl Sandbox {
             .runtime_update_request()
             .filter(|r| r.completed_at.is_none())
         {
+            if !automatic
+                && request.automatic
+                && request.started_at.is_none()
+                && request.retained_transition.is_none()
+                && request.failure.is_none()
+                && self.lifecycle.operation.is_none()
+                && self.work.lease.is_none()
+                && matches!(self.status, SandboxStatus::Active | SandboxStatus::Paused)
+            {
+                let request = self
+                    .lifecycle
+                    .runtime_update
+                    .as_mut()
+                    .and_then(|state| state.request.as_mut())
+                    .ok_or_else(invalid)?;
+                request.target_version = target;
+                request.requested_at = at.clone();
+                request.automatic = false;
+                request.automatic_enabled_revision = None;
+                request.automatic_policy_revision = None;
+                self.touch_runtime_update(at)?;
+                return Ok(true);
+            }
             if request.retained_transition.is_some() || request.target_version != target {
                 return Err(invalid());
             }
@@ -171,6 +206,8 @@ impl Sandbox {
             target_version: target,
             requested_at: at.clone(),
             automatic,
+            automatic_enabled_revision: None,
+            automatic_policy_revision: None,
             started_at: None,
             completed_at: None,
             failure: None,
@@ -203,6 +240,28 @@ impl Sandbox {
         target: &str,
         at: &str,
     ) -> Result<bool, SandboxModelError> {
+        self.check_daily_runtime_update_inner(target, at, None)
+    }
+
+    /// Start a fresh daily watermark when policy is re-enabled.
+    pub fn check_daily_runtime_update_since(
+        &mut self,
+        target: &str,
+        at: &str,
+        policy: &super::AutomaticRuntimeUpdatePolicy,
+    ) -> Result<bool, SandboxModelError> {
+        if !policy.enabled_at(at) {
+            return Ok(false);
+        }
+        self.check_daily_runtime_update_inner(target, at, Some(policy))
+    }
+
+    fn check_daily_runtime_update_inner(
+        &mut self,
+        target: &str,
+        at: &str,
+        policy: Option<&super::AutomaticRuntimeUpdatePolicy>,
+    ) -> Result<bool, SandboxModelError> {
         if self.daily_runtime_update_blocked_reason().is_some() {
             return Ok(false);
         }
@@ -232,11 +291,24 @@ impl Sandbox {
         let initialized = self.lifecycle.runtime_update.is_some();
         let before = self.revision;
         if initialized
+            && policy.is_none_or(|policy| {
+                seconds_from_rfc3339(policy.enabled_since()).is_some_and(|since| since < boundary)
+            })
             && self
                 .runtime_update_request()
                 .is_none_or(|r| r.completed_at.is_some())
         {
-            self.request_runtime_update(target.into(), true, at.into())?;
+            if self.request_runtime_update(target.into(), true, at.into())? {
+                let request = self
+                    .lifecycle
+                    .runtime_update
+                    .as_mut()
+                    .and_then(|state| state.request.as_mut())
+                    .ok_or_else(invalid)?;
+                if let Some(policy) = policy {
+                    policy.record_admission(request);
+                }
+            }
         }
         self.lifecycle
             .runtime_update

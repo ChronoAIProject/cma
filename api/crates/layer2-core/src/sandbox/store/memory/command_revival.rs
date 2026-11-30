@@ -7,7 +7,7 @@ pub(super) fn validate(
     candidate: &Sandbox,
     at: &str,
     event: &SandboxEventKind,
-    managed_runtime_version: Option<&str>,
+    runtime_target: Option<crate::sandbox::AutomaticRuntimeUpdateTarget>,
 ) -> Result<(), SandboxStoreError> {
     super::bindings::require_conversation_authority(state, proof.binding_authority())?;
     let command = state
@@ -27,7 +27,7 @@ pub(super) fn validate(
         candidate,
         at,
         event,
-        managed_runtime_version,
+        runtime_target,
     )?;
     let resources = proof
         .authorization_audits()

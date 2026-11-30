@@ -229,6 +229,31 @@ impl SandboxStore for MongoSandboxStore {
         }
     }
 
+    async fn read_automatic_runtime_update_policy(
+        &self,
+    ) -> Option<layer2_core::sandbox::AutomaticRuntimeUpdatePolicy> {
+        let read = self
+            .budget_settings
+            .find_one(doc! {"_id": "platform"})
+            .await;
+        match read {
+            Ok(Some(document)) => match crate::store::settings::read_settings(document) {
+                Ok(settings) => {
+                    layer2_core::sandbox::AutomaticRuntimeUpdatePolicy::from_settings(&settings)
+                }
+                Err(_) => {
+                    tracing::warn!("automatic runtime update policy is unreadable");
+                    None
+                }
+            },
+            Ok(None) => None,
+            Err(_) => {
+                tracing::warn!("automatic runtime update policy is unavailable");
+                None
+            }
+        }
+    }
+
     async fn reserve_initial_runtime_image(
         &self,
         sandbox: &Sandbox,
@@ -248,8 +273,30 @@ impl SandboxStore for MongoSandboxStore {
         release: &layer3_adapter::ReleasedRuntime,
         lane: layer2_core::released_runtime::ReleasedLane,
     ) -> Result<(), SandboxStoreError> {
-        self.save_sandbox_inner(expected_revision, sandbox, None, Some((release, lane)))
-            .await
+        self.save_sandbox_inner(
+            expected_revision,
+            sandbox,
+            None,
+            Some((release, lane, None)),
+        )
+        .await
+    }
+
+    async fn save_automatic_runtime_update(
+        &self,
+        expected_revision: u64,
+        sandbox: Sandbox,
+        release: &layer3_adapter::ReleasedRuntime,
+        lane: layer2_core::released_runtime::ReleasedLane,
+        policy: &layer2_core::sandbox::AutomaticRuntimeUpdatePolicy,
+    ) -> Result<(), SandboxStoreError> {
+        self.save_sandbox_inner(
+            expected_revision,
+            sandbox,
+            None,
+            Some((release, lane, Some(policy))),
+        )
+        .await
     }
 
     async fn list_sandboxes(
@@ -293,10 +340,7 @@ impl MongoSandboxStore {
         expected_revision: u64,
         sandbox: Sandbox,
         acquisition: Option<&Document>,
-        release: Option<(
-            &layer3_adapter::ReleasedRuntime,
-            layer2_core::released_runtime::ReleasedLane,
-        )>,
+        release: Option<super::super::sandbox_usage::save::ReleaseAdmission<'_>>,
     ) -> Result<(), SandboxStoreError> {
         let next = expected_revision
             .checked_add(1)

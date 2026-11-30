@@ -248,6 +248,9 @@ impl AgentContextService {
             .require_connections(caller, &sandbox.id)
             .await?;
         loop {
+            if super::runtime_update_parked(&sandbox) {
+                return Err(AgentContextError::NotReady);
+            }
             if matches!(checkpoint, CheckpointReadiness::Refuse)
                 && sandbox.lifecycle.checkpoint_capture.is_some()
             {

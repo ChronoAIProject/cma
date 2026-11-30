@@ -13,6 +13,19 @@ pub fn apply_unpublished_runtime_recovery(
         return Err(SandboxStoreError::Conflict);
     }
     request.proof.validate_for(current)?;
+    let changes_image = current
+        .sandbox
+        .unpublished_recovery_binding()
+        .is_none_or(|binding| binding.runtime_version != request.target_runtime_version);
+    if request.automatic
+        && changes_image
+        && !request
+            .automatic_policy
+            .as_ref()
+            .is_some_and(|policy| policy.enabled_at(&request.requested_at))
+    {
+        return Err(refused());
+    }
     let advances_managed_release = current.sandbox.can_advance_unpublished_reopen()
         && current
             .sandbox
@@ -38,7 +51,7 @@ pub fn apply_unpublished_runtime_recovery(
     {
         return Err(refused());
     }
-    let sandbox = current
+    let mut sandbox = current
         .sandbox
         .begin_unpublished_runtime_recovery(
             &current.agents,
@@ -48,6 +61,17 @@ pub fn apply_unpublished_runtime_recovery(
             &request.requested_at,
         )
         .map_err(|_| refused())?;
+    if let Some(policy) = &request.automatic_policy {
+        let update = sandbox
+            .lifecycle
+            .runtime_update
+            .as_mut()
+            .and_then(|state| state.request.as_mut())
+            .ok_or_else(refused)?;
+        if request.automatic && changes_image {
+            policy.record_admission(update);
+        }
+    }
     Ok(SandboxUnpublishedRecoveryMutation {
         sandbox,
         event: SandboxEventKind::RuntimeRecoveryAdmitted {

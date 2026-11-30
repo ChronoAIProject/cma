@@ -321,6 +321,7 @@ fn runtime_resume_creation_uses_same_admission_and_leaves_active_work_unchanged(
 #[tokio::test]
 async fn runtime_resume_store_admission_uses_server_target_and_replays_without_retargeting() {
     let store = InMemorySandboxStore::default().with_managed_runtime_version("image-v2".into());
+    store.set_automatic_runtime_update_policy(enabled_policy());
     let mut value = paused();
     value.revision = 1;
     store.create_sandbox(value.clone()).await.unwrap();
@@ -367,25 +368,46 @@ async fn runtime_resume_store_admission_uses_server_target_and_replays_without_r
 #[test]
 fn runtime_resume_message_commit_rejects_an_unapproved_target() {
     let current = paused();
+    let target =
+        AutomaticRuntimeUpdateTarget::for_resume(&current, "image-v2", NOW, enabled_policy());
     let mut command = SandboxLifecycleCommand::revive(
         current.id.clone(),
         current.owner.clone(),
         NOW.into(),
         SandboxReviveCause::AgentMessage,
     );
-    command.managed_runtime_version = Some("image-v2".into());
+    command.automatic_runtime_target = target.clone();
     let SandboxLifecycleCommandApplication::Commit { sandbox, event, .. } =
         apply_sandbox_lifecycle_command(current.clone(), &command).unwrap()
     else {
         panic!("message resume refused")
     };
-    validate_command_revival_transition(&current, &sandbox, NOW, &event, Some("image-v2")).unwrap();
+    validate_command_revival_transition(&current, &sandbox, NOW, &event, target).unwrap();
     assert_eq!(
-        validate_command_revival_transition(&current, &sandbox, NOW, &event, Some("image-v3")),
+        validate_command_revival_transition(
+            &current,
+            &sandbox,
+            NOW,
+            &event,
+            AutomaticRuntimeUpdateTarget::for_resume(&current, "image-v3", NOW, enabled_policy()),
+        ),
         Err(SandboxStoreError::Conflict)
     );
     assert_eq!(
         validate_command_revival_transition(&current, &sandbox, NOW, &event, None),
         Err(SandboxStoreError::Conflict)
     );
+}
+
+fn enabled_policy() -> AutomaticRuntimeUpdatePolicy {
+    let mut settings = crate::PlatformSettings::default();
+    settings.runtime_updates.auto_update_enabled = true;
+    settings.runtime_updates.enabled_since = Some(NOW.into());
+    settings.runtime_updates.enabled_revision = Some(1);
+    AutomaticRuntimeUpdatePolicy::from_settings(&crate::StoredPlatformSettings {
+        settings,
+        revision: 1,
+        changes: Default::default(),
+    })
+    .unwrap()
 }
