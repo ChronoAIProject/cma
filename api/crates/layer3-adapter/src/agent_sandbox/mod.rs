@@ -63,7 +63,7 @@ pub(crate) use model::{handle, parse_handle};
 pub use model::{AgentSandboxConfig, PodBinding};
 pub use network_policy::NativeTemplateNetworkPolicy;
 pub use pool::{
-    verify_native_pool_dispatch_identity, ColdPoolHold, ColdPoolMutationGuard,
+    verify_native_pool_dispatch_result, ColdPoolHold, ColdPoolMutationGuard,
     NativePoolAdmissionFence, NativePoolAllocation, NativePoolAuditMode, NativePoolAuditRequest,
     NativePoolConfiguration, NativePoolControl, NativePoolDispatchMarker, NativePoolDrain,
     NativePoolDrainStatus, NativePoolRetirement, NativePoolTarget, DISPATCH_MARKER_ANNOTATION,
