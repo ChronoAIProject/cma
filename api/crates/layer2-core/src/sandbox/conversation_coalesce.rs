@@ -28,6 +28,14 @@ impl AgentOutputCoalescePolicy {
             max_frames,
         })
     }
+
+    pub fn max_age(&self) -> Duration {
+        self.max_age
+    }
+
+    pub fn max_frames(&self) -> usize {
+        self.max_frames
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
