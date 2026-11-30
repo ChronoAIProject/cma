@@ -67,6 +67,19 @@ impl WarmPoolAdministration for Pools {
             Ok(view())
         }
     }
+    async fn reconcile(
+        &self,
+        _: &Caller,
+        _: &str,
+        body: ReconcileWarmPoolBody,
+    ) -> Result<WarmPoolView, WarmPoolError> {
+        self.0.lock().unwrap().push("reconcile".into());
+        if body.expected_revision != 1 {
+            Err(WarmPoolError::Conflict)
+        } else {
+            Ok(view())
+        }
+    }
 }
 
 #[tokio::test]
@@ -84,6 +97,11 @@ async fn warm_pool_routes_authorize_before_service_and_require_durable_command_k
             Method::PUT,
             "/api/v1/admin/warm-pools/wp_original",
             Some(json!({"expected_revision":1,"target_replicas":0})),
+        ),
+        (
+            Method::POST,
+            "/api/v1/admin/warm-pools/wp_original/reconcile",
+            Some(json!({"expected_revision":1})),
         ),
     ] {
         let response = send(
@@ -176,6 +194,69 @@ async fn unavailable_inventory_is_explicit_and_pool_configuration_refuses_client
         );
     }
     assert_eq!(*pools.0.lock().unwrap(), ["list"]);
+}
+
+#[tokio::test]
+async fn warm_pool_reconcile_route_enforces_schema_revision_and_openapi_contract() {
+    let pools = Arc::new(Pools::default());
+    let fixture = fixture_with_pools(false, Some(pools.clone()));
+    let accepted = send(
+        &fixture.app,
+        Method::POST,
+        "/api/v1/admin/warm-pools/wp_original/reconcile",
+        Some(json!({"expected_revision": 1})),
+        [Capability::ConfigurePlatform],
+    )
+    .await;
+    assert_eq!(accepted.status(), StatusCode::ACCEPTED);
+    let body = response_json(accepted).await;
+    assert_eq!(body["id"], "wp_original");
+    assert_eq!(body["revision"], 1);
+
+    let stale = send(
+        &fixture.app,
+        Method::POST,
+        "/api/v1/admin/warm-pools/wp_original/reconcile",
+        Some(json!({"expected_revision": 2})),
+        [Capability::ConfigurePlatform],
+    )
+    .await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+
+    let extra = send(
+        &fixture.app,
+        Method::POST,
+        "/api/v1/admin/warm-pools/wp_original/reconcile",
+        Some(json!({"expected_revision": 1, "target_replicas": 0})),
+        [Capability::ConfigurePlatform],
+    )
+    .await;
+    assert_eq!(extra.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(*pools.0.lock().unwrap(), ["reconcile", "reconcile"]);
+
+    let unavailable = fixture_with_pools(false, None);
+    let response = send(
+        &unavailable.app,
+        Method::POST,
+        "/api/v1/admin/warm-pools/wp_original/reconcile",
+        Some(json!({"expected_revision": 1})),
+        [Capability::ConfigurePlatform],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    let document = crate::rest::openapi::document();
+    assert!(
+        document.paths.paths["/api/v1/admin/warm-pools/{id}/reconcile"]
+            .post
+            .is_some()
+    );
+    assert!(document
+        .components
+        .as_ref()
+        .unwrap()
+        .schemas
+        .contains_key("ReconcileWarmPoolBody"));
 }
 
 #[test]
