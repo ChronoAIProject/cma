@@ -2,7 +2,7 @@ use super::*;
 use crate::store::agent_log_segments::{
     active_proof::ActiveProof,
     digest,
-    writer_plan::{EncodedBatch, RolloverPermission, SourceFormat},
+    writer_plan::{RolloverPermission, SourceFormat},
     Head, MIGRATION, READER,
 };
 use layer2_core::{
@@ -411,7 +411,7 @@ fn stale_turn_and_turn_policy_terminal_batch_rolls_over_full_segment_cleanly() {
         },
     ];
     assert!(writer_plan::needs_normal_rollover(&head, &entries).unwrap());
-    let batch = EncodedBatch::new(&head, &entries).unwrap();
+    let batch = writer_plan::encode_batch(&head, &entries).unwrap();
     let prior_leaves = digest::binary(vec![5; 10_000 * 32]);
     let plan = writer_plan::plan(
         &head,
