@@ -352,15 +352,7 @@ mod tests {
         let started = ledger.begin(close()).await.unwrap().record;
         ledger.close().await.unwrap();
 
-        let stage = Fixture::new();
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(stage.database())
-            .unwrap();
-        for file in ["ledger.sqlite3", "emergency.reserve", "writer.lock"] {
-            std::fs::copy(source.database().join(file), stage.database().join(file)).unwrap();
-        }
+        let stage = source.copy_closed_database();
         let candidate = stage.database().join("ledger.sqlite3");
         let config = source.config.clone();
         {
@@ -430,7 +422,7 @@ mod tests {
         ledger
             .storage
             .call(|db| {
-                let count: u64 = db
+                let count: i64 = db
                     .query_row("SELECT count(*) FROM mutation_receipts", [], |row| {
                         row.get(0)
                     })

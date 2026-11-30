@@ -113,6 +113,7 @@ impl Ledger {
         let scope = mutation.scope.key()?;
         let generation = fence::encode(self.config.generation);
         let directory = self.directory.clone();
+        let home = self.config.home.clone();
         self.storage
             .call(move |db| {
                 let start = Instant::now();
@@ -120,6 +121,7 @@ impl Ledger {
                 let result = admit(
                     &tx,
                     &directory,
+                    &home,
                     generation,
                     scope,
                     authority_fence,
@@ -209,6 +211,7 @@ impl Ledger {
             return Err(generation_changed());
         }
         let permit = permit.clone();
+        let home = self.config.home.clone();
         self.storage
             .call(move |db| {
                 let tx = db.transaction().map_err(|_| storage_error())?;
@@ -217,7 +220,7 @@ impl Ledger {
                     Ok(current) if current != permit.fence => return Err(invalid()),
                     Ok(_) => {}
                 }
-                let historical = super::authority::historical(&tx, &permit.mutation)?;
+                let historical = super::authority::historical(&tx, &home, &permit.mutation)?;
                 if permit.fence < historical.fence {
                     return Ok(Err(MutationRefusal::StaleFence {
                         current_fence: historical.fence,
@@ -252,6 +255,7 @@ impl Ledger {
 fn admit(
     db: &Connection,
     directory: &Path,
+    home: &Path,
     generation: [u8; 8],
     scope: String,
     accepted: u64,
@@ -274,7 +278,7 @@ fn admit(
         Err(refusal) => return Ok(Err(refusal)),
         Ok(current) => current,
     };
-    let historical = super::authority::historical(db, &mutation)?;
+    let historical = super::authority::historical(db, home, &mutation)?;
     if accepted < historical.fence {
         return Ok(Err(MutationRefusal::StaleFence {
             current_fence: current.max(historical.fence),

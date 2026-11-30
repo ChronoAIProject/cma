@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{fence, invalid, storage_error};
@@ -160,7 +162,11 @@ impl Historical {
 
 /// The old workspace key is a physical name. Agent keys use the durable slot ID.
 /// A missing name cannot exclude a legacy workspace effect from the target.
-pub(super) fn historical(db: &Connection, mutation: &super::Mutation) -> Result<Historical> {
+pub(super) fn historical(
+    db: &Connection,
+    home: &Path,
+    mutation: &super::Mutation,
+) -> Result<Historical> {
     use super::MutationScope;
 
     let workspace = mutation.historical_workspace.as_deref();
@@ -215,8 +221,47 @@ pub(super) fn historical(db: &Connection, mutation: &super::Mutation) -> Result<
             |row| row.get(0),
         )
         .map_err(|_| storage_error())?;
+    let destructive_workspace = matches!(mutation.scope, MutationScope::Workspace { .. })
+        && mutation.descendants == super::Descendants::Invalidate;
+    let unresolved = held
+        || pending
+        || (destructive_workspace && pending_workspace_descendant(db, home, workspace)?);
     Ok(Historical {
         fence: high.as_deref().map(fence::decode).transpose()?.unwrap_or(0),
-        unresolved: held || pending,
+        unresolved,
     })
+}
+
+fn pending_workspace_descendant(
+    db: &Connection,
+    home: &Path,
+    workspace: Option<&str>,
+) -> Result<bool> {
+    let mut statement = db
+        .prepare("SELECT identity FROM operations WHERE status IN (0,1,4)")
+        .map_err(|_| storage_error())?;
+    let mut rows = statement.query([]).map_err(|_| storage_error())?;
+    while let Some(row) = rows.next().map_err(|_| storage_error())? {
+        let bytes: Vec<u8> = row.get(0).map_err(|_| invalid())?;
+        let operation: Operation = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        let member = match operation.subject {
+            Subject::AddWorktree { workspace, .. } | Subject::RemoveWorktree { workspace, .. } => {
+                Some(workspace)
+            }
+            Subject::OpenAgent { cwd, .. } => {
+                crate::worktree::parse_path(home, Path::new(&cwd)).map(|(workspace, _)| workspace)
+            }
+            _ => None,
+        };
+        // Some old slot operations carry no workspace proof. Destruction
+        // requires positive evidence that each unsettled child is elsewhere.
+        if member
+            .as_deref()
+            .zip(workspace)
+            .is_none_or(|(member, target)| member == target)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

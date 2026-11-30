@@ -28,14 +28,14 @@ impl Ledger {
                  (SELECT count(*) FROM logical_processes WHERE scope IN (zeroblob(8),?))
                  FROM accounting WHERE singleton=1",
                         [generation.as_slice()],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                        |row| Ok((count(row, 0)?, count(row, 1)?, count(row, 2)?)),
                     )
                     .map_err(|_| storage_error())?;
                 let allocated_pages: u64 = tx
-                    .pragma_query_value(None, "page_count", |row| row.get(0))
+                    .pragma_query_value(None, "page_count", |row| count(row, 0))
                     .map_err(|_| storage_error())?;
                 let maximum_pages: u64 = tx
-                    .pragma_query_value(None, "max_page_count", |row| row.get(0))
+                    .pragma_query_value(None, "max_page_count", |row| count(row, 0))
                     .map_err(|_| storage_error())?;
 
                 // Old terminal records are migration evidence. Unresolved old work
@@ -60,13 +60,13 @@ impl Ledger {
                             Ok(RuntimeLedgerCounters {
                                 store_id,
                                 revision,
-                                receipt_scopes: row.get(0)?,
-                                operations: row.get(1)?,
-                                terminal: row.get(2)?,
-                                max_terminal_per_scope: row.get(3)?,
-                                admitted: row.get(4)?,
-                                started: row.get(5)?,
-                                indeterminate: row.get(6)?,
+                                receipt_scopes: count(row, 0)?,
+                                operations: count(row, 1)?,
+                                terminal: count(row, 2)?,
+                                max_terminal_per_scope: count(row, 3)?,
+                                admitted: count(row, 4)?,
+                                started: count(row, 5)?,
+                                indeterminate: count(row, 6)?,
                                 authority,
                                 logical_processes,
                                 allocated_bytes: allocated_pages * 4096,
@@ -80,6 +80,11 @@ impl Ledger {
             })
             .await
     }
+}
+
+fn count(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<u64> {
+    let value: i64 = row.get(column)?;
+    u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(column, value))
 }
 
 pub(super) fn checkpoint(
