@@ -53,7 +53,7 @@ mod stale_turn_tests;
 mod supervision_tests;
 mod turn_timeout_tests;
 
-struct Authority(Mutex<Result<Caller, CommandAuthorizationError>>);
+pub(super) struct Authority(Mutex<Result<Caller, CommandAuthorizationError>>);
 #[async_trait::async_trait]
 impl AgentCommandAuthorizer for Authority {
     async fn authorize_command(
@@ -135,7 +135,7 @@ async fn composed_with_credentials(
     composed_with_history(client, name, credentials, parent, None).await
 }
 
-async fn composed_with_history(
+pub(super) async fn composed_with_history(
     client: &Client,
     name: &str,
     credentials: Arc<dyn SandboxCredentialPrerequisite>,
