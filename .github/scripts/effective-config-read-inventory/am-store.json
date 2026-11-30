@@ -376,6 +376,7 @@
   "api/crates/cma/src/store/sandbox_mongo_integration_tests/workspace_lifecycle_tests/credential_purge_tests/transaction_tests.rs": [["test","env_read","e0dfebe0a23d4e17eab9787d4f51ef938146ba82f73674899bbe4f374a5b9458",1]],
   "api/crates/cma/src/store/sandbox_mongo_integration_tests/workspace_lifecycle_tests/orphan_sweep_tests.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1],["test","env_read","e0dfebe0a23d4e17eab9787d4f51ef938146ba82f73674899bbe4f374a5b9458",1]],
   "api/crates/cma/src/store/sandbox_mongo_integration_tests/workspace_lifecycle_tests/ready_publication_tests/probe.rs": [["runtime","env_read","b796999619fa60be8736ebec995d38128eadc80fb905c3a52dba01a2b7afc2c6",1]],
+  "api/crates/cma/src/store/sandbox_mongo_integration_tests/workspace_lifecycle_tests/turn_timeout_purge_tests.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1],["test","env_read","e0dfebe0a23d4e17eab9787d4f51ef938146ba82f73674899bbe4f374a5b9458",1]],
   "api/crates/cma/src/store/sandbox_operator_mongo_integration_tests.rs": [["runtime","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
   "api/crates/cma/src/store/sandbox_owner_admission_mongo_tests.rs": [["test","env_read","0d4643ec29f3b0bc813672cf24789e85829e6a9c4ad993f99e8f1821eab269c4",1]],
   "api/crates/cma/src/store/sandbox_reconciliation/mongo_integration_tests/commit.rs": [["test","env_read","e0dfebe0a23d4e17eab9787d4f51ef938146ba82f73674899bbe4f374a5b9458",1]],

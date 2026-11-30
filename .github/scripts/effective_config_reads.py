@@ -18,6 +18,7 @@ from effective_config_scope import attributes, test_files, test_only
 BASELINE = Path(".github/scripts/effective-config-read-inventory")
 ADAPTER = "api/crates/cma-effective-config/src/lookup.rs"
 ENV_READS = frozenset({"var", "var_os", "vars", "vars_os"})
+CONFIG_LOADERS = frozenset({"Config", "ConfigBuilder", "Environment", "File", "Source", "*"})
 BUILD_MACROS = frozenset({"env", "option_env"})
 LOADERS = frozenset({"dotenv", "dotenvy", "envy", "getenv", "secure_getenv", "std_env"})
 SCOPED = re.compile(r"(?<![\w])(?:std::)?env::(?:var|var_os|vars|vars_os)(?![\w])")
@@ -29,10 +30,6 @@ def compact(node):
 
 def tail(node):
     return compact(node).rsplit("::", 1)[-1]
-
-
-def loader_name(name):
-    return name.split("::", 1)[0] in LOADERS or name.startswith("config::Config::builder")
 
 
 def import_paths(node, prefix=()):
@@ -53,11 +50,24 @@ def import_paths(node, prefix=()):
 
 
 def declares_local_config(node):
-    return any(
-        sibling.type == "mod_item"
-        and compact(sibling.child_by_field_name("name")) == "config"
-        and not any(re.match(r"#\[cfg(?:_attr)?\s*\(", attr) for attr in attributes(sibling))
-        for sibling in node.parent.named_children
+    parent = node.parent
+    while parent is not None:
+        if parent.type in {"source_file", "declaration_list", "block"}:
+            for sibling in parent.named_children:
+                if (sibling.type == "mod_item"
+                        and compact(sibling.child_by_field_name("name")) == "config"
+                        and not any(re.match(r"#\[cfg(?:_attr)?\s*\(", attr)
+                                    for attr in attributes(sibling))):
+                    return True
+        if parent.type == "declaration_list" and parent.parent.type == "mod_item":
+            break
+        parent = parent.parent
+    return False
+
+
+def config_loader(parts):
+    return bool(parts) and parts[0] == "config" and (
+        len(parts) == 1 or parts[1] in CONFIG_LOADERS
     )
 
 
@@ -70,21 +80,39 @@ def import_kind(node):
         if absolute:
             parts = parts[1:]
         # An imported function or module can be called through an alias later.
-        if parts in {("std", "env"), ("env",)}:
+        # A crate-root binding can carry env through further aliases or
+        # re-exports. Record that boundary before a caller can obscure it.
+        if parts in {("std",), ("std", "env"), ("env",)}:
             return "env_import"
         if parts[:2] == ("std", "env") or parts[:1] == ("env",):
             if parts[-1] in ENV_READS | {"*"}:
                 return "env_import"
         if parts and (parts[0] in LOADERS or parts[-1] in {"getenv", "secure_getenv"}):
             return "loader_import"
-        if parts[:2] == ("config", "Config") and (absolute or not declares_local_config(node)):
+        if config_loader(parts) and (absolute or not declares_local_config(node)):
             return "loader_import"
     return None
+
+
+def in_import(node):
+    while node.parent is not None:
+        node = node.parent
+        if node.type == "use_declaration":
+            return True
+        if node.type in {"source_file", "declaration_list", "block"}:
+            break
+    return False
 
 
 def classify(node):
     if node.type == "use_declaration":
         return import_kind(node)
+    if node.type == "extern_crate_declaration":
+        name = node.child_by_field_name("name")
+        if name and compact(name) == "std" and node.child_by_field_name("alias"):
+            return "env_import"
+        if name and compact(name) in LOADERS | {"config"}:
+            return "loader_import"
     if node.type == "macro_invocation":
         name = node.child_by_field_name("macro")
         if name and tail(name) in BUILD_MACROS:
@@ -99,8 +127,12 @@ def classify(node):
         text = compact(node)
         if SCOPED.search(text):
             return "env_read"
-        if loader_name(text.removeprefix("::")) or tail(node) in {"getenv", "secure_getenv"}:
+        parts = text.removeprefix("::").split("::")
+        if parts[0] in LOADERS or tail(node) in {"getenv", "secure_getenv"}:
             return "loader_read"
+        if config_loader(parts) and (text.startswith("::") or not declares_local_config(node)):
+            if not in_import(node):
+                return "loader_read"
     if node.type == "call_expression":
         function = node.child_by_field_name("function")
         if function and function.type == "identifier" and compact(function) in LOADERS:

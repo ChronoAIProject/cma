@@ -1,4 +1,6 @@
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -144,6 +146,82 @@ class GateTests(unittest.TestCase):
     def test_build_macros_in_other_macros_are_not_runtime_reads(self):
         source = b'const NAME: &str = concat!("service-", env!("CARGO_PKG_NAME"));'
         self.assertEqual({key[:2] for key in gate.read_sites(PROBE, source)}, {("build", "build_env")})
+
+
+    def gate(self, root, *args):
+        return subprocess.run(
+            [sys.executable, "-B", gate.__file__, "--root", str(root), *args],
+            capture_output=True, text=True,
+        )
+
+    def test_real_producer_token_route_rejects_alias_chain(self):
+        source = (SOURCE_ROOT / PROBE).read_text()
+        signature = "async fn token(&self) -> Result<ProducerToken, ProducerTokenError> {"
+        self.assertEqual(source.count(signature), 1)
+        imports = "use std as probe_platform;\nuse probe_platform::env as probe_inputs;\n"
+        start = source.index("\nuse ") + 1
+        mutated = (
+            source[:start] + imports + source[start:]
+        ).replace(signature, signature + '\n        let _ = probe_inputs::var("UNREGISTERED_PROBE");')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            file = root / PROBE
+            file.parent.mkdir(parents=True)
+            file.write_text(source)
+            (root / gate.BASELINE.parent).mkdir(parents=True)
+            gate.write_inventory(root, gate.inventory(root))
+            self.assertEqual(self.gate(root).returncode, 0)
+            file.write_text(mutated)
+            result = self.gate(root)
+            self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
+            self.assertIn(f"{PROBE}: unclassified runtime", result.stderr)
+
+    def test_external_environment_loader_and_grouped_reexports_are_detected(self):
+        for source in (
+            b'use config::Source; fn read() { config::Environment::with_prefix("FIXTURE").collect(); }',
+            b'fn read() { config::Environment::with_prefix("FIXTURE").collect(); }',
+            b'pub use std::{self as platform, sync}; pub use platform::{env as inputs};',
+            b'extern crate std as platform; use platform::env as inputs; fn read() { inputs::var("FIXTURE").ok(); }',
+        ):
+            with self.subTest(source=source):
+                self.assertTrue(gate.read_sites(PROBE, source))
+
+    def assert_runtime_reference_reopens_test_inventory(self, reference, diagnostic):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "api/crates/cma/src"
+            source.mkdir(parents=True)
+            lib = source / "lib.rs"
+            baseline = '#[cfg(test)] #[path = "reader.rs"] mod tests;\n'
+            lib.write_text(baseline)
+            (source / "reader.rs").write_text('fn read() { std::env::var("FIXTURE").ok(); }')
+            (root / gate.BASELINE.parent).mkdir(parents=True)
+            gate.write_inventory(root, gate.inventory(root))
+            for args in ((), ("--strict", "am")):
+                self.assertEqual(self.gate(root, *args).returncode, 0)
+            lib.write_text(baseline + reference)
+            for args in ((), ("--strict", "am")):
+                result = self.gate(root, *args)
+                self.assertEqual(result.returncode, 1, (reference, args, result.stdout, result.stderr))
+                self.assertIn(diagnostic, result.stderr)
+
+    def test_conditional_module_path_reopens_test_inventory(self):
+        self.assert_runtime_reference_reopens_test_inventory(
+            '#[cfg_attr(not(test), path = "reader.rs")] mod runtime;',
+            "reader.rs: unclassified runtime env_read",
+        )
+
+    def test_concat_include_reopens_test_inventory(self):
+        self.assert_runtime_reference_reopens_test_inventory(
+            '#[cfg(not(test))] mod runtime { include!(concat!("reader", ".rs")); }',
+            "reader.rs: unclassified runtime env_read",
+        )
+
+    def test_unknown_production_include_fails_closed(self):
+        self.assert_runtime_reference_reopens_test_inventory(
+            'include!(env!("RUST_SOURCE_FIXTURE"));',
+            "unable to resolve Rust source edge",
+        )
 
 
 if __name__ == "__main__":
