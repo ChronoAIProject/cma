@@ -204,9 +204,14 @@ fn restore_batch_carries_tombstones_and_independent_tagged_outcomes() {
 
 #[test]
 fn fast_prepare_and_restart_use_the_same_envelope() {
-    assert_request::<PrepareAgentResourcesRequest>(json!({
+    let prepared = json!({
         "rt_op_id": OP, "credential": credential(), "resources": resources(),
         "conversation_id": "conversation-1", "launch": launch()
+    });
+    assert_request::<PrepareAgentResourcesRequest>(prepared.clone());
+    assert_shape::<ControlRequest>(json!({
+        "t": "prepare_agent_resources_v4",
+        "d": {"authority_fence": FENCE, "request": prepared}
     }));
     assert_receipt::<PrepareAgentResourcesResponse>(json!({
         "rt_op_id": OP, "resources": prepared_resources(), "conversation_id": "conversation-1"
@@ -224,6 +229,44 @@ fn fast_prepare_and_restart_use_the_same_envelope() {
         "rt_op_id": OP, "agent": missing_conversation
     }))
     .is_err());
+}
+
+#[test]
+fn boxed_prepare_agent_resources_preserves_wire_bytes() {
+    let request: PrepareAgentResourcesRequest = serde_json::from_value(json!({
+        "authority_fence": FENCE,
+        "request": {
+            "rt_op_id": OP, "credential": credential(), "resources": resources(),
+            "conversation_id": "conversation-1", "launch": launch()
+        },
+        "provenance": {
+            "originating_fence": 4,
+            "runtime": {
+                "sandbox_id": "sandbox-1", "generation": 3,
+                "home_identity": "a".repeat(43), "boot_id": "b".repeat(32)
+            },
+            "workspace_id": "workspace-1"
+        }
+    }))
+    .unwrap();
+
+    #[derive(Serialize)]
+    struct UnboxedPrepare<'a> {
+        t: &'static str,
+        d: &'a PrepareAgentResourcesRequest,
+    }
+
+    let original = serde_json::to_vec(&UnboxedPrepare {
+        t: "prepare_agent_resources_v4",
+        d: &request,
+    })
+    .unwrap();
+    let decoded: ControlRequest = serde_json::from_slice(&original).unwrap();
+    assert_eq!(
+        decoded,
+        ControlRequest::PrepareAgentResources(Box::new(request))
+    );
+    assert_eq!(serde_json::to_vec(&decoded).unwrap(), original);
 }
 
 #[test]

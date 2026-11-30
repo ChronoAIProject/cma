@@ -97,17 +97,3 @@ pub(super) async fn revoke(
         Err(error) => super::runtime_failure(error),
     }
 }
-
-pub(super) async fn reset_legacy(
-    Path(agent): Path<String>,
-    State(supervisor): State<Arc<Supervisor>>,
-    Json(owner): Json<TransportOwner>,
-) -> Response {
-    if let Err(error) = require_agent(&agent, &owner) {
-        return super::runtime_failure(error);
-    }
-    match supervisor.manager_ownership.reset_legacy(owner).await {
-        Ok(reply) => Json(reply).into_response(),
-        Err(error) => super::runtime_failure(error),
-    }
-}
