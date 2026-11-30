@@ -47,11 +47,13 @@ export function LegalConsentDialog({
   terms: initialTerms,
   client,
   onSignOut,
+  checkingFallback,
   children,
 }: {
   readonly terms: LegalTerms;
   readonly client: LegalConsentClient;
   readonly onSignOut: () => void;
+  readonly checkingFallback?: ReactNode;
   readonly children?: ReactNode;
 }) {
   const [phase, setPhase] = useState<Phase>({ kind: 'checking' });
@@ -102,7 +104,7 @@ export function LegalConsentDialog({
     return () => controller.abort();
   }, [client, initialTerms.version, check]);
 
-  if (phase.kind === 'checking') return null;
+  if (phase.kind === 'checking') return checkingFallback ?? null;
   if (phase.kind === 'done') return children ?? null;
   const accept = () => {
     if (phase.kind !== 'required' || phase.accepting) return;

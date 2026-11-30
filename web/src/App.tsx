@@ -6,7 +6,7 @@ import { ShellLoading } from './ui/Skeleton';
 import { SignInLanding } from './landing/SignInLanding';
 import { legalTermsOf } from './auth/types';
 import { LegalConsentDialog } from './auth/LegalConsentDialog';
-import { parseRoute, useAppRouter } from './routing/routes';
+import { parseRoute, routePath, useAppRouter } from './routing/routes';
 import './styles/tokens.css';
 import './styles/design-platform.css';
 import './styles/effects-typography.css';
@@ -22,6 +22,7 @@ import { useCmaClient, useCreationClient, usePublicClient } from './api/context'
 import type { CreationRequest } from './create/CreationFlow';
 import { ReferenceProvider } from './profiles/ReferenceLink';
 import { retainFatherDraftForSignIn } from './bots/fatherDraft';
+import { forgetIntent, readIntent } from './public/intent';
 
 const UsageDialog = lazy(() =>
   import('./usage/UsageDialog').then((module) => ({ default: module.UsageDialog })),
@@ -79,8 +80,15 @@ export function App() {
         />
       </Suspense>
     ) : null;
+  const publicJourney =
+    browserRouter.route.kind === 'public_trigger' || browserRouter.route.kind === 'launch';
+  const consentContent = publicJourney ? (
+    <AgentApp router={browserRouter} authEpoch={authEpoch} />
+  ) : (
+    usageDialog
+  );
   const legalTerms = identity.status === 'authenticated' ? identity.user.legalTerms : undefined;
-  const accountDialog =
+  const accountContent =
     identity.status === 'authenticated' &&
     legalTerms !== undefined &&
     client.legalConsent !== undefined ? (
@@ -88,12 +96,19 @@ export function App() {
         key={`${identity.user.id}:${legalTerms.version}`}
         terms={legalTerms}
         client={client.legalConsent}
-        onSignOut={() => void signOut()}
+        checkingFallback={publicJourney ? <BrandLoading label="Checking the terms" /> : undefined}
+        onSignOut={() => {
+          if (browserRouter.route.kind === 'public_trigger') {
+            const intent = readIntent(routePath(browserRouter.route));
+            if (intent && !intent.submitted) forgetIntent(intent.id);
+          }
+          void signOut();
+        }}
       >
-        {usageDialog}
+        {consentContent}
       </LegalConsentDialog>
     ) : (
-      usageDialog
+      consentContent
     );
   const redirectHome = identity.status === 'authenticated' && browserRouter.route.kind === 'home';
   useLayoutEffect(() => {
@@ -154,13 +169,11 @@ export function App() {
     setLastAgentRoute(router.route);
     setVisitedAgent(true);
   }
-  const publicJourney = router.route.kind === 'public_trigger' || router.route.kind === 'launch';
   if (publicJourney)
     return (
       <div className="service-shell">
         <IdentityNotice />
-        <AgentApp router={router} authEpoch={authEpoch} />
-        {accountDialog}
+        {accountContent}
       </div>
     );
   const navigateService = (next: AppRoute) =>
@@ -168,7 +181,7 @@ export function App() {
   return (
     <div className="service-shell">
       <IdentityNotice />
-      {accountDialog}
+      {accountContent}
       {home ? (
         <ServiceBody>
           <PortalFrame route={router.route} onNavigate={navigateService} {...sidebar}>
