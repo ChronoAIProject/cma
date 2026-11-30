@@ -14,6 +14,7 @@ pub(crate) mod replicas;
 pub(crate) const COLLECTIONS: &[&str] = &[
     "account_deletions",
     "account_deletion_events",
+    cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS,
     retained_consents::COLLECTION,
     super::migrations::measured_custody::COLLECTION,
     super::migrations::measured_batches::COLLECTION,
