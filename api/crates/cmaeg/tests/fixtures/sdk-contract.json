@@ -6348,6 +6348,10 @@
     {
       "consumer_id": "default",
       "transport_conversation_id": "conversation-fixture",
+      "reset_advice": {
+        "eligible": false,
+        "reason": "partition_reset_agent_missing"
+      },
       "mapping": {
         "binding_id": "binding-fixture",
         "generation": 1,
@@ -6360,6 +6364,10 @@
     {
       "consumer_id": "default",
       "transport_conversation_id": "conversation-fixture",
+      "reset_advice": {
+        "eligible": false,
+        "reason": "partition_reset_mapping_missing"
+      },
       "mapping": {
         "binding_id": "binding-fixture",
         "generation": 1,
@@ -6373,13 +6381,17 @@
     {
       "consumer_id": "default",
       "transport_conversation_id": "conversation-fixture",
+      "reset_advice": {
+        "eligible": true,
+        "reason": null
+      },
       "mapping": {
         "binding_id": "binding-fixture",
         "generation": 1,
         "conversation_id": "conversation-fixture",
         "agent_id": "agt_fixture",
         "state": "ready",
-        "agent_status": null,
+        "agent_status": "deleted",
         "incarnation": 0
       }
     }
