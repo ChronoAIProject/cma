@@ -1,6 +1,7 @@
 use super::super::mongo_tests::fixture_parent;
 use super::*;
 use crate::agent_manager::shard_router::preferred_member;
+use layer2_core::agent_ownership::{AgentPlacementTarget, ParentPlacement};
 use layer3_adapter::owner_protocol::{
     ReceiverCleanup, ReceiverConfirmationCustody, ReceiverRevocation, ReceiverSettlementFailure,
     ReceiverSettlementWatch, TransportAuthority,
@@ -46,6 +47,22 @@ impl Store {
             .await
             .unwrap();
     }
+
+    async fn observe_acquisition(
+        &self,
+        result: Result<Option<OwnershipLease>, OwnershipError>,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        if self.hold_acquire.load(Ordering::Acquire) {
+            self.entered.notify_one();
+            self.resume.notified().await;
+        }
+        if self.lose_acquire.swap(false, Ordering::AcqRel) && matches!(result, Ok(Some(_))) {
+            return Err(OwnershipError::Unavailable(
+                "synthetic lost acquisition reply".into(),
+            ));
+        }
+        result
+    }
 }
 
 #[async_trait::async_trait]
@@ -70,17 +87,25 @@ impl OwnershipStore for Store {
         id: &AgentId,
         instance: &str,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
-        let result = self.inner.acquire(id, instance).await;
-        if self.hold_acquire.load(Ordering::Acquire) {
-            self.entered.notify_one();
-            self.resume.notified().await;
-        }
-        if self.lose_acquire.swap(false, Ordering::AcqRel) && matches!(result, Ok(Some(_))) {
-            return Err(OwnershipError::Unavailable(
-                "synthetic lost acquisition reply".into(),
-            ));
-        }
-        result
+        self.observe_acquisition(self.inner.acquire(id, instance).await)
+            .await
+    }
+    async fn placement_target(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<AgentPlacementTarget>, OwnershipError> {
+        self.inner.placement_target(id).await
+    }
+    async fn acquire_target(
+        &self,
+        target: &AgentPlacementTarget,
+        instance: &str,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        self.observe_acquisition(self.inner.acquire_target(target, instance).await)
+            .await
+    }
+    fn parent_placement(&self) -> Option<&dyn ParentPlacement> {
+        self.inner.parent_placement()
     }
     async fn reconcile_acquisition(
         &self,

@@ -253,7 +253,8 @@ async fn run_cancellation(fail_owner: bool) {
         };
         let mut replicas = [Replica::start(&a, 0).await, Replica::start(&a, 1).await];
         let membership = replicas[0].coordinator.store.membership().await.unwrap();
-        let preferred = preferred_member(&a.agent.sandbox_id, &membership)
+        let placement = a.f.resources.fixture_agent_placement(&a.agent).await;
+        let preferred = preferred_member(&placement.sandbox_id, &membership)
             .unwrap()
             .unwrap();
         let owner = replicas
@@ -263,13 +264,13 @@ async fn run_cancellation(fail_owner: bool) {
         let peer = 1 - owner;
         assert!(replicas[owner]
             .coordinator
-            .acquire(&a.agent.id)
+            .acquire_target(&placement)
             .await
             .unwrap()
             .is_some());
         assert!(replicas[peer]
             .coordinator
-            .acquire(&a.agent.id)
+            .acquire_target(&placement)
             .await
             .unwrap()
             .is_none());

@@ -1,6 +1,6 @@
 //! The peer continues fenced work while another manager retries a held member row.
 use super::*;
-use layer2_core::agent_ownership::OwnershipCoordinator;
+use layer2_core::agent_ownership::{OwnershipCoordinator, ParentPlacement};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -55,6 +55,22 @@ impl OwnershipStore for AfterHeartbeat {
         instance: &str,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
         self.store.acquire(id, instance).await
+    }
+    async fn placement_target(
+        &self,
+        id: &AgentId,
+    ) -> Result<Option<AgentPlacementTarget>, OwnershipError> {
+        self.store.placement_target(id).await
+    }
+    async fn acquire_target(
+        &self,
+        target: &AgentPlacementTarget,
+        instance: &str,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        self.store.acquire_target(target, instance).await
+    }
+    fn parent_placement(&self) -> Option<&dyn ParentPlacement> {
+        self.store.parent_placement()
     }
     async fn renew(&self, token: &OwnershipToken) -> Result<OwnershipLease, OwnershipError> {
         self.store.renew(token).await
@@ -119,12 +135,12 @@ async fn two_managers_keep_serving_through_one_members_bounded_effect_contention
     let effect = assigned_agent(&membership, "effect", "manager-a");
     let renewing = assigned_agent(&membership, "renew", "manager-a");
     let peer = assigned_agent(&membership, "peer", "manager-b");
-    for id in [&effect, &renewing, &peer] {
-        seed_fixture_agent(&store, id).await;
-    }
-    let effect_owner = a.acquire(&effect).await.unwrap().unwrap();
-    let renewing_owner = a.acquire(&renewing).await.unwrap().unwrap();
-    let peer_owner = b.acquire(&peer).await.unwrap().unwrap();
+    let effect = seed_fixture_agent(&store, &effect).await;
+    let renewing = seed_fixture_agent(&store, &renewing).await;
+    let peer = seed_fixture_agent(&store, &peer).await;
+    let effect_owner = a.acquire_target(&effect).await.unwrap().unwrap();
+    let renewing_owner = a.acquire_target(&renewing).await.unwrap().unwrap();
+    let peer_owner = b.acquire_target(&peer).await.unwrap().unwrap();
     store
         .database
         .create_collection("test_fenced_effects")
