@@ -105,6 +105,19 @@ async fn v4_ring_keeps_latest_256_terminal_per_slot_after_10k() {
         }
     }
     ledger.reclaim_receipt_pages().await.unwrap();
+    let layer3_adapter::RuntimeLedgerStatus::Indexed { counters } =
+        ledger.observation().await.unwrap()
+    else {
+        panic!("live ledger must report its SQLite counters");
+    };
+    assert_eq!(counters.receipt_scopes, 2);
+    assert_eq!(counters.operations, 512);
+    assert_eq!(counters.terminal, 512);
+    assert_eq!(counters.max_terminal_per_scope, 256);
+    assert_eq!(
+        (counters.admitted, counters.started, counters.indeterminate),
+        (0, 0, 0)
+    );
     ledger.close().await.unwrap();
     let db = inspect(&fixture);
     for scope in [slot("a"), slot("b")] {

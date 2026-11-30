@@ -1,30 +1,84 @@
 use std::time::Instant;
 
-use super::{invalid, Ledger};
+use super::{invalid, storage_error, Ledger};
 use crate::failure::Result;
 use layer3_adapter::{RuntimeLedgerCounters, RuntimeLedgerStatus};
 
 impl Ledger {
     pub(crate) async fn observation(&self) -> Result<RuntimeLedgerStatus> {
-        let s = self.snapshot().await?;
-        let unsigned = |n| u64::try_from(n).map_err(|_| invalid());
-        Ok(RuntimeLedgerStatus::Indexed {
-            counters: RuntimeLedgerCounters {
-                revision: unsigned(s.revision)?,
-                operations: unsigned(s.operations)?,
-                terminal: unsigned(s.terminal)?,
-                authority: unsigned(s.authority)?,
-                reserved_bytes: unsigned(s.reserved_bytes)?,
-                normal_outstanding: unsigned(s.pending)?,
-                logical_processes: unsigned(s.processes)?,
-                allocated_bytes: unsigned(s.allocated_bytes)?,
-                maximum_bytes: unsigned(s.maximum_bytes)?,
-                normal_outstanding_limit: u64::MAX,
-                transaction_headroom_bytes: 0,
-                emergency_remaining_bytes: s.emergency_remaining_bytes,
-                emergency_limit_bytes: crate::ledger_storage::reserve::BYTES,
-            },
-        })
+        self.verify()?;
+        let generation = super::fence::encode(self.config.generation);
+        self.storage
+            .call(move |db| {
+                let tx = db.unchecked_transaction().map_err(|_| storage_error())?;
+                let store: Vec<u8> = tx
+                    .query_row(
+                        "SELECT store_id FROM metadata WHERE singleton=1",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .map_err(|_| storage_error())?;
+                let store_id = uuid::Uuid::from_slice(&store)
+                    .map_err(|_| invalid())?
+                    .to_string();
+                let (revision, authority, logical_processes) = tx
+                    .query_row(
+                        "SELECT revision,
+                 (SELECT count(*) FROM mutation_scopes)+(SELECT count(*) FROM authority),
+                 (SELECT count(*) FROM logical_processes WHERE scope IN (zeroblob(8),?))
+                 FROM accounting WHERE singleton=1",
+                        [generation.as_slice()],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .map_err(|_| storage_error())?;
+                let allocated_pages: u64 = tx
+                    .pragma_query_value(None, "page_count", |row| row.get(0))
+                    .map_err(|_| storage_error())?;
+                let maximum_pages: u64 = tx
+                    .pragma_query_value(None, "max_page_count", |row| row.get(0))
+                    .map_err(|_| storage_error())?;
+
+                // Old terminal records are migration evidence. Unresolved old work
+                // remains visible until its recovery obligations have been settled.
+                let counters = tx
+                    .query_row(
+                        "WITH counts AS (
+                     SELECT scope,count(*) AS operations,
+                         sum(state IN (2,3)) AS terminal,sum(state=0) AS admitted,
+                         sum(state=1) AS started,sum(state=4) AS indeterminate
+                       FROM mutation_receipts GROUP BY scope
+                     UNION ALL
+                     SELECT scope,count(*),0,sum(status=0),sum(status=1),sum(status=4)
+                       FROM operations WHERE status IN (0,1,4) GROUP BY scope
+                 )
+                 SELECT count(*),coalesce(sum(operations),0),coalesce(sum(terminal),0),
+                     coalesce(max(terminal),0),coalesce(sum(admitted),0),
+                     coalesce(sum(started),0),coalesce(sum(indeterminate),0)
+                 FROM counts",
+                        [],
+                        |row| {
+                            Ok(RuntimeLedgerCounters {
+                                store_id,
+                                revision,
+                                receipt_scopes: row.get(0)?,
+                                operations: row.get(1)?,
+                                terminal: row.get(2)?,
+                                max_terminal_per_scope: row.get(3)?,
+                                admitted: row.get(4)?,
+                                started: row.get(5)?,
+                                indeterminate: row.get(6)?,
+                                authority,
+                                logical_processes,
+                                allocated_bytes: allocated_pages * 4096,
+                                maximum_bytes: maximum_pages * 4096,
+                            })
+                        },
+                    )
+                    .map_err(|_| storage_error())?;
+                tx.commit().map_err(|_| storage_error())?;
+                Ok(RuntimeLedgerStatus::Indexed { counters })
+            })
+            .await
     }
 }
 
@@ -84,10 +138,9 @@ mod tests {
         let RuntimeLedgerStatus::Indexed { counters } = ledger.observation().await.unwrap() else {
             unreachable!()
         };
-        assert_eq!(counters.normal_outstanding, 1);
-        assert_eq!(counters.operations, 2);
-        assert_eq!(counters.terminal, 1);
-        assert_eq!(counters.reserved_bytes, 0);
+        assert_eq!(counters.started, 1);
+        assert_eq!(counters.operations, 1);
+        assert_eq!(counters.terminal, 0);
         assert_eq!(
             ledger.started_page(0, String::new()).await.unwrap().len(),
             1
