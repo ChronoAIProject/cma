@@ -208,7 +208,10 @@ mod tests {
             .bootstrap_runtime(&handle, &bootstrap)
             .await
             .unwrap();
-        assert_eq!(backend.bootstrap_requests(), [(handle.clone(), bootstrap)]);
+        assert_eq!(
+            backend.bootstrap_requests(),
+            vec![(handle.clone(), bootstrap)]
+        );
 
         let mut rotation = FencedRequest::new_v4(
             4,
@@ -229,7 +232,7 @@ mod tests {
         let applied = adapter.rotate_credential(&handle, &rotation).await.unwrap();
         assert_eq!(
             backend.rotate_credential_requests(),
-            [(handle.clone(), rotation.clone())]
+            vec![(handle.clone(), rotation.clone())]
         );
         rotation.authority_fence = 5;
         let replay = adapter.rotate_credential(&handle, &rotation).await.unwrap();
