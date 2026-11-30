@@ -9,7 +9,7 @@ use cma_am_mongo_primitives::guarded::{
     side_write_with_generation, GuardedWriteError, TransitionOutcome,
 };
 use futures_util::TryStreamExt;
-use layer2_core::sandbox::lifecycle::ActiveOpLease;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, SandboxStatus};
 use mongodb::bson::Bson;
 use std::sync::Arc;
 
@@ -30,6 +30,13 @@ pub(crate) enum UsageCheckpointOutcome {
 }
 
 impl UsageCheckpointAuthority {
+    fn projection() -> Document {
+        doc! {
+            "_id": 1, "owner": 1, "record.created_at": 1,
+            "runtime_generation": 1, "op_lease": 1, "status": 1,
+        }
+    }
+
     pub(in crate::store) fn read(row: &Document) -> Result<Self, SandboxStoreError> {
         let generation = match row.get("runtime_generation") {
             Some(Bson::Int32(value)) => Some(i64::from(*value)),
@@ -103,7 +110,7 @@ impl MongoSandboxStore {
             let mut cursor = self
                 .sandboxes
                 .find(doc! { "_id": { "$gt": &after } })
-                .projection(doc! { "_id": 1, "owner": 1, "record.created_at": 1, "runtime_generation": 1, "op_lease": 1 })
+                .projection(UsageCheckpointAuthority::projection())
                 .sort(doc! { "_id": 1 })
                 .limit(100)
                 .await
@@ -139,7 +146,24 @@ impl MongoSandboxStore {
         at: &str,
         funded: bool,
     ) -> Result<(), SandboxStoreError> {
-        match self.checkpoint_usage_at(id, at, funded, None).await? {
+        let Some(row) = self
+            .sandboxes
+            .find_one(doc! {"_id": id})
+            .projection(UsageCheckpointAuthority::projection())
+            .await
+            .map_err(unavailable)?
+        else {
+            return Ok(());
+        };
+        // Retained home metering samples the database. Live metering carries
+        // the original observation forward across every transaction retry.
+        let authority = (row.get_str("status").ok() != Some(SandboxStatus::Retired.as_str()))
+            .then(|| UsageCheckpointAuthority::read(&row))
+            .transpose()?;
+        match self
+            .checkpoint_usage_at(id, at, funded, authority.as_ref())
+            .await?
+        {
             UsageCheckpointOutcome::Recorded(_) | UsageCheckpointOutcome::Unchanged => Ok(()),
             UsageCheckpointOutcome::Superseded => Err(SandboxStoreError::Conflict),
         }
