@@ -354,11 +354,7 @@ pub(in super::super) fn validated_open_request(
     agent: &Agent,
     context: &AgentContext,
 ) -> Result<AgentOpenRequest, WorkerFailure> {
-    let request = AgentOpenRequest::new(
-        format!("agent:{}:open:v1", agent.id),
-        runtime_options(agent, &context.sandbox, &context.worktree),
-        None,
-    );
+    let request = initial_open_request(agent, context);
     if agent
         .work
         .receipts
