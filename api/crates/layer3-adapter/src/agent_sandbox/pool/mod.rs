@@ -54,6 +54,8 @@ use crate::{HomeVolumePolicy, Result};
 
 pub use admission::{NativePoolAdmissionFence, NativePoolAllocation};
 pub use cleanup::{NativePoolCleanup, NativePoolMember};
+mod cold_mutation;
+pub use cold_mutation::{ColdPoolMutation, ColdPoolOperation, ColdPoolResponse};
 pub use cold_retirement::ColdPoolHold;
 pub use control::{
     ColdPoolMutationGuard, NativePoolControl, NativePoolDrain, NativePoolDrainStatus,
