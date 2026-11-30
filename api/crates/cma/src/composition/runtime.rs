@@ -202,6 +202,7 @@ pub(super) fn lifecycle_config(
         log_recovery_refusal_sandbox: config.runtime.staging_sandbox.log_recovery_refusal.clone(),
         cleanup_continuation_enabled: config.features.cleanup_continuation_enabled,
         owner_stop_settlement_enabled: config.features.owner_stop_settlement_enabled,
+        confirmed_open_close_enabled: config.features.confirmed_open_close_enabled,
         bounded_live_fragments: config.features.bounded_live_fragments,
         coordinated_ingress: config.features.coordinated_ingress,
         quiet_output: config.features.quiet_output,
