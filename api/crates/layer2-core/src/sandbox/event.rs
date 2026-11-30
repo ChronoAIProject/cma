@@ -323,3 +323,46 @@ pub struct SandboxEvent {
     pub appended_at: String,
     pub kind: SandboxEventKind,
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{AgentLogKind, SandboxEventKind};
+
+    #[test]
+    fn historical_sandbox_events_preserve_their_original_payloads() {
+        for document in [
+            json!({"type": "status_changed", "from": "provisioning", "to": "installing"}),
+            json!({"type": "status_changed", "from": "credential_rotating", "to": "active"}),
+            json!({
+                "type": "work_step_completed",
+                "step": {"kind": "create_profile_workspace", "index": 2}
+            }),
+            json!({
+                "type": "work_step_failed",
+                "step": {"kind": "teardown_runtime"},
+                "failure": {"class": "runtime_unavailable", "detail": "runtime did not stop"}
+            }),
+            json!({"type": "checkpoint_sealed", "object_reference": "historical-checkpoint"}),
+        ] {
+            let kind: SandboxEventKind = serde_json::from_value(document.clone()).unwrap();
+            assert_eq!(serde_json::to_value(kind).unwrap(), document);
+        }
+    }
+
+    #[test]
+    fn historical_agent_log_steps_preserve_their_original_payloads() {
+        for document in [
+            json!({"type": "work_step_completed", "step": "publish_ready"}),
+            json!({
+                "type": "work_step_failed",
+                "step": "close_process",
+                "failure": {"class": "runtime_unavailable", "detail": "agent did not stop"}
+            }),
+        ] {
+            let kind: AgentLogKind = serde_json::from_value(document.clone()).unwrap();
+            assert_eq!(serde_json::to_value(kind).unwrap(), document);
+        }
+    }
+}
