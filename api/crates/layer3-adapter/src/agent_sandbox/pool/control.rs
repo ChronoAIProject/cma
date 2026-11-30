@@ -287,6 +287,16 @@ pub trait NativePoolControl: Send + Sync {
         self.resize_fenced(binding, target).await
     }
     async fn claim(&self, request: &NativePoolClaimRequest) -> Result<NativePoolClaim>;
+    /// Claim using the allocation key derived by the control plane.
+    async fn claim_named(
+        &self,
+        _request: &NativePoolClaimRequest,
+        _allocation_key: &str,
+    ) -> Result<NativePoolClaim> {
+        Err(crate::AdapterError::Unsupported(
+            "named native pool claims are unavailable".into(),
+        ))
+    }
     async fn observe_claim(&self, original: &NativePoolClaim) -> Result<NativePoolClaim>;
     async fn adopt_home(&self, original: &NativePoolClaim) -> Result<HomeVolumeAttachment>;
     async fn plan_cleanup(&self, original: &NativePoolCleanup) -> Result<NativePoolCleanup>;
@@ -440,6 +450,13 @@ impl NativePoolControl for AgentSandboxPools {
 
     async fn claim(&self, request: &NativePoolClaimRequest) -> Result<NativePoolClaim> {
         self.claim(request).await
+    }
+    async fn claim_named(
+        &self,
+        request: &NativePoolClaimRequest,
+        allocation_key: &str,
+    ) -> Result<NativePoolClaim> {
+        self.claim_named(request, allocation_key).await
     }
     async fn observe_claim(&self, original: &NativePoolClaim) -> Result<NativePoolClaim> {
         self.observe_claim(original).await

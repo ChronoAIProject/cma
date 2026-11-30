@@ -142,10 +142,10 @@ impl AgentSandboxClient {
         request: &ProviderSandboxRequest,
     ) -> Result<Option<DynamicObject>> {
         let (name, _) = parse_handle(runtime)?;
-        let desired = self.desired_at(request, name).await?;
         let Some(actual) = self.get(runtime).await? else {
             return Ok(None);
         };
+        let desired = self.desired_at(request, name).await?;
         self.matches(&actual, &desired)?;
         Ok(Some(actual))
     }
