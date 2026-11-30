@@ -35,6 +35,7 @@ pub(super) fn mutation(scope: MutationScope, origin: u64, action: &'static str) 
             boot_id: "a".repeat(32),
         },
         historical_workspace: None,
+        historical_worktree: None,
     }
 }
 

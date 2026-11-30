@@ -126,6 +126,7 @@ fn make_operation(
             }
         },
         historical_workspace: None,
+        historical_worktree: None,
     }
 }
 
