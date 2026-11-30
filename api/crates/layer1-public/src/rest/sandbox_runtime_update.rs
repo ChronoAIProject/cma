@@ -44,6 +44,9 @@ pub struct SandboxRuntimeUpdateView {
     pub blocked_reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_version: Option<String>,
+    /// Exact Runtime image to confirm and submit when retrying.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_target_version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requested_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -95,6 +98,9 @@ impl SandboxRuntimeUpdateView {
             .map(|runtime| runtime.runtime_version.clone());
         let same_home = sandbox.supports_retained_runtime_update();
         let can_update = service.can_update_to(sandbox, &latest_version);
+        let retry_target_version = service
+            .retry_target(sandbox, &latest_version)
+            .map(str::to_owned);
         let qualified = service.target_is_qualified(sandbox, &latest_version);
         let current_confirmed = sandbox.managed_desktop_runtime_confirmed();
         let automatic_eligibility = service
@@ -167,11 +173,7 @@ impl SandboxRuntimeUpdateView {
         let failure = pending.and_then(|request| {
             let failure = request.failure.as_ref()?;
             let guidance = if can_update {
-                if service.retry_uses_latest(sandbox, &request.target_version, &latest_version) {
-                    "Retry the runtime update. Recovery can use the latest runtime on your retained home."
-                } else {
-                    "Retry the runtime update to continue with the requested runtime on your retained home."
-                }
+                "Retry the runtime update after reviewing the target image."
             } else if !same_home {
                 "Retry requires a confirmed retained managed home. Contact the deployment operator for recovery help."
             } else if sandbox.work.lease.is_some() {
@@ -205,6 +207,7 @@ impl SandboxRuntimeUpdateView {
             },
             blocked_reason,
             target_version: request.map(|request| request.target_version.clone()),
+            retry_target_version,
             requested_at: request.map(|request| request.requested_at.clone()),
             started_at: request.and_then(|request| request.started_at.clone()),
             completed_at: request.and_then(|request| request.completed_at.clone()),

@@ -15,6 +15,7 @@ export const sandboxRuntimeUpdate = object({
   automatic_update_blocked_reason: optional(text),
   blocked_reason: optional(text),
   target_version: optional(text),
+  retry_target_version: optional(text),
   requested_at: optional(text),
   started_at: optional(text),
   completed_at: optional(text),
