@@ -1,7 +1,7 @@
 //! Actual restricted Mongo proves recovery, ownership and stale-worker fences.
 use crate::store::{agent_lifecycle_operations::COLLECTION, *};
 use layer1_public::rest::AgentLifecycleCreateRequest;
-use layer2_core::{Capability, SubjectId};
+use layer2_core::{Capability, StoreError, SubjectId};
 use mongodb::{
     bson::{doc, DateTime, Document},
     Database,
