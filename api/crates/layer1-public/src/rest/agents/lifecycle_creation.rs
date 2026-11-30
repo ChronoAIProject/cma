@@ -11,7 +11,7 @@ use layer2_core::Capability;
 use super::{require_use, AgentRoutesState};
 use crate::rest::agent_lifecycle::{
     AgentLifecycleCreateOutcome, AgentLifecycleCreateReceipt, AgentLifecycleCreateRequest,
-    AgentLifecycleProvisioningError,
+    AgentLifecycleCreateSubmission, AgentLifecycleProvisioningError,
 };
 use crate::rest::creation_outcomes::{
     is_covered_key,
@@ -60,9 +60,10 @@ pub(crate) async fn create_lifecycle(
         Ok(key) => key,
         Err(error) => return error.into_response(),
     };
-    let (request, wire_digest) = match body.and_then(|body| {
+    let (request, wire_digest, wire_fingerprint) = match body.and_then(|body| {
         let digest = body.creation_digest().map(str::to_owned);
-        body.into_parts().0.map(|request| (request, digest))
+        let (request, fingerprint) = body.into_parts();
+        request.map(|request| (request, digest, fingerprint))
     }) {
         Ok(value) => value,
         Err(error) => return error.into_response(),
@@ -141,7 +142,17 @@ pub(crate) async fn create_lifecycle(
         .as_ref()
         .and_then(|submission| submission.fence.clone());
     let result = provisioner
-        .submit_creation(&caller, context, credential, request, &key, submission)
+        .submit_creation(
+            &caller,
+            context,
+            credential,
+            AgentLifecycleCreateSubmission {
+                request,
+                idempotency_key: &key,
+                wire_fingerprint,
+                proof: submission,
+            },
+        )
         .await;
     if let (Err(error), Some(backend), Some(fence)) = (&result, backend, fence) {
         let refusal = match error {
@@ -334,6 +345,7 @@ mod tests {
     use axum::{body::to_bytes, http::Method};
     use layer2_core::{resource_access::CallerContext, Caller};
     use serde_json::json;
+    use sha2::{Digest, Sha256};
     use tower::ServiceExt;
 
     use crate::rest::{
@@ -350,15 +362,19 @@ mod tests {
             caller: &Caller,
             _: Option<&CallerContext>,
             _: Option<&str>,
-            request: AgentLifecycleCreateRequest,
-            key: &str,
-            submission: Option<crate::rest::creation_outcomes::Submission>,
+            submission: AgentLifecycleCreateSubmission<'_>,
         ) -> Result<AgentLifecycleCreateOutcome, AgentLifecycleProvisioningError> {
             assert_eq!(caller.subject.as_str(), "owner-a");
-            assert_eq!(key, "same-intent");
-            assert_eq!(request.workspace_id.as_deref(), Some("ws-context"));
-            assert!(submission.is_none());
-            if request.name != "Original" {
+            assert_eq!(submission.idempotency_key, "same-intent");
+            assert_eq!(
+                submission.request.workspace_id.as_deref(),
+                Some("ws-context")
+            );
+            assert!(submission.proof.is_none());
+            let original = json!({ "name": submission.request.name, "workspace_id": "ws-context" });
+            let fingerprint: [u8; 32] = Sha256::digest(original.to_string()).into();
+            assert_eq!(submission.wire_fingerprint, fingerprint);
+            if submission.request.name != "Original" {
                 return Ok(AgentLifecycleCreateOutcome::IdempotencyPayloadMismatch);
             }
             Ok(self.0.clone())

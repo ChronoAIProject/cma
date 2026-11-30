@@ -169,6 +169,15 @@ pub enum AgentLifecycleCreateOutcome {
     StaleFence,
 }
 
+/// The original caller input and any authority supplied by the creation proof.
+pub struct AgentLifecycleCreateSubmission<'a> {
+    pub request: AgentLifecycleCreateRequest,
+    pub idempotency_key: &'a str,
+    /// Raw HTTP body hash. The admission ledger hashes canonical caller input separately.
+    pub wire_fingerprint: [u8; 32],
+    pub proof: Option<super::creation_outcomes::Submission>,
+}
+
 /// A durable lifecycle event exposed to Agent Manager clients.  The event
 /// stream is intentionally small and phase-oriented: the runtime owns the
 /// detailed sandbox events, while CMA exposes observed provisioning stages.
@@ -353,11 +362,15 @@ pub trait AgentLifecycleProvisioner: Send + Sync {
         caller: &Caller,
         context: Option<&CallerContext>,
         delegated_credential: Option<&str>,
-        request: AgentLifecycleCreateRequest,
-        idempotency_key: &str,
-        submission: Option<super::creation_outcomes::Submission>,
+        input: AgentLifecycleCreateSubmission<'_>,
     ) -> Result<AgentLifecycleCreateOutcome, AgentLifecycleProvisioningError> {
-        let receipt = match submission {
+        let AgentLifecycleCreateSubmission {
+            request,
+            idempotency_key,
+            proof,
+            ..
+        } = input;
+        let receipt = match proof {
             Some(submission) => {
                 self.create_with_submission(
                     caller,
