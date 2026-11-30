@@ -146,7 +146,7 @@ pub(crate) async fn list(
             .await
             .map_err(read_problem)?,
     };
-    check_readable(&lineage)?;
+    check_readable(&lineage).map_err(IntoResponse::into_response)?;
     let (catalogue, observed_runtime) =
         tokio::join!(state.catalog.discover(&lineage.sandbox), async {
             if eligible(&lineage) {
@@ -165,7 +165,7 @@ pub(crate) async fn list(
         None => state.reads.lineage(&caller, &id).await,
     }
     .map_err(read_problem)?;
-    check_readable(&current)?;
+    check_readable(&current).map_err(IntoResponse::into_response)?;
     if !same_scope(&lineage, &current) {
         return Err(contract::authority_changed());
     }
@@ -210,14 +210,14 @@ fn read_problem(error: layer2_core::sandbox::AgentReadError) -> Response {
     InstanceProblem::from(error).into_response()
 }
 
-fn check_readable(lineage: &AgentLineage) -> Result<(), Response> {
+fn check_readable(lineage: &AgentLineage) -> Result<(), InstanceProblem> {
     if lineage.agent.status == AgentStatus::Deleted
         || matches!(
             lineage.sandbox.status,
             SandboxStatus::Retiring | SandboxStatus::Retired
         )
     {
-        return Err(InstanceProblem::AgentNotFound.into_response());
+        return Err(InstanceProblem::AgentNotFound);
     }
     Ok(())
 }

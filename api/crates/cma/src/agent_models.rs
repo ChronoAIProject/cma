@@ -305,7 +305,7 @@ fn unavailable_with_status(
         (Dependency::Storage, Reason::CredentialMissing, _) => AuthorityDenied,
         (Dependency::Storage, _, _) => AuthorityUnknown,
         (Dependency::ModelGateway, Reason::Timeout | Reason::BodyTimeout, _)
-        | (_, _, Some(502 | 503 | 504)) => Transient,
+        | (_, _, Some(502..=504)) => Transient,
         (Dependency::ModelGateway, Reason::InvalidEvidence | Reason::ResponseTooLarge, _) => {
             InvalidResponse
         }
