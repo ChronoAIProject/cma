@@ -1,7 +1,7 @@
 //! Scoped segmented Agent publication, composed by the owning transaction root.
 use layer2_core::sandbox::{
     store::{SandboxRuntimeLossAgentMutation, SandboxRuntimeLossRequest, SandboxStoreError},
-    Agent, AgentLogEntry,
+    Agent, AgentLogEntry, Sandbox,
 };
 use mongodb::bson::doc;
 
@@ -29,6 +29,7 @@ pub(in crate::store::sandbox_reconciliation) struct PublishedAgent {
 /// part of the Agent publication can be moved to a separate transaction.
 pub(in crate::store::sandbox_reconciliation) async fn publish_agent(
     store: &MongoSandboxStore,
+    sandbox: &Sandbox,
     current: &Agent,
     source: &CapturedLog,
     change: Option<&SandboxRuntimeLossAgentMutation>,
@@ -58,8 +59,18 @@ pub(in crate::store::sandbox_reconciliation) async fn publish_agent(
         });
     };
     let batch = materialize_logs(change, &request.observed_at)?;
-    let restart_fields =
-        super::restart::restrict_to_retired_runtime(current, request, &mut filter)?;
+    let mut fields = agent_replacement_fields(&change.agent).map_err(ApplyError::Domain)?;
+    let restart_fields = super::restart::restrict_to_retired_runtime_scoped(
+        store,
+        sandbox,
+        current,
+        change,
+        request,
+        &mut filter,
+        &mut fields,
+        scope,
+    )
+    .await?;
     let operation = PublicationIdentity {
         key: format!(
             "runtime-loss:{}:{}:{}",
@@ -94,10 +105,7 @@ pub(in crate::store::sandbox_reconciliation) async fn publish_agent(
             result_digest: publication::result_digest(&(&change.agent, &batch))
                 .map_err(ApplyError::Domain)?,
         },
-        AggregateUpdate {
-            filter,
-            fields: agent_replacement_fields(&change.agent).map_err(ApplyError::Domain)?,
-        },
+        AggregateUpdate { filter, fields },
     )
     .await?;
     if let Some(unset) = restart_fields {

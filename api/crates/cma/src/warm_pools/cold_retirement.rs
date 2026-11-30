@@ -4,7 +4,8 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use layer2_core::StoreError;
 use layer3_adapter::{
     agent_sandbox::{
-        ColdPoolMutationGuard, NativePoolBinding, NativePoolControl, NativePoolRetirement,
+        ColdPoolMutation, ColdPoolMutationGuard, ColdPoolOperation, ColdPoolResponse,
+        NativePoolBinding, NativePoolControl, NativePoolRetirement,
     },
     AdapterError, HomeVolumeScope, ReleasedRuntime, SandboxAdapter,
 };
@@ -35,17 +36,19 @@ struct MutationGuard<'a> {
     lease: &'a SweepLease,
 }
 
+fn mutation_unavailable(_: StoreError) -> AdapterError {
+    AdapterError::Unavailable("cold pool mutation authority is unavailable".into())
+}
+
 #[async_trait::async_trait]
 impl ColdPoolMutationGuard for MutationGuard<'_> {
     async fn allows(&self, binding: &NativePoolBinding) -> layer3_adapter::Result<bool> {
-        let unavailable =
-            |_| AdapterError::Unavailable("cold pool mutation authority is unavailable".into());
         if !self
             .worker
             .store
             .current(self.lease)
             .await
-            .map_err(unavailable)?
+            .map_err(mutation_unavailable)?
         {
             return Ok(false);
         }
@@ -53,8 +56,65 @@ impl ColdPoolMutationGuard for MutationGuard<'_> {
             .worker
             .mutation_mode()
             .await
-            .map_err(unavailable)?
+            .map_err(mutation_unavailable)?
             .allows(binding))
+    }
+
+    async fn authorize(
+        &self,
+        binding: &NativePoolBinding,
+        request: &ColdPoolMutation,
+    ) -> layer3_adapter::Result<bool> {
+        let Some(scope) = &self.worker.mutation_scope else {
+            return Ok(false);
+        };
+        self.worker
+            .store
+            .authorize_mutation(scope, self.lease, binding, request)
+            .await
+            .map_err(mutation_unavailable)
+    }
+
+    async fn observe(
+        &self,
+        binding: &NativePoolBinding,
+        request: &ColdPoolMutation,
+        response: ColdPoolResponse,
+    ) -> layer3_adapter::Result<bool> {
+        let Some(scope) = &self.worker.mutation_scope else {
+            return Ok(false);
+        };
+        self.worker
+            .store
+            .observe_mutation(scope, binding, request, response)
+            .await
+            .map_err(mutation_unavailable)
+    }
+
+    async fn marker_confirmed(&self, binding: &NativePoolBinding) -> layer3_adapter::Result<bool> {
+        let Some(scope) = &self.worker.mutation_scope else {
+            return Ok(false);
+        };
+        self.worker
+            .store
+            .marker_confirmed(scope, binding)
+            .await
+            .map_err(mutation_unavailable)
+    }
+
+    async fn confirm_absence(
+        &self,
+        binding: &NativePoolBinding,
+        operation: ColdPoolOperation,
+    ) -> layer3_adapter::Result<bool> {
+        let Some(scope) = &self.worker.mutation_scope else {
+            return Ok(false);
+        };
+        self.worker
+            .store
+            .confirm_absence(scope, binding, operation)
+            .await
+            .map_err(mutation_unavailable)
     }
 }
 

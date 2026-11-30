@@ -1,4 +1,4 @@
-use super::super::cancellation_tests::submit_cancel;
+use super::super::cancellation_tests::{cancel_request, submit_cancel};
 use super::*;
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder};
@@ -9,28 +9,35 @@ const NEXT: &str = "More text before Cancel. ";
 const WORKING_DIRECTORY: &str = "/fixture/project";
 
 #[derive(Clone, Copy)]
-enum InterveningUpdate {
+enum Scenario {
     Text,
     RuntimeMetadata,
+    LostAcknowledgement,
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn responses_v2_cancels_after_first_streamed_delta_and_replays_interruption() {
-    with_mongo(InterveningUpdate::Text).await;
+    with_mongo(Scenario::Text).await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn responses_v2_cancel_rejects_a_non_text_advance_on_the_same_active_turn() {
-    with_mongo(InterveningUpdate::RuntimeMetadata).await;
+    with_mongo(Scenario::RuntimeMetadata).await;
 }
 
-async fn with_mongo(update: InterveningUpdate) {
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn responses_v2_recovers_lost_cancel_receipt_after_the_turn_closes() {
+    with_mongo(Scenario::LostAcknowledgement).await;
+}
+
+async fn with_mongo(scenario: Scenario) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("test Mongo replica URI");
     let client = Client::with_uri_str(&uri).await.unwrap();
     let name = format!("cma_stream_cancel_{}", AgentId::generate());
-    let result = std::panic::AssertUnwindSafe(exercise(&client, &name, update))
+    let result = std::panic::AssertUnwindSafe(exercise(&client, &name, scenario))
         .catch_unwind()
         .await;
     client.database(&name).drop().await.unwrap();
@@ -39,7 +46,7 @@ async fn with_mongo(update: InterveningUpdate) {
     }
 }
 
-async fn exercise(client: &Client, name: &str, update: InterveningUpdate) {
+async fn exercise(client: &Client, name: &str, scenario: Scenario) {
     let store = Arc::new(MongoSandboxStore::open(client, name).await.unwrap());
     let harness = Harness::with_store(store, Arc::new(EmptyAgentSkillResolver), 1).await;
     let agent = harness.admit("streaming-response-cancel", vec![]).await;
@@ -136,9 +143,9 @@ async fn exercise(client: &Client, name: &str, update: InterveningUpdate) {
     let revision = observed["agent_revision"].as_u64().unwrap();
 
     // Commit the runtime update after the HTTP observation and before Cancel.
-    let runtime_update = match update {
-        InterveningUpdate::Text => chunk(NEXT),
-        InterveningUpdate::RuntimeMetadata => ConversationUpdate::Metadata(ConversationMetadata {
+    let runtime_update = match scenario {
+        Scenario::Text | Scenario::LostAcknowledgement => chunk(NEXT),
+        Scenario::RuntimeMetadata => ConversationUpdate::Metadata(ConversationMetadata {
             working_directory: Some(WORKING_DIRECTORY.into()),
             ..Default::default()
         }),
@@ -157,70 +164,87 @@ async fn exercise(client: &Client, name: &str, update: InterveningUpdate) {
     let current = harness.stored(&agent.id).await;
     assert_eq!(current.conversation.active_turn, Some(turn));
     assert_eq!(current.revision, revision + 1);
-    let (status, accepted) = submit_cancel(
-        &router,
-        &controls_path,
-        &json!({
-            "turn_sequence": turn,
-            "expected_agent_revision": revision,
-            "command": {"type": "cancel"},
-        }),
-    )
-    .await;
-    if let InterveningUpdate::RuntimeMetadata = update {
+    let intent = json!({
+        "turn_sequence": turn,
+        "expected_agent_revision": revision,
+        "command": {"type": "cancel"},
+    });
+    let (control_id, lost_receipt) = if let Scenario::LostAcknowledgement = scenario {
+        let acknowledgement = router
+            .clone()
+            .oneshot(cancel_request(&controls_path, &intent))
+            .await
+            .unwrap();
+        assert_eq!(acknowledgement.status(), StatusCode::ACCEPTED);
+        // The server admitted the request. Discard its reply before reading the receipt.
+        drop(acknowledgement);
+        let mut admitted = commands(&harness.store, 2).await;
+        assert_eq!(&admitted[0].receipt.envelope.command_id, command_id);
+        let cancellation = admitted.pop().unwrap();
         assert_eq!(
-            current
-                .conversation
-                .observations
-                .metadata
-                .working_directory
-                .as_deref(),
-            Some(WORKING_DIRECTORY)
+            cancellation.receipt.envelope.command,
+            AgentCommand::Interrupt
         );
-        assert_eq!(status, StatusCode::CONFLICT, "{accepted}");
-        assert_eq!(accepted["error"]["code"], "response_control_not_admitted");
-        let command_rows = client
-            .database(name)
-            .collection::<mongodb::bson::Document>("agent_commands");
-        assert_eq!(
-            command_rows
-                .count_documents(doc! { "agent_id": agent.id.as_str() })
-                .await
-                .unwrap(),
-            1,
-            "the input is the Agent's sole Command"
-        );
-        assert_eq!(
-            harness
-                .store
-                .get_command(command_id)
-                .await
-                .unwrap()
-                .unwrap()
-                .status,
-            AgentResponseStatus::InProgress
-        );
-        assert_eq!(
-            harness.stored(&agent.id).await.conversation.active_turn,
-            Some(turn)
-        );
-        let writes = probe.inputs();
-        assert_eq!(writes.len(), 1);
-        assert!(matches!(
-            writes[0].1,
-            ConversationInput::RecoverablePrompt { .. }
-        ));
-        return;
-    }
-    assert_eq!(status, StatusCode::ACCEPTED, "{accepted}");
-    assert_eq!(accepted["target"], observed["target"]);
-    assert_eq!(accepted["expected_agent_revision"], revision);
-    let control_id = AgentCommandId(
-        accepted["control"]["receipt"]["command_id"]
+        assert_eq!(cancellation.status, AgentResponseStatus::Queued);
+        (
+            cancellation.receipt.envelope.command_id.clone(),
+            Some(cancellation.receipt),
+        )
+    } else {
+        let (status, submitted) = submit_cancel(&router, &controls_path, &intent).await;
+        if let Scenario::RuntimeMetadata = scenario {
+            assert_eq!(
+                current
+                    .conversation
+                    .observations
+                    .metadata
+                    .working_directory
+                    .as_deref(),
+                Some(WORKING_DIRECTORY)
+            );
+            assert_eq!(status, StatusCode::CONFLICT, "{submitted}");
+            assert_eq!(submitted["error"]["code"], "response_control_not_admitted");
+            let command_rows = client
+                .database(name)
+                .collection::<mongodb::bson::Document>("agent_commands");
+            assert_eq!(
+                command_rows
+                    .count_documents(doc! { "agent_id": agent.id.as_str() })
+                    .await
+                    .unwrap(),
+                1,
+                "the input is the Agent's sole Command"
+            );
+            assert_eq!(
+                harness
+                    .store
+                    .get_command(command_id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .status,
+                AgentResponseStatus::InProgress
+            );
+            assert_eq!(
+                harness.stored(&agent.id).await.conversation.active_turn,
+                Some(turn)
+            );
+            let writes = probe.inputs();
+            assert_eq!(writes.len(), 1);
+            assert!(matches!(
+                writes[0].1,
+                ConversationInput::RecoverablePrompt { .. }
+            ));
+            return;
+        }
+        assert_eq!(status, StatusCode::ACCEPTED, "{submitted}");
+        assert_eq!(submitted["target"], observed["target"]);
+        assert_eq!(submitted["expected_agent_revision"], revision);
+        let id = submitted["control"]["receipt"]["command_id"]
             .as_str()
-            .unwrap()
-            .into(),
-    );
+            .unwrap();
+        (AgentCommandId(id.into()), None)
+    };
     assert_ne!(&control_id, command_id);
     worker.run_one(&control_id).await.unwrap();
     assert_eq!(
@@ -279,6 +303,38 @@ async fn exercise(client: &Client, name: &str, update: InterveningUpdate) {
     let ready = harness.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
     assert_eq!(ready.conversation.active_turn, None);
+    if let Some(original_control) = lost_receipt {
+        let lookup = format!("{controls_path}/lookup");
+        let (status, recovered) = submit_cancel(&router, &lookup, &intent).await;
+        assert_eq!(status, StatusCode::OK, "{recovered}");
+        assert_eq!(recovered["state"], "admitted");
+        let control = &recovered["control"];
+        assert_eq!(control["target"], observed["target"]);
+        assert_eq!(control["expected_agent_revision"], revision);
+        assert_eq!(control["control"]["status"], "completed");
+        assert_eq!(
+            control["control"]["receipt"],
+            json!({
+                "command_id": original_control.envelope.command_id,
+                "agent_id": original_control.envelope.agent_id,
+                "response_id": original_control.response_id,
+                "admitted_at": original_control.admitted_at,
+                "agent_order": original_control.agent_order,
+                "event_cursor": original_control.event_cursor,
+            })
+        );
+        worker.run_one(&control_id).await.unwrap();
+        assert_eq!(
+            client
+                .database(name)
+                .collection::<mongodb::bson::Document>("agent_commands")
+                .count_documents(doc! { "agent_id": agent.id.as_str() })
+                .await
+                .unwrap(),
+            2,
+            "receipt recovery retains only the input and the original Cancel"
+        );
+    }
     let writes = probe.inputs();
     assert_eq!(writes.len(), 2);
     assert!(matches!(
