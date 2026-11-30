@@ -6,7 +6,7 @@ use crate::store::agent_access_requests::{
 use layer2_core::resource_access::ResourceOwner;
 use layer2_core::sandbox::agent_access_tool::{AgentAccessProposal, AgentAccessRequester};
 use layer2_core::sandbox::agent_io::AgentAuthorizationRevision;
-use layer2_core::sandbox::{AgentCreationProvenance, RuntimeBinding, SandboxWorkStep};
+use layer2_core::sandbox::{AgentCreationProvenance, RuntimeBinding};
 use layer2_core::ServiceId;
 
 fn ready() -> (AgentAccessRecord, Agent, Sandbox) {
@@ -89,11 +89,8 @@ fn ready() -> (AgentAccessRecord, Agent, Sandbox) {
 #[test]
 fn notification_requires_live_delivered_scope_in_the_original_conversation() {
     let (record, agent, sandbox) = ready();
-    // A normally active managed-key Sandbox waits for its next rotation.
-    assert_eq!(
-        sandbox.work.step,
-        SandboxWorkStep::WaitForCredentialRotation
-    );
+    assert_eq!(sandbox.status, SandboxStatus::Active);
+    assert!(sandbox.credential.delivered);
     assert!(notification_ready(&record, &agent, &sandbox).unwrap());
     for case in 0..9 {
         let mut changed = sandbox.clone();
@@ -107,7 +104,7 @@ fn notification_requires_live_delivered_scope_in_the_original_conversation() {
             5 => changed.runtime = None,
             6 => changed_agent.conversation.conversation_id = Some("replacement".into()),
             7 => changed_agent.conversation.runtime_generation = Some(1),
-            _ => changed.work.step = SandboxWorkStep::DeliverRotatedCredential,
+            _ => changed.credential.current = None,
         }
         assert!(
             !notification_ready(&record, &changed_agent, &changed).unwrap(),

@@ -108,9 +108,6 @@ impl AgentAccessWorker {
                 Err(AgentAccessError::Invalid)
             };
         }
-        if sandbox.status == SandboxStatus::CredentialRotating {
-            return Ok(());
-        }
         if sandbox.status != SandboxStatus::Active {
             return Err(AgentAccessError::Invalid);
         }
