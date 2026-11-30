@@ -28,13 +28,16 @@ pub(super) async fn classify_agent(
     entries: &mut [Entry],
     session: &mut ClientSession,
 ) -> Result<()> {
-    let row = store
-        .agents
-        .find_one(doc! {"_id":agent_id.as_str()})
-        .max_time(Duration::from_secs(1))
-        .session(&mut *session)
-        .await
-        .map_err(|_| "database")?;
+    let row = measure_evidence_read(
+        EvidenceRead::Agent,
+        store
+            .agents
+            .find_one(doc! {"_id":agent_id.as_str()})
+            .max_time(Duration::from_secs(1))
+            .session(&mut *session),
+    )
+    .await
+    .map_err(|_| "database")?;
     let set_all = |entries: &mut [Entry], classification| {
         for (index, _) in commands {
             entries[*index].result = classification;

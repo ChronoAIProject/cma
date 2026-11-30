@@ -162,6 +162,7 @@ async fn reconcile_queues_retry_preserving_revision_fencing_and_rejecting_confli
     active.reconciliation_failure = Some(WarmPoolFailure {
         phase: "reconciliation".into(),
         reason: "unavailable".into(),
+        subreason: None,
         observed_at_ms: observed_at,
         retry_after_ms: future.timestamp_millis(),
     });

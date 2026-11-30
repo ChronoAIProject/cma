@@ -258,3 +258,32 @@ async fn warm_pool_reconcile_route_enforces_schema_revision_and_openapi_contract
         .schemas
         .contains_key("ReconcileWarmPoolBody"));
 }
+
+#[test]
+fn warm_pool_failure_subreason_is_optional_and_omitted_when_absent() {
+    let legacy = json!({
+        "phase": "retirement",
+        "reason": "sandbox_unsettled",
+        "observed_at_ms": 1_000,
+        "retry_after_ms": 16_000
+    });
+    let parsed: WarmPoolFailure = serde_json::from_value(legacy.clone()).unwrap();
+    assert_eq!(parsed.reason, "sandbox_unsettled");
+    assert_eq!(parsed.subreason, None);
+    let serialized = serde_json::to_value(&parsed).unwrap();
+    assert_eq!(serialized, legacy);
+    assert!(serialized.get("subreason").is_none());
+
+    let with_subreason = WarmPoolFailure {
+        phase: "retirement".into(),
+        reason: "sandbox_unsettled".into(),
+        subreason: Some("missing_claim".into()),
+        observed_at_ms: 2_000,
+        retry_after_ms: 17_000,
+    };
+    let encoded = serde_json::to_value(&with_subreason).unwrap();
+    assert_eq!(encoded["reason"], "sandbox_unsettled");
+    assert_eq!(encoded["subreason"], "missing_claim");
+    let round_tripped: WarmPoolFailure = serde_json::from_value(encoded).unwrap();
+    assert_eq!(round_tripped, with_subreason);
+}
