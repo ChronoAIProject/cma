@@ -231,6 +231,9 @@ impl AgentSandboxClient {
         };
         self.owned(&object)?;
         if object.uid().as_deref() != Some(uid) {
+            crate::hosted::NativeHttpObservation::record_origin(
+                crate::owner_protocol::ReceiverSettlementFailure::AuthorityLost,
+            );
             return Err(rejected("Sandbox name now belongs to a different UID"));
         }
         Ok(Some(object))
@@ -404,6 +407,7 @@ fn unavailable(detail: &str) -> AdapterError {
     AdapterError::Unavailable(detail.into())
 }
 fn api_error(error: kube::Error) -> AdapterError {
+    observe_receiver_dependency(&error);
     match error {
         kube::Error::Api(response) if response.code == 409 && response.reason == "Conflict" => {
             // Let the durable worker re-read and verify the same UID-bound resources.
@@ -420,6 +424,12 @@ fn api_error(error: kube::Error) -> AdapterError {
         }
         _ => unavailable("Kubernetes Sandbox operation failed"),
     }
+}
+
+fn observe_receiver_dependency(error: &kube::Error) {
+    crate::hosted::NativeHttpObservation::record_origin(
+        crate::owner_protocol::settlement::kube_failure(error),
+    );
 }
 
 #[cfg(test)]
