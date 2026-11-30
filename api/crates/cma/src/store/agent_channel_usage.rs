@@ -7,6 +7,9 @@ use super::{
         CommitOutcome, MongoSandboxStore, TRANSACTION_ATTEMPTS,
     },
 };
+use super::{
+    sandbox_events::TransactionEventError, sandbox_usage::checkpoint::fence_runtime_usage,
+};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::{
     sandbox::{
@@ -181,9 +184,40 @@ pub(super) async fn apply(
     request: &ChannelUsageMutation,
     session: &mut ClientSession,
 ) -> Result<(ChannelUsageEvent, bool), UsageError> {
+    apply_with_runtime_generation(store, request, None, session).await
+}
+
+/// Runtime producers pass the generation captured with command acceptance.
+/// Management mutations have policy and lineage authority in the same session.
+pub(super) async fn apply_with_runtime_generation(
+    store: &MongoSandboxStore,
+    request: &ChannelUsageMutation,
+    captured_generation: Option<u64>,
+    session: &mut ClientSession,
+) -> Result<(ChannelUsageEvent, bool), UsageError> {
     let id = &request.creation.agent_id;
     let current = read_snapshot(store, id, session).await?;
     request.require_current(&current.provenance)?;
+    if let Some(generation) = captured_generation {
+        let agent = current
+            .provenance
+            .resource
+            .lineage
+            .agent
+            .as_ref()
+            .ok_or(SandboxStoreError::NotFound)?;
+        if agent.conversation.runtime_generation != Some(generation)
+            || !fence_runtime_usage(&store.agents, session, id.as_str(), generation)
+                .await
+                .map_err(|error| match error {
+                    TransactionEventError::Driver(error) => UsageError::Driver(error),
+                    TransactionEventError::Domain(error) => UsageError::Domain(error),
+                })?
+        {
+            tracing::debug!(agent_id = %id, runtime_generation = generation, "channel usage superseded");
+            return Err(SandboxStoreError::Conflict.into());
+        }
+    }
     if let Some(row) = store
         .channel_usage_events
         .find_one(doc! {"_id":request.operation_id()})

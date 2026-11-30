@@ -1,8 +1,89 @@
 use super::*;
 use crate::store::sandbox_mongo::start_transaction;
+use crate::store::sandbox_usage::checkpoint::{UsageCheckpointAuthority, UsageCheckpointOutcome};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::SandboxWorkerStore;
 use layer2_core::sandbox::{SandboxHome, SandboxStatus};
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn superseded_usage_callback_preserves_cursor_and_emits_no_charge() {
+    let fixture = Fixture::new(true).await;
+    let parent = fixture.parent("usage-callback-owner").await;
+    let resource = doc! {"_id":parent.id.as_str()};
+    let lease = ActiveOpLease::successor(
+        None,
+        "usage-callback-operation".into(),
+        MajorOpKind::ReviveSandbox,
+        "fixture-member".into(),
+        0,
+    )
+    .unwrap();
+    let lease = mongodb::bson::serialize_to_document(&lease).unwrap();
+    let sandboxes = fixture.db.collection::<Document>("sandboxes");
+    sandboxes
+        .update_one(
+            resource.clone(),
+            doc! {"$set":{"runtime_generation":1_i64,"op_lease":&lease}},
+        )
+        .await
+        .unwrap();
+    let row = sandboxes.find_one(resource.clone()).await.unwrap().unwrap();
+    let authority = UsageCheckpointAuthority::read(&row).unwrap().unwrap();
+    let states = fixture
+        .db
+        .collection::<Document>(crate::store::sandbox_usage::STATES);
+    let before = states.find_one(resource.clone()).await.unwrap().unwrap();
+
+    sandboxes
+        .update_one(resource.clone(), doc! {"$set":{"runtime_generation":2_i64}})
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .checkpoint_usage_at(parent.id.as_str(), MINUTE, true, Some(&authority))
+            .await
+            .unwrap(),
+        UsageCheckpointOutcome::Superseded
+    );
+    assert_eq!(
+        states.find_one(resource.clone()).await.unwrap().unwrap(),
+        before
+    );
+    assert_eq!(fixture.count(crate::store::sandbox_usage::EVENTS).await, 1);
+    assert_eq!(fixture.count(CAPTURES).await, 1);
+    assert_eq!(fixture.count(OUTBOX).await, 0);
+    let current = sandboxes.find_one(resource.clone()).await.unwrap().unwrap();
+    assert_eq!(current.get_document("op_lease").unwrap(), &lease);
+    assert_eq!(current.get_i64("runtime_generation").unwrap(), 2);
+    assert!(!current.contains_key("runtime_usage_write_guard"));
+
+    sandboxes
+        .update_one(resource.clone(), doc! {"$set":{"runtime_generation":1_i64}})
+        .await
+        .unwrap();
+    let outcome = fixture
+        .store
+        .checkpoint_usage_at(parent.id.as_str(), MINUTE, true, Some(&authority))
+        .await
+        .unwrap();
+    let UsageCheckpointOutcome::Recorded(event) = outcome else {
+        panic!("expected committed usage event, got {outcome:?}");
+    };
+    assert_eq!(event.sandbox_id, parent.id);
+    assert_eq!(event.source_seq, 1);
+    assert_eq!(event.transaction_id(), source_id(&parent, 2));
+    let after = states.find_one(resource).await.unwrap().unwrap();
+    assert_eq!(
+        after.get_i64("revision").unwrap(),
+        before.get_i64("revision").unwrap() + 1
+    );
+    assert_eq!(fixture.count(crate::store::sandbox_usage::EVENTS).await, 2);
+    assert_eq!(fixture.count(CAPTURES).await, 2);
+    fixture.db.drop().await.unwrap();
+}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]

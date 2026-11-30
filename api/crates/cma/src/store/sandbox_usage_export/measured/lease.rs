@@ -32,17 +32,29 @@ impl CaptureStore {
         if !key.starts_with(&keys::prefix("stream", &self.config.namespace)) {
             return Err(corrupt());
         }
-        let holder = uuid::Uuid::new_v4().to_string();
-        let row = self.collection(INVENTORY).find_one_and_update(
-            doc! {"_id":keys::id(key),"lease_generation":{"$gte":0_i64,"$lt":i64::MAX},
-                "$expr":{"$lte":["$lease_until","$$NOW"]}},
-            vec![doc! {"$set":{"lease_holder":{"$literal":&holder},"lease_generation":{"$add":["$lease_generation",1_i64]},
-                "lease_started_at":"$$NOW","lease_until":{"$add":["$$NOW",120_000_i64]}}}])
-            .return_document(ReturnDocument::After).await.map_err(unavailable)?;
+        // The counter elects the holder atomically and stays unique for the
+        // stream even when a previous claimant resumes after its lease expired.
+        let next = doc! {"$add":["$lease_generation",1_i64]};
+        let row = self
+            .collection(INVENTORY)
+            .find_one_and_update(
+                doc! {"_id":keys::id(key),"lease_generation":{"$gte":0_i64,"$lt":i64::MAX},
+                "$expr":{"$and":[
+                    {"$in":[{"$type":"$lease_generation"},["int","long"]]},
+                    {"$lte":["$lease_until","$$NOW"]},
+                ]}},
+                vec![
+                    doc! {"$set":{"lease_holder":{"$toString":&next},"lease_generation":next,
+                    "lease_started_at":"$$NOW","lease_until":{"$add":["$$NOW",120_000_i64]}}},
+                ],
+            )
+            .return_document(ReturnDocument::After)
+            .await
+            .map_err(unavailable)?;
         row.map(|row| {
             Ok(MeasuredLease {
                 stream: MeasuredStream::read(&row)?,
-                holder,
+                holder: row.get_str("lease_holder").map_err(unavailable)?.into(),
                 generation: row.get_i64("lease_generation").map_err(unavailable)?,
                 now: u64::try_from(
                     row.get_datetime("lease_started_at")

@@ -4,10 +4,10 @@ use serde_json::json;
 
 fn fixture() -> (Document, Sandbox) {
     let mut sandbox = crate::store::sandbox_mongo_integration_tests::sandbox("sbx_retained");
-    sandbox.status = SandboxStatus::Retired;
+    sandbox.status = layer2_core::sandbox::SandboxStatus::Retired;
     sandbox.credential.current = None;
     sandbox.retired_at = Some(sandbox.created_at.clone());
-    sandbox.work.step = SandboxWorkStep::None;
+    sandbox.work.step = layer2_core::sandbox::SandboxWorkStep::None;
     let history = json!({
         "schema_version":1,
         "policy":{"schema_version":1,"allocation_id":"allocation", "allocation_sha256":"a".repeat(64),"disposition":"retain","pinned_at_ms":1_700_000_000_000_i64},
@@ -26,6 +26,8 @@ fn fixture() -> (Document, Sandbox) {
         "history":history,"retired_at":sandbox.retired_at
     });
     let document = doc! {
+        "status":SandboxStatus::Retired.as_str(),
+        "record":mongodb::bson::serialize_to_document(&sandbox).unwrap(),
         "channel_retirement_finalization":mongodb::bson::serialize_to_bson(&receipt).unwrap(),
         "channel_retirement_finalization_sha256":content_digest(&("channel-retirement-finalization-v1",&receipt)).unwrap(),
         "channel_history_seal":content_digest(&("channel-retained-history-seal-v1",&history)).unwrap(),
@@ -62,9 +64,9 @@ fn corrupt_or_unsealed_retirement_never_becomes_an_ordinary_sandbox() {
         broken.remove(key);
         assert_eq!(validate_document(&broken, &sandbox), Err(()), "{key}");
     }
-    let mut wrong_state = sandbox.clone();
-    wrong_state.status = SandboxStatus::Active;
-    assert_eq!(validate_document(&document, &wrong_state), Err(()));
+    let mut wrong_state = document.clone();
+    wrong_state.insert("status", SandboxStatus::Active.as_str());
+    assert_eq!(validate_document(&wrong_state, &sandbox), Err(()));
     let mut unknown = document.clone();
     unknown
         .get_document_mut("channel_retirement_finalization")
@@ -73,5 +75,5 @@ fn corrupt_or_unsealed_retirement_never_becomes_an_ordinary_sandbox() {
         .unwrap()
         .insert("new_authority", true);
     assert_eq!(validate_document(&unknown, &sandbox), Err(()));
-    assert_eq!(validate_document(&Document::new(), &wrong_state), Ok(()));
+    assert_eq!(validate_document(&Document::new(), &sandbox), Ok(()));
 }
