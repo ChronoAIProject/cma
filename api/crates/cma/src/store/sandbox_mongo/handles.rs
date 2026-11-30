@@ -34,6 +34,7 @@ impl MongoSandboxStore {
             runtime_migration_enabled: false,
             renewable_work: false,
             workspace_authority_retry: false,
+            workspace_renewal_fence_reuse: false,
             segment_adoption_enabled: false,
             bounded_approval_reads: false,
             runtime_loss_bounded_proof_enabled: false,
