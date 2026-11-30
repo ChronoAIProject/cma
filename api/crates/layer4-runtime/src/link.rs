@@ -37,7 +37,7 @@ pub(crate) fn router(supervisor: Arc<Supervisor>) -> Router {
     Router::new()
         .route("/livez", get(liveness))
         .route("/ready", get(readiness))
-        .route("/readyz", get(readiness))
+        .route("/readyz", get(readiness_with_boot))
         .route(
             "/runtime/control",
             post(control).layer(DefaultBodyLimit::max(CONTROL_BODY_BYTES)),
@@ -100,12 +100,21 @@ async fn liveness() -> &'static str {
 struct Readiness {
     status: &'static str,
     phase: &'static str,
-    boot_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    boot_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     desktop: Option<&'static str>,
 }
 
 async fn readiness(State(supervisor): State<Arc<Supervisor>>) -> Json<Readiness> {
+    readiness_response(&supervisor, None).await
+}
+
+async fn readiness_with_boot(State(supervisor): State<Arc<Supervisor>>) -> Json<Readiness> {
+    readiness_response(&supervisor, Some(supervisor.boot_id().to_owned())).await
+}
+
+async fn readiness_response(supervisor: &Supervisor, boot_id: Option<String>) -> Json<Readiness> {
     let phase = match supervisor.phase().await {
         Phase::Provisioned => "provisioned",
         Phase::Installed => "installed",
@@ -116,7 +125,7 @@ async fn readiness(State(supervisor): State<Arc<Supervisor>>) -> Json<Readiness>
     Json(Readiness {
         status: "ready",
         phase,
-        boot_id: supervisor.boot_id().to_owned(),
+        boot_id,
         desktop: supervisor
             .desktop_state()
             .map(crate::desktop_process::DesktopState::as_str),
