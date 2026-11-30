@@ -10,6 +10,7 @@ pub(crate) struct FeatureFlags {
     pub computer_recovery_enabled: bool,
     pub am_startup_health_serving: bool,
     pub am_empty_warm_pool_startup: bool,
+    pub fixed_pin_cold_pool_discovery: bool,
     pub visitor_launch_admission: bool,
     pub usage_signed_cursors_enabled: bool,
     pub usage_snapshot_cursors_enabled: bool,
