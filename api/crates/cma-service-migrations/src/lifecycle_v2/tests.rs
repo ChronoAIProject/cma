@@ -207,7 +207,10 @@ async fn migrates_exact_legacy_states_once_and_backfills_shards() {
     }
     assert_eq!(*find("assigned"), assigned);
     assert_eq!(*find("retired"), initial_terminal);
-    assert_eq!(*find("already-failed"), initial_failed);
+    let failed_shard = i32::from(sandbox_shard_id("already-failed"));
+    let mut expected_failed = initial_failed;
+    expected_failed.insert("shard_id", failed_shard);
+    assert_eq!(*find("already-failed"), expected_failed);
 
     let debts = rows(&db, OUTBOX_DEBTS).await;
     assert_eq!(debts.len(), 2);
@@ -257,6 +260,21 @@ async fn migrates_exact_legacy_states_once_and_backfills_shards() {
     assert_eq!(rows(&db, convergence::SANDBOXES).await, snapshot);
     assert_eq!(rows(&db, OUTBOX_DEBTS).await, debts);
     assert_eq!(rows(&db, crate::tests::LEDGER).await, ledger);
+
+    let retired = sandboxes
+        .update_one(
+            doc! {"_id": "already-failed", "status": "failed", "revision": 4_i64},
+            doc! {"$set": {"status": "retiring", "record.status": "retiring"},
+            "$inc": {"revision": 1_i64, "record.revision": 1_i64}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(retired.modified_count, 1);
+    assert!(sandboxes
+        .find_one(doc! {"_id": "already-failed", "status": "retiring", "shard_id": failed_shard})
+        .await
+        .unwrap()
+        .is_some());
     db.drop().await.unwrap();
 }
 

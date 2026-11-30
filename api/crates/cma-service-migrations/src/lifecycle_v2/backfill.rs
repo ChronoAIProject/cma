@@ -8,7 +8,7 @@ use mongodb::{
 
 use crate::{database_error, effects, schema, Result, IO};
 
-use super::convergence::{SANDBOXES, TERMINAL};
+use super::convergence::SANDBOXES;
 use super::debts::{sandbox_shard_id, OUTBOX_DEBTS};
 
 const AGENTS: &str = "agents";
@@ -25,7 +25,8 @@ fn missing(collection: &str) -> Document {
     let mut filter = doc! {"shard_id": {"$exists": false}};
     match collection {
         SANDBOXES => {
-            filter.insert("status", doc! {"$nin": TERMINAL.to_vec()});
+            // Failed sandboxes can still enter retirement and need routing.
+            filter.insert("status", doc! {"$ne": "retired"});
         }
         COMMANDS => {
             filter.insert(

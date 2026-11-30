@@ -26,8 +26,6 @@ const FAILED: &str = "failed";
 const PAUSED: &str = "paused";
 const INVALID: &str = "invalid legacy sandbox record";
 
-pub(super) const TERMINAL: &[&str] = &[FAILED, "retired"];
-
 pub(super) fn candidates() -> Document {
     doc! {
         "work_pending": true,
