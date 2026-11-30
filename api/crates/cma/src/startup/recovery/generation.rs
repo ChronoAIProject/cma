@@ -152,7 +152,11 @@ pub(super) async fn serve(
         return retry_if_temporary(Some(&dependency), gate, error);
     }
     prerequisite(
-        "membership_activation",
+        if manager.is_some() {
+            "membership_activation"
+        } else {
+            "standalone_authority"
+        },
         number,
         startup_started,
         activation_started,

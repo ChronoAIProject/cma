@@ -153,14 +153,18 @@ async fn stale_success_fails_closed_even_if_the_monitor_stops() {
         }),
     ];
     for app in &apps {
-        assert_eq!(response(app, "/ready").await.0, StatusCode::OK);
+        for path in ["/ready", "/readyz"] {
+            assert_eq!(response(app, path).await.0, StatusCode::OK);
+        }
     }
     tick(MAX_CHECK_AGE).await;
     for app in &apps {
-        let (status, body) = response(app, "/ready").await;
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(body["dependency"]["reason"], "stale");
-        assert_eq!(body["dependency"]["age_ms"], 5000);
+        for path in ["/ready", "/readyz"] {
+            let (status, body) = response(app, path).await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(body["dependency"]["reason"], "stale");
+            assert_eq!(body["dependency"]["age_ms"], 5000);
+        }
         assert_eq!(response(app, "/livez").await.0, StatusCode::OK);
     }
 }

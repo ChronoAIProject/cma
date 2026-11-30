@@ -126,7 +126,11 @@ async fn supervise(
             result.map_err(|_| "MongoDB startup configuration exceeded its deadline")??
         }
     };
-    let probe = StartupProbe { database, topology };
+    let probe = StartupProbe {
+        database,
+        topology,
+        process_started: startup_started,
+    };
     let mut number = 0;
     let mut backoff = FIRST_BACKOFF;
     while let Some(check) = await_mongo(&probe, gate, number + 1).await? {
@@ -179,6 +183,7 @@ async fn connect_probe(config: &Config) -> Result<mongodb::Database, String> {
 struct StartupProbe {
     database: mongodb::Database,
     topology: Dependency,
+    process_started: Instant,
 }
 
 enum Probe {
@@ -221,10 +226,13 @@ async fn await_mongo(
             check = check_primary(&probe.database) => check?,
         };
         if let Probe::Available(check) = check {
+            metrics::histogram!("cma_startup_prerequisite_seconds", "prerequisite" => "mongo_ping", "outcome" => "confirmed")
+                .record(check.started.elapsed().as_secs_f64());
             tracing::info!(
                 generation,
                 phase = "mongo_ping",
-                elapsed_ms = started.elapsed().as_millis(),
+                elapsed_ms = probe.process_started.elapsed().as_millis(),
+                duration_ms = check.started.elapsed().as_millis(),
                 process_id = std::process::id(),
                 "Agent Manager startup prerequisite confirmed"
             );
