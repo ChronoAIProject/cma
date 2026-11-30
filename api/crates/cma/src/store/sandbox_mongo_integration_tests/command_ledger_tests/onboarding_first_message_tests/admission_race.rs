@@ -22,6 +22,7 @@ enum Order {
     Pinned,
     LostCommitReply,
     UnknownAbort,
+    SecondAbort,
     ProofUnavailable,
     ProofCorrupt,
 }
@@ -98,6 +99,9 @@ impl AgentCommandStore for RaceStore {
             } else {
                 CommandLedgerError::KnownAborted
             });
+        }
+        if self.order == Order::SecondAbort && attempt == 1 {
+            return Err(CommandLedgerError::KnownAborted);
         }
         let result = self.inner.reserve_command(request).await;
         if self.order == Order::LostCommitReply && attempt == 1 && result.is_ok() {
@@ -211,6 +215,7 @@ async fn onboarding_setup_fence_race_preserves_refusals() {
         Order::Stop,
         Order::Pinned,
         Order::UnknownAbort,
+        Order::SecondAbort,
         Order::ProofUnavailable,
         Order::ProofCorrupt,
     ] {
@@ -316,6 +321,7 @@ async fn admission_case(order: Order) {
         Order::TaskWins
             | Order::Stop
             | Order::UnknownAbort
+            | Order::SecondAbort
             | Order::ProofUnavailable
             | Order::ProofCorrupt
     ) {
@@ -324,9 +330,13 @@ async fn admission_case(order: Order) {
                 assert_eq!(first.status(), StatusCode::SERVICE_UNAVAILABLE)
             }
             Order::ProofCorrupt => assert_eq!(first.status(), StatusCode::INTERNAL_SERVER_ERROR),
+            Order::SecondAbort => assert_eq!(first.status(), StatusCode::CONFLICT),
             _ => assert!(!first.status().is_success(), "{order:?}"),
         }
-        assert_eq!(race.reserves.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            race.reserves.load(Ordering::SeqCst),
+            if order == Order::SecondAbort { 2 } else { 1 }
+        );
         assert_eq!(
             f.store
                 .agent_commands
@@ -334,6 +344,14 @@ async fn admission_case(order: Order) {
                 .await
                 .unwrap(),
             1
+        );
+        assert_eq!(
+            f.store
+                .model_budget
+                .count_documents(doc! {"_id": {"$regex":"^command:"}})
+                .await
+                .unwrap(),
+            0
         );
         f.close().await;
         return;

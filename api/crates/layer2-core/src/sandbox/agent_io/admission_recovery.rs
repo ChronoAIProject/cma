@@ -126,7 +126,7 @@ impl AgentCommandService {
                 .map_or(retry_deadline, |deadline| deadline.min(retry_deadline)),
         );
         fresh.validate()?;
-        Ok(RefreshDecision::Retry)
+        Ok(decision)
     }
 
     /// A reservation conflict may precede the key check. A lost commit reply
