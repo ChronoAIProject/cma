@@ -312,8 +312,8 @@ pub(super) mod mongo {
         authenticated.set_password(Some(&password)).unwrap();
         let connection_options: Vec<_> = authenticated
             .query_pairs()
+            .into_owned()
             .filter(|(key, _)| !key.eq_ignore_ascii_case("authSource"))
-            .map(|(key, value)| (key.into_owned(), value.into_owned()))
             .collect();
         authenticated
             .query_pairs_mut()
@@ -384,18 +384,13 @@ pub(super) mod mongo {
             )
             .await
             .unwrap();
+            let sandboxes = db.collection::<Document>("sandboxes");
             for batch in (0..count).step_by(1000) {
                 let rows = (batch..(batch + 1000).min(count)).map(historical_sandbox);
-                db.collection::<Document>("sandboxes")
-                    .insert_many(rows)
-                    .await
-                    .unwrap();
+                sandboxes.insert_many(rows).await.unwrap();
             }
             assert_eq!(
-                db.collection::<Document>("sandboxes")
-                    .estimated_document_count()
-                    .await
-                    .unwrap(),
+                sandboxes.estimated_document_count().await.unwrap(),
                 u64::from(count)
             );
             let role = generation::tests::test_runtime_role(db.name(), omit_ledger);
