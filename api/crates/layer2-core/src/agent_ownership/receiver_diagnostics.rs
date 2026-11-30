@@ -1,4 +1,4 @@
-use super::{Authority, OwnershipError, OwnershipToken};
+use super::{Authority, OwnershipError, OwnershipToken, Settlement};
 use crate::AgentId;
 use layer3_adapter::owner_protocol::{
     OwnershipFailure, OwnershipFailureReason, ReceiverSettlementFailure,
@@ -99,6 +99,36 @@ impl Authority {
             epoch = self.token.epoch, stage = "receiver_revocation", after_local_drain,
             reason = super::transport::failure_reason(error).as_str(),
             "Receiver revocation could not be confirmed")
+        });
+    }
+
+    pub(super) fn log_receiver_cleanup_acknowledged(
+        &self,
+        receiver: &str,
+        after_local_drain: bool,
+    ) {
+        let fields = self.correlation_for_receiver(Some(receiver));
+        with_root(|| {
+            tracing::info!(target: TARGET, parent: None,
+                agent_sha256 = %fields.agent_sha256, sandbox_sha256 = fields.sandbox_sha256.as_deref(),
+                instance_sha256 = %fields.instance_sha256, receiver_sha256 = fields.receiver_sha256.as_deref(),
+                epoch = self.token.epoch, stage = "receiver_revocation", after_local_drain,
+                outcome = "acknowledged", "Receiver revocation acknowledged");
+        });
+    }
+
+    pub(super) fn log_ownership_cleanup_completed(&self, settlement: Settlement) {
+        let fields = self.receiver_correlation();
+        with_root(|| {
+            tracing::info!(target: TARGET, parent: None,
+                agent_sha256 = %fields.agent_sha256, sandbox_sha256 = fields.sandbox_sha256.as_deref(),
+                instance_sha256 = %fields.instance_sha256, receiver_sha256 = fields.receiver_sha256.as_deref(),
+                epoch = self.token.epoch, stage = "receiver_housekeeping",
+                outcome = match settlement {
+                    Settlement::Released => "released",
+                    Settlement::Superseded { .. } => "superseded",
+                },
+                "Ownership cleanup completed");
         });
     }
 
