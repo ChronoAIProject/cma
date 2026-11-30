@@ -5,13 +5,17 @@ use crate::store::{
     durability::majority_collection, ledger_collection_progress, sandboxes::read_sandbox,
 };
 use layer2_core::{
-    account_deletion::{AccountDeletionStatus, AccountDeletionStore, ErasureStep},
+    account_deletion::{
+        AccountDeletionId, AccountDeletionStatus, AccountDeletionStore, ErasureStep,
+    },
     SubjectId,
 };
 use mongodb::{
     bson::{doc, Document},
     Database,
 };
+
+use std::collections::BTreeMap;
 
 pub(in crate::store) const FIELD: &str = "account_erasure_claim_v1";
 
@@ -27,35 +31,36 @@ pub(super) fn exact(claim: &Document) -> Document {
 pub(super) async fn confirm_page(
     db: &Database,
     contexts: &mut [Context],
-    enabled: bool,
+    operations: Option<&BTreeMap<String, AccountDeletionId>>,
 ) -> Result<bool, Error> {
     let records = MongoAccountDeletionStore::from_database(db);
     let sandboxes = majority_collection::<Document>(db, "sandboxes");
     for context in contexts {
         context.sandbox_claim = None;
-        if !enabled {
+        let Some(operations) = operations else {
             if context.sandboxes.iter().any(|row| row.contains_key(FIELD)) {
                 return Ok(false);
             }
             continue;
-        }
-        if context.sandboxes.is_empty() {
-            continue;
-        }
+        };
         let subject = SubjectId::new(context.subject.clone());
-        let deletion = records
+        let expected = operations.get(subject.as_str()).ok_or_else(|| {
+            Error::blocked(subject.as_str(), ErasureBlock::OwnerAuthorityUnavailable)
+        })?;
+        records
             .active(&subject)
             .await
             .map_err(|error| Error::Store(error.to_string()))?
             .filter(|record| {
-                record.subject.as_ref() == Some(&subject)
+                &record.id == expected
+                    && record.subject.as_ref() == Some(&subject)
                     && record.status == AccountDeletionStatus::Running
                     && record.step == ErasureStep::EraseRecords
             })
             .ok_or_else(|| {
                 Error::blocked(subject.as_str(), ErasureBlock::OwnerAuthorityUnavailable)
             })?;
-        let claim = doc! {"deletion_id": deletion.id.as_str()};
+        let claim = doc! {"deletion_id": expected.as_str()};
         for row in &context.sandboxes {
             let sandbox = read_sandbox(row)
                 .map_err(|_| Error::InvalidRecord("sandboxes").attribute(subject.as_str()))?;

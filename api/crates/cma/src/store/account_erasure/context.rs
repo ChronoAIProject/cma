@@ -131,6 +131,32 @@ impl Context {
         self.bounds()?;
         Ok(changed)
     }
+
+    pub async fn discover_live_sandboxes(&mut self, db: &Database) -> Result<bool, Error> {
+        let live = rows(
+            db,
+            "sandboxes",
+            doc! {"owner": &self.subject},
+            &self.subject,
+        )
+        .await?;
+        let sandboxes = live
+            .iter()
+            .map(|row| {
+                row.get_str("_id")
+                    .map(str::to_owned)
+                    .map_err(|_| Error::InvalidRecord("sandboxes").attribute(&self.subject))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.merge_inventory(
+            db,
+            &ErasureInventory {
+                sandboxes,
+                ..Default::default()
+            },
+        )
+        .await
+    }
     /// Revalidate known authority without repeating owner/history discovery.
     pub async fn refresh(&mut self, db: &Database) -> Result<(), Error> {
         for (name, set, owner_path) in [

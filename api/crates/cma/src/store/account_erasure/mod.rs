@@ -29,7 +29,7 @@ mod scan;
 mod selectors;
 pub(crate) use drain_qualification::TransactionDrainQualification;
 use layer2_core::{
-    account_deletion::{ErasureBlock, ErasureInventory},
+    account_deletion::{AccountDeletionId, ErasureBlock, ErasureInventory},
     SubjectId,
 };
 use mongodb::Database;
@@ -37,7 +37,7 @@ pub(crate) use records::erase_records as erase_records_with_options;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Options {
+pub(crate) struct Options<'a> {
     /// Delivery to NyxID's existing provider, independent of prepaid funding.
     pub billing_enabled: bool,
     /// Only an explicitly disabled deployment can omit an absent projection.
@@ -45,10 +45,12 @@ pub(crate) struct Options {
     pub agent_shared_observation: Option<bool>,
     pub retain_legal_consents: bool,
     pub sandbox_claims: bool,
+    /// Operations admitted by the caller, keyed by the target account subject.
+    pub sandbox_claim_operations: Option<&'a BTreeMap<String, AccountDeletionId>>,
     pub transaction_drain_minimum_secs: u64,
     pub drain_qualification: Option<TransactionDrainQualification>,
 }
-impl Options {
+impl Options<'_> {
     pub fn from_config(config: &crate::config::Config) -> Self {
         Self {
             billing_enabled: config.usage_billing.is_some(),
@@ -56,6 +58,7 @@ impl Options {
             agent_shared_observation: Some(config.features.agent_shared_observation),
             retain_legal_consents: config.retain_legal_consents,
             sandbox_claims: config.account_erasure_sandbox_claims,
+            sandbox_claim_operations: None,
             transaction_drain_minimum_secs: config.account_erasure_transaction_drain_seconds,
             drain_qualification: None,
         }
@@ -101,6 +104,7 @@ pub(in crate::store) async fn erase_records_for_test(
             agent_shared_observation: Some(false),
             retain_legal_consents: false,
             sandbox_claims: false,
+            sandbox_claim_operations: None,
             transaction_drain_minimum_secs: 120,
         },
     )

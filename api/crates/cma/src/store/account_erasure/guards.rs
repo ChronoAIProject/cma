@@ -45,7 +45,7 @@ pub(super) async fn preflight(
     targets: &[Target<'_>],
     contexts: &[Context],
     now: &str,
-    options: Options,
+    options: Options<'_>,
     billing_checked: bool,
     batch: &mut Batch,
 ) -> Result<(), Error> {

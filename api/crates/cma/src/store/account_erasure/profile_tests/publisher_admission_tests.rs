@@ -376,6 +376,7 @@ async fn declared_agent_under_trigger_workspace(retain_first: bool) {
                 agent_shared_observation: Some(false),
                 retain_legal_consents: false,
                 sandbox_claims: false,
+                sandbox_claim_operations: None,
                 drain_qualification: Some(TransactionDrainQualification::fixture()),
                 billing_enabled: false,
                 allocation_rollups_enabled: Some(false),

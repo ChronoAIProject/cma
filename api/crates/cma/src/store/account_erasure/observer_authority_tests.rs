@@ -28,6 +28,7 @@ async fn once(fixture: &Fixture, mode: Option<bool>, cursor: &mut Cursor) -> Res
             agent_shared_observation: mode,
             retain_legal_consents: false,
             sandbox_claims: false,
+            sandbox_claim_operations: None,
         },
     )
     .await

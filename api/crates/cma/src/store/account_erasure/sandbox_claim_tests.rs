@@ -10,7 +10,10 @@ use layer2_core::{
 };
 use mongodb::bson::{doc, Document};
 
-fn options(qualified: bool) -> Options {
+fn options<'a>(
+    operations: &'a BTreeMap<String, AccountDeletionId>,
+    qualified: bool,
+) -> Options<'a> {
     let drain = TransactionDrainQualification::fixture();
     let drain = if qualified {
         drain.with_sandbox_claims([3; 32]).unwrap()
@@ -23,6 +26,7 @@ fn options(qualified: bool) -> Options {
         agent_shared_observation: Some(false),
         retain_legal_consents: false,
         sandbox_claims: true,
+        sandbox_claim_operations: Some(operations),
         transaction_drain_minimum_secs: 120,
         drain_qualification: Some(drain),
     }
@@ -71,6 +75,7 @@ async fn sandbox_claim_fences_late_hold_and_purge_and_covers_inventory_expansion
         .unwrap();
     let owner = SubjectId::new("owner");
     let deletion = account(&db, &owner).await;
+    let operations = BTreeMap::from([(owner.as_str().into(), deletion.id.clone())]);
     let first_id = log(&db, "first").await;
     let sandboxes = db.collection::<Document>("sandboxes");
     let mut cursor = Cursor {
@@ -88,7 +93,7 @@ async fn sandbox_claim_fences_late_hold_and_purge_and_covers_inventory_expansion
             }],
             &mut cursor,
             NOW,
-            options(true),
+            options(&operations, true),
         )
         .await
         .unwrap();
@@ -148,7 +153,8 @@ async fn sandbox_claim_rollout_rejects_drained_cursor_and_hold_wins_stale_page()
         .await
         .unwrap();
     let owner = SubjectId::new("owner");
-    account(&db, &owner).await;
+    let deletion = account(&db, &owner).await;
+    let operations = BTreeMap::from([(owner.as_str().into(), deletion.id)]);
     let id = SandboxId(log(&db, "held").await);
     let inventory = ErasureInventory::default();
     let target = Target {
@@ -158,6 +164,14 @@ async fn sandbox_claim_rollout_rejects_drained_cursor_and_hold_wins_stale_page()
     let contexts = context::load_cohort(&db, std::slice::from_ref(&target))
         .await
         .unwrap();
+    let logs = catalog::ERASURE
+        .iter()
+        .find(|entry| entry.collection == "agent_log")
+        .unwrap();
+    let selected = batches::select(&db, logs, true, &contexts, None)
+        .await
+        .unwrap();
+    assert_eq!(selected.len(), 1);
     let mut cursor = Cursor {
         drain_complete: true,
         ..Default::default()
@@ -167,7 +181,7 @@ async fn sandbox_claim_rollout_rejects_drained_cursor_and_hold_wins_stale_page()
         std::slice::from_ref(&target),
         &mut cursor,
         NOW,
-        options(false),
+        options(&operations, false),
     )
     .await;
     assert!(matches!(
@@ -184,18 +198,69 @@ async fn sandbox_claim_rollout_rejects_drained_cursor_and_hold_wins_stale_page()
         .await
         .unwrap();
     let mut stale = contexts;
-    assert!(!sandbox_claims::confirm_page(&db, &mut stale, true)
-        .await
-        .unwrap());
+    assert!(
+        !sandbox_claims::confirm_page(&db, &mut stale, Some(&operations))
+            .await
+            .unwrap()
+    );
     let mut fresh = context::load_cohort(&db, &[target]).await.unwrap();
     assert!(matches!(
-        sandbox_claims::confirm_page(&db, &mut fresh, true).await,
+        sandbox_claims::confirm_page(&db, &mut fresh, Some(&operations)).await,
         Err(Error::Blocked(AttributedBlock {
             reason: ErasureBlock::RetirementArchiveHold { .. },
             ..
         }))
     ));
     assert_eq!(count(&db, "agent_log").await, 1);
+    assert_eq!(count(&db, "sandboxes").await, 1);
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn sandbox_claim_parent_delete_rejects_replacement_and_stale_operation() {
+    let db = database().await;
+    let owner = SubjectId::new("owner");
+    let deletion = account(&db, &owner).await;
+    let id = log(&db, "replacement").await;
+    let inventory = ErasureInventory::default();
+    let mut contexts = context::load_cohort(
+        &db,
+        &[Target {
+            subject: &owner,
+            inventory: &inventory,
+        }],
+    )
+    .await
+    .unwrap();
+    let stale_id = AccountDeletionId::generate();
+    let stale = BTreeMap::from([(owner.as_str().into(), stale_id.clone())]);
+    assert!(matches!(
+        sandbox_claims::confirm_page(&db, &mut contexts, Some(&stale)).await,
+        Err(Error::Blocked(AttributedBlock {
+            reason: ErasureBlock::OwnerAuthorityUnavailable,
+            ..
+        }))
+    ));
+    let operations = BTreeMap::from([(owner.as_str().into(), deletion.id)]);
+    assert!(
+        sandbox_claims::confirm_page(&db, &mut contexts, Some(&operations))
+            .await
+            .unwrap()
+    );
+    let collection = db.collection::<Document>("sandboxes");
+    collection
+        .update_one(
+            doc! {"_id": &id},
+            doc! {"$set": {FIELD: {"deletion_id": stale_id.as_str()}}},
+        )
+        .await
+        .unwrap();
+    let filter = guards::sandbox_filter(&contexts, &[id.into()], NOW).unwrap();
+    assert_eq!(
+        collection.delete_many(filter).await.unwrap().deleted_count,
+        0
+    );
     assert_eq!(count(&db, "sandboxes").await, 1);
     db.drop().await.unwrap();
 }

@@ -110,6 +110,7 @@ async fn observer_cleanup_waits_until_its_source_agent_is_removed() {
         agent_shared_observation: Some(true),
         retain_legal_consents: false,
         sandbox_claims: false,
+        sandbox_claim_operations: None,
     };
     let mut batch = Batch::default();
     let rows = [row];

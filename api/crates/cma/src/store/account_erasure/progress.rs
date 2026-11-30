@@ -77,7 +77,7 @@ pub(super) fn bind(cursor: &mut Cursor, operations: &[(&Entry, bool)]) {
 pub(super) fn prepare(
     cursor: &mut Cursor,
     subjects: BTreeSet<String>,
-    options: Options,
+    options: Options<'_>,
     operations: &[(&Entry, bool)],
 ) {
     let digest = layer2_core::document_artifacts::digest(
@@ -93,9 +93,9 @@ pub(super) fn prepare(
                 ""
             },
             if options.sandbox_claims {
-                ":sandbox-claims"
+                format!(":sandbox-claims:{:?}", options.sandbox_claim_operations)
             } else {
-                ""
+                String::new()
             },
         )
         .as_bytes(),
