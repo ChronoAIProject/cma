@@ -152,6 +152,54 @@ async fn event_driven_reconciliation_falls_back_after_a_missed_wake() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn paced_reconciliation_preserves_discovery_and_recovers_without_a_wake() {
+    let probe = Arc::new(Probe::default());
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = probe
+        .scheduler(2)
+        .with_idle_reconciliation_pacing(true)
+        .spawn(signal);
+    settle().await;
+    assert_eq!(probe.reconciles.load(Ordering::SeqCst), 1);
+    let admitted = probe.put("agt_during_quiet_period", Behavior::Complete);
+    tokio::time::advance(SWEEP_INTERVAL).await;
+    settle().await;
+    assert_eq!(probe.calls(&admitted), 1);
+    assert_eq!(probe.reconciles.load(Ordering::SeqCst), 1);
+    tokio::time::advance(PACED_RECONCILIATION_INTERVAL - SWEEP_INTERVAL).await;
+    settle().await;
+    assert_eq!(probe.reconciles.load(Ordering::SeqCst), 2);
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn paced_reconciliation_preserves_parent_and_ownership_wakes() {
+    for parent in [true, false] {
+        let probe = Arc::new(Probe::default());
+        let scheduler = probe.scheduler(2).with_idle_reconciliation_pacing(true);
+        let parent_ready = scheduler.parent_ready.clone();
+        let ownership = scheduler.ownership_acquired.clone();
+        let (shutdown, signal) = watch::channel(false);
+        let scheduler = scheduler.spawn(signal);
+        settle().await;
+        tokio::time::advance(SWEEP_INTERVAL).await;
+        settle().await;
+        assert_eq!(probe.reconciles.load(Ordering::SeqCst), 1);
+
+        if parent {
+            parent_ready.notify_waiters();
+        } else {
+            ownership.notify_one();
+        }
+        settle().await;
+        assert_eq!(probe.reconciles.load(Ordering::SeqCst), 2);
+        shutdown.send(true).unwrap();
+        scheduler.await.unwrap();
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn agent_reconciliation_continuation_resumes_after_fallback_and_yields_capacity() {
     let probe = Arc::new(Probe::default());
     let mut scheduler = probe.scheduler(2).with_resumable_reconciliation(true);

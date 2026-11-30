@@ -215,6 +215,10 @@ impl FeatureFlags {
                 lookup,
                 "CHRONO_AGENT_RECONCILIATION_EVENT_DRIVEN_ENABLED",
             )?,
+            pace_idle_agent_reconciliation: flag(
+                lookup,
+                "CHRONO_AGENT_RECONCILIATION_IDLE_PACING_ENABLED",
+            )?,
             resume_agent_reconciliation: flag(
                 lookup,
                 "CHRONO_AGENT_RECONCILIATION_RESUME_ENABLED",
