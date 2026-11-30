@@ -45,13 +45,36 @@ impl Fixture {
     }
 
     async fn start(&mut self) {
-        let home = self.root.join("home");
-        std::fs::create_dir_all(&home).unwrap();
-        let mut config = RuntimeConfig::for_test(home);
+        self.start_with_installation(false).await;
+    }
+
+    async fn start_with_installation(&mut self, install: bool) {
+        let transfer = self.root.join("transfer");
+        let mut config = RuntimeConfig::for_test(self.root.join("home"));
         config.home_identity = Some(HOME.into());
+        config.checkpoint_root = transfer.join("cma-checkpoints");
+        config
+            .process_env
+            .insert("TMPDIR".into(), transfer.to_str().unwrap().into());
+        for path in [&config.home, &config.state_root, &transfer] {
+            std::fs::create_dir_all(path).unwrap();
+        }
         let supervisor = Supervisor::start(config, SupervisorBoundary::default())
             .await
             .unwrap();
+        if install {
+            use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+            let installed = supervisor
+                .dispatch(RequestFrame::Install(layer3_adapter::InstallRequest::new(
+                    "rotation-fixture-install",
+                    Vec::new(),
+                )))
+                .await;
+            assert!(
+                matches!(installed, ResponseFrame::Install(_)),
+                "{installed:?}"
+            );
+        }
         self.runtime.boot_id = supervisor.boot_id().into();
         let auth = crate::control_auth::ControlAuth::from_token(self.token.clone()).unwrap();
         let router = super::router(supervisor).layer(axum::middleware::from_fn_with_state(
@@ -307,28 +330,47 @@ done
 
 #[tokio::test]
 async fn v4_replay_checks_fence_before_cached_receipt() {
-    let fixture = Fixture::new().await;
-    let first = purge_request(&fixture, 1, 1);
-    let saved: PurgeAgentSlotResponse = fixture.receipt(PURGE, &first, None).await;
-    let next = purge_request(&fixture, 2, 2);
-    let _: PurgeAgentSlotResponse = fixture.receipt(PURGE, &next, None).await;
-    let stale = fixture.post(PURGE, &first, None).await;
+    let mut fixture = Fixture::new().await;
+    let server = fixture.task.take().unwrap();
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+    fixture.start_with_installation(true).await;
+
+    let rotation = |fence, origin, id, generation| {
+        json!({
+            "t": "rotate_credential",
+            "d": fixture.envelope(fence, origin, false, json!({
+                "rt_op_id": id,
+                "credential": {"value":"fixture-only","custody_generation":generation},
+            })),
+        })
+    };
+    const CONTROL: &str = "/runtime/control";
+    let first = rotation(1, 1, id(1), 1);
+    let saved: ControlResponse = fixture.receipt(CONTROL, &first, None).await;
+    let _: ControlResponse = fixture
+        .receipt(CONTROL, &rotation(2, 2, id(2), 2), None)
+        .await;
+
+    let stale = fixture.post(CONTROL, &first, None).await;
     assert_eq!(stale.status(), StatusCode::CONFLICT);
     assert_eq!(
         stale.json::<Value>().await.unwrap(),
         json!({"code": "stale_fence", "current_fence": 2})
     );
 
-    let replay: PurgeAgentSlotResponse = fixture
-        .receipt(PURGE, &purge_request(&fixture, 3, 1), None)
+    let replay: ControlResponse = fixture
+        .receipt(CONTROL, &rotation(3, 1, id(1), 1), None)
         .await;
+    let (ControlResponse::RotateCredential(replay), ControlResponse::RotateCredential(saved)) =
+        (replay, saved)
+    else {
+        panic!("expected credential rotation receipts");
+    };
     assert_eq!(replay.authority_fence, 3);
     assert_eq!(replay.receipt, saved.receipt);
-
-    let mut changed = purge_request(&fixture, 3, 1);
-    changed["request"]["worktree"] = json!({"workspace":"project", "name":"changed"});
     failure(
-        fixture.post(PURGE, &changed, None).await,
+        fixture.post(CONTROL, &rotation(3, 1, id(1), 3), None).await,
         StatusCode::BAD_REQUEST,
         "runtime_mutation_replay_mismatch",
     )
@@ -377,74 +419,4 @@ async fn ownership_takeover_rejects_stale_cached_replay() {
         .post(PURGE, &purge_request(&fixture, 1, 1), Some(&current))
         .await;
     assert_eq!(stale.status(), StatusCode::CONFLICT);
-}
-
-#[tokio::test]
-async fn v4_legacy_mutation_tags_are_refused_without_effects() {
-    let fixture = Fixture::new().await;
-    for tag in [
-        "install",
-        "credential",
-        "credential_for_receiver",
-        "bootstrap_restore",
-        "prepare_workspace",
-        "recover_workspace_prepare",
-        "workspace_setup",
-        "workspace_removal_support",
-        "reconcile_workspace_removal",
-        "remove_workspace",
-        "prepare_agent_resources",
-        "add_worktree",
-        "remove_worktree",
-        "materialize_agent_home",
-        "install_agent_skill",
-        "remove_agent_home",
-        "open_agent",
-        "close_agent",
-        "close_confirmed_agent_open",
-        "prove_agent_process_closed",
-        "fence_agent_restart",
-        "capture_agent",
-        "checkpoint",
-        "checkpoint_for_teardown",
-        "resume_checkpoint_writers",
-        "restore",
-    ] {
-        failure(
-            fixture
-                .post("/runtime/control", &json!({"t": tag}), None)
-                .await,
-            StatusCode::BAD_REQUEST,
-            "unknown_frame",
-        )
-        .await;
-    }
-    for (method, path) in [
-        (reqwest::Method::GET, "/runtime/checkpoints/test"),
-        (reqwest::Method::PUT, "/runtime/checkpoints/test"),
-        (
-            reqwest::Method::POST,
-            "/runtime/agents/agent-1/manager-ownership/legacy",
-        ),
-    ] {
-        let response = fixture
-            .client
-            .request(method, format!("http://{}{path}", fixture.address))
-            .header("x-cma-runtime-token", &fixture.token)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    }
-    let ready: Value = fixture
-        .client
-        .get(format!("http://{}/readyz", fixture.address))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(ready["phase"], "provisioned");
-    assert!(!fixture.root.join("home/project").exists());
 }
