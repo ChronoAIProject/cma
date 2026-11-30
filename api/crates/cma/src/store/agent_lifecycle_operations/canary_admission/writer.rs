@@ -282,3 +282,19 @@ fn exact_replay(
     }
     Ok(())
 }
+
+impl MongoAgentLifecycleStore {
+    /// The retained canary redemption route may explicitly resume a connection wait.
+    pub(crate) async fn resume_connection(
+        &self,
+        owner: &SubjectId,
+        id: &str,
+    ) -> Result<(), StoreError> {
+        self.operations.update_one(doc! { "_id": id, "owner": owner.as_str(),
+            "document_schema_version": DOCUMENT_SCHEMA_VERSION, "status": "waiting_for_connection" },
+            doc! { "$set": { "status": "queued", "connection": Bson::Null,
+                "retry_at": Bson::Null, "updated_at": DateTime::now() } })
+            .await.map_err(driver)?;
+        Ok(())
+    }
+}

@@ -13,7 +13,7 @@ enum ClaimGuard {
     Denied(TransitionOutcome),
 }
 
-fn claim_fence(token: &str) -> Option<u64> {
+pub(in crate::store) fn claim_fence(token: &str) -> Option<u64> {
     let (_, epoch) = token.strip_prefix("claim:")?.split_once(':')?;
     epoch.parse().ok()
 }

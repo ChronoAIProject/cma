@@ -1,11 +1,14 @@
 //! Every worker mutation is conditional on its current, unexpired claim.
+use super::super::creation_outcomes::publication::claim_fence;
 use super::*;
-use mongodb::bson::Document;
+use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteError};
+use mongodb::{bson::Document, options::UpdateModifications};
 
 impl LifecycleLease {
     pub(super) fn filter(&self) -> Document {
         doc! { "_id": &self.id, "document_schema_version": DOCUMENT_SCHEMA_VERSION,
         "status": "running", "lease_token": &self.token,
+        "op_lease.op_fence": claim_fence(&self.token).map(|fence| fence as i64),
         "$expr": { "$and": [
             { "$eq": [{ "$type": "$lease_expires_at" }, "date"] },
             { "$gt": ["$lease_expires_at", "$$NOW"] },
@@ -97,20 +100,58 @@ impl MongoAgentLifecycleStore {
     async fn write_matching(
         &self,
         filter: Document,
-        update: impl Into<mongodb::options::UpdateModifications>,
+        update: impl Into<UpdateModifications>,
     ) -> Result<(), StoreError> {
-        let result = self
-            .operations
-            .update_one(filter, update)
-            .await
-            .map_err(driver)?;
-        if result.matched_count != 1 {
-            return Err(StoreError::RevisionConflict {
+        if self.update_claim(filter, update).await? {
+            Ok(())
+        } else {
+            Err(StoreError::RevisionConflict {
                 expected: 0,
                 actual: 1,
-            });
+            })
         }
-        Ok(())
+    }
+
+    async fn update_claim(
+        &self,
+        filter: Document,
+        update: impl Into<UpdateModifications>,
+    ) -> Result<bool, StoreError> {
+        let (Ok(id), Ok(token)) = (filter.get_str("_id"), filter.get_str("lease_token")) else {
+            return Err(StoreError::Malformed(
+                "lifecycle mutation has no claim".into(),
+            ));
+        };
+        let Some(fence) = claim_fence(token) else {
+            return Ok(false);
+        };
+        let operations = self.operations.clone_with_type::<Document>();
+        let mut session = self
+            .operations
+            .client()
+            .start_session()
+            .await
+            .map_err(driver)?;
+        let current = check_fence(&operations, &mut session, id, fence)
+            .await
+            .map_err(|error| match error {
+                GuardedWriteError::Mongo(error) => driver(error),
+                GuardedWriteError::Invalid(error) => StoreError::Malformed(error),
+            })?;
+        if current != FenceCheck::Current {
+            return Ok(false);
+        }
+        // Include the observed fence in the CAS even if custody changes between
+        // the guard read and the write. The caller's predicate checks server-time expiry.
+        operations
+            .update_one(
+                doc! { "$and": [filter, doc! { "op_lease.op_fence": fence as i64 }] },
+                update,
+            )
+            .session(&mut session)
+            .await
+            .map(|result| result.matched_count == 1)
+            .map_err(driver)
     }
 
     pub(crate) async fn renew(&self, lease: &LifecycleLease) -> Result<(), StoreError> {
@@ -142,13 +183,13 @@ impl MongoAgentLifecycleStore {
         };
         let mut filter = lease.filter();
         filter.insert("events.sequence", doc! { "$ne": sequence as i64 });
-        let result = self.operations.update_one(filter, doc! {
+        let applied = self.update_claim(filter, doc! {
             "$set": { "phase": phase, "updated_at": DateTime::now() },
             "$push": { "events": { "$each": [mongodb::bson::serialize_to_bson(&event)
                 .map_err(|error| StoreError::Malformed(error.to_string()))?], "$slice": -MAX_EVENTS } },
-        }).await.map_err(driver)?;
+        }).await?;
         // A replayed gate is harmless, but a lost lease must stop the worker.
-        if result.matched_count == 0 {
+        if !applied {
             self.write(lease, doc! { "$set": { "updated_at": DateTime::now() } })
                 .await?;
         }
@@ -230,24 +271,14 @@ impl MongoAgentLifecycleStore {
         );
         let events = mongodb::bson::serialize_to_bson(&appended)
             .map_err(|error| StoreError::Malformed(error.to_string()))?;
-        let result = self
-            .operations
-            .update_one(
-                filter,
-                doc! {
-                    "$set": { "phase": &last.phase, "updated_at": DateTime::now() },
-                    "$push": { "events": { "$each": events, "$slice": -MAX_EVENTS } },
-                },
-            )
-            .await
-            .map_err(driver)?;
-        if result.matched_count != 1 {
-            return Err(StoreError::RevisionConflict {
-                expected: 0,
-                actual: 1,
-            });
-        }
-        Ok(())
+        self.write_matching(
+            filter,
+            doc! {
+                "$set": { "phase": &last.phase, "updated_at": DateTime::now() },
+                "$push": { "events": { "$each": events, "$slice": -MAX_EVENTS } },
+            },
+        )
+        .await
     }
 
     pub(crate) async fn mark_sandbox(
@@ -295,23 +326,13 @@ impl MongoAgentLifecycleStore {
             "public_repository",
             doc! { "$in": [Bson::Null, Bson::Document(pin.clone())] },
         );
-        let result = self
-            .operations
-            .update_one(
-                filter,
-                doc! {
-                    "$set": {"public_repository": pin, "updated_at": DateTime::now()}
-                },
-            )
-            .await
-            .map_err(driver)?;
-        if result.matched_count != 1 {
-            return Err(StoreError::RevisionConflict {
-                expected: 0,
-                actual: 1,
-            });
-        }
-        Ok(())
+        self.write_matching(
+            filter,
+            doc! {
+                "$set": {"public_repository": pin, "updated_at": DateTime::now()}
+            },
+        )
+        .await
     }
 
     /// Pin the original probe result before allocating or building profiles.
@@ -326,23 +347,13 @@ impl MongoAgentLifecycleStore {
             "repository_commit",
             doc! { "$in": [Bson::Null, Bson::String(commit.into())] },
         );
-        let result = self
-            .operations
-            .update_one(
-                filter,
-                doc! {
-                    "$set": { "repository_commit": commit, "updated_at": DateTime::now() },
-                },
-            )
-            .await
-            .map_err(driver)?;
-        if result.matched_count != 1 {
-            return Err(StoreError::RevisionConflict {
-                expected: 0,
-                actual: 1,
-            });
-        }
-        Ok(())
+        self.write_matching(
+            filter,
+            doc! {
+                "$set": { "repository_commit": commit, "updated_at": DateTime::now() },
+            },
+        )
+        .await
     }
 
     pub(crate) async fn pin_repository_access(
@@ -464,21 +475,6 @@ impl MongoAgentLifecycleStore {
             } }],
         )
         .await
-    }
-
-    /// Only an authenticated replay of the same owner/request can resume a
-    /// connection wait. Child IDs and the pinned input survive that transition.
-    pub(crate) async fn resume_connection(
-        &self,
-        owner: &SubjectId,
-        id: &str,
-    ) -> Result<(), StoreError> {
-        self.operations.update_one(doc! { "_id": id, "owner": owner.as_str(),
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION, "status": "waiting_for_connection" },
-            doc! { "$set": { "status": "queued", "connection": Bson::Null,
-                "retry_at": Bson::Null, "updated_at": DateTime::now() } })
-            .await.map_err(driver)?;
-        Ok(())
     }
 
     pub(crate) async fn fail_with_metadata(
