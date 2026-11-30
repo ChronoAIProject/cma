@@ -172,6 +172,7 @@ export class AgentLifecycleCreateError extends Error {
     code?: string,
     connection?: AgentLifecycleConnectionRequired,
     failure?: import('@cma/client').AgentLifecycleFailure,
+    readonly retryAfterMs?: number,
   ) {
     super(message);
     this.name = 'AgentLifecycleCreateError';

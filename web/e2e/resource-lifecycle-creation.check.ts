@@ -196,3 +196,82 @@ for (const width of [390, 1600]) {
     });
   }
 }
+
+test('LOCAL public account options honor Retry-After before enabling registration', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  await page.route('**/auth/session', (route) => route.fulfill({ json: { authenticated: false } }));
+  let reads = 0;
+  await page.route('**/auth/signup-options', (route) =>
+    ++reads === 1
+      ? route.fulfill({
+          status: 429,
+          headers: { 'Retry-After': '3' },
+          json: { code: 'rate_limited', detail: 'Request budget exhausted.' },
+        })
+      : route.fulfill({
+          json: {
+            social_providers: [],
+            email_signup: true,
+            invite_code_required: false,
+            register_available: true,
+          },
+        }),
+  );
+  await page.route('**/api/v1/triggers/public/public_contract', (route) =>
+    route.fulfill({
+      json: {
+        ...recorded<TriggerPreview>('triggers.json', 'triggers-preview'),
+        always_review: true,
+      },
+    }),
+  );
+  await page.goto('/t/public_contract');
+  const register = page.getByRole('button', { name: 'Create account', exact: true });
+  const recheck = page.getByRole('button', { name: 'Check account options' });
+  const start = page.getByRole('button', { name: 'Try it', exact: true });
+  await expect(page.getByRole('alert')).toContainText(/Too many requests.*Try again after.*UTC/);
+  await expect(register).toHaveCount(0);
+  await expect(recheck).toBeDisabled();
+  await expect(start).toBeDisabled();
+  expect(reads).toBe(1);
+  await recheck.click();
+  await expect(register).toBeEnabled();
+  await expect(start).toBeEnabled();
+  expect(reads).toBe(2);
+  noEffects(boundary);
+});
+
+test('LOCAL owner Sandbox allowance refusal keeps the task ready to edit', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  await boundary.route(page, baseURL!);
+  await taskAdmission(page);
+  let submissions = 0;
+  await page.route('**/api/agent-manager/v1/agents', (route) => {
+    expect(route.request().method()).toBe('POST');
+    submissions += 1;
+    return route.fulfill({
+      status: 429,
+      json: { code: 'sandbox_limit_reached', detail: 'Owner limit.', limit: 7, live: 7 },
+    });
+  });
+  await page.goto('/agent-manager');
+  const task = page.getByRole('textbox', { name: 'Your task', exact: true });
+  const start = page.getByRole('button', { name: 'Start task', exact: true });
+  const draft = 'Keep this Sandbox task draft.';
+  await task.fill(draft);
+  await start.click();
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'Sandbox environment limit' }),
+  ).toContainText('(7/7)');
+  await expect(task).toHaveValue(draft);
+  await expect(task).toBeEditable();
+  expect(submissions).toBe(1);
+  noEffects(boundary);
+});
