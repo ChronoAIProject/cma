@@ -45,21 +45,9 @@ impl Fixture {
     }
 
     pub(super) async fn open_historical(&self, create: bool) -> Ledger {
-        let directory = self.database();
-        let config = self.config.clone();
-        let expected = config.clone();
-        let storage = Storage::open(directory.clone(), create, 32_768)
+        Ledger::open_historical_fixture(self.database(), self.config.clone(), create, 32_768)
             .await
             .unwrap()
-            .validate(move |db| schema::open_historical_fixture(db, &expected, create))
-            .await
-            .unwrap();
-        Ledger {
-            storage,
-            directory,
-            config: Arc::new(config),
-            guard: None,
-        }
     }
 }
 impl Drop for Fixture {

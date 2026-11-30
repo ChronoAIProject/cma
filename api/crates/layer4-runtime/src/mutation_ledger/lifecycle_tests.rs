@@ -402,3 +402,40 @@ async fn v4_converted_worktree_binds_fence_and_tombstone_without_agent_home() {
     ));
     ledger.close().await.unwrap();
 }
+
+#[tokio::test]
+async fn historical_sample_opener_is_create_only() {
+    let fixture = Fixture::new();
+    let ledger =
+        Ledger::create_historical_sample(fixture.database(), fixture.config.clone(), 32_768)
+            .await
+            .unwrap();
+    let store = ledger.store_id().await.unwrap();
+    let (operation, receipt) = lifecycle(&fixture.config, "sample").swap_remove(5);
+    ledger.admit(1, vec![operation.clone()]).await.unwrap();
+    let started = ledger.begin(operation.clone()).await.unwrap().record;
+    ledger
+        .finish(started.completed(&receipt).unwrap())
+        .await
+        .unwrap();
+    assert!(!ledger
+        .retirement_inventory(None)
+        .await
+        .unwrap()
+        .rows
+        .is_empty());
+    ledger.close().await.unwrap();
+
+    let database = fixture.database().join("ledger.sqlite3");
+    let before = std::fs::read(&database).unwrap();
+    assert!(
+        Ledger::create_historical_sample(fixture.database(), fixture.config.clone(), 32_768)
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read(database).unwrap(), before);
+    let retained = fixture.open_historical(false).await;
+    assert_eq!(retained.store_id().await.unwrap(), store);
+    assert!(retained.completed(operation).await.unwrap());
+    retained.close().await.unwrap();
+}

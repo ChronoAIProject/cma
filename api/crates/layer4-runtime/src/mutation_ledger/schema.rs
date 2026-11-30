@@ -219,7 +219,7 @@ pub(super) fn initialize_held(db: &mut Connection, config: &RuntimeConfig) -> Re
     initialize(db, config, "import_held")
 }
 
-fn verify_schema(db: &Connection) -> Result<()> {
+pub(super) fn verify_schema(db: &Connection) -> Result<()> {
     let read = |name| {
         db.pragma_query_value(None, name, |row| row.get::<_, i64>(0))
             .map_err(|_| storage_error())
@@ -282,6 +282,21 @@ pub(super) fn verify_historical(db: &Connection) -> Result<()> {
     verify_definitions(db, true)
 }
 
+pub(super) fn create_historical_sample(db: &mut Connection, config: &RuntimeConfig) -> Result<()> {
+    let historical = include_str!("schema.sql")
+        .split("CREATE TABLE mutation_scopes")
+        .next()
+        .ok_or_else(invalid)?;
+    initialize_format(
+        db,
+        config,
+        "fresh",
+        &format!("{historical}\n{HISTORICAL_CLEANUP}"),
+        HISTORICAL_VERSION,
+    )?;
+    verify_historical(db)
+}
+
 #[cfg(test)]
 pub(super) fn open_historical_fixture(
     db: &mut Connection,
@@ -289,19 +304,13 @@ pub(super) fn open_historical_fixture(
     create: bool,
 ) -> Result<()> {
     if create {
-        let historical = include_str!("schema.sql")
-            .split("CREATE TABLE mutation_scopes")
-            .next()
-            .ok_or_else(invalid)?;
-        initialize_format(
-            db,
-            config,
-            "fresh",
-            &format!("{historical}\n{HISTORICAL_CLEANUP}"),
-            HISTORICAL_VERSION,
-        )?;
+        return create_historical_sample(db, config);
     }
     verify_historical(db)?;
+    let (_, admission) = identity(db, config)?;
+    if admission != "fresh" {
+        return Err(invalid());
+    }
     db.execute(
         "UPDATE metadata SET generation=? WHERE singleton=1",
         [fence::encode(config.generation).as_slice()],

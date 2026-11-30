@@ -5,10 +5,11 @@ use super::{invalid, storage_error};
 use crate::failure::Result;
 use crate::mutation_journal::Operation;
 
-pub(super) fn reserve(db: &Connection, scope: &[u8; 8], _operation: &Operation) -> Result<bool> {
-    #[cfg(test)]
+pub(super) fn reserve(db: &Connection, scope: &[u8; 8], operation: &Operation) -> Result<bool> {
     if historical(db)? {
-        return super::retirement_inventory::accounting::fixture::reserve(db, scope, _operation);
+        return super::retirement_inventory::accounting::historical_sample::reserve(
+            db, scope, operation,
+        );
     }
     db.execute(
         "UPDATE accounting SET operations=operations+1 WHERE singleton=1",
@@ -23,9 +24,10 @@ pub(super) fn reserve(db: &Connection, scope: &[u8; 8], _operation: &Operation) 
 }
 
 pub(super) fn finish(db: &Connection, scope: &[u8; 8], normal: bool) -> Result<()> {
-    #[cfg(test)]
     if historical(db)? {
-        return super::retirement_inventory::accounting::fixture::finish(db, scope, normal);
+        return super::retirement_inventory::accounting::historical_sample::finish(
+            db, scope, normal,
+        );
     }
     if !normal {
         return Err(invalid());
@@ -53,7 +55,6 @@ pub(super) fn finish(db: &Connection, scope: &[u8; 8], normal: bool) -> Result<(
     Ok(())
 }
 
-#[cfg(test)]
 fn historical(db: &Connection) -> Result<bool> {
     db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
         .map(|version| version == 2)
