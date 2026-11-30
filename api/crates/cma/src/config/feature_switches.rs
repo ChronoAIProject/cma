@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
 const MAX_BUNDLE_BYTES: usize = 16 * 1024;
+const RETIRED_IMAGE_MANAGER_SWITCH: &str = "CHRONO_IMAGE_MANAGER_RETIREMENT_ENABLED";
 
 const STRING_SETTINGS: &[&str] = &[
     "CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT",
@@ -94,8 +95,6 @@ const SUPPORTED: &[&str] = &[
     "CHRONO_GITHUB_REPOSITORY_PREFLIGHT_ENABLED",
     "CHRONO_HOME_BACKUP_ENABLED",
     "CHRONO_HOME_BACKUP_EXPIRY_ENABLED",
-    // Accepted for already-deployed bundles after the service retirement.
-    "CHRONO_IMAGE_MANAGER_RETIREMENT_ENABLED",
     "CHRONO_INGRESS_COORDINATOR_ENABLED",
     "CHRONO_MODEL_BUDGET_WRITES_ENABLED",
     "CHRONO_MODEL_REQUEST_BUDGET_WRITES_ENABLED",
@@ -202,7 +201,7 @@ fn parse(raw: &str) -> Result<BTreeMap<String, String>, String> {
             parse_string(value).ok_or_else(|| {
                 format!("{BUNDLE} entry {index} must use a JSON string value for {name}")
             })?
-        } else if SUPPORTED.contains(&name) {
+        } else if SUPPORTED.contains(&name) || name == RETIRED_IMAGE_MANAGER_SWITCH {
             let (value, next) = value
                 .split_once(',')
                 .map_or((value, None), |(value, next)| (value, Some(next)));
@@ -221,6 +220,8 @@ fn parse(raw: &str) -> Result<BTreeMap<String, String>, String> {
         }
         remaining = next;
     }
+    // Deployed bundles can carry the old key across an upgrade.
+    settings.remove(RETIRED_IMAGE_MANAGER_SWITCH);
     Ok(settings)
 }
 
