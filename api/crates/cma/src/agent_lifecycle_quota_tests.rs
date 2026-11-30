@@ -44,6 +44,16 @@ async fn quota_preflight_preserves_replay_and_existing_targets_without_preparati
         )
         .await
         .unwrap();
+    let pending = operations
+        .read_for_owner(&owner.caller.subject, &receipt.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(pending.sandbox_id.is_none());
+    assert_eq!(
+        pending.shard_id,
+        Some(layer2_core::operation_keys::sandbox_shard_id(&receipt.id)),
+    );
     let workspace = fixture::seed(&store).await;
     let refused = request(json!({"name":"No slot", "image":{"id":"must-not-resolve"}}));
     assert!(matches!(
@@ -97,7 +107,7 @@ async fn quota_preflight_preserves_replay_and_existing_targets_without_preparati
         json!({"name":"Existing workspace","workspace_id":workspace.id.as_str()}),
         json!({"name":"Existing Sandbox","sandbox_id":workspace.sandbox_id.as_str()}),
     ] {
-        service
+        let contextual = service
             .create(
                 &owner.caller,
                 Some(&owner),
@@ -107,6 +117,21 @@ async fn quota_preflight_preserves_replay_and_existing_targets_without_preparati
             )
             .await
             .unwrap();
+        let record = operations
+            .read_for_owner(&owner.caller.subject, &contextual.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            record.sandbox_id.as_deref(),
+            Some(workspace.sandbox_id.as_str())
+        );
+        assert_eq!(
+            record.shard_id,
+            Some(layer2_core::operation_keys::sandbox_shard_id(
+                workspace.sandbox_id.as_str()
+            )),
+        );
     }
     assert_eq!(
         store
