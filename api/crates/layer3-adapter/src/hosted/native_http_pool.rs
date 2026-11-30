@@ -18,6 +18,8 @@ pub(super) enum NativeHttpLane {
     CloseAgent,
     Control,
     Ownership,
+    ResourceData,
+    ResourceControl,
 }
 
 pub(super) struct AbortOnDrop(pub tokio::task::JoinHandle<()>);

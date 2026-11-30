@@ -77,6 +77,7 @@ fn source_config(request: &HomeSnapshotExportRequest) -> Result<RuntimeConfig> {
         legacy_journal_recovery_enabled: false,
         agent_process_restart_enabled: false,
         preserve_file_mode: false,
+        resource_execution_fencing_enabled: false,
     })
 }
 

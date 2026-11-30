@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::HostedAgentOpenSettings;
 use crate::ingress_budget::{AdmittedError, AdmittedOperation, IngressOwnershipPolicy, OwnedWork};
 use crate::wire::{AgentOpenReceipt, FencedReceipt, FencedRequest, RequestFrame, ResponseFrame};
@@ -7,6 +9,14 @@ use tokio::sync::mpsc;
 /// Runtime control-link implementation paired with the provider lifecycle.
 #[async_trait::async_trait]
 pub trait HostedControlTransport: Send + Sync {
+    async fn resource_execution(
+        &self,
+        _handle: &RuntimeHandle,
+        _agent: &crate::AgentSlot,
+    ) -> crate::Result<Option<Arc<dyn crate::ResourceConversationTransport>>> {
+        Ok(None)
+    }
+
     async fn probe_unreachable_receiver(
         &self,
         _handle: &RuntimeHandle,

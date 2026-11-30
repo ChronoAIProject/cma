@@ -10,6 +10,7 @@ use crate::desktop_process::legacy::DESKTOP_PROBE_INTERVAL;
 
 struct Prepared {
     boot_id: String,
+    resource_execution: Arc<crate::resource_execution::Receiver>,
     home: Option<crate::persistent_home::Binding>,
     _writer: Option<std::fs::File>,
     selection: Option<crate::ledger_format::Selection>,
@@ -28,6 +29,13 @@ fn prepare(config: &RuntimeConfig, indexed: bool) -> Result<Prepared> {
         ));
     }
     let boot_id = uuid::Uuid::new_v4().simple().to_string();
+    let resource_execution =
+        crate::resource_execution::Receiver::open(config, &boot_id).map_err(|_| {
+            RuntimeError::unavailable(
+                "resource_execution_state",
+                "resource execution custody is unavailable",
+            )
+        })?;
     let _removal_writer = crate::workspace_removal_writer::claim(config, &boot_id)?;
     let selection = if indexed {
         Some(crate::ledger_format::select(config)?)
@@ -38,6 +46,7 @@ fn prepare(config: &RuntimeConfig, indexed: bool) -> Result<Prepared> {
     crate::workspace_removal_writer::publish_claim(config, &boot_id)?;
     Ok(Prepared {
         boot_id,
+        resource_execution,
         home,
         _writer: _removal_writer,
         selection,
@@ -82,6 +91,9 @@ impl Supervisor {
     where
         Fut: Future<Output = bool> + Send + 'static,
     {
+        if supervisor.resource_execution.recover().await.is_err() {
+            tracing::warn!("resource execution recovery remains unconfirmed; admissions closed");
+        }
         if let Err(error) = supervisor.recover_journals().await {
             supervisor.shutdown_desktop().await;
             return Err(error);
@@ -137,6 +149,7 @@ impl Supervisor {
     ) -> Result<Arc<Self>> {
         let Prepared {
             boot_id,
+            resource_execution,
             home,
             _writer,
             ..
@@ -170,6 +183,7 @@ impl Supervisor {
             None
         };
         Ok(Arc::new(Self {
+            resource_execution,
             desktop_ownership: crate::desktop_ownership::DesktopReceiver::new(
                 config.state_root.join("desktop-owner"),
                 crate::desktop_ownership::Identity {

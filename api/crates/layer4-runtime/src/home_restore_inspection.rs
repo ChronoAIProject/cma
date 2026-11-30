@@ -67,6 +67,7 @@ impl Request {
             machine_included: false,
             extended_desktop_startup: false,
             capacity_recovery_enabled: false,
+            resource_execution_fencing_enabled: false,
             legacy_journal_recovery_enabled: false,
             agent_process_restart_enabled: false,
             preserve_file_mode: false,

@@ -10,6 +10,7 @@ mod attachment;
 mod classes;
 mod component;
 pub(crate) mod custody;
+pub(crate) use custody::SharedCustody;
 pub(crate) mod diagnostic;
 pub mod failure;
 pub mod observation;

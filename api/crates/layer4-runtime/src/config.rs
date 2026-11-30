@@ -39,6 +39,7 @@ pub(crate) struct RuntimeConfig {
     pub extended_desktop_startup: bool,
     pub capacity_recovery_enabled: bool,
     pub agent_process_restart_enabled: bool,
+    pub resource_execution_fencing_enabled: bool,
     pub legacy_journal_recovery_enabled: bool,
     pub preserve_file_mode: bool,
 }
@@ -59,6 +60,11 @@ impl RuntimeConfig {
     }
 
     pub(crate) fn from_values(mut process_env: BTreeMap<String, String>) -> Result<Self, String> {
+        let resource_execution_fencing_enabled = crate::resource_execution::enabled(
+            process_env
+                .get("CHRONO_RESOURCE_EXECUTION_FENCING_ENABLED")
+                .map(String::as_str),
+        )?;
         let home = process_env
             .get("CHRONO_RUNTIME_HOME")
             .or_else(|| process_env.get("HOME"))
@@ -201,6 +207,7 @@ impl RuntimeConfig {
             extended_desktop_startup,
             capacity_recovery_enabled,
             agent_process_restart_enabled,
+            resource_execution_fencing_enabled,
             legacy_journal_recovery_enabled,
             preserve_file_mode,
         })
@@ -246,6 +253,7 @@ impl RuntimeConfig {
             extended_desktop_startup: false,
             capacity_recovery_enabled: false,
             agent_process_restart_enabled: false,
+            resource_execution_fencing_enabled: false,
             legacy_journal_recovery_enabled: false,
             preserve_file_mode: false,
         }
