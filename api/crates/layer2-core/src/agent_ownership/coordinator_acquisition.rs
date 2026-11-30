@@ -330,15 +330,27 @@ impl OwnershipCoordinator {
             return Ok(None);
         }
         let member_until = self.member_deadline.lock().unwrap();
-        let publish_until = until.filter(|until| {
-            may_publish
-                && Instant::now() < *until
-                && Instant::now() < *member_until
-                && !self.is_draining()
-                && !*self.failed.borrow()
-                && !self.dependency_hold.load(Ordering::Acquire)
-                && self.skipped_heartbeats.load(Ordering::Acquire) == 0
-        });
+        let publication_refusal = match until {
+            None => Some("publication_deadline_unconfirmed"),
+            Some(_) if !may_publish => Some("publication_not_allowed"),
+            Some(until) if Instant::now() >= until => Some("publication_owner_deadline"),
+            Some(_) if Instant::now() >= *member_until => Some("publication_member_deadline"),
+            Some(_) if self.is_draining() => Some("publication_draining"),
+            Some(_) if *self.failed.borrow() => Some("publication_coordinator_failed"),
+            Some(_) if self.dependency_hold.load(Ordering::Acquire) => {
+                Some("publication_dependency_hold")
+            }
+            Some(_) if self.skipped_heartbeats.load(Ordering::Acquire) > 0 => {
+                Some("publication_heartbeat_skipped")
+            }
+            Some(_) => None,
+        };
+        let publish_until = if let Some(reason) = publication_refusal {
+            acquisition_refused(reason);
+            None
+        } else {
+            until
+        };
         let epoch = token.epoch;
         let authority = if let Some(until) = publish_until {
             Authority::with_store_policy(token, until, self.store.clone(), self.policy)

@@ -161,12 +161,8 @@ pub(super) fn peer_live_refusal(
     reason: Refusal,
     response: Response,
 ) -> Response {
-    if let Some(RelayDiagnostic {
-        surface: Surface::PeerLive(id),
-        ..
-    }) = diagnostic
-    {
-        record_peer_live_response(*id, "owner", response.status(), reason);
+    if let Some(id) = diagnostic.and_then(RelayDiagnostic::peer_live_id) {
+        record_peer_live_response(id, "owner", response.status(), reason);
     }
     response
 }
