@@ -43,6 +43,42 @@ impl ActivityDoc {
     }
 }
 
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "runtime composition is provided by the dependent refresh slice"
+    )
+)]
+pub(super) async fn insert_runtime_switch_activity(
+    database: &mongodb::Database,
+    record: &ActivityRecord,
+    committed_at_ms: i64,
+) -> Result<(), layer2_core::runtime_switches::SwitchFailure> {
+    let entries = majority_collection::<ActivityDoc>(database, ACTIVITY);
+    let mut entry = ActivityDoc::from_record(record);
+    entry.recorded_at = DateTime::from_millis(committed_at_ms);
+    match entries.insert_one(entry).await {
+        Ok(_) => Ok(()),
+        Err(error) if cma_am_mongo_primitives::transactions::is_duplicate_key(&error) => {
+            // Another projector may have inserted the deterministic ID. Verify
+            // majority visibility before allowing its checkpoint to advance.
+            match entries.find_one(doc! {"_id": &record.id.0}).await {
+                Ok(Some(_)) => Ok(()),
+                Ok(None) => Err(layer2_core::runtime_switches::SwitchFailure::Unavailable),
+                Err(error) => Err(super::runtime_switches::unavailable(
+                    "activity_replay_read",
+                    &error,
+                )),
+            }
+        }
+        Err(error) => Err(super::runtime_switches::unavailable(
+            "activity_project",
+            &error,
+        )),
+    }
+}
+
 impl<T> ActivityDoc<T> {
     fn cursor(&self) -> String {
         format!("{}:{}", self.recorded_at.timestamp_millis(), self.id)
