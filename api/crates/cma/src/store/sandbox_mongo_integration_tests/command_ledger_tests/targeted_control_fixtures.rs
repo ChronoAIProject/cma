@@ -11,7 +11,20 @@ pub(super) async fn composed(
     TargetedControlReservation,
     AdmittedAgentCommand,
 ) {
-    let (store, mut agent, parent) = fixture(name, client).await;
+    let (store, agent, parent) = fixture(name, client).await;
+    compose_active(store, agent, parent).await
+}
+
+pub(super) async fn compose_active(
+    store: MongoSandboxStore,
+    mut agent: Agent,
+    parent: Sandbox,
+) -> (
+    MongoSandboxStore,
+    Agent,
+    TargetedControlReservation,
+    AdmittedAgentCommand,
+) {
     agent.capabilities = layer2_core::RuntimeCapabilities::new([
         layer2_core::RuntimeCapability::Conversation,
         layer2_core::RuntimeCapability::Interrupt,

@@ -14,7 +14,10 @@ async fn public_cancel_bridges_only_consecutive_same_turn_text_commits() {
 
 async fn cancel_during_output(segmented: bool) {
     let (client, name) = database("targeted_cancel_output").await;
-    let (store, agent, mut request, source) = composed(&name, &client).await;
+    let (store, agent, parent) = fixture(&name, &client).await;
+    let (store, agent) =
+        super::super::super::execution_tests::prepare_log_fixture(store, agent, 6).await;
+    let (store, agent, mut request, source) = compose_active(store, agent, parent).await;
     if segmented {
         super::super::super::execution_tests::adopt_log_fixture(
             &store,

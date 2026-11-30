@@ -38,6 +38,7 @@ mod bounded_audit_tests;
 mod bounded_compatibility_tests;
 mod bounded_dispatch_tests;
 mod bounded_fixtures;
+pub(super) use bounded_fixtures::prepare_history as prepare_log_fixture;
 mod bounded_message_tests;
 mod bounded_read_proof_tests;
 mod bounded_receipt_tests;
