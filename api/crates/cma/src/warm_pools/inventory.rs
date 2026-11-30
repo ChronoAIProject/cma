@@ -53,23 +53,25 @@ impl NativeWarmPools {
                 .iter()
                 .map(|status| status.binding.name.as_str())
                 .collect();
-            let candidates = targets
-                .iter()
-                .filter(|target| target.has_confirmed_retirement_drain())
-                .filter_map(|target| Some((target.id.as_str(), target.binding.as_ref()?)))
-                .filter(|(_, binding)| !present.contains(binding.name.as_str()));
-            let mut checks =
-                stream::iter(candidates)
-                    .map(|(id, binding)| async move {
-                        (id, provider.retirement_pool_absent(binding).await)
-                    })
-                    .buffer_unordered(8);
+            let mut probes = Vec::new();
+            for target in &targets {
+                let Some(binding) = &target.binding else {
+                    continue;
+                };
+                if !target.has_confirmed_retirement_drain()
+                    || present.contains(binding.name.as_str())
+                {
+                    continue;
+                }
+                let id = target.id.as_str();
+                probes.push(async move { (id, provider.retirement_pool_absent(binding).await) });
+            }
+            let mut checks = stream::iter(probes).buffer_unordered(8);
             while let Ok(Some((id, result))) = timeout_at(deadline, checks.next()).await {
                 if matches!(result, Ok(true)) {
                     absent.insert(id);
                 }
             }
-            drop(checks);
             (Some(live), absent)
         };
         let ((inventory, absent), runtime_versions) = tokio::join!(inventory, versions);
