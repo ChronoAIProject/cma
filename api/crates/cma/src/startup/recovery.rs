@@ -65,7 +65,12 @@ async fn serve_on(
     let app = local.merge(gate.router());
     listening(&config);
     let (http_stop, http_signal) = watch::channel(false);
-    let mut server = http_server(listener, app, config.http_connection_max_age, http_signal);
+    let mut server = http_server(
+        listener,
+        app,
+        config.http_connection_max_age,
+        signalled(http_signal),
+    );
     let owner = async {
         let result = supervise(
             &config,

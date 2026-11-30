@@ -1,5 +1,5 @@
 //! HTTP account and settings surfaces with no Sandbox execution composition.
-use std::{net::SocketAddr, sync::Arc};
+use std::sync::Arc;
 
 use axum::{extract::DefaultBodyLimit, Router};
 use layer2_core::{ActivityService, PlatformSettingsService, UserDirectory};
@@ -28,13 +28,10 @@ pub(crate) async fn serve(config: BackendFreeConfig) -> Result<(), String> {
         .await
         .map_err(|error| format!("cannot bind {}: {error}", config.server.bind))?;
     tracing::info!(bind = %config.server.bind, "CMA account control plane listening");
-    let result = axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(crate::shutdown::shutdown_signal())
-    .await
-    .map_err(|error| format!("HTTP server failed: {error}"));
+    let result =
+        crate::startup::http_server(listener, app, None, crate::shutdown::shutdown_signal())
+            .await
+            .map_err(|error| format!("HTTP server failed: {error}"));
     standing.abort();
     let _ = standing.await;
     result

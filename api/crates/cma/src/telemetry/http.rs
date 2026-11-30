@@ -19,6 +19,19 @@ use std::{
 mod context;
 pub(crate) use context::Enabled as ContextDiagnosticsEnabled;
 
+pub(crate) async fn count_errors(request: Request, next: Next) -> Response {
+    let response = next.run(request).await;
+    if response.status().is_client_error() || response.status().is_server_error() {
+        let code = response
+            .extensions()
+            .get::<HttpErrorCode>()
+            .map_or("unclassified", |code| code.label());
+        metrics::counter!("cma_errors_total", "component" => "am", "error_code" => code, "boundary" => "http")
+            .increment(1);
+    }
+    response
+}
+
 pub(crate) async fn observe(mut request: Request, next: Next) -> Response {
     let route = request
         .extensions()
@@ -48,14 +61,6 @@ pub(crate) async fn observe(mut request: Request, next: Next) -> Response {
     } else {
         next.run(request).await
     };
-    if response.status().is_client_error() || response.status().is_server_error() {
-        let code = response
-            .extensions()
-            .get::<HttpErrorCode>()
-            .map_or("unclassified", |code| code.label());
-        metrics::counter!("cma_errors_total", "component" => "am", "error_code" => code, "boundary" => "http")
-            .increment(1);
-    }
     if let Some(read) = &mut context_read {
         read.status = Some(response.status().as_u16());
     }

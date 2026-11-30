@@ -84,7 +84,8 @@ async fn sse_body_drop_and_body_error_are_observation_outcomes_after_http_200() 
                 )
             }),
         )
-        .layer(axum::middleware::from_fn(observe));
+        .layer(axum::middleware::from_fn(observe))
+        .layer(axum::middleware::from_fn(count_errors));
     let response = app
         .clone()
         .oneshot(Request::builder().uri("/sse").body(Body::empty()).unwrap())
@@ -141,7 +142,7 @@ async fn final_http_errors_export_only_bounded_codes() {
             }),
         )
         .route("/ok", get(|| async { StatusCode::OK }))
-        .layer(axum::middleware::from_fn(observe));
+        .layer(axum::middleware::from_fn(count_errors));
     for (path, status) in [
         ("/limited", 429),
         ("/limited", 429),

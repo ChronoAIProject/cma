@@ -23,6 +23,8 @@ use tokio::{
 };
 use tower::ServiceExt as _;
 
+#[cfg(test)]
+mod http_error_tests;
 mod inventory;
 #[cfg(test)]
 mod inventory_tests;
