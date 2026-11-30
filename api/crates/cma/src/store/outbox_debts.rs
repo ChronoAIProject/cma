@@ -212,6 +212,8 @@ pub(crate) struct DebtCandidate {
     pub origin: Option<Origin>,
     pub payload: DebtPayload,
     stored_origin_fence: Option<Bson>,
+    stored_claim: Option<Bson>,
+    stored_claim_revision: Option<Bson>,
 }
 
 impl DebtCandidate {

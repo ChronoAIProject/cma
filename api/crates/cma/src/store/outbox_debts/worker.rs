@@ -18,11 +18,22 @@ fn bucket_filter(buckets: &[u16]) -> Result<Document, WriterError> {
 fn due_filter(now_ms: i64) -> Document {
     doc! {
         "status": PENDING.as_str(), "next_attempt_at_ms": {"$lte": now_ms},
-        "$or": [
-            {"claim.member": {"$exists": false}},
-            {"claim.expires_at_ms": {"$lte": now_ms}},
-        ],
+        "$expr": claim_available(Bson::Int64(now_ms)),
     }
+}
+
+fn claim_available(now: Bson) -> Document {
+    doc! {"$or": [
+        {"$not": [{"$in": [{"$type": "$claim.expires_at_ms"}, ["int", "long"]]}]},
+        {"$lte": ["$claim.expires_at_ms", now]},
+    ]}
+}
+
+fn exact_field(path: &str, value: Option<&Bson>) -> Document {
+    value.map_or_else(
+        || doc! {"$eq": [{"$type": path}, "missing"]},
+        |stored| doc! {"$eq": [path, {"$literal": stored.clone()}]},
+    )
 }
 
 impl OutboxDebtStore {
@@ -64,7 +75,7 @@ impl OutboxDebtStore {
         if expires_at_ms <= now_ms || candidate.next_attempt_at_ms > now_ms {
             return Err(WriterError::Invalid("claim lease"));
         }
-        let mut filter = doc! {
+        let filter = doc! {
             "_id": &candidate.debt_key, "sandbox_id": &candidate.sandbox_id,
             "owner_id": candidate.owner_id.as_str(),
             "shard_id": i32::from(candidate.shard_id), "status": PENDING.as_str(),
@@ -73,27 +84,12 @@ impl OutboxDebtStore {
             "$expr": {"$and": [
                 {"$gt": [expires_at_ms, {"$toLong": "$$NOW"}]},
                 {"$lte": ["$next_attempt_at_ms", {"$toLong": "$$NOW"}]},
-                {"$or": [
-                    {"$eq": [{"$type": "$claim"}, "missing"]},
-                    {"$and": [
-                        {"$in": [{"$type": "$claim.expires_at_ms"}, ["int", "long"]]},
-                        {"$lte": ["$claim.expires_at_ms", {"$toLong": "$$NOW"}]},
-                    ]},
-                ]},
+                claim_available(Bson::Document(doc! {"$toLong": "$$NOW"})),
+                exact_field("$op_fence", candidate.stored_origin_fence.as_ref()),
+                exact_field("$claim", candidate.stored_claim.as_ref()),
+                exact_field("$claim_revision", candidate.stored_claim_revision.as_ref()),
             ]},
         };
-        filter.insert(
-            "op_fence",
-            candidate.stored_origin_fence.as_ref().map_or_else(
-                || doc! {"$exists": false},
-                |value| doc! {"$eq": value.clone()},
-            ),
-        );
-        let revision = match candidate.claim_revision {
-            Some(value) => Bson::Int64(signed(value)?),
-            None => Bson::Document(doc! {"$exists": false}),
-        };
-        filter.insert("claim_revision", revision);
         let next = signed(candidate.claim_revision.unwrap_or(0))?
             .checked_add(1)
             .ok_or(WriterError::Invalid("claim revision exhausted"))?;
@@ -103,7 +99,10 @@ impl OutboxDebtStore {
                 filter,
                 doc! {"$set": {
                     "claim_revision": next,
-                    "claim": {"member": member, "expires_at_ms": expires_at_ms},
+                    "claim": {
+                        "member": member, "expires_at_ms": expires_at_ms,
+                        "invalid_metadata": matches!(candidate.payload, DebtPayload::Invalid(AttemptError::InvalidEnvelope)),
+                    },
                 }},
             )
             .return_document(ReturnDocument::After)
@@ -116,8 +115,10 @@ impl OutboxDebtStore {
                     member: member.to_owned(),
                     revision: next as u64,
                     expires_at_ms,
-                    invalid: match current.payload {
-                        DebtPayload::Invalid(error) => Some(error),
+                    invalid: match (&candidate.payload, &current.payload) {
+                        (DebtPayload::Invalid(error), _) | (_, DebtPayload::Invalid(error)) => {
+                            Some(*error)
+                        }
                         _ => None,
                     },
                 }))
@@ -243,22 +244,34 @@ impl OutboxDebtStore {
 
 fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
     let kind = row_kind(row)?;
-    let (payload, origin) =
-        match verify_stored_identity(row).and_then(|()| super::settlement::native_origin(row)) {
-            Ok(origin) => (
-                decode_payload(row, kind, origin.as_ref())
-                    .unwrap_or(DebtPayload::Invalid(AttemptError::InvalidPayload)),
-                origin,
-            ),
-            Err(_) => (DebtPayload::Invalid(AttemptError::InvalidEnvelope), None),
-        };
-    let claim_revision = row
-        .contains_key("claim_revision")
-        .then(|| {
-            u64::try_from(integer(row, "claim_revision")?)
-                .map_err(|_| WriterError::Invalid("claim revision"))
-        })
-        .transpose()?;
+    let stored_claim = row.get("claim").cloned();
+    let stored_claim_revision = row.get("claim_revision").cloned();
+    let claim_revision = integer(row, "claim_revision")
+        .ok()
+        .filter(|revision| (1..i64::MAX).contains(revision))
+        .map(|revision| revision as u64);
+    let claim_valid = match &stored_claim {
+        None => stored_claim_revision.is_none() || claim_revision.is_some(),
+        Some(Bson::Document(claim)) => {
+            claim_revision.is_some()
+                && string(claim, "member").is_ok()
+                && integer(claim, "expires_at_ms").is_ok()
+                && matches!(
+                    claim.get("invalid_metadata"),
+                    None | Some(Bson::Boolean(false))
+                )
+        }
+        _ => false,
+    };
+    let identity = verify_stored_identity(row).and_then(|()| super::settlement::native_origin(row));
+    let (payload, origin) = match identity {
+        Ok(origin) if claim_valid => (
+            decode_payload(row, kind, origin.as_ref())
+                .unwrap_or(DebtPayload::Invalid(AttemptError::InvalidPayload)),
+            origin,
+        ),
+        _ => (DebtPayload::Invalid(AttemptError::InvalidEnvelope), None),
+    };
     Ok(DebtCandidate {
         debt_key: row
             .get_str("_id")
@@ -277,6 +290,8 @@ fn candidate(row: &Document) -> Result<DebtCandidate, WriterError> {
         payload,
         origin_fence: fence(row).ok(),
         stored_origin_fence: row.get("op_fence").cloned(),
+        stored_claim,
+        stored_claim_revision,
         shard_id: u16::try_from(integer(row, "shard_id")?)
             .map_err(|_| WriterError::Invalid("stored shard"))?,
         attempts: u64::try_from(integer(row, "attempts")?)

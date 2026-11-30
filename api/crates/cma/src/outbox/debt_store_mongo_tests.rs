@@ -745,7 +745,7 @@ async fn d1_outbox_successful_guard_requires_verified_retirement_successor() {
             .await
             .unwrap()
             .unresolved,
-        [guard.debt_key.clone()],
+        std::slice::from_ref(&guard.debt_key),
     );
     assert_eq!(
         preempt_with_fence(
@@ -795,7 +795,7 @@ async fn d1_outbox_successful_guard_requires_verified_retirement_successor() {
             .await
             .unwrap()
             .unresolved,
-        [guard.debt_key.clone()],
+        std::slice::from_ref(&guard.debt_key),
     );
     session.abort_transaction().await.unwrap();
     fixture.rows().insert_one(successor).await.unwrap();
@@ -1068,6 +1068,110 @@ async fn d1_outbox_invalid_payload_isolated_without_blocking_healthy_due_rows() 
         .unwrap()
         .iter()
         .any(|candidate| candidate.debt_key == healthy.debt_key(CHANNEL)));
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI replica set"]
+async fn d1_outbox_malformed_claims_do_not_starve_a_limit_one_page() {
+    let fixture = Fixture::open().await;
+    let parent = origin("sandbox-claim-metadata", 9);
+    fixture
+        .put_parent(&parent, "retiring", "retire_sandbox")
+        .await;
+    let rows = fixture.rows();
+    for (fence, metadata) in [
+        (7_i64, doc! {"claim_revision": null}),
+        (8_i64, doc! {"claim": {}}),
+    ] {
+        let source = origin(parent.sandbox_id.as_str(), fence as u64);
+        let key = source.debt_key(CREDENTIAL);
+        let mut row = doc! {
+            "_id": &key, "debt_key": &key, "sandbox_id": source.sandbox_id.as_str(),
+            "owner_id": source.owner_id.as_str(), "op_fence": fence,
+            "kind": CREDENTIAL.as_str(), "status": "pending", "shard_id": i32::from(source.shard_id()),
+            "payload": {"legacy_provider_key_ids": ["fixture-key"]}, "attempts": 0_i64,
+            "next_attempt_at_ms": fence - 9, "created_at_ms": 1_i64,
+        };
+        row.extend(metadata);
+        rows.insert_one(row).await.unwrap();
+    }
+    payable(&fixture, &parent, channel(1)).await;
+    let buckets = [parent.shard_id()];
+    let now = fixture.server_ms().await;
+    for fence in [7_u64, 8] {
+        let page = fixture.store.due_in(&buckets, now, 1).await.unwrap();
+        let [candidate] = page.as_slice() else {
+            panic!("expected one due row")
+        };
+        assert_eq!(candidate.origin_fence, Some(fence));
+        assert_eq!(
+            candidate.payload,
+            DebtPayload::Invalid(AttemptError::InvalidEnvelope)
+        );
+        assert!(candidate.effect_key("revoke", "fixture-key").is_none());
+
+        if fence == 8 {
+            // Keep the replacement eligible by time so the exact stored
+            // value predicate, rather than the expiry check, refuses reuse.
+            rows.update_one(
+                doc! {"_id": &candidate.debt_key},
+                doc! {"$set": {"claim": {"member": "other-member", "expires_at_ms": now - 1}, "claim_revision": 4_i64}},
+            ).await.unwrap();
+            assert_eq!(
+                fixture
+                    .store
+                    .claim_in(candidate, "fixture-member", now, now + 60_000)
+                    .await
+                    .unwrap(),
+                ClaimOutcome::Superseded
+            );
+            let preserved = fixture.row(&candidate.debt_key).await;
+            assert_eq!(preserved.get_i64("claim_revision").unwrap(), 4);
+            assert_eq!(
+                preserved
+                    .get_document("claim")
+                    .unwrap()
+                    .get_str("member")
+                    .unwrap(),
+                "other-member"
+            );
+            rows.update_one(
+                doc! {"_id": &candidate.debt_key},
+                doc! {"$set": {"claim": {}}, "$unset": {"claim_revision": ""}},
+            )
+            .await
+            .unwrap();
+        }
+        let ClaimOutcome::Claimed(claim) = fixture
+            .store
+            .claim_in(candidate, "fixture-member", now, now + 60_000)
+            .await
+            .unwrap()
+        else {
+            panic!("malformed claim metadata must be isolatable")
+        };
+        assert_eq!(
+            fixture
+                .store
+                .finish_claim(
+                    &claim,
+                    AttemptResult::DeadLetter {
+                        error: AttemptError::InvalidEnvelope
+                    },
+                    now,
+                )
+                .await
+                .unwrap(),
+            WriteDisposition::Applied(OutboxStatus::DeadLetter)
+        );
+    }
+    let page = fixture.store.due_in(&buckets, now, 1).await.unwrap();
+    let [healthy] = page.as_slice() else {
+        panic!("healthy debt must be discoverable")
+    };
+    assert_eq!(healthy.debt_key, parent.debt_key(CHANNEL));
+    assert!(matches!(healthy.payload, DebtPayload::Channels(_)));
     fixture.cleanup().await;
 }
 
