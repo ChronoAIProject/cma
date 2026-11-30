@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SandboxLifecycle {
     pub status: SandboxStatus,
-    /// Retained after clearing the lease so that future operations cannot reuse a fence.
-    pub op_fence: u64,
+    /// Keep the last lease on completion so the next guarded claim can advance its fence.
+    /// The lifecycle status determines whether the lease is in flight.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub op_lease: Option<ActiveOpLease>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -96,7 +96,6 @@ fn operation_deadlines_and_serialized_names_are_stable() {
 fn sandbox_lifecycle_round_trips_fenced_recovery_metadata() {
     let document = json!({
         "status": "reviving",
-        "op_fence": 7,
         "op_lease": {
             "op_id": "operation-7",
             "op_kind": "revive_sandbox",
@@ -113,7 +112,7 @@ fn sandbox_lifecycle_round_trips_fenced_recovery_metadata() {
     });
     let sandbox = from_value::<SandboxLifecycle>(document.clone()).unwrap();
     let lease = sandbox.op_lease.as_ref().unwrap();
-    assert_eq!(lease.op_fence, sandbox.op_fence);
+    assert_eq!(lease.op_fence, 7);
     assert_eq!(lease.phase, OpExecPhase::FencingRollback);
     assert_eq!(to_value(sandbox).unwrap(), document);
     assert_eq!(
@@ -123,12 +122,8 @@ fn sandbox_lifecycle_round_trips_fenced_recovery_metadata() {
 }
 
 #[test]
-fn cleared_lease_keeps_fence_and_defaults_absent_metadata() {
-    let sandbox = from_value::<SandboxLifecycle>(json!({
-        "status": "paused",
-        "op_fence": 7,
-    }))
-    .unwrap();
+fn record_without_a_lease_defaults_absent_metadata() {
+    let sandbox = from_value::<SandboxLifecycle>(json!({ "status": "paused" })).unwrap();
     assert!(sandbox.op_lease.is_none());
     assert!(sandbox.rollback_image.is_none());
     assert!(sandbox.pending_dir_tombstones.is_empty());
@@ -136,6 +131,26 @@ fn cleared_lease_keeps_fence_and_defaults_absent_metadata() {
     assert!(!sandbox.owner_slot_released);
     assert_eq!(
         to_value(sandbox).unwrap(),
-        json!({ "status": "paused", "op_fence": 7, "owner_slot_released": false })
+        json!({ "status": "paused", "owner_slot_released": false })
     );
+}
+
+#[test]
+fn settled_status_preserves_the_last_lease_fence() {
+    let document = json!({
+        "status": "paused",
+        "op_lease": {
+            "op_id": "operation-8",
+            "op_kind": "pause_sandbox",
+            "op_fence": 8,
+            "owner_member": "member-b",
+            "lease_until_ms": 15_000,
+            "deadline_at_ms": 40_000,
+            "phase": "executing",
+        },
+        "owner_slot_released": false,
+    });
+    let sandbox = from_value::<SandboxLifecycle>(document.clone()).unwrap();
+    assert_eq!(sandbox.status, SandboxStatus::Paused);
+    assert_eq!(to_value(sandbox).unwrap(), document);
 }
