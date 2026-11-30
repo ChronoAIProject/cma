@@ -1,5 +1,6 @@
 import { test, expect, type Locator } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
+import './agent-settings-permission.cases';
 import { LocalAgentV2, binding } from './agent-v2.fixture';
 import { LocalSandboxFilters } from './sandbox-status-filter.fixture';
 import { insideViewport, rail, routeHead, routePolicy, settleShell } from './shell-layout.fixture';

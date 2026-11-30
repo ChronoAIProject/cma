@@ -1,7 +1,7 @@
 //! Fresh exact-caller proof before public owner lookup. No completed-result cache.
 use super::{
-    cookie_authorization, identity::VerifiedSubject, identity_lifetime, persistence::*,
-    session_routes, AuthMode, AuthState,
+    browser_session::live_login_matches, cookie_authorization, identity::VerifiedSubject,
+    identity_lifetime, persistence::*, session_routes, AuthMode, AuthState,
 };
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use layer2_core::resource_access::{CallerContext, CredentialSource};
@@ -59,15 +59,14 @@ impl BrowserRelayProof {
     ) -> Result<(), StatusCode> {
         valid(context)?;
         let subject = &context.caller.subject;
-        let expiry = login_expiry(auth, &self.login, subject).await?;
-        // The final resource permission read can overlap a credential change
-        // committed by another replica while this browser login is still valid.
-        subject_custody(auth, subject, &self.key)
+        let (login, state) = auth
+            .store
+            .browser_session(&self.login)
             .await
-            .inspect_err(|status| {
-                tracing::debug!(%status, "Control receipt credential recheck refused");
-            })?;
-        if expiry.min(self.key.expires_at) <= SystemTime::now()
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .ok_or(StatusCode::UNAUTHORIZED)?;
+        if !live_login_matches(&login, &self.login, subject)
+            || !state.is_some_and(|current| subject_matches(&current, subject, &self.key))
             || !identity_lifetime::current(auth, &self.verification)
         {
             return Err(StatusCode::UNAUTHORIZED);
@@ -285,16 +284,21 @@ async fn subject_custody(
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         .ok_or(StatusCode::UNAUTHORIZED)?;
-    if &state.subject != subject
-        || !state
-            .usable_tokens(SystemTime::now())
-            .is_some_and(|tokens| {
-                &cookie_authorization::VerificationKey::new(&state, tokens) == key
-            })
-    {
+    if !subject_matches(&state, subject, key) {
         return Err(StatusCode::UNAUTHORIZED);
     }
     Ok(state)
+}
+
+fn subject_matches(
+    state: &SubjectAuthState,
+    subject: &layer2_core::SubjectId,
+    key: &cookie_authorization::VerificationKey,
+) -> bool {
+    &state.subject == subject
+        && state
+            .usable_tokens(SystemTime::now())
+            .is_some_and(|tokens| &cookie_authorization::VerificationKey::new(state, tokens) == key)
 }
 
 #[cfg(any(test, feature = "test-support"))]

@@ -23,6 +23,7 @@ export function IdentityError({
   readonly state: Extract<AuthState, { status: 'error' }>;
 }) {
   const { retry, signOut } = useAuth();
+  const identityUnavailable = state.reason === 'identity_unavailable';
   if (state.reason === 'sign_out_failed') {
     return (
       <main className="app-error" role="alert">
@@ -37,7 +38,7 @@ export function IdentityError({
   return (
     <main className="app-error" role="alert">
       <h1 className="app-error__title">
-        {state.reason === 'identity_unavailable'
+        {identityUnavailable
           ? 'The identity service is temporarily unavailable'
           : 'CMA could not verify your sign-in'}
       </h1>
@@ -49,7 +50,7 @@ export function IdentityError({
       <Button variant="primary" onClick={retry}>
         Retry now
       </Button>
-      <p className="app-error__what">{state.message}</p>
+      {identityUnavailable ? null : <p className="app-error__what">{state.message}</p>}
     </main>
   );
 }

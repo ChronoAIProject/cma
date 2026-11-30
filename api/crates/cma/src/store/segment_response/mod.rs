@@ -2,6 +2,7 @@
 use std::sync::Arc;
 
 use layer2_core::sandbox::{
+    agent_io::CommandOutputBinding,
     store::{
         indexed::AgentOutputReader, AgentResponseCapture, AgentResponseLogStore,
         AgentResponseLogWindow, SandboxStoreError,
@@ -54,7 +55,7 @@ impl AgentResponseLogStore for MongoSandboxStore {
         agent: &Agent,
         turn: Option<u64>,
     ) -> Result<Option<Box<dyn AgentOutputReader + '_>>, SandboxStoreError> {
-        Ok(indexed::open(self, agent, turn, false)
+        Ok(indexed::open(self, agent, turn, false, None)
             .await?
             .map(|capture| capture.source))
     }
@@ -65,7 +66,39 @@ impl AgentResponseLogStore for MongoSandboxStore {
         turn: Option<u64>,
     ) -> Result<Option<AgentResponseCapture<Box<dyn AgentOutputReader + '_>>>, SandboxStoreError>
     {
-        indexed::open(self, agent, turn, true).await
+        indexed::open(self, agent, turn, true, None).await
+    }
+
+    async fn agent_bound_output_capture(
+        &self,
+        agent: &Agent,
+        binding: &CommandOutputBinding,
+        allow_advance: bool,
+    ) -> Result<Option<AgentResponseCapture<Box<dyn AgentOutputReader + '_>>>, SandboxStoreError>
+    {
+        indexed::open(
+            self,
+            agent,
+            Some(binding.turn_sequence),
+            allow_advance,
+            Some(binding),
+        )
+        .await
+    }
+
+    async fn agent_bound_response_window(
+        &self,
+        agent: &Agent,
+        binding: &CommandOutputBinding,
+        allow_advance: bool,
+    ) -> Result<AgentResponseCapture<Option<AgentResponseLogWindow>>, SandboxStoreError> {
+        self.response_window(
+            agent,
+            Some(binding.turn_sequence),
+            allow_advance,
+            Some(binding),
+        )
+        .await
     }
 
     async fn agent_response_log_suffix(
@@ -92,7 +125,7 @@ impl AgentResponseLogStore for MongoSandboxStore {
         turn_sequence: Option<u64>,
     ) -> Result<Option<AgentResponseLogWindow>, SandboxStoreError> {
         Ok(self
-            .response_window(agent, turn_sequence, false)
+            .response_window(agent, turn_sequence, false, None)
             .await?
             .source)
     }
@@ -102,7 +135,7 @@ impl AgentResponseLogStore for MongoSandboxStore {
         agent: &Agent,
         turn_sequence: Option<u64>,
     ) -> Result<AgentResponseCapture<Option<AgentResponseLogWindow>>, SandboxStoreError> {
-        self.response_window(agent, turn_sequence, true).await
+        self.response_window(agent, turn_sequence, true, None).await
     }
 }
 
@@ -112,6 +145,7 @@ impl MongoSandboxStore {
         agent: &Agent,
         turn_sequence: Option<u64>,
         allow_advance: bool,
+        binding: Option<&CommandOutputBinding>,
     ) -> Result<AgentResponseCapture<Option<AgentResponseLogWindow>>, SandboxStoreError> {
         if !self.bounded_response_reads {
             return Ok(AgentResponseCapture::exact(None));
@@ -124,6 +158,20 @@ impl MongoSandboxStore {
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
         let (head, captured) = read_response_head(self, &agent.id, &mut session).await?;
+        if let Some(binding) = binding {
+            if binding.agent_id != agent.id
+                || captured.id != agent.id
+                || captured.created_at != agent.created_at
+                || captured.owner != agent.owner
+                || captured.workspace_id != agent.workspace_id
+                || captured.sandbox_id != agent.sandbox_id
+                || captured.worktree_id != agent.worktree_id
+                || captured.creation_worktree_id() != agent.creation_worktree_id()
+            {
+                return Err(SandboxStoreError::CommandOutputMismatch);
+            }
+            super::agent_log_store::verify_command_at(self, binding, &head, &mut session).await?;
+        }
         let advanced = advance::check_legacy(
             self,
             agent,

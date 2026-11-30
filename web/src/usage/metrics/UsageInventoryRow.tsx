@@ -17,7 +17,7 @@ export function UsageInventoryRow({
   readonly row: UsageMetricRow;
   readonly admin: boolean;
   readonly measured: boolean;
-  readonly onDetail: (row: UsageMetricRow) => void;
+  readonly onDetail: (row: UsageMetricRow, trigger?: HTMLElement | null) => void;
   readonly actions?: (row: UsageMetricRow) => ReactNode;
 }) {
   const [metadataOpen, setMetadataOpen] = useState(false);
@@ -29,7 +29,8 @@ export function UsageInventoryRow({
             size="sm"
             placement="usage-inventory-name__button"
             title={row.name || 'Unnamed Sandbox'}
-            onClick={() => onDetail(row)}
+            data-usage-sandbox-trigger={row.sandbox_id}
+            onClick={(event) => onDetail(row, event.currentTarget)}
           >
             {row.name || 'Unnamed Sandbox'}
           </Button>
@@ -66,7 +67,7 @@ export function UsageInventoryRow({
             )}
           </details>
         </div>
-        <AllocationCoverageStatus value={row.allocated_period} />
+        <AllocationCoverageStatus value={row.allocated_period} scope="sandbox" />
         {actions && <div className="usage-metric-actions">{actions(row)}</div>}
       </TableCell>
       {(['cpu', 'memory', 'disk'] as const).map((metric) => (

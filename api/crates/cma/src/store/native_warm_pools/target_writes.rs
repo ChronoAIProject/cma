@@ -253,3 +253,28 @@ async fn claim_inspected(
         }
     }
 }
+
+impl MongoNativeWarmPools {
+    pub(super) async fn bind_target(
+        &self,
+        target: &PoolTarget,
+        binding: &NativePoolBinding,
+    ) -> Result<(), WarmPoolError> {
+        if binding.spec != target.plan.spec
+            || binding.pod_policy != target.plan.pod_policy
+            || binding.config_sha256 != target.plan.config_sha256
+        {
+            return Err(WarmPoolError::Conflict);
+        }
+        let mut filter = super::fence(target);
+        filter.insert("binding", mongodb::bson::Bson::Null);
+        let value =
+            mongodb::bson::serialize_to_bson(binding).map_err(|_| WarmPoolError::Unavailable)?;
+        self.check_fenced_write(
+            self.targets
+                .update_one(filter, doc! {"$set":{"binding":value}})
+                .await,
+        )
+        .await
+    }
+}

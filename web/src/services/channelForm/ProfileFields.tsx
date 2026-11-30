@@ -1,6 +1,7 @@
 import { AdvancedFields } from './AdvancedFields';
 import { Button } from '../../ui/Button';
 import { Choice, NumberField, Section, StringList, TextField } from './Fields';
+import { maxMcpServerUrlBytes, mcpServerUrlError } from './mcpServerUrl';
 import { object, optional, records, strings, type Fields } from './model';
 import { ValueBuilder } from './ValueBuilder';
 export function ProviderFields({
@@ -292,6 +293,9 @@ export function ProfileFields({
                   label={`Server ${index + 1} URL`}
                   value={server.url}
                   onChange={(url) => update({ ...server, url })}
+                  type="url"
+                  maxLength={maxMcpServerUrlBytes}
+                  validationMessage={mcpServerUrlError(server.url)}
                   required
                 />
                 <Choice

@@ -6,8 +6,8 @@ use kube::{
 use serde_json::json;
 
 use super::{
-    api_error, management, model, rejected, AgentSandboxPools, NativePoolBinding,
-    NativePoolConfiguration, NativePoolRetirement, Result,
+    api_error, management, model, rejected, AgentSandboxPools, ColdPoolMutationGuard,
+    NativePoolBinding, NativePoolConfiguration, NativePoolRetirement, Result,
 };
 use crate::HomeVolumeAttachment;
 
@@ -74,14 +74,17 @@ impl AgentSandboxPools {
         binding: &NativePoolBinding,
         retained_homes: &[HomeVolumeAttachment],
     ) -> Result<NativePoolRetirement> {
-        self.retire_definitions(binding, retained_homes, |_, pool| retirement_target(pool))
-            .await
+        self.retire_definitions(binding, retained_homes, None, |_, pool| {
+            retirement_target(pool)
+        })
+        .await
     }
 
     pub(super) async fn retire_definitions(
         &self,
         binding: &NativePoolBinding,
         retained_homes: &[HomeVolumeAttachment],
+        guard: Option<&dyn ColdPoolMutationGuard>,
         check_pool: fn(&NativePoolBinding, &DynamicObject) -> Result<bool>,
     ) -> Result<NativePoolRetirement> {
         let (_, pool) = self.retirement_definitions(binding).await?;
@@ -108,7 +111,7 @@ impl AgentSandboxPools {
         let (_, pool) = self.retirement_definitions(binding).await?;
         self.prove_retirement_homes(binding, retained_homes).await?;
         if let Some(pool) = pool {
-            if !check_pool(binding, &pool)? {
+            if !check_pool(binding, &pool)? || !mutation_allowed(guard, binding).await? {
                 return Ok(NativePoolRetirement::PendingDrain);
             }
             if !delete_definition(&self.pools, &pool).await? {
@@ -125,6 +128,9 @@ impl AgentSandboxPools {
         }
         self.prove_retirement_homes(binding, retained_homes).await?;
         if let Some(template) = template {
+            if !mutation_allowed(guard, binding).await? {
+                return Ok(NativePoolRetirement::PendingDrain);
+            }
             if !delete_definition(&self.templates, &template).await? {
                 return Ok(NativePoolRetirement::PendingDeletion);
             }
@@ -276,6 +282,16 @@ fn verify_definition(actual: &DynamicObject, desired: &DynamicObject, uid: &str)
         return Err(rejected("native retirement definition UID changed"));
     }
     Ok(())
+}
+
+async fn mutation_allowed(
+    guard: Option<&dyn ColdPoolMutationGuard>,
+    binding: &NativePoolBinding,
+) -> Result<bool> {
+    match guard {
+        Some(guard) => guard.allows(binding).await,
+        None => Ok(true),
+    }
 }
 
 async fn delete_definition(api: &Api<DynamicObject>, original: &DynamicObject) -> Result<bool> {

@@ -376,6 +376,7 @@ async fn retirement_scan_skips_retired_released_sandboxes_and_retries_timed_out_
     );
 
     super::scan_filter_tests::assert_settlement_evidence_filters(&db, &store, &old, &image).await;
+    super::superseded_home_tests::assert_retired_superseded_home_filter(&db, &store, &image).await;
 
     // A never-activated retired candidate is NOT historical and can be prepared again.
     let mut timed_out = old.clone();
