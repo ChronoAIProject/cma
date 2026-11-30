@@ -38,6 +38,7 @@ export function registerChannelPartitionRecoveryCases() {
           activityPage(consumers),
         );
         const calls: string[] = [];
+        let refuseReset = true;
         await page.route('**/api/event-gateway/v1/channels/channel-local/partition?*', (route) => {
           calls.push(route.request().method());
           expect(new URL(route.request().url()).searchParams.get('partition_key')).toBe('demo');
@@ -66,6 +67,12 @@ export function registerChannelPartitionRecoveryCases() {
               expected_version: 3,
               expected_agent_id: 'example-deleted-agent',
             });
+            if (refuseReset) {
+              return route.fulfill({
+                status: 409,
+                json: { code: 'conflict', detail: 'partition_reset_cleanup_pending' },
+              });
+            }
             return route.fulfill({
               json: {
                 consumer_id: 'default',
@@ -91,14 +98,15 @@ export function registerChannelPartitionRecoveryCases() {
           await expect(page.locator('body')).toHaveAttribute('data-ds-dark-theme');
         else await expect(page.locator('body')).not.toHaveAttribute('data-ds-dark-theme');
         const reason = view.getByRole('region', { name: 'Response and delivery for CMA Agent' });
-        await reason.getByRole('button', { name: 'Inspect partition' }).press('Enter');
+        const openRecovery = reason.getByRole('button', { name: 'Inspect partition' });
+        await openRecovery.press('Enter');
         await expect(view.getByText('Partition recovery', { exact: true })).toBeFocused();
         await expect(view.getByRole('button', { name: 'Reset deleted partition' })).toHaveCount(0);
         await view.getByRole('textbox', { name: 'Exact partition key' }).fill('demo');
-        await view
+        const inspect = view
           .locator('.channel-partition-recovery')
-          .getByRole('button', { name: 'Inspect partition' })
-          .press('Enter');
+          .getByRole('button', { name: 'Inspect partition' });
+        await inspect.press('Enter');
         await expect(view.getByText(/mapped Agent is deleted/)).toBeVisible();
         expect(calls).toEqual(['GET']);
         const reset = view.getByRole('button', { name: 'Reset deleted partition' });
@@ -112,8 +120,22 @@ export function registerChannelPartitionRecoveryCases() {
           animations: 'disabled',
         });
         await reset.press('Enter');
+        await expect(view.getByText(/cleanup is still in progress/)).toBeVisible();
+        await expect(reset).toHaveCount(0);
+        await expect(inspect).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(openRecovery).toBeFocused();
+
+        refuseReset = false;
+        await inspect.press('Enter');
+        await expect(view.getByText(/mapped Agent is deleted/)).toBeVisible();
+        await reset.press('Enter');
         await expect(view.getByText(/successor Agent is reserved/)).toBeVisible();
-        expect(calls).toEqual(['GET', 'POST']);
+        await expect(reset).toHaveCount(0);
+        await expect(inspect).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(openRecovery).toBeFocused();
+        expect(calls).toEqual(['GET', 'POST', 'GET', 'POST']);
         expect(state.writes).toEqual([]);
         expect(boundary.unexpected).toEqual([]);
         expect(browserErrors).toEqual([]);

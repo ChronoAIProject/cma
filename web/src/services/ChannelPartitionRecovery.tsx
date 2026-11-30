@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Picker } from '../ui/Picker';
@@ -39,6 +39,8 @@ export function ChannelPartitionRecovery({
   const id = useId();
   const details = useRef<HTMLDetailsElement>(null);
   const summary = useRef<HTMLElement>(null);
+  const inspectButton = useRef<HTMLButtonElement>(null);
+  const resetFocusOrigin = useRef<HTMLButtonElement | null>(null);
   const storageKey = `cma.eg.partition-reset:v1:${JSON.stringify([session.subject, channel.record_id, channel.channel_id])}`;
   const [saved] = useState(() => {
     try {
@@ -78,6 +80,21 @@ export function ChannelPartitionRecovery({
     }
   }, [requested, active]);
 
+  useLayoutEffect(() => {
+    const origin = resetFocusOrigin.current;
+    if (busy || !message || !origin) return;
+    resetFocusOrigin.current = null;
+
+    // Disabling or removing the reset button can drop focus to the document.
+    // Leave focus alone if the owner has already moved to another control.
+    const focused = document.activeElement;
+    if (active && details.current?.open && (focused === origin || focused === document.body)) {
+      const inspect = inspectButton.current;
+      if (inspect && !inspect.disabled) inspect.focus();
+      else summary.current?.focus();
+    }
+  }, [active, busy, message]);
+
   function edit(next: typeof target) {
     setTarget(next);
     setInspection(undefined);
@@ -111,8 +128,9 @@ export function ChannelPartitionRecovery({
     }
   }
 
-  async function reset() {
+  async function reset(trigger: HTMLButtonElement) {
     if (!canReset() || saved.unavailable || running.current || (!retained && !canConfirm)) return;
+    resetFocusOrigin.current = document.activeElement === trigger ? trigger : null;
     running.current = true;
     setBusy(true);
     setMessage(undefined);
@@ -221,6 +239,7 @@ export function ChannelPartitionRecovery({
         </div>
         <div>
           <Button
+            ref={inspectButton}
             disabled={busy || !consumer || !validPartitionKey(target.key)}
             onClick={() => void inspect()}
           >
@@ -280,7 +299,7 @@ export function ChannelPartitionRecovery({
             <Button
               variant={retained ? 'outline' : 'danger'}
               disabled={busy}
-              onClick={() => void reset()}
+              onClick={(event) => void reset(event.currentTarget)}
             >
               {retained ? 'Retry original reset' : 'Reset deleted partition'}
             </Button>
