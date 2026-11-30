@@ -23,6 +23,9 @@ use super::instances_openapi_shapes::{
 use super::instances_problem::HierarchyProblem;
 use super::BodyProblem;
 
+#[cfg(test)]
+mod removal_tests;
+
 pub(super) fn routes() -> Router<HierarchyState> {
     Router::new()
         .route("/api/v1/sandboxes/{id}/workspaces", post(create).get(list))
