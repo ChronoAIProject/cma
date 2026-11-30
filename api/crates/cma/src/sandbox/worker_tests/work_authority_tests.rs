@@ -62,6 +62,8 @@ mod b1_mongo_contracts {
             );
             fixture.drop_database().await;
         }
+        super::super::lifecycle_failure_clock_tests::assert_standalone_retry_after_lease_expiry()
+            .await;
     }
 
     #[tokio::test]
