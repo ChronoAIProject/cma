@@ -58,6 +58,54 @@ impl DeterministicKeyTree {
         self.effect_key("supervisor", action)
     }
 
+    /// Identify funding for an admitted runtime generation. The adapter keeps
+    /// any already persisted external operation identifier when replaying it.
+    pub fn funding_operation_key(&self, runtime_generation: u64) -> DerivedOpKey {
+        DerivedOpKey::from_parts(&[
+            &self.resource_id,
+            &self.op_id,
+            &self.op_fence.to_string(),
+            "funding",
+            "operation",
+            &runtime_generation.to_string(),
+        ])
+    }
+
+    /// Identify one reservation window within that funding operation. Persist
+    /// the slot before dispatch and reuse the resulting identity on release.
+    pub fn funding_reservation_key(
+        &self,
+        runtime_generation: u64,
+        window_slot: u64,
+    ) -> DerivedOpKey {
+        let operation = self.funding_operation_key(runtime_generation);
+        DerivedOpKey::from_parts(&[
+            "funding",
+            "reservation",
+            operation.as_str(),
+            &window_slot.to_string(),
+        ])
+    }
+
+    /// Identify a provider mutation by its immutable target and persisted
+    /// dispatch sequence. Retrying the same dispatch reuses the sequence.
+    pub fn provider_mutation_key(
+        &self,
+        action: &str,
+        target: &str,
+        dispatch_sequence: u64,
+    ) -> DerivedOpKey {
+        DerivedOpKey::from_parts(&[
+            &self.resource_id,
+            &self.op_id,
+            &self.op_fence.to_string(),
+            "provider",
+            action,
+            target,
+            &dispatch_sequence.to_string(),
+        ])
+    }
+
     /// Deduplicate each kind of compensation for a resource generation.
     pub fn compensation_debt_key(&self, kind: CompensationDebtKind) -> String {
         sha256_hex(
@@ -69,6 +117,25 @@ impl DeterministicKeyTree {
             )
             .as_bytes(),
         )
+    }
+
+    /// Derive an external compensation key from the admitted operation and an
+    /// immutable target identity. Claim renewal and takeover leave it unchanged.
+    pub fn compensation_effect_key(
+        &self,
+        kind: CompensationDebtKind,
+        action: &str,
+        target: &str,
+    ) -> DerivedOpKey {
+        DerivedOpKey::from_parts(&[
+            &self.resource_id,
+            &self.op_id,
+            &self.op_fence.to_string(),
+            "compensation",
+            kind.as_str(),
+            action,
+            target,
+        ])
     }
 
     fn effect_key(&self, target: &str, action: &str) -> DerivedOpKey {
