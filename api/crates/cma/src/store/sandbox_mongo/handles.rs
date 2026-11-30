@@ -34,6 +34,7 @@ impl MongoSandboxStore {
             runtime_migration_enabled: false,
             renewable_work: false,
             workspace_authority_retry: false,
+            workspace_renewal_fence_reuse: false,
             segment_adoption_enabled: false,
             bounded_approval_reads: false,
             runtime_loss_bounded_proof_enabled: false,
@@ -141,6 +142,7 @@ impl MongoSandboxStore {
             sandbox_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),
             access_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),
             agent_admitted: std::sync::Arc::new(tokio::sync::Notify::new()),
+            agent_command_admitted: None,
             agent_parent_ready: std::sync::Arc::new(tokio::sync::Notify::new()),
             agent_turn_terminal: tokio::sync::broadcast::channel(128).0,
         }

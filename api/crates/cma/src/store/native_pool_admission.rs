@@ -1,7 +1,8 @@
 //! The allocation writer and collector serialize on one configuration document.
 use layer3_adapter::{
     agent_sandbox::{
-        NativePoolAdmissionFence, NativePoolAllocation, NativePoolAuditRequest, NativePoolBinding,
+        NativePoolAdmissionFence, NativePoolAllocation, NativePoolAuditMode,
+        NativePoolAuditRequest, NativePoolBinding,
     },
     AdapterError, HomeVolumeScope,
 };
@@ -15,19 +16,19 @@ mod dispatch_audit;
 
 use super::{
     commit_transaction, durability::majority_collection, schema::DOCUMENT_SCHEMA_VERSION,
-    settings::SETTINGS, start_transaction, transaction_terminal::GuardedTerminal as _,
-    CommitOutcome,
+    settings::SETTINGS, transaction_terminal::GuardedTerminal as _, CommitOutcome,
 };
 
 const KIND: &str = "native_pool_admission";
 mod allocation_retry;
+mod session;
 
 pub(crate) struct MongoNativePoolAdmission {
     rows: Collection<Document>,
     database: Database,
     scope: HomeVolumeScope,
     deployment: String,
-    audit_principal: Option<String>,
+    audit_recording: Option<dispatch_audit::Recording>,
 }
 
 struct Intent {
@@ -87,7 +88,7 @@ impl MongoNativePoolAdmission {
             database: database.clone(),
             scope,
             deployment: deployment.into(),
-            audit_principal: None,
+            audit_recording: None,
         })
     }
 
@@ -121,19 +122,6 @@ impl MongoNativePoolAdmission {
             gate,
             prefix: format!("{KIND}:dispatch:{identity}"),
         })
-    }
-
-    pub(super) async fn session(&self) -> layer3_adapter::Result<ClientSession> {
-        let mut session = self
-            .database
-            .client()
-            .start_session()
-            .await
-            .map_err(|_| unavailable())?;
-        start_transaction(&mut session)
-            .await
-            .map_err(|_| unavailable())?;
-        Ok(session)
     }
 
     /// The target row itself holds retirement once this transaction commits.
@@ -292,8 +280,10 @@ impl MongoNativePoolAdmission {
 
 #[async_trait::async_trait]
 impl NativePoolAdmissionFence for MongoNativePoolAdmission {
-    fn records_dispatch_audit(&self) -> bool {
-        self.audit_principal.is_some()
+    fn dispatch_audit_mode(&self) -> Option<NativePoolAuditMode> {
+        self.audit_recording
+            .as_ref()
+            .map(|recording| recording.mode)
     }
 
     async fn append_dispatch_audit(

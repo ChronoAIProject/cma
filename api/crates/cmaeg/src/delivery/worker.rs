@@ -3,7 +3,7 @@ use super::{
     gate::{SendGate, Ungated},
     intents::{DeliveryCommand, DeliveryOutcome, ReplySource},
     send::{unsupported, SendContext, Sender},
-    step::{finish, outcome_event, reply, timer_step},
+    step::{finish, next_timer_at, outcome_event, reply, timer_step},
 };
 use crate::{
     turns::{observer::DeliveryStep, outcomes::TurnOutcome, TurnTracker},
@@ -22,9 +22,12 @@ pub(super) async fn run(
 ) {
     // Each event/consumer belongs to one worker; the fixed state cap includes every consumer.
     let mut events = HashMap::<EventKey, EventState>::new();
-    let mut tick = tokio::time::interval(Duration::from_millis(50));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
+        let wake_at = if commands.is_closed() {
+            None
+        } else {
+            next_wake_at(&events, &config)
+        };
         tokio::select! {
             biased;
             command = commands.recv() => {
@@ -32,7 +35,11 @@ pub(super) async fn run(
                 let trace = command.trace();
                 handle(command, &mut events, &sender, &config, &tracker).instrument(trace).await;
             }
-            _ = tick.tick(), if !commands.is_closed() => {
+            _ = async {
+                if let Some(deadline) = wake_at {
+                    tokio::time::sleep_until(deadline).await;
+                }
+            }, if wake_at.is_some() => {
                 expire(&mut events);
                 timers(&mut events, &sender, &config).await;
             }
@@ -365,6 +372,25 @@ fn reserve(events: &mut HashMap<EventKey, EventState>, id: &EventKey) -> bool {
     }
     events.contains_key(id) || events.len() < MAX_EVENTS
 }
+fn next_wake_at(
+    events: &HashMap<EventKey, EventState>,
+    config: &DeliveryConfig,
+) -> Option<Instant> {
+    events
+        .values()
+        .filter_map(|state| {
+            let expiry = state
+                .terminal_at
+                .or(state.accepted_deadline)
+                .and_then(|at| at.checked_add(EVENT_RETENTION));
+            let timer = next_timer_at(state, config);
+            match (expiry, timer) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            }
+        })
+        .min()
+}
 fn expire(events: &mut HashMap<EventKey, EventState>) {
     let now = Instant::now();
     events.retain(|_, state| {
@@ -387,3 +413,7 @@ async fn timers(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "worker_tests.rs"]
+mod tests;

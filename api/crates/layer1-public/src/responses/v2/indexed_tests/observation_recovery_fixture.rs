@@ -320,6 +320,7 @@ pub(super) struct ControllableFacts {
     pub(super) moved: AtomicBool,
     pub(super) fail_fresh: AtomicBool,
     pub(super) fail_commands: AtomicBool,
+    pub(super) read_queued_once: AtomicBool,
     pub(super) revoke_on_output_generation: Mutex<Option<Arc<AgentObservationAuthority>>>,
 }
 
@@ -331,20 +332,34 @@ impl AgentObservationStore for ControllableFacts {
     async fn commands(
         &self,
         ids: &[layer2_core::ids::AgentResponseId],
-    ) -> Result<Vec<Result<AdmittedAgentCommand, AgentReadError>>, AgentReadError> {
+    ) -> Result<
+        Vec<Result<layer2_core::sandbox::agent_observation::ObservedCommand, AgentReadError>>,
+        AgentReadError,
+    > {
         if self.fail_commands.load(Ordering::SeqCst) {
             return Err(AgentReadError::Unavailable(
                 "read observation: command batcher failed".into(),
             ));
         }
+        let commands = if self.read_queued_once.swap(false, Ordering::SeqCst) {
+            self.store.as_ref() as &dyn AgentCommandStore
+        } else {
+            self.commands.as_ref()
+        };
         let mut rows = Vec::new();
         for id in ids {
             rows.push(
-                self.commands
+                commands
                     .get_response_command(id)
                     .await
                     .map_err(|_| AgentReadError::Unavailable("command store failed".into()))
-                    .and_then(|r| r.ok_or(AgentReadError::NotFound)),
+                    .and_then(|r| r.ok_or(AgentReadError::NotFound))
+                    .map(
+                        |record| layer2_core::sandbox::agent_observation::ObservedCommand {
+                            record,
+                            review_required: false,
+                        },
+                    ),
             );
         }
         Ok(rows)
@@ -439,6 +454,7 @@ pub(super) async fn setup_live(
         moved: AtomicBool::new(false),
         fail_fresh: AtomicBool::new(false),
         fail_commands: AtomicBool::new(false),
+        read_queued_once: AtomicBool::new(false),
         revoke_on_output_generation: Mutex::new(None),
     });
     let observer = AgentObservationService::new(base_reads.clone(), facts.clone());

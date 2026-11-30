@@ -180,6 +180,7 @@ impl AgentReadService {
         authorization: &AgentEventStreamAuthorization,
         turn: u64,
         operation_key: [u8; 32],
+        opening: bool,
         binding: Option<&CommandOutputBinding>,
         operation: F,
     ) -> Result<AgentResponseObservation<T>, AgentResponseObservationError>
@@ -192,7 +193,10 @@ impl AgentReadService {
         self.read_response_capture(
             authorization,
             turn,
-            indexed::OutputCapture::Live(operation_key),
+            indexed::OutputCapture::Live {
+                key: operation_key,
+                opening,
+            },
             binding,
             operation,
         )
@@ -241,7 +245,7 @@ impl AgentReadService {
                                 agent,
                                 binding,
                                 personal,
-                                matches!(capture, indexed::OutputCapture::Live(_)),
+                                capture.allows_advance(),
                             )
                             .await?;
                         return Ok(AgentResponseObservation::Legacy(snapshot));
@@ -251,7 +255,7 @@ impl AgentReadService {
                             &agent,
                             Some(turn),
                             personal,
-                            matches!(capture, indexed::OutputCapture::Live(_)),
+                            capture.allows_advance(),
                         )
                         .await?
                     {
@@ -312,7 +316,7 @@ impl AgentReadService {
         };
         let flight = match &self.observation {
             Some(service) => service
-                .output_flight(agent, turn_sequence)
+                .output_flight(agent, turn_sequence, false)
                 .await
                 .map_err(log_store_error)?,
             None => None,

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::dispatch_audit::{DispatchAudit, NativePoolAuditRequest};
+use super::dispatch_audit::{DispatchAudit, NativePoolAuditMode, NativePoolAuditRequest};
 use super::{AgentSandboxPools, NativePoolBinding, Result};
 
 /// Identity shared by pool selection and the eventual durable Claim request.
@@ -14,8 +14,8 @@ pub struct NativePoolAllocation<'a> {
 /// uncertain dispatch retains its record until its outcome is reconciled.
 #[async_trait::async_trait]
 pub trait NativePoolAdmissionFence: Send + Sync {
-    fn records_dispatch_audit(&self) -> bool {
-        false
+    fn dispatch_audit_mode(&self) -> Option<NativePoolAuditMode> {
+        None
     }
     async fn append_dispatch_audit(
         &self,
@@ -82,9 +82,12 @@ impl AgentSandboxPools {
         let audit = self
             .admission
             .as_ref()
-            .filter(|admission| admission.records_dispatch_audit())
             .zip(permit)
-            .map(|(admission, permit)| DispatchAudit::new(admission.clone(), permit));
+            .and_then(|(admission, permit)| {
+                admission
+                    .dispatch_audit_mode()
+                    .map(|mode| DispatchAudit::new(admission.clone(), permit, mode))
+            });
         DispatchOutcome {
             audit,
             ..DispatchOutcome::default()

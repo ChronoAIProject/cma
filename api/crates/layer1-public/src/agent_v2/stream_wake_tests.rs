@@ -1,10 +1,8 @@
 use super::*;
 use layer2_core::sandbox::store::AgentLogStore;
+use probe::Probe;
 use std::sync::atomic::Ordering;
 use tokio::time::Instant;
-#[path = "stream_wake_probe.rs"]
-mod probe;
-use probe::Probe;
 
 async fn prepared(enabled: bool) -> (Following, Fixture, Arc<Probe>) {
     let (mut open, f) = following().await;

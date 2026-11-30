@@ -77,6 +77,23 @@ impl From<super::agent_conversation_store::ApplyError> for ApplyError {
     }
 }
 
+impl MongoSandboxStore {
+    pub(super) fn notify_agent_command_admitted(&self) {
+        if let Some(wake) = &self.agent_command_admitted {
+            wake.notify_one();
+        }
+    }
+}
+
+pub(super) fn command_requires_review(
+    command: &AdmittedAgentCommand,
+    row: &mongodb::bson::Document,
+) -> bool {
+    !command.status.is_terminal()
+        && command.work.dispatch.is_some()
+        && reconcile_park::requires_review(row)
+}
+
 #[async_trait::async_trait]
 impl AgentCommandStore for MongoSandboxStore {
     async fn reserve_interrupting_message(
@@ -87,6 +104,12 @@ impl AgentCommandStore for MongoSandboxStore {
         let mut observation =
             crate::telemetry::work::Admission::new("reserve_interrupting_message");
         let result = interrupting_message::run(self, request).await;
+        if result
+            .as_ref()
+            .is_ok_and(|accepted| !accepted.message.status.is_terminal())
+        {
+            self.notify_agent_command_admitted();
+        }
         observation.result(&result);
         result
     }
@@ -146,6 +169,12 @@ impl AgentCommandStore for MongoSandboxStore {
                 .ok_or(CommandLedgerError::Corrupt)
         }
         .await;
+        if result
+            .as_ref()
+            .is_ok_and(|accepted| !accepted.record.status.is_terminal())
+        {
+            self.notify_agent_command_admitted();
+        }
         observation.result(&result);
         result
     }
@@ -325,6 +354,9 @@ impl AgentCommandStore for MongoSandboxStore {
         }
         .await;
         observation.reservation(&result);
+        if matches!(&result, Ok(CommandReservationResult::Created(_))) {
+            self.notify_agent_command_admitted();
+        }
         result
     }
 
@@ -353,9 +385,7 @@ impl AgentCommandStore for MongoSandboxStore {
         row.as_ref()
             .map(|row| {
                 let command = records::read(row)?;
-                let needs_review = !command.status.is_terminal()
-                    && command.work.dispatch.is_some()
-                    && reconcile_park::requires_review(row);
+                let needs_review = command_requires_review(&command, row);
                 Ok((command, needs_review))
             })
             .transpose()

@@ -137,19 +137,25 @@ impl ReportingStore {
     }
 }
 impl Inventory {
+    pub(crate) fn authoritative_sandbox(&self) -> Option<&Sandbox> {
+        self.sandbox
+            .as_ref()
+            .filter(|sandbox| sandbox.owner == self.state.owner)
+    }
+
     pub(crate) fn matches(&self, query: &ReportQuery) -> bool {
         let filters = &query.filters;
+        let status_class = super::lifecycle::ReportStatusClass::from_inventory(self);
         (filters.statuses.is_empty()
             || filters.statuses.iter().any(|s| {
                 serde_json::to_value(s)
                     .ok()
                     .and_then(|s| s.as_str().map(str::to_owned))
                     .as_deref()
-                    == Some(&self.state.status)
+                    .is_some_and(|wanted| status_class.matches_filter(wanted))
             }))
             && filters.runtime_version.as_ref().is_none_or(|v| {
-                self.sandbox
-                    .as_ref()
+                self.authoritative_sandbox()
                     .and_then(|s| {
                         s.runtime
                             .as_ref()

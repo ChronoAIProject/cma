@@ -314,6 +314,34 @@ impl Default for Billing {
         }
     }
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageLifecycleAvailability {
+    Authoritative,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UsageMetricLifecycle {
+    pub availability: UsageLifecycleAvailability,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation_purpose: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parked_runtime_update: Option<bool>,
+}
+impl UsageMetricLifecycle {
+    pub const fn unavailable() -> Self {
+        Self {
+            availability: UsageLifecycleAvailability::Unavailable,
+            status: None,
+            operation_purpose: None,
+            parked_runtime_update: None,
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Row {
@@ -321,6 +349,8 @@ pub struct Row {
     pub name: String,
     pub owner: Owner,
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifecycle: Option<UsageMetricLifecycle>,
     pub runtime_version: Option<String>,
     pub agent_count: u64,
     pub last_activity_at: Option<u64>,
