@@ -12,6 +12,7 @@ import { MetricsNotice } from './MetricsNotice';
 import './UsageInventory.css';
 import { invalidatesUsageReport, type MetricsFailure } from './failure';
 import type { AllocationCoverageEvidence } from './allocationCoverage';
+import { sandboxRowDisambiguators, sandboxRowIdentity } from './sandboxRowIdentity';
 
 export function MetricTable({
   api,
@@ -47,7 +48,7 @@ export function MetricTable({
   readonly onSort: (sort: UsageMetricSort) => void;
   readonly onDetail: (row: UsageMetricRow, trigger?: HTMLElement | null) => void;
   readonly onFailure: (failure: MetricsFailure) => void;
-  readonly actions?: (row: UsageMetricRow) => ReactNode;
+  readonly actions?: (row: UsageMetricRow, identity?: string) => ReactNode;
 }) {
   const pageKey = `${sort}:${order}`;
   const [paging, setPaging] = useState<{ key: string; cursors: readonly (string | undefined)[] }>({
@@ -75,6 +76,7 @@ export function MetricTable({
   const useInitialPage = cursor === undefined && initialPage !== undefined && !reopened;
   const records = useUsageRead(load, active && !useInitialPage, api);
   const page = useInitialPage ? initialPage : records.data;
+  const disambiguators = page ? sandboxRowDisambiguators(page.items) : undefined;
   const rowStale = reportStale || records.revalidating;
   useEffect(() => {
     if (records.error && invalidatesUsageReport(records.error)) onFailure(records.error);
@@ -159,17 +161,22 @@ export function MetricTable({
         loadingLabel="Loading usage page"
         empty={page ? 'No Sandboxes match this selection.' : undefined}
       >
-        {page?.items.map((row) => (
-          <UsageInventoryRow
-            key={row.sandbox_id}
-            row={row}
-            admin={admin}
-            measured={measured}
-            reportStale={rowStale}
-            onDetail={onDetail}
-            actions={actions}
-          />
-        ))}
+        {page?.items.map((row) => {
+          const disambiguator = disambiguators?.get(row.sandbox_id);
+          return (
+            <UsageInventoryRow
+              key={row.sandbox_id}
+              row={row}
+              identity={sandboxRowIdentity(row, disambiguator)}
+              disambiguated={disambiguator !== undefined}
+              admin={admin}
+              measured={measured}
+              reportStale={rowStale}
+              onDetail={onDetail}
+              actions={actions}
+            />
+          );
+        })}
       </Table>
       <div className="usage-metric-actions">
         <span>
