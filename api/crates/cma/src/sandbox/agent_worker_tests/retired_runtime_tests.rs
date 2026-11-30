@@ -7,8 +7,13 @@ use layer2_core::sandbox::{SandboxCheckpointConversation, SandboxCheckpointRef};
 use layer3_adapter::{CheckpointReceipt, ConversationSnapshot, WriterState};
 use sha2::{Digest, Sha256};
 mod public_api;
+mod stopped_worktree;
 
-async fn completed_retirement(harness: &Harness, remove_runtime: bool, released_home: bool) {
+async fn completed_retirement(
+    harness: &Harness<impl FixtureStore>,
+    remove_runtime: bool,
+    released_home: bool,
+) {
     let mut parent = harness
         .store
         .get_sandbox(&harness.workspace.sandbox_id)
