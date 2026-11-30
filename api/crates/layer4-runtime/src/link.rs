@@ -4,10 +4,10 @@ mod desktop_control;
 mod ownership;
 mod runtime_status;
 mod stale_turn;
+mod v4;
 use conversation::conversation;
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path, State};
@@ -23,10 +23,9 @@ use crate::supervisor::{Phase, Supervisor};
 use layer3_adapter::agent_capacity_recovery::CapacityRecoveryRequest;
 
 const CONTROL_BODY_BYTES: usize = 384 * 1024 * 1024;
-const CONTROL_HEARTBEAT: Duration = Duration::from_secs(15);
 
 pub(crate) fn router(supervisor: Arc<Supervisor>) -> Router {
-    Router::new()
+    let router = Router::new()
         .route("/livez", get(liveness))
         .route("/ready", get(readiness))
         .route("/readyz", get(readiness_with_boot))
@@ -72,8 +71,8 @@ pub(crate) fn router(supervisor: Arc<Supervisor>) -> Router {
             "/runtime/desktop/ownership/revoke",
             post(desktop_control::revoke).layer(DefaultBodyLimit::max(8192)),
         )
-        .route("/runtime/agents/{agent_id}/history", get(history))
-        .with_state(supervisor)
+        .route("/runtime/agents/{agent_id}/history", get(history));
+    v4::routes(router).with_state(supervisor)
 }
 
 async fn liveness() -> &'static str {
@@ -168,6 +167,24 @@ async fn control(
             false,
         );
     };
+    if matches!(
+        tag,
+        "prepare_agent_resources_v4"
+            | "restart_agent"
+            | "stop_agent"
+            | "install_skill"
+            | "rotate_credential"
+    ) {
+        return match serde_json::from_value(value) {
+            Ok(request) => v4::control(supervisor, headers, request).await,
+            Err(_) => protocol_failure(
+                StatusCode::BAD_REQUEST,
+                "malformed_frame",
+                "runtime mutation does not match the contract 4 schema",
+                false,
+            ),
+        };
+    }
     let Some(operation) = crate::wire_operation::for_tag(tag) else {
         return protocol_failure(
             StatusCode::BAD_REQUEST,
@@ -193,57 +210,12 @@ async fn control(
         Ok(owner) => owner,
         Err(error) => return runtime_failure(error),
     };
-    if matches!(
-        request,
-        RequestFrame::Checkpoint(_)
-            | RequestFrame::CheckpointForTeardown(_)
-            | RequestFrame::BootstrapRestore(_)
-            | RequestFrame::Restore(_)
-            | RequestFrame::ReconcileWorkspaceRemoval(_)
-    ) {
-        let result =
-            tokio::spawn(async move { ownership::dispatch(&supervisor, request, owner).await });
-        return heartbeat_json(result, CONTROL_HEARTBEAT);
-    }
     match ownership::dispatch(&supervisor, request, owner).await {
         layer3_adapter::wire::ResponseFrame::RuntimeStatus(status) => {
             runtime_status::response(&supervisor, &headers, status).await
         }
         response => Json(response).into_response(),
     }
-}
-
-fn heartbeat_json<T: Serialize + Send + 'static>(
-    result: tokio::task::JoinHandle<T>,
-    interval: Duration,
-) -> Response {
-    let mut heartbeat = tokio::time::interval(interval);
-    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    // JSON whitespace keeps proxy read deadlines alive without changing the frame.
-    // Dropping the HTTP body detaches its task, retaining operation and writer guards.
-    let stream = futures_util::stream::try_unfold(Some((result, heartbeat)), |state| async move {
-        let Some((mut result, mut heartbeat)) = state else {
-            return Ok(None);
-        };
-        tokio::select! {
-            biased;
-            value = &mut result => {
-                let value = value.map_err(std::io::Error::other)?;
-                let bytes = serde_json::to_vec(&value).map_err(std::io::Error::other)?;
-                Ok::<_, std::io::Error>(Some((Bytes::from(bytes), None)))
-            }
-            _ = heartbeat.tick() => Ok(Some((Bytes::from_static(b"\n"), Some((result, heartbeat))))),
-        }
-    });
-    let mut response = Response::new(Body::from_stream(stream));
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/json"),
-    );
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
 }
 
 #[derive(Serialize)]
@@ -284,3 +256,7 @@ fn runtime_failure(error: RuntimeError) -> Response {
 #[cfg(test)]
 #[path = "link_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "link/v4_tests.rs"]
+mod v4_tests;
