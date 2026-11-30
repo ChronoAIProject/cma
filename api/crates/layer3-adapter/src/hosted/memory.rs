@@ -435,6 +435,7 @@ impl HostedBackend for InMemoryHostedBackend {
         slot: &AgentSlot,
         authority_fence: u64,
         conversation_id: &str,
+        worktree_path: &str,
         _settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> crate::Result<ConversationChannel> {
@@ -443,6 +444,15 @@ impl HostedBackend for InMemoryHostedBackend {
         let runtime = runtimes
             .get_mut(handle)
             .ok_or_else(|| AdapterError::Unavailable("runtime is absent".into()))?;
+        if !runtime
+            .worktrees
+            .values()
+            .any(|worktree| &worktree.agent_id == slot && worktree.worktree_path == worktree_path)
+        {
+            return Err(AdapterError::Rejected(
+                "attachment worktree differs from the recorded agent worktree".into(),
+            ));
+        }
         let agent = runtime
             .agents
             .get_mut(slot)

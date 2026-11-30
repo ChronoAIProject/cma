@@ -137,7 +137,7 @@ fn launch() -> AgentProcessPlan {
     }
 }
 
-async fn open(
+pub(super) async fn open(
     adapter: &CodexAdapter,
     handle: &RuntimeHandle,
     receiver: &RuntimeIdentity,

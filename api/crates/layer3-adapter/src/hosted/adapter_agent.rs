@@ -239,6 +239,7 @@ pub(super) async fn reconnect_agent(
             &request.options.slot,
             authority_fence,
             conversation_id,
+            &request.options.working_directory,
             settings,
             updates,
         )
