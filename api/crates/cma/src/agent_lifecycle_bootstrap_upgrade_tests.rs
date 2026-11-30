@@ -12,7 +12,7 @@ use layer2_core::sandbox::{
     WorkspaceStatus, WorktreeStatus,
 };
 use layer2_core::StoreError;
-use mongodb::bson::{doc, from_document, spec::BinarySubtype, Binary, Document};
+use mongodb::bson::{deserialize_from_document, doc, spec::BinarySubtype, Binary, Document};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::time::{sleep, timeout, Duration};
@@ -76,7 +76,7 @@ async fn predecessor_opaque_key_recovers_and_replays_with_lookup_off() {
     // Recreate the pre-scope writer's stored fields before reopening the store.
     let input = queued.get_document("input").unwrap();
     let request: AgentLifecycleCreateRequest =
-        from_document(input.get_document("request").unwrap().clone()).unwrap();
+        deserialize_from_document(input.get_document("request").unwrap().clone()).unwrap();
     queued.insert(
         "fingerprint",
         Binary {
