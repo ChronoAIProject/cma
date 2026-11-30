@@ -211,6 +211,13 @@ async fn binding_rest_to_hosted_runtime_recovers_and_cleans_up_actual_resources(
         call(&app, "GET", path, None, StatusCode::OK).await["state"],
         "ready"
     );
+    let provisioned = h.stored(&sandbox_id).await;
+    let initial_authority = provisioned.credential.current.as_ref().unwrap();
+    assert_eq!(initial_authority.generation, 1);
+    assert_eq!(
+        initial_authority.provider_key_id,
+        format!("provided-{}", key.sha256())
+    );
     assert!(h.backend.requests().await.iter().any(|(_,request)|matches!(request,RequestFrame::Credential(frame) if frame.value.expose()==key.expose())));
     let conversation_path = format!("{path}/conversations/conversation_runtime");
     let conversation = call(
@@ -278,10 +285,20 @@ async fn binding_rest_to_hosted_runtime_recovers_and_cleans_up_actual_resources(
     )
     .await;
     assert_eq!(rotation["state"], "provisioning");
+    let admitted = h.stored(&sandbox_id).await;
+    let replacement = admitted.credential.pending.as_ref().unwrap();
+    assert_eq!(admitted.runtime, before.runtime);
+    assert_eq!(admitted.credential.current, before.credential.current);
+    assert_eq!(replacement.generation, before.credential.key_generation + 1);
+    assert_eq!(
+        replacement.provider_key_id,
+        format!("provided-{}", rotated_key.sha256())
+    );
     assert_eq!(
         call(&app, "PUT", path, Some(rotation_body), StatusCode::OK).await,
         rotation
     );
+    assert_eq!(h.stored(&sandbox_id).await, admitted);
     for tick in 70..85 {
         h.worker
             .run_one(&sandbox_id, start + Duration::from_secs(tick))
@@ -296,6 +313,13 @@ async fn binding_rest_to_hosted_runtime_recovers_and_cleans_up_actual_resources(
     assert_eq!(after.status, SandboxStatus::Active);
     assert_eq!(after.runtime, before.runtime);
     assert_eq!(after.credential.key_generation, 2);
+    assert_eq!(after.credential.current.as_ref(), Some(replacement));
+    assert!(after.credential.pending.is_none());
+    assert_eq!(
+        after.credential.effective_reaches(),
+        before.credential.effective_reaches()
+    );
+    assert_eq!(after.owner, before.owner);
     assert_eq!(h.store.get_agent(&agent_id).await.unwrap().unwrap(), agent);
     assert_eq!(
         h.store
