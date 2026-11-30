@@ -30,6 +30,7 @@ pub(crate) fn for_tag(tag: &str) -> Option<WireOperation> {
         "close_agent" => WireOperation::CloseAgent,
         "prove_agent_process_closed" => WireOperation::ProveAgentProcessClosed,
         "fence_agent_restart" => WireOperation::FenceAgentRestart,
+        "close_confirmed_agent_open" => WireOperation::CloseConfirmedAgentOpen,
         "capture_agent" => WireOperation::CaptureAgent,
         "checkpoint" => WireOperation::Checkpoint,
         "checkpoint_for_teardown" => WireOperation::CheckpointForTeardown,

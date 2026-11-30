@@ -6,7 +6,7 @@ use tokio::sync::Notify;
 
 // Faults surround the real checkpoint transaction, leaving recorder retries and
 // uncertain-commit reconciliation on the production path.
-pub(super) struct Store {
+pub(in crate::sandbox::agent_worker_tests) struct Store {
     pub inner: Arc<InMemorySandboxStore>,
     pub cursor: u64,
     pub fault: AtomicU8,
