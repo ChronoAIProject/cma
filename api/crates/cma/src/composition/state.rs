@@ -76,3 +76,33 @@ impl ControlPlaneComposition {
         shutdown.push("outbox", handle);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::ControlPlaneComposition;
+    use crate::shutdown::{signalled, ShutdownCoordinator};
+    use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn outbox_registration_joins_worker_after_shutdown() {
+        let mut shutdown = ShutdownCoordinator::new();
+        let (stopped, mut completion) = oneshot::channel();
+        let mut starts = 0;
+
+        ControlPlaneComposition::register_outbox_worker(&mut shutdown, |signal| {
+            starts += 1;
+            tokio::spawn(async move {
+                signalled(signal).await;
+                stopped.send(()).expect("shutdown observer is alive");
+            })
+        });
+
+        assert_eq!(starts, 1);
+        assert_eq!(
+            completion.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        );
+        assert_eq!(shutdown.drain().await, 0);
+        assert_eq!(completion.try_recv(), Ok(()));
+    }
+}
