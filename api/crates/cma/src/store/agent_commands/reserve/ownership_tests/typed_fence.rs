@@ -107,6 +107,31 @@ async fn exercise_inner(
         assert_eq!(hits, 1);
         assert_eq!(attempts, 2);
         assert_eq!(after[2].len(), before[2].len() + request.added_commands());
+        if matches!(kind, Kind::Pair | Kind::Targeted) {
+            let admitted = after[2]
+                .iter()
+                .find(|row| row.contains_key("turn_cancel"))
+                .expect("a confirmed targeted interrupt keeps its fenced receipt");
+            let receipt = admitted.get_document("turn_cancel").unwrap();
+            let fence = receipt.get_i64("fence").unwrap();
+            assert_eq!(fence, 1);
+            assert_eq!(receipt.get_i64("runtime_generation").unwrap(), 1);
+            assert_eq!(
+                receipt.get_i64("turn_sequence").unwrap() as u64,
+                old_agent.conversation.active_turn.unwrap(),
+            );
+            let key = layer2_core::operation_keys::DeterministicKeyTree::new(
+                id.as_str(),
+                admitted.get_str("_id").unwrap(),
+                fence as u64,
+            )
+            .supervisor_operation_key("cancel_turn");
+            assert_eq!(receipt.get_str("op_key").unwrap(), key.as_str());
+            assert_eq!(
+                receipt.get_str("deadline").unwrap(),
+                admitted.get_str("queue_deadline").unwrap()
+            );
+        }
     } else {
         if stale && matches!(kind, Kind::Edit) {
             assert!(
