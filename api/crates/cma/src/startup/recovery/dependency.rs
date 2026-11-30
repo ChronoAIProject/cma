@@ -355,16 +355,18 @@ pub(super) mod profile {
         launched: DateTime,
         first_response: DateTime,
     ) {
-        let ping = db
+        let receipt = db
             .collection::<Document>("system.profile")
             .find_one(doc! {
-                "appName": APP, "ts": {"$gte": launched, "$lte": first_response}, "command.ping": 1,
+                "appName": APP, "ts": {"$gte": launched, "$lte": first_response},
+                "command.find": cma_service_migrations::lifecycle_v2::LEDGER,
+                "command.filter.kind": "completion",
             })
             .await
             .unwrap();
         assert!(
-            ping.is_some(),
-            "Mongo profiling must observe the candidate lifecycle interval"
+            receipt.is_some(),
+            "Mongo profiling must observe the candidate's readiness receipt read"
         );
         let evidence = commands(db, doc! {"$gte":launched, "$lte":first_response}).await;
         assert!(
