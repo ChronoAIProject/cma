@@ -174,6 +174,8 @@ mod binary_routing;
 mod binary_support;
 #[path = "management/boundaries.rs"]
 mod boundaries;
+#[path = "management/configuration_view.rs"]
+mod configuration_view;
 #[path = "management/github_integrations.rs"]
 mod github_integrations;
 #[path = "management/github_write_gate.rs"]

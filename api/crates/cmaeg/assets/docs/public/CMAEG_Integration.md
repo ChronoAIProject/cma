@@ -262,6 +262,7 @@ Profile revision to follow this guide.
 | Operation | Credential |
 | --- | --- |
 | Create/read/update/delete/recover/test a channel | Creator's NyxID bearer; `profile.metadata.owner.subject` must match the caller |
+| Read a channel's configuration view | Channel owner's creator bearer, with `X-CMAEG-Owner` for an authorized organization owner |
 | Submit a custom event | Configured HMAC signature, or an explicitly configured ingress key |
 | Receive a NyxID relay callback | NyxID's signed callback token and required relay headers |
 | Read context, reply, or typing | Channel's dedicated agent key **and** an unexpired `event_ref` |
@@ -274,6 +275,11 @@ NyxID proxy requests require their own outer NyxID authentication, so an HMAC
 signature alone cannot authenticate to the proxy. A human login bearer does not
 substitute for the channel's agent key on tools. References are opaque; preserve
 them verbatim and do not log them.
+
+Use `getChannelConfigurationView` in the SDK to inspect saved admission by
+source and see whether profile publication is available for future partition
+assignments. Treat unknown relay synchronization and unconfirmed ingress
+effectivity as states that require further evidence.
 
 ## Create a custom event channel
 

@@ -5,6 +5,7 @@ import type { OperationOptions } from '../http.js';
 import {
   CmaegChannels,
   type ChannelRecordManagementOptions,
+  type ChannelConfigurationViewOptions,
   type CreateChannelOptions,
   type ListChannelOptions,
   type UpdateChannelOptions,
@@ -118,6 +119,9 @@ export class Cmaeg {
   }
   getChannel(id: string, options?: OperationOptions) {
     return this.#channels.getChannel(id, options);
+  }
+  getChannelConfigurationView(id: string, options?: ChannelConfigurationViewOptions) {
+    return this.#channels.getChannelConfigurationView(id, options);
   }
   inspectChannelPartition(
     id: string,
@@ -283,6 +287,7 @@ export class Cmaeg {
 
 export { signWebhook, type WebhookHeaders } from './signing.js';
 export type {
+  ChannelConfigurationViewOptions,
   ChannelRecordManagementOptions,
   CreateChannelOptions,
   ListChannelOptions,
