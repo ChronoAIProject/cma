@@ -1,12 +1,86 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+use sha2::{Digest, Sha256};
+
 use super::{hold_at, io, BARRIER, MANIFEST};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
 
 pub(super) const LEGACY_VERSION: u8 = 2;
 pub(super) const LIVE_VERSION: u8 = 4;
+
+pub(super) struct FreshIntent {
+    pub(super) target: Descriptor,
+    database_sha256: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SealedFreshIntent<T> {
+    version: u8,
+    target: T,
+    database_sha256: String,
+}
+
+impl FreshIntent {
+    pub(super) fn sealed(target: Descriptor, database_sha256: String) -> Self {
+        Self {
+            target,
+            database_sha256: Some(database_sha256),
+        }
+    }
+
+    pub(super) fn read(config: &RuntimeConfig) -> Result<Self> {
+        let bytes = io::read(&config.state_root.join(super::publication::INTENT))?;
+        let intent = match serde_json::from_slice::<SealedFreshIntent<Descriptor>>(&bytes) {
+            Ok(sealed) => {
+                Descriptor::decode(config, &sealed.target.bytes()?)?;
+                if sealed.version != 1
+                    || sealed.target.version != LIVE_VERSION
+                    || sealed.target.predecessor.is_some()
+                    || !layer3_adapter::runtime_ledger_maintenance::valid_sha256(
+                        &sealed.database_sha256,
+                    )
+                {
+                    return Err(hold_at("publication.intent_version"));
+                }
+                Self::sealed(sealed.target, sealed.database_sha256)
+            }
+            Err(_) => {
+                // The pre-cutover publisher wrote the canonical descriptor itself.
+                let target = Descriptor::decode(config, &bytes)?;
+                if target.version != LEGACY_VERSION {
+                    return Err(hold_at("publication.intent_version"));
+                }
+                Self {
+                    target,
+                    database_sha256: None,
+                }
+            }
+        };
+        if intent.bytes()? != bytes {
+            return Err(hold_at("publication.intent_encoding"));
+        }
+        Ok(intent)
+    }
+
+    pub(super) fn database_sha256(&self) -> Option<&str> {
+        self.database_sha256.as_deref()
+    }
+
+    pub(super) fn bytes(&self) -> Result<Vec<u8>> {
+        match &self.database_sha256 {
+            Some(digest) => serde_json::to_vec(&SealedFreshIntent {
+                version: 1,
+                target: &self.target,
+                database_sha256: digest.clone(),
+            })
+            .map_err(|_| hold_at("publication.intent_encode")),
+            None => self.target.bytes(),
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -129,6 +203,59 @@ impl Descriptor {
     }
     pub(super) fn bytes(&self) -> Result<Vec<u8>> {
         serde_json::to_vec(self).map_err(|_| hold_at("descriptor.encode"))
+    }
+
+    pub(super) fn verify_historical_fresh(&self, db: &rusqlite::Connection) -> Result<()> {
+        if self.version != LEGACY_VERSION || self.database_generation(db)? != self.born {
+            return Err(hold_at("publication.historical_generation"));
+        }
+        // Fingerprint the exact locked historical schema, including constraints,
+        // indexes and any extra triggers. This reader never initializes it.
+        const SCHEMA: &str = "891380e99f4c693476399b7b12b753c66ecd78a536208b5850a1df9e8fa873da";
+        let mut digest = Sha256::new();
+        digest.update(b"chrono.runtime.mutation-ledger.schema.v2\0");
+        let mut query = db
+            .prepare(
+                "SELECT type,name,tbl_name,sql FROM sqlite_schema
+             WHERE name NOT LIKE 'sqlite_%' ORDER BY name LIMIT 10",
+            )
+            .map_err(|_| hold_at("publication.historical_schema"))?;
+        let mut rows = query
+            .query([])
+            .map_err(|_| hold_at("publication.historical_schema"))?;
+        while let Some(row) = rows
+            .next()
+            .map_err(|_| hold_at("publication.historical_schema"))?
+        {
+            for index in 0..4 {
+                let value = row
+                    .get_ref(index)
+                    .map_err(|_| hold_at("publication.historical_schema"))?;
+                let field = value
+                    .as_str()
+                    .map_err(|_| hold_at("publication.historical_schema"))?;
+                if field.len() > 65_536 {
+                    return Err(hold_at("publication.historical_schema"));
+                }
+                digest.update((field.len() as u64).to_be_bytes());
+                digest.update(field.as_bytes());
+            }
+        }
+        if format!("{:x}", digest.finalize()) != SCHEMA {
+            return Err(hold_at("publication.historical_schema"));
+        }
+        let unused: bool = db.query_row(
+            "SELECT count(*)=1 AND coalesce(min(singleton=1 AND revision=0 AND reserved=0 AND operations=0 AND authority=0 AND terminal=0),0)
+             AND NOT EXISTS(SELECT 1 FROM authority) AND NOT EXISTS(SELECT 1 FROM scope_budget)
+             AND NOT EXISTS(SELECT 1 FROM cleanup_budget) AND NOT EXISTS(SELECT 1 FROM operations)
+             AND NOT EXISTS(SELECT 1 FROM logical_processes) FROM accounting",
+            [],
+            |row| row.get(0),
+        ).map_err(|_| hold_at("publication.historical_unused"))?;
+        if !unused {
+            return Err(hold_at("publication.historical_unused"));
+        }
+        Ok(())
     }
 
     pub(super) fn database_generation(&self, database: &rusqlite::Connection) -> Result<u64> {

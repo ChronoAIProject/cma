@@ -35,9 +35,10 @@ async fn retirement_descriptor_and_database_versions_must_agree_and_v1_stays_rea
 #[tokio::test]
 async fn frozen_v1_descriptor_refuses_v2_before_installation_recovery() {
     let fixture = Fixture::new();
-    let request = layer3_adapter::InstallRequest::new("retirement-version-test", vec![]);
-    let record = crate::install_state::InstallRecord::started(&fixture.config, &request);
-    crate::install_state::write_initial(&fixture.config, &record).unwrap();
+    let record = crate::ledger_format::v1_reader::write_started_fixture(
+        &fixture.config,
+        "retirement-version-test",
+    );
     let path = fixture
         .config
         .checkpoint_root
@@ -64,7 +65,9 @@ async fn frozen_v1_descriptor_refuses_v2_before_installation_recovery() {
     fixture.reader().await.close().await.unwrap();
     assert_eq!(std::fs::read(path).unwrap(), original);
     assert_eq!(
-        crate::install_state::inspect(&fixture.config).unwrap(),
+        crate::install_state::inspect(&fixture.config)
+            .unwrap()
+            .map(|retained| serde_json::to_value(retained).unwrap()),
         Some(record)
     );
 }
