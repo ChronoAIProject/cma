@@ -204,9 +204,14 @@ fn restore_batch_carries_tombstones_and_independent_tagged_outcomes() {
 
 #[test]
 fn fast_prepare_and_restart_use_the_same_envelope() {
-    assert_request::<PrepareAgentResourcesRequest>(json!({
+    let prepared = json!({
         "rt_op_id": OP, "credential": credential(), "resources": resources(),
         "conversation_id": "conversation-1", "launch": launch()
+    });
+    assert_request::<PrepareAgentResourcesRequest>(prepared.clone());
+    assert_shape::<ControlRequest>(json!({
+        "t": "prepare_agent_resources_v4",
+        "d": {"authority_fence": FENCE, "request": prepared}
     }));
     assert_receipt::<PrepareAgentResourcesResponse>(json!({
         "rt_op_id": OP, "resources": prepared_resources(), "conversation_id": "conversation-1"
