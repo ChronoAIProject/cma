@@ -132,6 +132,36 @@ impl Authority {
         });
     }
 
+    pub fn log_retirement_pending(&self, error: &OwnershipError) {
+        let failure = self.receiver_settlement_failure();
+        let fields = failure.as_ref().map_or_else(
+            || self.receiver_correlation(),
+            |(identity, _)| self.correlation_for_receiver(Some(identity)),
+        );
+        let outcome = if failure.is_some() || !matches!(error, OwnershipError::Unavailable(_)) {
+            "quarantined"
+        } else {
+            "pending"
+        };
+        let reason = failure.as_ref().map_or_else(
+            || super::transport::failure_reason(error).as_str(),
+            |(_, failure)| failure.as_str(),
+        );
+        let error_kind = match error {
+            OwnershipError::Stale => "stale",
+            OwnershipError::Unavailable(_) => "unavailable",
+            OwnershipError::Invalid(_) => "invalid",
+            OwnershipError::IncompatibleProtocol => "incompatible_protocol",
+        };
+        with_root(|| {
+            tracing::warn!(target: TARGET, parent: None,
+                agent_sha256 = %fields.agent_sha256, sandbox_sha256 = fields.sandbox_sha256.as_deref(),
+                instance_sha256 = %fields.instance_sha256, receiver_sha256 = fields.receiver_sha256.as_deref(),
+                epoch = self.token.epoch, stage = "receiver_housekeeping", outcome, reason, error_kind,
+                "Ownership cleanup retains fenced authority");
+        });
+    }
+
     pub(super) fn log_receiver_settlement_failure(
         &self,
         receiver: &str,

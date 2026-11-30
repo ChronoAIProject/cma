@@ -139,13 +139,17 @@ mod agent_work_transition_validation;
 mod agent_work_validation;
 mod agent_worktree_validation;
 mod missing_runtime_stop;
+mod retired_cleanup;
 pub use agent_work_evidence_validation::{MAX_AGENT_CLEANUP_DEBT, MAX_AGENT_WORK_RECEIPTS};
 pub use agent_work_prepared_pair::is_prepared_agent_replay_pair;
 pub use agent_work_validation::{
-    missing_runtime_stop_is_eligible, retired_failed_worktree_cleanup_is_absent,
-    retired_sandbox_cleanup_is_absent, retiring_sandbox_process_is_absent,
+    missing_runtime_stop_is_eligible, retiring_sandbox_process_is_absent,
     validate_agent_work_mutation, validate_agent_work_mutation_with_sandbox,
     validate_agent_workspace_binding,
+};
+pub use retired_cleanup::{
+    retired_sandbox_cleanup_is_absent, validate_retired_initial_worktree_cleanup,
+    RetiredCleanupRefusal,
 };
 mod sandbox_admission;
 pub use sandbox_admission::{

@@ -14,7 +14,7 @@ fn patch_evidence() -> Value {
     request.sort_all_objects();
     let expected_metadata = json!({
         "name":"pool", "namespace":"fixture", "labels":{"cma/control-plane":"fixture"},
-        "annotations":{"cma/pool-config":"fixture"},
+        "annotations":{"cma/pool-config":"fixture","cma/pool-template-uid":"expected-template-uid"},
     });
     let mut response_metadata = expected_metadata.clone();
     response_metadata["uid"] = json!("same-uid");
@@ -23,10 +23,14 @@ fn patch_evidence() -> Value {
         .as_object_mut()
         .unwrap()
         .extend(annotations.as_object().unwrap().clone());
+    let expected_spec = json!({
+        "replicas":0, "sandboxTemplateRef":{"name":"fixture-template"},
+        "updateStrategy":{"type":"OnReplenish"},
+    });
     let response = json!({
         "apiVersion":"extensions.agents.x-k8s.io/v1beta1", "kind":"SandboxWarmPool",
         "metadata":response_metadata,
-        "spec":{"replicas":0, "template":"fixture"},
+        "spec":expected_spec,
     });
     let collection = format!("{PROVIDER_PATH}fixture/sandboxwarmpools");
     let path = format!("{collection}/pool");
@@ -36,7 +40,7 @@ fn patch_evidence() -> Value {
             "requests":[{
                 "sequence":1,"audit_id":audit_id,"method":"PATCH","path":path,"name":"pool",
                 "request_digest":layer3_adapter::provider_request_digest(&request).unwrap(),
-                "receiver_uid":"same-uid","receiver_version":"100","marker":{"id":marker,"checkpoint":"100","patch_identity":expected_metadata}
+                "receiver_uid":"same-uid","receiver_version":"100","marker":{"id":marker,"checkpoint":"100","patch_identity":expected_metadata,"patch_spec":expected_spec}
             }]},
         "completions":[{
             "scope":scope,"auditID":audit_id,"stage":"ResponseComplete","user":{"username":"fixture"},
@@ -44,7 +48,21 @@ fn patch_evidence() -> Value {
             "responseObject":response
         }],
         "watches":[{"scope":scope,"audit_id":audit_id,"path":collection,"name":"pool","checkpoint":"100",
-            "continuous":true,"events":[{"type":"MODIFIED","object":response}]}]
+            "continuous":true,"events":[{"type":"MODIFIED","object":response}]}],
+        "template_snapshots":[{
+            "audit_id":audit_id, "scope":scope, "path":format!("{PROVIDER_PATH}fixture/sandboxtemplates"),
+            "name":"fixture-template", "requested_version":"101", "resource_version_match":"Exact",
+            "shared_resource_version_domain":true,
+            "list":{
+                "apiVersion":"extensions.agents.x-k8s.io/v1beta1", "kind":"SandboxTemplateList",
+                "metadata":{"resourceVersion":"101"},
+                "items":[{
+                    "apiVersion":"extensions.agents.x-k8s.io/v1beta1", "kind":"SandboxTemplate",
+                    "metadata":{"name":"fixture-template","namespace":"fixture",
+                        "uid":"expected-template-uid","resourceVersion":"80"}
+                }]
+            }
+        }]
     })
 }
 
@@ -117,6 +135,10 @@ fn refuses_predecessor_change_and_duplicate_markers() {
 
 fn create_evidence() -> Value {
     let mut evidence = patch_evidence();
+    evidence
+        .as_object_mut()
+        .unwrap()
+        .remove("template_snapshots");
     let entry = &mut evidence["dispatch_audit"]["requests"][0];
     let collection = format!("{PROVIDER_PATH}fixture/sandboxclaims");
     let mut request = json!({
@@ -140,6 +162,10 @@ fn create_evidence() -> Value {
         .as_object_mut()
         .unwrap()
         .remove("patch_identity");
+    entry["marker"]
+        .as_object_mut()
+        .unwrap()
+        .remove("patch_spec");
     let audit = &mut evidence["completions"][0];
     audit["verb"] = json!("create");
     audit["requestURI"] = json!(collection);
@@ -196,4 +222,92 @@ fn holds_legacy_marked_patch_without_pre_dispatch_identity() {
         .unwrap()
         .remove("patch_identity");
     assert!(read(&evidence).is_err());
+}
+
+#[test]
+fn resize_requires_the_recorded_template_and_update_strategy() {
+    let evidence = patch_evidence();
+    assert_eq!(read(&evidence), Ok(1));
+    for (field, changed_value) in [
+        ("sandboxTemplateRef", json!({"name":"replacement-template"})),
+        ("updateStrategy", json!({"type":"RollingUpdate"})),
+    ] {
+        let mut changed = evidence.clone();
+        changed["completions"][0]["responseObject"]["spec"][field] = changed_value.clone();
+        changed["watches"][0]["events"][0]["object"]["spec"][field] = changed_value;
+        assert!(read(&changed).is_err(), "{field}");
+    }
+
+    let mut legacy = evidence.clone();
+    legacy["dispatch_audit"]["requests"][0]["marker"]
+        .as_object_mut()
+        .unwrap()
+        .remove("patch_spec");
+    assert!(read(&legacy).is_err());
+
+    let mut incomplete = evidence;
+    incomplete["dispatch_audit"]["requests"][0]["marker"]["patch_spec"]
+        .as_object_mut()
+        .unwrap()
+        .remove("sandboxTemplateRef");
+    assert!(read(&incomplete).is_err());
+}
+
+#[test]
+fn resize_requires_the_expected_template_uid_at_the_committed_version() {
+    let evidence = patch_evidence();
+    assert_eq!(read(&evidence), Ok(1));
+    for (pointer, changed) in [
+        ("/template_snapshots", json!([])),
+        ("/template_snapshots/0/list/items", json!([])),
+        (
+            "/template_snapshots/0/list/items/0/metadata/uid",
+            json!("replacement-uid"),
+        ),
+        (
+            "/template_snapshots/0/list/items/0/metadata/namespace",
+            json!("another-namespace"),
+        ),
+        (
+            "/template_snapshots/0/list/metadata/resourceVersion",
+            json!("102"),
+        ),
+        ("/template_snapshots/0/requested_version", json!("100")),
+        (
+            "/template_snapshots/0/resource_version_match",
+            json!("NotOlderThan"),
+        ),
+        (
+            "/template_snapshots/0/shared_resource_version_domain",
+            json!(false),
+        ),
+        (
+            "/template_snapshots/0/scope",
+            json!("different-provider-scope"),
+        ),
+    ] {
+        let mut invalid = evidence.clone();
+        *invalid.pointer_mut(pointer).unwrap() = changed;
+        assert!(read(&invalid).is_err(), "{pointer}");
+    }
+
+    let mut legacy = evidence.clone();
+    legacy.as_object_mut().unwrap().remove("template_snapshots");
+    assert!(read(&legacy).is_err());
+
+    let mut unbound = evidence.clone();
+    unbound["dispatch_audit"]["requests"][0]["marker"]["patch_identity"]["annotations"]
+        .as_object_mut()
+        .unwrap()
+        .remove("cma/pool-template-uid");
+    assert!(read(&unbound).is_err());
+
+    let mut partial = evidence.clone();
+    partial["template_snapshots"][0]["list"]["metadata"]["continue"] = json!("next-page");
+    assert!(read(&partial).is_err());
+
+    let mut duplicate = evidence;
+    let snapshots = duplicate["template_snapshots"].as_array_mut().unwrap();
+    snapshots.push(snapshots[0].clone());
+    assert!(read(&duplicate).is_err());
 }

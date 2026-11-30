@@ -168,3 +168,74 @@ async fn indexed_owner_stop_close_proof_refuses_admitted_successor_without_recov
     close_store(supervisor, ledger).await;
     cleanup(&config);
 }
+
+#[tokio::test]
+async fn confirmed_initial_open_close_requires_exact_settlement_and_replays() {
+    let mut config = indexed_config();
+    config.home_identity = Some("a".repeat(43));
+    std::fs::create_dir_all(&config.home).unwrap();
+    let (supervisor, ledger) = indexed(&config, 32_768).await;
+    let workspace = prepare_workspace(&supervisor).await;
+    let (_, worktree) = add_worktree(&supervisor, workspace.resolved_commit).await;
+    assert!(matches!(
+        supervisor
+            .dispatch(materialize_home_request(home_plan("agent-1", b"fixture")))
+            .await,
+        ResponseFrame::MaterializeAgentHome(_)
+    ));
+    let launch = launch(&config, &worktree, "while IFS= read -r line; do :; done");
+    let proof = layer3_adapter::wire::AgentProcessCloseProof {
+        runtime: layer3_adapter::AgentRestartRuntime {
+            runtime: layer3_adapter::RuntimeStatusRequest {
+                sandbox_id: config.sandbox_id.clone(),
+                generation: config.generation,
+                home_identity: config.home_identity.clone().unwrap(),
+            },
+            boot_id: supervisor.boot_id.clone(),
+        },
+        close: AgentCloseRequest::new("agent:agent-1:close:v1", launch.agent_id.clone()),
+        open_request_sha256: launch.request_sha256.clone(),
+        worktree_path: launch.cwd.clone(),
+    };
+    let close =
+        |fence, proof| RequestFrame::CloseConfirmedAgentOpen(FencedRequest::new(fence, proof));
+    assert_eq!(
+        failure(supervisor.dispatch(close(2, proof.clone())).await).code,
+        "agent_process_close_unproved"
+    );
+    assert!(matches!(
+        supervisor
+            .dispatch(open_agent_request(launch.clone()))
+            .await,
+        ResponseFrame::OpenAgent(_)
+    ));
+    let mut wrong_digest = proof.clone();
+    wrong_digest.open_request_sha256 = "d".repeat(64);
+    let mut wrong_boot = proof.clone();
+    wrong_boot.runtime.boot_id = "e".repeat(32);
+    for (fence, invalid) in [(1, proof.clone()), (2, wrong_digest), (2, wrong_boot)] {
+        assert!(matches!(
+            supervisor.dispatch(close(fence, invalid)).await,
+            ResponseFrame::Failure(_)
+        ));
+        assert!(supervisor.bridge("agent-1").await.is_some());
+    }
+    for fence in [2, 2, 3] {
+        let ResponseFrame::CloseConfirmedAgentOpen(receipt) =
+            supervisor.dispatch(close(fence, proof.clone())).await
+        else {
+            panic!("expected the durable Close receipt");
+        };
+        assert_eq!(receipt.authority_fence, fence);
+        assert_eq!(receipt.receipt.operation_id, proof.close.operation_id);
+        assert_eq!(receipt.receipt.request_sha256, proof.close.request_sha256);
+        assert_eq!(receipt.receipt.agent_id, proof.close.agent_id);
+        assert!(supervisor.bridge("agent-1").await.is_none());
+    }
+    assert!(matches!(
+        supervisor.dispatch(open_agent_request(launch)).await,
+        ResponseFrame::Failure(_)
+    ));
+    close_store(supervisor, ledger).await;
+    cleanup(&config);
+}
