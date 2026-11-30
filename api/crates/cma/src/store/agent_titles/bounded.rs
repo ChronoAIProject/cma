@@ -30,6 +30,9 @@ pub(super) async fn read(
     session: &mut ClientSession,
 ) -> Result<Option<AgentTitleTranscript>, AgentTitleStoreError> {
     if !store.bounded_title_reads
+        || !store.bounded_title_legacy_percent.is_none_or(|percent| {
+            crate::store::agent_log_integrity::fleet::selected_for_percent(&expected.id, percent)
+        })
         || !store.bounded_log_enabled(&expected.id)
         || expected.conversation.last_seq <= u64::from(PREFIX_ENTRIES)
     {

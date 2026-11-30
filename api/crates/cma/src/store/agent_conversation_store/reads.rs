@@ -13,10 +13,14 @@ pub(in crate::store) async fn pending_approvals_snapshot(
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
     if store.bounded_approval_reads
-        && (head.trusted || head.segmented.is_some())
         && head.last_seq > 200
+        && (head.segmented.is_some()
+            || (head.trusted
+                && store.bounded_approval_legacy_percent.is_none_or(|percent| {
+                    crate::store::agent_log_integrity::fleet::selected_for_percent(id, percent)
+                })))
     {
-        if let Some(entries) = crate::store::agent_log_reads::read_bounded(
+        let entries = crate::store::agent_log_reads::read_bounded(
             store,
             id,
             head.last_seq - 200,
@@ -25,11 +29,12 @@ pub(in crate::store) async fn pending_approvals_snapshot(
             session,
             4 * 1024 * 1024,
         )
-        .await?
+        .await?;
+        if let Some(pending) = entries
+            .as_deref()
+            .and_then(PendingAgentApprovals::from_reset_suffix)
         {
-            if let Some(pending) = PendingAgentApprovals::from_reset_suffix(&entries) {
-                return Ok(pending);
-            }
+            return Ok(pending);
         }
     }
     // A read cannot audit, quarantine or repair. Retain complete validation

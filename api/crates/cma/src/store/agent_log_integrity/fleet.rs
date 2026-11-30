@@ -46,15 +46,7 @@ impl Activation {
     }
 
     pub(in crate::store) fn selected(&self, id: &AgentId) -> bool {
-        if self.percent == 0 {
-            return false;
-        }
-        let mut digest = Sha256::new();
-        digest.update(b"cma.agent-log.fleet.v1\0");
-        digest.update(id.as_str().as_bytes());
-        let hash = digest.finalize();
-        let bucket = u64::from_be_bytes(hash[..8].try_into().expect("SHA-256 prefix")) % 100;
-        bucket < u64::from(self.percent)
+        selected_for_percent(id, self.percent)
     }
 
     async fn prepare<F>(&self, id: &AgentId, operation: F)
@@ -119,6 +111,21 @@ impl Activation {
     }
 }
 
+pub(in crate::store) fn selected_for_percent(id: &AgentId, percent: u8) -> bool {
+    match percent {
+        0 => false,
+        100 => true,
+        _ => {
+            let mut digest = Sha256::new();
+            digest.update(b"cma.agent-log.fleet.v1\0");
+            digest.update(id.as_str().as_bytes());
+            let hash = digest.finalize();
+            let bucket = u64::from_be_bytes(hash[..8].try_into().expect("SHA-256 prefix")) % 100;
+            bucket < u64::from(percent)
+        }
+    }
+}
+
 impl MongoSandboxStore {
     pub(crate) fn with_fleet_log_percentage(mut self, percent: u8) -> Self {
         self.fleet_log_activation = Arc::new(Activation::new(percent));
@@ -127,6 +134,17 @@ impl MongoSandboxStore {
 
     pub(in crate::store) fn bounded_log_enabled(&self, id: &AgentId) -> bool {
         self.bounded_admission_agents.contains(id) || self.fleet_log_activation.selected(id)
+    }
+
+    /// An unset cap preserves an existing explicit reader opt-in.
+    pub(crate) fn with_bounded_legacy_reader_percentages(
+        mut self,
+        title: Option<u8>,
+        approval: Option<u8>,
+    ) -> Self {
+        self.bounded_title_legacy_percent = title;
+        self.bounded_approval_legacy_percent = approval;
+        self
     }
 
     /// Call before opening an append transaction or taking a local writer lock.
