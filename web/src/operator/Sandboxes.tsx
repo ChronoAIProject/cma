@@ -7,6 +7,7 @@ import { MetricsDashboard } from '../usage/metrics/MetricsDashboard';
 import { useMeasuredUsage } from '../usage/metrics/useMeasuredUsage';
 import { useUsageSelection } from '../usage/metrics/selection';
 import { type UsageReportOwner } from '../usage/metrics/reportOwner';
+import { sandboxRowBaseName, sandboxRowIdentity } from '../usage/metrics/sandboxRowIdentity';
 import { SandboxDetail } from './SandboxDetail';
 import { operatorFailure, type OperatorFailure } from './failure';
 import type { OperatorClient } from './client';
@@ -69,42 +70,46 @@ export function Sandboxes({
         measured={measured}
         selection={selection}
         onSelection={onSelection}
-        actions={(row, disabled) => (
-          <>
-            <Button
-              size="sm"
-              aria-label={`Runtime details for ${row.name}`}
-              onClick={() => setDetail(row.sandbox_id)}
-            >
-              Runtime details
-            </Button>
-            <Button
-              size="sm"
-              variant="danger"
-              title={
-                !canControl ? 'Cross-owner control is required to retire a Sandbox.' : undefined
-              }
-              disabled={
-                disabled || !canControl || row.status === 'retired' || row.status === 'retiring'
-              }
-              onClick={() => {
-                setFailure(undefined);
-                setUncertain(false);
-                setTarget(row);
-              }}
-            >
-              Retire
-            </Button>
-            {!canControl && (
-              <span
-                className="operator-notice"
-                title="Cross-owner control is required to retire a Sandbox."
+        actions={(row, disabled, identity) => {
+          const label = identity ?? sandboxRowIdentity(row);
+          return (
+            <>
+              <Button
+                size="sm"
+                aria-label={`Runtime details for ${label}`}
+                onClick={() => setDetail(row.sandbox_id)}
               >
-                Control required
-              </span>
-            )}
-          </>
-        )}
+                Runtime details
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                aria-label={`Retire ${label}`}
+                title={
+                  !canControl ? 'Cross-owner control is required to retire a Sandbox.' : undefined
+                }
+                disabled={
+                  disabled || !canControl || row.status === 'retired' || row.status === 'retiring'
+                }
+                onClick={() => {
+                  setFailure(undefined);
+                  setUncertain(false);
+                  setTarget(row);
+                }}
+              >
+                Retire
+              </Button>
+              {!canControl && (
+                <span
+                  className="operator-notice"
+                  title="Cross-owner control is required to retire a Sandbox."
+                >
+                  Control required
+                </span>
+              )}
+            </>
+          );
+        }}
       />
       {detail === undefined ? null : (
         <SandboxDetail client={client} id={detail} onClose={() => setDetail(undefined)} />
@@ -113,7 +118,7 @@ export function Sandboxes({
         {target === undefined || !canControl ? null : (
           <RiskConfirmation
             open
-            title={`Retire ${target.name}`}
+            title={`Retire ${sandboxRowBaseName(target.name)}`}
             description={`Owner: ${target.owner?.display_name ?? 'Name unavailable'}. Retiring Sandbox ${target.sandbox_id} stops its Agents and releases its runtime. It cannot be resumed. The operator action is audited.`}
             acknowledgeLabel="I understand this Sandbox cannot be resumed."
             confirmLabel={uncertain ? 'Check current state' : 'Retire Sandbox'}
