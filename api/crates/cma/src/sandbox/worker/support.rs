@@ -15,6 +15,7 @@ use super::{retirement_credentials::OwnerReauthorization, SandboxDependencyError
 use crate::sandbox::funding::FundingError;
 mod credential_failure;
 mod credential_policy;
+pub(super) use super::install_failure::install_failure;
 pub(super) use credential_failure::credential_failure;
 pub(super) use credential_policy::{
     credential_rotation_at, credential_valid_for_delivery, material_matches,
@@ -436,8 +437,6 @@ pub(super) fn adapter_failure(error: AdapterError) -> WorkerFailure {
         }
     }
 }
-
-pub(super) use super::install_failure::install_failure;
 
 pub(super) fn dependency_failure(error: SandboxDependencyError) -> WorkerFailure {
     match error {
