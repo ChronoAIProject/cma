@@ -140,6 +140,8 @@ impl Supervisor {
 }
 
 pub(crate) type MutationEffect<'a, R> = Pin<Box<dyn Future<Output = Fenced<R>> + Send + 'a>>;
+pub(crate) type MutationExecutor<P, R> =
+    for<'a> fn(&'a Supervisor, &'a MutationPermit, bool, P) -> MutationEffect<'a, R>;
 
 impl Supervisor {
     pub(crate) fn verify_mutation_runtime(&self, runtime: &RuntimeIdentity) -> Result<()> {
@@ -173,29 +175,49 @@ impl Supervisor {
         mutation: Mutation,
         payload: P,
         session: Option<&OwnerSession>,
-        effect: for<'a> fn(&'a Supervisor, &'a MutationPermit, bool, P) -> MutationEffect<'a, R>,
+        effect: MutationExecutor<P, R>,
     ) -> Fenced<R>
     where
         P: Send,
         R: DeserializeOwned + Serialize + Send,
     {
         // Keep concurrent requests from driving a Started effect twice.
-        let _owner = match session {
+        let owner = match session {
             Some(session) => Some(session.permit().await?),
             None => None,
         };
         let _operation = self.operation_gate.lock().await;
-        if let Some(permit) = &_owner {
-            if permit
-                .deadline()
-                .is_some_and(|deadline| deadline <= tokio::time::Instant::now())
-            {
-                return Err(RuntimeError::rejected(
-                    "manager_ownership_stale",
-                    "transport ownership expired while waiting for dispatch",
-                ));
-            }
+        if owner
+            .as_ref()
+            .and_then(|permit| permit.deadline())
+            .is_some_and(|deadline| deadline <= tokio::time::Instant::now())
+        {
+            return Err(RuntimeError::rejected(
+                "manager_ownership_stale",
+                "transport ownership expired while waiting for dispatch",
+            ));
         }
+        let result = self
+            .dispatch_admitted(fence, mutation, payload, effect)
+            .await;
+        drop(_operation);
+        drop(owner);
+        if let Some(session) = session {
+            session.permit().await?;
+        }
+        result
+    }
+
+    async fn dispatch_admitted<P, R>(
+        &self,
+        fence: u64,
+        mutation: Mutation,
+        payload: P,
+        effect: MutationExecutor<P, R>,
+    ) -> Fenced<R>
+    where
+        R: DeserializeOwned + Serialize,
+    {
         self.mutations.require_serving().await?;
         let _writer = self.removal_writer_guard()?;
         let ledger = self.mutations.mutation_ledger()?;
