@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -169,5 +171,23 @@ describe.each(['owner', 'operations'] as const)('%s range validation', (surface)
     expect(within(form).queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByText('Report request failed.')).toBeVisible();
     expect(f.onApply).not.toHaveBeenCalled();
+  });
+});
+
+describe('usage filter scroll stability stylesheet contract', () => {
+  it('stacks filter grids cleanly below 480px and reserves vertical scrollbar gutters', () => {
+    const metricsCss = readFileSync(
+      resolve(process.cwd(), 'src/usage/metrics/Metrics.css'),
+      'utf8',
+    );
+    const modalCss = readFileSync(resolve(process.cwd(), 'src/ui/Modal.css'), 'utf8');
+    const opsCss = readFileSync(resolve(process.cwd(), 'src/operator/Operations.css'), 'utf8');
+
+    expect(metricsCss).not.toMatch(/@container\s*\(max-width:\s*319px\)/);
+    expect(metricsCss).toMatch(
+      /@container\s*\(max-width:\s*479px\)\s*\{\s*\.usage-metric-filters,\s*\.usage-metric-filters\[data-admin='true'\],\s*\.usage-metric-filters\[data-dropdowns='true'\]\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
+    );
+    expect(modalCss).toMatch(/\.usage-dialog\s+\.modal__body\s*\{[^}]*scrollbar-gutter:\s*stable/);
+    expect(opsCss).toMatch(/\.operator-scroll\s*\{[^}]*scrollbar-gutter:\s*stable/);
   });
 });

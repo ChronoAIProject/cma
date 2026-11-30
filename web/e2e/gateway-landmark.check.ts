@@ -191,3 +191,45 @@ for (const theme of ['light', 'dark'] as const) {
     });
   }
 }
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const width of [390, 1600]) {
+    test(`LOCAL restricted Bot management offers help and return at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      const boundary = new LocalStartup();
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      await boundary.route(page, baseURL!);
+      await page.route(`${baseURL}/auth/session`, (route) =>
+        route.fulfill({ json: { ...cmaSession, capabilities: ['use_own_sandboxes'] } }),
+      );
+      await page.route(`${baseURL}/api/v1/bots?**`, (route) =>
+        route.fulfill({ status: 403, json: { detail: 'Bot management is not permitted.' } }),
+      );
+      await page.goto('/bots');
+
+      const main = page.getByRole('main');
+      const heading = main.getByRole('heading', { name: 'Bot management unavailable' });
+      const help = main.getByText('Ask your CMA administrator if you need access to manage Bots.');
+      const back = main.getByRole('link', { name: 'Return to Agent Manager' });
+      await expect(heading).toBeVisible();
+      await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(theme === 'dark' ? 1 : 0);
+      await expect(help).toBeInViewport();
+      await expect(back).toBeInViewport();
+      await page.screenshot({
+        path: info.outputPath('restricted-bots.png'),
+        animations: 'disabled',
+      });
+
+      await back.focus();
+      await page.keyboard.press('Enter');
+      await expect(page).toHaveURL(new URL('/agent-manager', baseURL!).href);
+      await expect(page.locator('#agent-manager-main')).toBeVisible();
+      expect(boundary.unexpected).toEqual([]);
+      expect(boundary.writes).toEqual([]);
+      expect(boundary.errors).toEqual([]);
+    });
+  }
+}
