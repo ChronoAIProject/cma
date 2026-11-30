@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::sandbox::{Sandbox, SandboxLifecycleOperation, SandboxWorkStep};
+use layer2_core::sandbox::{Sandbox, SandboxLifecycleOperation};
 
 impl AgentAccessWorker {
     pub(super) async fn paused(
@@ -162,13 +162,17 @@ fn require_latest_operation(sandbox: &Sandbox, expected: &str) -> Result<(), Age
 }
 
 pub(super) fn settled(sandbox: &Sandbox) -> bool {
-    (sandbox.work.step == SandboxWorkStep::None
-        || (sandbox.status == SandboxStatus::Active
-            && sandbox.work.step == SandboxWorkStep::WaitForCredentialRotation))
-        && sandbox.work.lease.is_none()
-        && sandbox.lifecycle.operation.is_none()
-        && sandbox.lifecycle.checkpoint_capture.is_none()
-        && sandbox.credential.pending.is_none()
+    if sandbox.lifecycle.operation.is_some()
+        || sandbox.lifecycle.checkpoint_capture.is_some()
+        || sandbox.credential.pending.is_some()
+    {
+        return false;
+    }
+    match sandbox.status {
+        SandboxStatus::Active => sandbox.pause_eligibility().is_ok(),
+        SandboxStatus::Paused => sandbox.revive_eligibility().is_ok(),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
