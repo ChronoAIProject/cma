@@ -213,8 +213,8 @@ pub use retained_runtime_transition::{
     next_replacement_runtime_generation, RetainedRuntimePolicyBinding, RetainedRuntimeTransition,
     RetainedRuntimeTransitionRequest,
 };
-mod runtime_image_origin;
-pub use runtime_image_origin::SandboxRuntimeImageOrigin;
+pub mod runtime_image_authority;
+pub use runtime_image_authority::SandboxRuntimeImageOrigin;
 mod runtime_update;
 mod runtime_update_resume;
 pub use runtime_update::{
@@ -466,8 +466,6 @@ mod revive_tests;
 #[cfg(test)]
 mod rotate_tests;
 mod runtime_capacity;
-#[cfg(test)]
-mod runtime_generation_tests;
 #[cfg(test)]
 mod runtime_update_lifecycle_tests;
 #[cfg(test)]

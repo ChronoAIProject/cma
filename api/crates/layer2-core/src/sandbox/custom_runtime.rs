@@ -127,7 +127,7 @@ impl Sandbox {
         at: &str,
     ) -> Result<(), SandboxModelError> {
         let Some(target) = self.admitted_runtime_update_target().map(str::to_owned) else {
-            return Ok(());
+            return self.settle_runtime_image_authority(None);
         };
         if self
             .runtime
@@ -164,7 +164,7 @@ impl Sandbox {
             if state.migration.target_image != target {
                 return Err(invalid());
             }
-            state.effective_image = target;
+            state.effective_image.clone_from(&target);
             state.completed_at = Some(at.into());
         }
         if let Some(request) = self
@@ -183,7 +183,7 @@ impl Sandbox {
             request.completed_at = Some(at.into());
             request.failure = None;
         }
-        Ok(())
+        self.settle_runtime_image_authority(Some(&target))
     }
 }
 

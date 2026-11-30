@@ -223,7 +223,7 @@ async fn apply_transaction(
             let advanced = store
                 .workspaces
                 .update_one(
-                    crate::store::work_schema::query(crate::store::work_publication::workspace(doc! {
+                    crate::store::work_schema::workspace_query(crate::store::work_publication::workspace(doc! {
                             "_id": workspace.id.as_str(),
                             "document_schema_version": DOCUMENT_SCHEMA_VERSION,
                             "channel_reuse_cleanup_execution": { "$exists": false },

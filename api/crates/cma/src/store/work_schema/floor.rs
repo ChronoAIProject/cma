@@ -14,11 +14,12 @@ const FLOOR: &str = "ordinary-work-writer-floor-v1";
 const RUNTIME_MIGRATION_FLOOR: &str = "runtime-migration-writer-floor-v1";
 const RUNTIME_IMAGE_ORIGIN_FLOOR: &str = "runtime-image-origin-writer-floor-v1";
 const MANAGED_MACHINE_ORIGIN_FLOOR: &str = "managed-machine-origin-writer-floor-v1";
+const RUNTIME_IMAGE_AUTHORITY_FLOOR: &str = "runtime-image-authority-writer-floor-v1";
 
 pub(in crate::store) async fn verify(database: &mongodb::Database) -> Result<(), StoreError> {
     let rows = database.collection::<Document>(SANDBOX_CREDENTIALS);
     if floor_indexes::any(database, COLLECTION,
-        doc! {"document_schema_version":super::RENEWED_VERSION,"_id":{"$nin":[FLOOR,RUNTIME_MIGRATION_FLOOR,RUNTIME_IMAGE_ORIGIN_FLOOR,MANAGED_MACHINE_ORIGIN_FLOOR]}},
+        doc! {"document_schema_version":super::RENEWED_VERSION,"_id":{"$nin":[FLOOR,RUNTIME_MIGRATION_FLOOR,RUNTIME_IMAGE_ORIGIN_FLOOR,MANAGED_MACHINE_ORIGIN_FLOOR,RUNTIME_IMAGE_AUTHORITY_FLOOR]}},
         Index::Versions,
     ).await? {
         return Err(StoreError::Malformed(
@@ -86,6 +87,11 @@ pub(in crate::store) async fn verify(database: &mongodb::Database) -> Result<(),
             MANAGED_MACHINE_ORIGIN_FLOOR,
             super::MANAGED_MACHINE_ORIGIN_VERSION,
             managed_machine_origin_floor_document(),
+        ),
+        (
+            RUNTIME_IMAGE_AUTHORITY_FLOOR,
+            super::RUNTIME_IMAGE_AUTHORITY_VERSION,
+            runtime_image_authority_floor_document(),
         ),
     ] {
         verify_image_floor(database, &rows, id, envelope, expected).await?;
@@ -206,6 +212,18 @@ fn managed_machine_origin_floor_document() -> Document {
     "protocol":"managed-machine-origin-v1","generation":-4_i64}
 }
 
+fn runtime_image_authority_floor_document() -> Document {
+    doc! {"_id":RUNTIME_IMAGE_AUTHORITY_FLOOR,"document_schema_version":3_i64,
+    "protocol":"runtime-image-authority-v1","generation":-5_i64}
+}
+
+pub(in crate::store) async fn retain_runtime_image_authority(
+    database: &mongodb::Database,
+    session: &mut ClientSession,
+) -> Result<(), mongodb::error::Error> {
+    retain_floor(database, session, runtime_image_authority_floor_document()).await
+}
+
 pub(in crate::store) async fn retain_runtime_image_origin(
     store: &crate::store::sandbox_mongo::MongoSandboxStore,
     session: &mut ClientSession,
@@ -225,10 +243,16 @@ async fn retain_image_floor(
     session: &mut ClientSession,
     floor: Document,
 ) -> Result<(), mongodb::error::Error> {
-    let rows = store
-        .client
-        .database(&store.sandboxes.namespace().db)
-        .collection::<Document>(COLLECTION);
+    let database = store.client.database(&store.sandboxes.namespace().db);
+    retain_floor(&database, session, floor).await
+}
+
+async fn retain_floor(
+    database: &mongodb::Database,
+    session: &mut ClientSession,
+    floor: Document,
+) -> Result<(), mongodb::error::Error> {
+    let rows = database.collection::<Document>(COLLECTION);
     if rows
         .find_one(floor.clone())
         .session(&mut *session)

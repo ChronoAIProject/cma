@@ -203,7 +203,7 @@ async fn apply_admission(
         };
         if let Some(document) = store
             .workspaces
-            .find_one(crate::store::work_schema::query(origin_filter))
+            .find_one(crate::store::work_schema::workspace_query(origin_filter))
             .session(&mut *session)
             .await
             .map_err(ApplyError::Driver)?

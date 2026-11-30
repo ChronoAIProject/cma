@@ -109,6 +109,7 @@ mod online_backfill;
 pub(crate) mod provenance_progress;
 pub(crate) mod registration_capacity;
 mod retained_consents;
+mod runtime_image_backfill;
 mod segment_response;
 mod transaction_scope;
 pub(crate) mod transaction_terminal;
@@ -121,6 +122,11 @@ pub(crate) async fn backfill_progress_command(
         Some(online_backfill::command(arguments).await)
     } else if provenance_progress::is_command(arguments) {
         Some(provenance_progress::command(arguments).await)
+    } else if arguments
+        .first()
+        .is_some_and(|arg| arg == "--runtime-image-backfill")
+    {
+        Some(runtime_image_backfill::command(&arguments[1..]).await)
     } else {
         None
     }

@@ -125,7 +125,7 @@ pub(super) fn workspace_document(workspace: &Workspace) -> Result<Document, Sand
 
 pub(super) fn read_workspace(document: &Document) -> Result<Workspace, SandboxStoreError> {
     let workspace: Workspace =
-        super::work_schema::read(document).map_err(SandboxStoreError::Corrupt)?;
+        super::work_schema::read_workspace(document).map_err(SandboxStoreError::Corrupt)?;
     let status = record_bson(&workspace.status).map_err(SandboxStoreError::Corrupt)?;
     let (origin_type, origin_index, origin_launch_id) = origin_fields(&workspace.origin);
     let revision =
@@ -204,7 +204,7 @@ async fn classify_miss(
     {
         None => Ok(SandboxStoreError::NotFound),
         Some(document) => {
-            super::work_schema::require(&document).map_err(SandboxStoreError::Corrupt)?;
+            super::work_schema::require_workspace(&document).map_err(SandboxStoreError::Corrupt)?;
             Ok(SandboxStoreError::Conflict)
         }
     }
@@ -297,7 +297,7 @@ impl WorkspaceStore for MongoSandboxStore {
         let result = self
             .workspaces
             .update_one(
-                crate::store::work_schema::query(doc! {
+                crate::store::work_schema::workspace_query(doc! {
                     "_id": workspace.id.as_str(),
                     "document_schema_version": DOCUMENT_SCHEMA_VERSION,
                     "channel_reuse_cleanup_execution": { "$exists": false },
@@ -338,7 +338,7 @@ impl WorkspaceStore for MongoSandboxStore {
         }
         let mut cursor = self
             .workspaces
-            .find(crate::store::work_schema::query(filter))
+            .find(crate::store::work_schema::workspace_query(filter))
             .sort(doc! { "_id": 1 })
             .limit(i64::from(page.limit) + 1)
             .await

@@ -1,5 +1,15 @@
 use super::*;
 
+const MAX_PAUSED_NOTICE_BYTES: usize = 512;
+
+pub(super) fn paused_notice_is_invalid(notice: Option<&str>) -> bool {
+    notice.is_some_and(|notice| {
+        notice.trim().is_empty()
+            || notice.len() > MAX_PAUSED_NOTICE_BYTES
+            || notice.chars().any(char::is_control)
+    })
+}
+
 impl SandboxLifecycleState {
     pub(super) fn validate_operation(
         &self,

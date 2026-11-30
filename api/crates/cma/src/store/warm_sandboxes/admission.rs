@@ -15,6 +15,12 @@ pub(in crate::store) async fn claim_ready(
     let Some(runtime_version) = &store.warm_runtime_version else {
         return Ok(());
     };
+    if sandbox
+        .runtime_image_authority()
+        .is_some_and(|authority| authority.image() != runtime_version)
+    {
+        return Ok(());
+    }
     let Some(profile_document) = store
         .sandbox_profiles
         .find_one(doc! { "_id": sandbox.profile.id.as_str() })

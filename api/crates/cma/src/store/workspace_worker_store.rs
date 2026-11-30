@@ -56,7 +56,7 @@ impl WorkspaceWorkerStore for MongoSandboxStore {
         }
         let mut cursor = self
             .workspaces
-            .find(crate::store::work_schema::query(doc! {
+            .find(crate::store::work_schema::workspace_query(doc! {
                 "document_schema_version": DOCUMENT_SCHEMA_VERSION,
                 "work_pending": true,
                 "work_ready_at": { "$lte": now },

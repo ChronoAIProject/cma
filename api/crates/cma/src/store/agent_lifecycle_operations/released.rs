@@ -7,7 +7,7 @@ use layer2_core::sandbox::{
 };
 use layer2_core::StoreError;
 use layer3_adapter::ReleasedRuntime;
-use mongodb::{bson::Document, Database};
+use mongodb::{bson::Document, ClientSession, Database};
 
 use super::{doc, majority_collection, schema, LifecycleBehavior, LifecycleRecord, COLLECTION};
 use crate::store::released_runtimes::MongoReleasedRuntimes;
@@ -245,6 +245,49 @@ pub(in crate::store) async fn admitted_release(
         agent,
         machine,
     }))
+}
+
+/// Reuse the accepted lifecycle digest before consulting a mutable release.
+pub(in crate::store) async fn admitted_creation_release(
+    database: &Database,
+    sandbox: &Sandbox,
+    lease: Option<&str>,
+    session: &mut ClientSession,
+) -> Result<Option<(ReleasedLane, String)>, SandboxStoreError> {
+    let SandboxOrigin::Lifecycle { operation_id } = &sandbox.origin else {
+        return Ok(None);
+    };
+    let Some(lease) = lease else {
+        return Ok(None);
+    };
+    let operation = database
+        .collection::<LifecycleRecord>(COLLECTION)
+        .find_one(doc! {"_id": operation_id, "owner": sandbox.owner.as_str(), "status": "running", "lease_token": lease})
+        .session(session)
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        .ok_or(SandboxStoreError::Conflict)?;
+    let key = format!("agent-manager:{}:sandbox", operation.key);
+    if private_sandbox_profile_id(&sandbox.owner, &key)
+        .ok()
+        .as_ref()
+        != Some(&sandbox.profile.id)
+        || sandbox.profile.revision != 1
+        || operation.sandbox_id.is_some()
+    {
+        return Err(lifecycle_release_mismatch());
+    }
+    let decision = match sandbox.profile.content.runtime_image.as_deref() {
+        Some(image) => resolve_pinned_release(&operation, image)?,
+        None => resolve_unpinned_agent_release(sandbox, &operation, false)?,
+    };
+    Ok(match decision {
+        ReleaseDecision::None => None,
+        // A retained resolved-image operation selected this exact digest at
+        // acceptance even when it predates the deployment's lane marker.
+        ReleaseDecision::Authorized(lane, image)
+        | ReleaseDecision::NeedsServedCheck(lane, image) => Some((lane, image)),
+    })
 }
 
 pub(in crate::store) async fn protects_pool(

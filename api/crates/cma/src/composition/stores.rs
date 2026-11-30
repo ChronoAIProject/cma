@@ -64,6 +64,7 @@ pub(super) async fn connect(config: &Config) -> Result<Arc<MongoStores>, String>
         crate::store::suggestion_control::SuggestionControl::new(&sandbox_model, target)
     });
     sandbox_model.runtime_image_origin_enabled = config.features.runtime_image_origin_enabled;
+    sandbox_model.runtime_image_authority_enabled = config.features.runtime_image_authority_enabled;
     let fresh_machine_image_origin_enabled = config.features.runtime_image_origin_enabled
         && config.features.fresh_machine_image_origin_enabled;
     sandbox_model.fresh_machine_image_origin_enabled = fresh_machine_image_origin_enabled;

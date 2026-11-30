@@ -39,6 +39,8 @@ fn created(result: SandboxAdmissionResult) -> Sandbox {
 async fn native_prepared_health_completion_after_admission_is_exclusive_and_replayable() {
     let (client, name, store) = database().await;
     let plan = plan();
+    let mut store = store.with_managed_runtime_version(plan.warm.runtime_version.clone());
+    store.runtime_image_authority_enabled = true;
     store
         .reconcile_native_prepared_target(Some(&plan), 1, NOW)
         .await
@@ -95,6 +97,9 @@ async fn native_prepared_health_completion_after_admission_is_exclusive_and_repl
         ));
     }
     assert_eq!(results.iter().filter(|s| s.runtime.is_some()).count(), 1);
+    assert!(results.iter().all(|sandbox| {
+        sandbox.runtime_image_authority().unwrap().image() == plan.warm.runtime_version
+    }));
     assert_ne!(results[0].id, results[1].id);
     let warm = results.iter().find(|s| s.runtime.is_some()).unwrap();
     assert_eq!(warm.id, record.payload.id);

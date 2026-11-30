@@ -105,6 +105,7 @@ impl Sandbox {
         next: &Sandbox,
     ) -> Result<(), SandboxModelError> {
         self.validate_unpublished_recovery_successor(next)?;
+        self.preserve_runtime_image_authority(next)?;
         if self.lifecycle.runtime_image_origin != next.lifecycle.runtime_image_origin {
             return Err(SandboxModelError::invalid_value(
                 "sandbox.runtime_image_origin",
@@ -201,3 +202,7 @@ fn runtime_provisioning(sandbox: &Sandbox) -> bool {
 const fn invalid_generation() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.runtime_generation")
 }
+
+#[cfg(test)]
+#[path = "runtime_generation_tests.rs"]
+mod tests;

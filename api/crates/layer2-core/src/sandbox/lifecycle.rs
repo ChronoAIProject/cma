@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 mod validation;
 use sha2::{Digest, Sha256};
+use validation::paused_notice_is_invalid;
 
 use crate::seconds_from_rfc3339;
 
@@ -14,7 +15,6 @@ use super::{
 };
 
 const MAX_LIFECYCLE_OPERATION_ID_BYTES: usize = 256;
-const MAX_PAUSED_NOTICE_BYTES: usize = 512;
 const MAX_RUNTIME_VERSION_BYTES: usize = 512;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,7 +163,7 @@ impl SandboxLifecycleOperation {
     }
 }
 
-/// All durable lifecycle data that is not part of runtime or credential authority.
+/// Durable lifecycle state, including image authority independent of the live process.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxLifecycleState {
@@ -209,6 +209,8 @@ pub struct SandboxLifecycleState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_image_origin: Option<super::SandboxRuntimeImageOrigin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_image_authority: Option<Box<super::runtime_image_authority::RuntimeImageAuthority>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retained_startup_policy: Option<Box<super::RetainedRuntimePolicyBinding>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_runtime: Option<Box<super::SandboxCustomRuntimeState>>,
@@ -253,6 +255,7 @@ impl Default for SandboxLifecycleState {
             rotation: SandboxRotationAccounting::default(),
             runtime_update: None,
             runtime_image_origin: None,
+            runtime_image_authority: None,
             retained_startup_policy: None,
             custom_runtime: None,
             runtime_migration_admission: None,
@@ -267,6 +270,7 @@ impl SandboxLifecycleState {
         self.validate_home_restore(sandbox)?;
         sandbox.validate_retirement_archive()?;
         sandbox.validate_runtime_image_origin()?;
+        sandbox.validate_runtime_image_authority()?;
         sandbox.validate_custom_runtime()?;
         sandbox.validate_suspended_runtime()?;
         if let Some(failed) = &self.failed_provision {
@@ -482,14 +486,6 @@ impl SandboxLifecycleState {
             writer_resume_generation: 0,
         })
     }
-}
-
-fn paused_notice_is_invalid(notice: Option<&str>) -> bool {
-    notice.is_some_and(|notice| {
-        notice.trim().is_empty()
-            || notice.len() > MAX_PAUSED_NOTICE_BYTES
-            || notice.chars().any(char::is_control)
-    })
 }
 
 const fn invalid_lifecycle() -> SandboxModelError {

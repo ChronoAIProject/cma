@@ -5,7 +5,8 @@ use super::*;
 async fn native_prepared_promotion_refuses_old_spares_but_preserves_owned_replay() {
     let (client, name, store) = database().await;
     let old = plan();
-    let store = store.with_managed_runtime_version(old.warm.runtime_version.clone());
+    let mut store = store.with_managed_runtime_version(old.warm.runtime_version.clone());
+    store.runtime_image_authority_enabled = true;
     store
         .reconcile_native_prepared_target(Some(&old), 1, NOW)
         .await
@@ -18,6 +19,7 @@ async fn native_prepared_promotion_refuses_old_spares_but_preserves_owned_replay
         panic!("fresh owned admission");
     };
     assert_eq!(owned.id, first.payload.id);
+    assert_eq!(owned.runtime_image_authority().unwrap().image(), old.warm.runtime_version);
 
     store
         .reconcile_native_prepared_target(Some(&old), 1, NOW)
@@ -56,6 +58,7 @@ async fn native_prepared_promotion_refuses_old_spares_but_preserves_owned_replay
         panic!("fresh admission must continue through ordinary provisioning");
     };
     assert!(fallback.runtime.is_none());
+    assert_eq!(fallback.runtime_image_authority().unwrap().image(), next.warm.runtime_version);
     assert_ne!(fallback.id, spare.payload.id);
     let retained = promoted
         .native_prepared_record(&spare.payload.id)
@@ -74,6 +77,24 @@ async fn native_prepared_promotion_refuses_old_spares_but_preserves_owned_replay
         replay.runtime.unwrap().runtime_version,
         old.warm.runtime_version
     );
+    let mut unbound = owned.clone();
+    unbound.runtime = None;
+    unbound.revision += 1;
+    promoted.save_sandbox(owned.revision, unbound.clone()).await.unwrap();
+    let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let stored = reopened.get_sandbox(&unbound.id).await.unwrap().unwrap();
+    assert!(stored.runtime.is_none());
+    assert_eq!(stored.runtime_image_authority(), owned.runtime_image_authority());
+    let revision = stored.revision as i64;
+    let stripped = promoted.sandboxes.update_one(doc! {
+        "_id": stored.id.as_str(), "revision": revision,
+        "document_schema_version": {"$in": [1_i64, 3, 4, 5, 6, 7]},
+    }, doc! {"$unset":{"record.lifecycle.runtime_image_authority": ""}}).await.unwrap();
+    assert_eq!(stripped.matched_count, 0);
+    let mut erased = stored.clone();
+    erased.lifecycle.runtime_image_authority = None;
+    erased.revision += 1;
+    assert!(matches!(reopened.save_sandbox(stored.revision, erased).await, Err(SandboxStoreError::Conflict)));
 
     promoted
         .reconcile_native_prepared_target(Some(&next), 1, NOW)
@@ -86,6 +107,7 @@ async fn native_prepared_promotion_refuses_old_spares_but_preserves_owned_replay
         panic!("current prepared capacity must still be used");
     };
     assert_eq!(current.id, replacement.payload.id);
+    assert_eq!(current.runtime_image_authority().unwrap().image(), next.warm.runtime_version);
     assert_eq!(
         current.runtime.unwrap().runtime_version,
         next.warm.runtime_version

@@ -1,7 +1,7 @@
 //! The authority that selected the immutable image used at creation.
 use serde::{Deserialize, Serialize};
 
-use super::{Sandbox, SandboxModelError, SandboxOrigin, SandboxStatus};
+use crate::sandbox::{Sandbox, SandboxModelError, SandboxOrigin, SandboxStatus};
 use crate::released_runtime::ReleasedLane;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,7 +47,7 @@ impl Sandbox {
                 }))
     }
 
-    pub(super) fn validate_runtime_image_origin(&self) -> Result<(), SandboxModelError> {
+    pub(in crate::sandbox) fn validate_runtime_image_origin(&self) -> Result<(), SandboxModelError> {
         if self.lifecycle.runtime_image_origin.is_some()
             && (!matches!(self.origin, SandboxOrigin::Lifecycle { .. })
                 || self

@@ -46,7 +46,7 @@ pub(super) fn step(
                 SandboxEventKind::Revived
             } else {
                 SandboxEventKind::Rotated {
-                    runtime_version: "image-v2".into(),
+                    runtime_version: value.runtime.as_ref().unwrap().runtime_version.clone(),
                 }
             });
         }
@@ -97,6 +97,10 @@ pub(super) fn admit(value: &mut Sandbox) {
         .unwrap();
 }
 pub(super) fn provision(value: &mut Sandbox) {
+    provision_target(value, "image-v2");
+}
+
+fn provision_target(value: &mut Sandbox, target: &str) {
     let old = value.lifecycle.suspended_runtime.clone().unwrap();
     let home = value.lifecycle.home.clone();
     let source = value.retained_home_recovery().unwrap().clone();
@@ -109,7 +113,7 @@ pub(super) fn provision(value: &mut Sandbox) {
     });
     let binding = RuntimeBinding {
         runtime_id: old.runtime_id.clone(),
-        runtime_version: "image-v2".into(),
+        runtime_version: target.into(),
         boot_id: Some("c".repeat(32)),
         provision_generation: Some(value.lifecycle.runtime_generation_high_water),
         bound_at: NOW.into(),
@@ -125,6 +129,30 @@ pub(super) fn provision(value: &mut Sandbox) {
     });
     assert_eq!(value.lifecycle.home, home);
     assert!(value.lifecycle.suspended_runtime.is_none());
+}
+
+#[test]
+fn runtime_image_authority_advances_only_when_the_update_is_published() {
+    let mut value = native();
+    let old = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
+    let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    value.runtime.as_mut().unwrap().runtime_version.clone_from(&old);
+    value.backfill_runtime_image_authority().unwrap();
+    let source = value.runtime_image_authority().unwrap().source();
+    value.request_runtime_update(target.clone(), false, NOW.into()).unwrap();
+    let identity = SandboxRotationIdentity::capture(&value, &[]).unwrap();
+    value.begin_image_rotation(target.clone(), identity, NOW.into()).unwrap();
+    step(&mut value, |v, f| v.complete_lifecycle_persistent_pause(HOLDER, f, NOW.into()));
+    step(&mut value, |v, f| v.complete_lifecycle_agent_pause(HOLDER, f, NOW.into()));
+    step(&mut value, |v, f| v.complete_lifecycle_runtime_suspension(HOLDER, f, NOW.into()));
+    provision_target(&mut value, &target);
+    assert_eq!(value.runtime_image_authority().unwrap().image(), old);
+    finish(&mut value);
+    value.runtime = None;
+    let reopened: Sandbox = serde_json::from_value(serde_json::to_value(value).unwrap()).unwrap();
+    let authority = reopened.runtime_image_authority().unwrap();
+    assert_eq!(authority.image(), target);
+    assert_eq!(authority.source(), source);
 }
 fn finish(value: &mut Sandbox) {
     step(value, |v, f| {

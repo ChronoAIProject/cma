@@ -39,7 +39,7 @@ async fn extend(
         .map(DateTime::from_millis)
         .ok_or(SandboxStoreError::Conflict)?;
     let filter = doc! {"$and":[identity,{
-        "document_schema_version":super::work_schema::versions(),
+        "document_schema_version":super::work_schema::versions_for(rows),
         "$expr":{"$gt":[requested_until,"$$NOW"]},
     }]};
     let capped = doc! {"$min":[requested_until,

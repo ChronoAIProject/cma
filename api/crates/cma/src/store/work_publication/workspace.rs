@@ -66,7 +66,7 @@ async fn save_once(
     start_transaction(&mut session).await?;
     let outcome = async {
         super::fence_transaction(store, &mut session).await?;
-        let result = store.workspaces.update_one(crate::store::work_schema::query(super::workspace(doc! {
+        let result = store.workspaces.update_one(crate::store::work_schema::workspace_query(super::workspace(doc! {
             "_id":workspace.id.as_str(),"document_schema_version":DOCUMENT_SCHEMA_VERSION,
             "revision":signed(expected,"Workspace publication revision").map_err(SandboxStoreError::Corrupt)?,
             "channel_reuse_cleanup_execution":{"$exists":false},

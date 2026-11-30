@@ -9,7 +9,7 @@ pub(in crate::store) async fn advance_workspace(
     let advanced = store
         .workspaces
         .update_one(
-            crate::store::work_schema::query(doc! {
+            crate::store::work_schema::workspace_query(doc! {
                 "_id": previous.id.as_str(),
                 "document_schema_version": DOCUMENT_SCHEMA_VERSION,
                 "channel_reuse_cleanup_execution": { "$exists": false },

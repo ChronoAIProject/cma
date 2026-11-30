@@ -158,6 +158,11 @@ impl SandboxStore for MongoSandboxStore {
     }
 
     async fn create_sandbox(&self, sandbox: Sandbox) -> Result<(), SandboxStoreError> {
+        if self.runtime_image_authority_enabled || sandbox.runtime_image_authority().is_some() {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "runtime image authority requires transactional Sandbox admission",
+            ));
+        }
         if sandbox.lifecycle.runtime_image_origin.is_some() {
             return Err(SandboxStoreError::InvalidTransaction(
                 "runtime image origin requires lifecycle admission",

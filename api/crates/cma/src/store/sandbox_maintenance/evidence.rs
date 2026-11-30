@@ -228,7 +228,7 @@ pub(super) async fn idle_workspaces(
         }
     }
     for workspace in &workspaces {
-        let locked = store.workspaces.update_one(crate::store::work_schema::query(doc! {
+        let locked = store.workspaces.update_one(crate::store::work_schema::workspace_query(doc! {
             "_id": workspace.id.as_str(), "document_schema_version": DOCUMENT_SCHEMA_VERSION,
             "sandbox_id": sandbox.id.as_str(), "revision": signed(workspace.revision, "maintenance Workspace revision").map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
         }), doc! { "$inc": { "sandbox_maintenance_fence": 1_i64 } }).session(&mut *session).await.map_err(ApplyError::Driver)?;

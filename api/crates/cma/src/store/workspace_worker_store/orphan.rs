@@ -57,7 +57,7 @@ impl MongoSandboxStore {
                         "record.sandbox_id": workspace.sandbox_id.as_str(),
                         "owner": workspace.owner.as_str(),
                         "record.owner": workspace.owner.as_str(),
-                        "document_schema_version": work_schema::versions(),
+                        "document_schema_version": work_schema::versions_for(&self.workspaces),
                         "revision": revision,
                         "record.revision": revision,
                         "record.work.step": step,

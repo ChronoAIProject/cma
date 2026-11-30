@@ -388,7 +388,7 @@ async fn apply_with_sources(
         fence_agent(store, agent, "sandbox_recovery_fence", session).await?;
     }
     for workspace in &current.workspaces {
-        let result = store.workspaces.update_one(crate::store::work_schema::query(doc! {
+        let result = store.workspaces.update_one(crate::store::work_schema::workspace_query(doc! {
             "_id": workspace.id.as_str(), "sandbox_id": current.sandbox.id.as_str(),
             "document_schema_version": DOCUMENT_SCHEMA_VERSION,
             "revision": signed(workspace.revision, "recovery Workspace revision").map_err(corrupt)?,

@@ -409,7 +409,7 @@ async fn apply(
             .ok_or(ClaimError::domain(SandboxStoreError::Conflict))?;
         let acquisition =
             super::work_claim_authority::eligible(&lease.expires_at).map_err(ClaimError::domain)?;
-        filter = super::work_schema::query(doc! {"$and":[filter, acquisition]});
+        filter = super::work_schema::workspace_query(doc! {"$and":[filter, acquisition]});
     }
     let mut fields = match claim {
         ChildWriterClaim::Agent(agent) => {

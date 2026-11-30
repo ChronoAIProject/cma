@@ -181,7 +181,7 @@ pub(super) async fn fence_membership(
 ) -> Result<(), ApplyError> {
     let id = &current.retained.sandbox.id;
     for workspace in &current.retained.workspaces {
-        let written = store.workspaces.update_one(crate::store::work_schema::query(doc! {
+        let written = store.workspaces.update_one(crate::store::work_schema::workspace_query(doc! {
             "_id": workspace.id.as_str(), "sandbox_id": id.as_str(),
             "document_schema_version": DOCUMENT_SCHEMA_VERSION, "revision": number(workspace.revision)?,
         }), doc! { "$inc": { "sandbox_recovery_fence": 1_i64 } })

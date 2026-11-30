@@ -1,10 +1,10 @@
-use super::lifecycle_test_support::{agent, checkpoint, sandbox, NOW};
-use super::store::{
+use crate::sandbox::lifecycle_test_support::{agent, checkpoint, sandbox, NOW};
+use crate::sandbox::store::{
     SandboxEventStore, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
     SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore, SandboxTransaction,
     SandboxTransactionStore,
 };
-use super::*;
+use crate::sandbox::*;
 
 const HOLDER: &str = "generation-worker";
 const LATER: &str = "2026-09-05T00:31:00Z";
@@ -235,7 +235,7 @@ async fn reservation_must_fence_above_current_live_agent_attachment_authority() 
     parked.status = AgentStatus::Paused;
     parked.revision = 1;
     parked.conversation.runtime_generation = Some(100);
-    super::store::AgentStore::create_agent(&store, parked)
+    crate::sandbox::store::AgentStore::create_agent(&store, parked)
         .await
         .unwrap();
     let mut stale = current.clone();

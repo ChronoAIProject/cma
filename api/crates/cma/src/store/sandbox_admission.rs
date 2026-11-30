@@ -21,6 +21,7 @@ mod global;
 mod names;
 mod public_owner;
 mod retry;
+mod runtime_image_authority;
 mod runtime_image_origin;
 
 const REPLAY_CANDIDATE_LIMIT: i64 = 2;
@@ -236,6 +237,8 @@ where
     let mut sandbox = admission.sandbox.clone();
     image_admission
         .record_origin(store, &mut sandbox, session)
+        .await?;
+    runtime_image_authority::record(store, admission, &image_admission, &mut sandbox, session)
         .await?;
     sandbox.name = names::choose_name(store, session, owner, &admission.name).await?;
     let prepared_outcome = if let canary::ImageAdmission::Canary(lease) = image_admission {

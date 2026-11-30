@@ -61,6 +61,7 @@ pub(crate) struct FeatureFlags {
     pub startup_sibling_hold_enabled: bool,
     pub retained_reopen_enabled: bool,
     pub runtime_image_origin_enabled: bool,
+    pub runtime_image_authority_enabled: bool,
     pub fresh_machine_image_origin_enabled: bool,
     pub managed_machine_updates: ManagedMachineUpdates,
     pub retained_suspended_reopen_enabled: bool,

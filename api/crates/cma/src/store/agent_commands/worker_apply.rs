@@ -217,7 +217,7 @@ pub(super) async fn write_parent_fence(
         &store.sandboxes,
         doc! {
             "_id": agent.sandbox_id.as_str(),
-            "document_schema_version": crate::store::work_schema::versions(),
+            "document_schema_version": crate::store::work_schema::versions_for(&store.sandboxes),
             "owner": agent.owner.as_str(),
             "record.owner": agent.owner.as_str(),
         },

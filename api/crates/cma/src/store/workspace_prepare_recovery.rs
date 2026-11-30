@@ -53,7 +53,7 @@ pub(super) async fn apply(
     let locked = store
         .workspaces
         .update_one(
-            crate::store::work_schema::query(filter.clone()),
+            crate::store::work_schema::workspace_query(filter.clone()),
             doc! {"$inc":{"removal_lock_fence":1_i64}},
         )
         .session(&mut *session)
@@ -89,7 +89,7 @@ pub(super) async fn apply(
     let changed = store
         .workspaces
         .update_one(
-            crate::store::work_schema::query(filter),
+            crate::store::work_schema::workspace_query(filter),
             crate::store::work_lease_update::replacement(
                 workspace_replacement_fields(&workspace).map_err(ApplyError::Domain)?,
             ),

@@ -229,7 +229,7 @@ async fn fence_lineage(
     let result = store
         .workspaces
         .update_one(
-            workspace_filter,
+            crate::store::work_schema::workspace_query(workspace_filter),
             doc! { "$set": { CONTROL_MARKER_FIELD: operation_id } },
         )
         .session(&mut *session)
@@ -257,7 +257,7 @@ async fn fence_lineage(
     let result = store
         .sandboxes
         .update_one(
-            without_ledger_maintenance(sandbox_filter),
+            crate::store::work_schema::query(without_ledger_maintenance(sandbox_filter)),
             doc! { "$set": { CONTROL_MARKER_FIELD: operation_id } },
         )
         .session(session)
@@ -277,7 +277,7 @@ fn active_parent_filter(
             doc! {"$exists": false},
         );
     }
-    crate::store::work_schema::query(filter)
+    filter
 }
 
 fn require_match(matched: u64) -> Result<(), LineageError> {

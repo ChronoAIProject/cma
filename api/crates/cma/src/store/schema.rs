@@ -168,11 +168,7 @@ fn unknown_version_filter(collection: &str) -> Document {
             super::turn_timeouts::floor::VERSION,
         ]
     } else if collection == "workspaces" {
-        vec![
-            1_i64,
-            super::work_schema::RENEWED_VERSION,
-            super::work_schema::PREPARED_VERSION,
-        ]
+        super::work_schema::WORKSPACE_VERSIONS.to_vec()
     } else {
         vec![DOCUMENT_SCHEMA_VERSION]
     };

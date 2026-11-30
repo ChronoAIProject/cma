@@ -19,6 +19,7 @@ mod installation_transfer_tests;
 mod machine_origin_tests;
 pub(super) mod machine_tests;
 mod model_tests;
+mod runtime_image_authority_tests;
 pub(crate) mod open_ready_fixture;
 mod runtime_release_tests;
 mod target_tests;

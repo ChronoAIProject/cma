@@ -242,7 +242,7 @@ pub(super) async fn fence_transaction(
         let result = rows
             .update_one(
                 doc! {"$and":[identity,{
-                    "document_schema_version":super::work_schema::versions(),
+                    "document_schema_version":super::work_schema::versions_for(rows),
                     "$or":[{"work_publication_fence":{"$exists":false}},
                         {"work_publication_fence":{"$type":"long","$lt":i64::MAX}}],
                 }]},

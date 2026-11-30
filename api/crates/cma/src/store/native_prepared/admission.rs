@@ -63,6 +63,9 @@ pub(in crate::store) async fn claim_ready(
     if desired.machine() != machine
         || (machine && released.is_none())
         || released.is_some_and(|version| version != desired.warm.runtime_version)
+        || sandbox
+            .runtime_image_authority()
+            .is_some_and(|authority| authority.image() != desired.warm.runtime_version)
     {
         return Ok(ClaimOutcome::Miss("miss_released_runtime_mismatch"));
     }
@@ -148,7 +151,7 @@ pub(in crate::store) async fn claim_ready(
         .map_err(AdmissionError::Driver)?;
     // A machine or repository-qualified lifecycle receipt already admitted its
     // exact image. A plain prepared transfer makes the first durable choice here.
-    if !machine && admitted_agent_image.is_none() {
+    if !machine && admitted_agent_image.is_none() && sandbox.runtime_image_authority().is_none() {
         store
             .fence_released_admission(
                 &release,

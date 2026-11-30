@@ -138,7 +138,7 @@ pub(super) async fn fence_parents(
     let result = store
         .workspaces
         .update_one(
-            crate::store::work_schema::query(parent),
+            crate::store::work_schema::workspace_query(parent),
             doc! {"$inc":{"removal_lock_fence":1_i64}},
         )
         .session(session)
@@ -202,7 +202,7 @@ pub(super) async fn replace(
     let result = store
         .workspaces
         .update_one(
-            crate::store::work_schema::query(workspace),
+            crate::store::work_schema::workspace_query(workspace),
             crate::store::work_lease_update::replacement(workspace_replacement_fields(
                 &next.workspace,
             )?),
