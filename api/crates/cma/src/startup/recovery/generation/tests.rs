@@ -12,7 +12,7 @@ async fn drain_latched_during_expiry_teardown_shortens_its_deadline() {
     let teardown = finish_drain(
         &gate,
         starting + shutdown::CONTAINED_PROCESS_LIMIT,
-        std::future::pending(),
+        std::future::pending::<Result<(), String>>(),
     );
     let ((), result) = tokio::join!(request, teardown);
     assert!(result.is_err());

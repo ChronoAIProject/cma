@@ -305,3 +305,154 @@ pub(crate) fn temporary(error: &Error) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+pub(super) mod profile {
+    use super::*;
+    use futures_util::TryStreamExt as _;
+    use mongodb::bson::{Bson, DateTime};
+    use std::collections::HashMap;
+
+    pub(in crate::startup::recovery) const APP: &str = "e1-startup";
+    const HISTORY: &[&str] = &[
+        "sandboxes",
+        "workspaces",
+        "worktrees",
+        "agents",
+        "agent_commands",
+        "outbox_debts",
+    ];
+
+    pub(in crate::startup::recovery) async fn clock(db: &Database) -> DateTime {
+        *db.run_command(doc! {"hello":1})
+            .await
+            .unwrap()
+            .get_datetime("localTime")
+            .unwrap()
+    }
+
+    async fn commands(db: &Database, interval: Document) -> Vec<Document> {
+        db.collection("system.profile")
+            .find(doc! {"appName": APP, "ts": interval, "$or":[
+                {"command.find": {"$in": HISTORY}},
+                {"command.aggregate": {"$in": HISTORY}},
+                {"command.getMore": {"$exists": true}, "$or": [
+                    {"command.collection": {"$in": HISTORY}},
+                    {"originatingCommand.find": {"$in": HISTORY}},
+                    {"originatingCommand.aggregate": {"$in": HISTORY}},
+                ]},
+            ]})
+            .sort(doc! {"$natural":1})
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap()
+    }
+
+    pub(in crate::startup::recovery) async fn assert_no_historical_scan(
+        db: &Database,
+        launched: DateTime,
+        first_response: DateTime,
+    ) {
+        let ping = db
+            .collection::<Document>("system.profile")
+            .find_one(doc! {
+                "appName": APP, "ts": {"$gte": launched, "$lte": first_response}, "command.ping": 1,
+            })
+            .await
+            .unwrap();
+        assert!(
+            ping.is_some(),
+            "Mongo profiling must observe the candidate lifecycle interval"
+        );
+        let evidence = commands(db, doc! {"$gte":launched, "$lte":first_response}).await;
+        assert!(
+            !has_historical_scan(&evidence),
+            "Mongo command profile shows a historical scan before the readiness response"
+        );
+    }
+
+    fn has_historical_scan(evidence: &[Document]) -> bool {
+        let mut examined_by_cursor = HashMap::<i64, i64>::new();
+        evidence.iter().any(|entry| {
+            let full_scan = entry
+                .get_str("planSummary")
+                .is_ok_and(|plan| plan.contains("COLLSCAN"));
+            let documents = number(entry.get("docsExamined"));
+            let cursor = entry
+                .get_document("command")
+                .ok()
+                .map_or(0, |command| number(command.get("getMore")));
+            let cursor = if cursor == 0 {
+                number(entry.get("cursorid"))
+            } else {
+                cursor
+            };
+            let examined = if cursor == 0 {
+                documents
+            } else {
+                let total = examined_by_cursor.entry(cursor).or_default();
+                *total += documents;
+                *total
+            };
+            full_scan || examined >= 1_000
+        })
+    }
+
+    fn number(value: Option<&Bson>) -> i64 {
+        match value {
+            Some(Bson::Int32(number)) => i64::from(*number),
+            Some(Bson::Int64(number)) => *number,
+            _ => 0,
+        }
+    }
+
+    pub(in crate::startup::recovery) async fn authority_read_after(
+        db: &Database,
+        since: DateTime,
+    ) -> bool {
+        commands(db, doc! {"$gt":since}).await.iter().any(|entry| {
+            let Ok(command) = entry.get_document("command") else {
+                return false;
+            };
+            let Ok(filter) = command.get_document("filter") else {
+                return false;
+            };
+            command.get_str("find").ok() == Some("sandboxes")
+                && command
+                    .get_document("sort")
+                    .ok()
+                    .is_some_and(|sort| sort.get_i32("_id").ok() == Some(1))
+                && has_field(filter, "document_schema_version")
+                && !has_field(filter, "work_pending")
+                && !has_field(filter, "owner")
+                && number(entry.get("nreturned")) > 0
+        })
+    }
+
+    fn has_field(document: &Document, field: &str) -> bool {
+        document.contains_key(field)
+            || ["$and", "$or"].iter().any(|operator| {
+                document.get_array(*operator).ok().is_some_and(|branches| {
+                    branches
+                        .iter()
+                        .filter_map(Bson::as_document)
+                        .any(|branch| has_field(branch, field))
+                })
+            })
+    }
+
+    #[test]
+    fn historical_scan_accumulates_documents_across_cursor_continuations() {
+        let mut evidence = vec![
+            doc! {"command":{"aggregate":"sandboxes"}, "cursorid":7_i64, "docsExamined":400},
+            doc! {"command":{"getMore":7_i64, "collection":"sandboxes"}, "docsExamined":400},
+            doc! {"command":{"getMore":11_i64, "collection":"sandboxes"}, "docsExamined":200},
+        ];
+        assert!(!has_historical_scan(&evidence));
+        evidence
+            .push(doc! {"command":{"getMore":7_i64, "collection":"sandboxes"}, "docsExamined":200});
+        assert!(has_historical_scan(&evidence));
+    }
+}

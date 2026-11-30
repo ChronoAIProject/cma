@@ -165,6 +165,7 @@ pub(super) async fn serve(
     );
 
     let mut admission_failed = None;
+    let mut generation_deadline = None;
     if !gate.stopping() {
         tokio::select! {
             biased;
@@ -197,14 +198,26 @@ pub(super) async fn serve(
                             biased;
                             () = &mut failed => {
                                 admission.close();
-                                gate.close_for(DrainCause::OwnershipFailure);
-                                pools_ready.await
+                                gate.withdraw();
+                                if let Some(manager) = &manager {
+                                    manager.stop_admission();
+                                }
+                                let deadline = Clock::now() + shutdown::CONTAINED_PROCESS_LIMIT;
+                                generation_deadline = Some(deadline);
+                                finish_drain(gate, deadline, async {
+                                    if pools_ready.await.map_err(str::to_owned)?.is_err() {
+                                        tracing::warn!("Pool recovery ended with an error during generation withdrawal");
+                                    }
+                                    Ok(false)
+                                }).await
                             }
-                            result = &mut pools_ready => result,
+                            result = &mut pools_ready => result
+                                .map_err(str::to_owned).and_then(|result| result).map(|()| true),
                         }
                     };
-                    match result.map_err(str::to_owned).and_then(|result| result) {
-                        Ok(()) => {
+                    match result {
+                        Ok(false) => (),
+                        Ok(true) => {
                             tracing::info!(generation = number, process_id = std::process::id(),
                                 phase = "pool_recovery_completed", "Agent Manager background progress");
                             tokio::select! {
@@ -228,9 +241,11 @@ pub(super) async fn serve(
         elapsed_ms = startup_started.elapsed().as_millis(),
         "Agent Manager withdrew execution admission"
     );
-    let deadline = Clock::now() + shutdown::CONTAINED_PROCESS_LIMIT;
+    let deadline =
+        generation_deadline.unwrap_or_else(|| Clock::now() + shutdown::CONTAINED_PROCESS_LIMIT);
     let recovering = manager.as_ref().filter(|manager| {
-        recovery_enabled(config)
+        admission_failed.is_none()
+            && recovery_enabled(config)
             && !gate.stopping()
             && !dependency.has_failed()
             && !probe.topology.has_failed()
@@ -322,20 +337,6 @@ async fn wait_for_worker_failure(workers: &crate::worker_supervision::Workers) {
         }
         tokio::time::sleep(WORKER_POLL).await;
     }
-}
-
-fn prerequisite(name: &'static str, generation: u64, startup_started: Instant, began: Clock) {
-    let duration = began.elapsed();
-    metrics::histogram!("cma_startup_prerequisite_seconds", "prerequisite" => name, "outcome" => "confirmed")
-        .record(duration.as_secs_f64());
-    tracing::info!(
-        generation,
-        process_id = std::process::id(),
-        phase = name,
-        duration_ms = duration.as_millis(),
-        elapsed_ms = startup_started.elapsed().as_millis(),
-        "Agent Manager startup prerequisite confirmed"
-    );
 }
 
 async fn finish_startup<T>(
@@ -440,11 +441,11 @@ async fn finish_legacy_drain(
     }
 }
 
-async fn finish_drain(
+async fn finish_drain<T>(
     gate: &Gate,
     deadline: Clock,
-    work: impl Future<Output = Result<(), String>>,
-) -> Result<(), String> {
+    work: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
     tokio::pin!(work);
     let outcome = tokio::select! {
         biased;

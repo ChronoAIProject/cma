@@ -1,13 +1,26 @@
 use super::*;
 use reqwest::StatusCode;
 
-mod mongo {
+pub(super) mod mongo {
     use super::*;
     use base64::Engine as _;
     use cma_service_migrations::{lifecycle_v2, Release};
-    use futures_util::TryStreamExt as _;
+    use dependency::profile;
     use mongodb::{bson::Document, options::ClientOptions, Client, Database};
     use std::process::Stdio;
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn generated_runtime_role_controls_readiness_in_both_authority_modes() {
+        mongo_regressions::generated_runtime_role_controls_readiness_in_both_authority_modes()
+            .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn expired_mongo_membership_recovers_while_pool_work_is_held() {
+        mongo_regressions::expired_mongo_membership_recovers_while_pool_work_is_held().await;
+    }
 
     const COUNT: u32 = 50_000;
     const NAME: &str =
@@ -20,7 +33,7 @@ mod mongo {
             crate::startup::serve().await.unwrap();
             return;
         }
-        let fixture = Fixture::start(COUNT).await;
+        let fixture = Fixture::start(COUNT, false).await;
         let (release, held) = watch::channel(false);
         let (inventory_seen, mut observed) = watch::channel(0_u32);
         let stub = Router::new().fallback_service(get(move |path: axum::extract::OriginalUri| {
@@ -42,14 +55,16 @@ mod mongo {
         let surface = tokio::spawn(async move { axum::serve(inventory, stub).await.unwrap() });
         let bind = bind_test_address();
         let origin = format!("http://{bind}");
+        let launched = profile::clock(&fixture.db).await;
         let started = Instant::now();
-        let mut process = fixture.launch(&bind, &inventory_addr.to_string());
+        let mut process = fixture.launch(&bind, &inventory_addr.to_string(), "isolated");
         let http = http();
         let first = until_ready(&http, &origin, "/readyz", &mut process, started).await;
         assert!(
             first <= Duration::from_secs(2),
             "process launch to first 200: {first:?}"
         );
+        let first_response = profile::clock(&fixture.db).await;
         assert_eq!(
             http.get(format!("{origin}/ready"))
                 .send()
@@ -69,7 +84,7 @@ mod mongo {
             !*release.borrow(),
             "inventory stays held across both readiness responses"
         );
-        fixture.assert_no_historical_scan().await;
+        profile::assert_no_historical_scan(&fixture.db, launched, first_response).await;
         let admitted = http
             .get(format!("{origin}/api/v1/sandboxes/sbx_fixture_00000"))
             .send()
@@ -87,9 +102,26 @@ mod mongo {
             Some(before),
             "reading readiness cannot advance any resource fence",
         );
+        let before_control = profile::clock(&fixture.db).await;
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        let control = Client::with_uri_str(&fixture.uri)
+            .await
+            .unwrap()
+            .database(fixture.db.name());
+        control
+            .collection::<Document>("sandboxes")
+            .find_one(doc! {"document_schema_version": 1_i64})
+            .sort(doc! {"_id": 1})
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(profile::authority_read_after(&fixture.db, before_control).await);
+        let released_at = profile::clock(&fixture.db).await;
+        assert!(!profile::authority_read_after(&fixture.db, released_at).await);
+        tokio::time::sleep(Duration::from_millis(2)).await;
         release.send_replace(true);
         timeout(Duration::from_secs(10), async {
-            while !fixture.authority_read().await {
+            while !profile::authority_read_after(&fixture.db, released_at).await {
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
         })
@@ -110,7 +142,7 @@ mod mongo {
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn missing_index_or_membership_refuses_readyz() {
         for missing_index in [true, false] {
-            let fixture = Fixture::start(0).await;
+            let fixture = Fixture::start(0, false).await;
             let expected_error = if missing_index {
                 fixture
                     .db
@@ -143,7 +175,7 @@ mod mongo {
                 .unwrap();
             });
             let bind = bind_test_address();
-            let mut process = fixture.launch(&bind, &address.to_string());
+            let mut process = fixture.launch(&bind, &address.to_string(), "isolated");
             let http = http();
             let endpoint = format!("http://{bind}");
             timeout(Duration::from_secs(10), async {
@@ -174,7 +206,7 @@ mod mongo {
         }
     }
 
-    async fn until_ready(
+    pub(in crate::startup::recovery) async fn until_ready(
         http: &reqwest::Client,
         origin: &str,
         path: &str,
@@ -204,7 +236,7 @@ mod mongo {
         .expect("fresh execution process must publish readiness within two seconds")
     }
 
-    fn http() -> reqwest::Client {
+    pub(in crate::startup::recovery) fn http() -> reqwest::Client {
         reqwest::Client::builder()
             .no_proxy()
             .timeout(Duration::from_millis(300))
@@ -212,7 +244,7 @@ mod mongo {
             .unwrap()
     }
 
-    fn bind_test_address() -> String {
+    pub(in crate::startup::recovery) fn bind_test_address() -> String {
         std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -265,15 +297,15 @@ mod mongo {
         }
     }
 
-    struct Fixture {
-        db: Database,
-        uri: String,
+    pub(in crate::startup::recovery) struct Fixture {
+        pub db: Database,
+        pub uri: String,
         auth_key: String,
         files: std::path::PathBuf,
     }
 
     impl Fixture {
-        async fn start(count: u32) -> Self {
+        pub(in crate::startup::recovery) async fn start(count: u32, omit_ledger: bool) -> Self {
             let uri =
                 std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB required");
             let options = ClientOptions::parse(&uri).await.unwrap();
@@ -316,11 +348,18 @@ mod mongo {
                 u64::from(count)
             );
             let mut role = crate::store::isolation::replicas::role(db.name(), true);
-            role.get_array_mut("privileges").unwrap().extend([
-                doc! {"resource":{"db":db.name(),"collection":lifecycle_v2::LEDGER}, "actions":["find"]}.into(),
-                doc! {"resource":{"db":db.name(),"collection":lifecycle_v2::OUTBOX_DEBTS}, "actions":["listIndexes"]}.into(),
-                doc! {"resource":{"db":db.name(),"collection":"agent_log"}, "actions":["listIndexes"]}.into(),
-            ]);
+            if omit_ledger {
+                role.get_array_mut("privileges").unwrap().retain(|entry| {
+                    entry
+                        .as_document()
+                        .unwrap()
+                        .get_document("resource")
+                        .unwrap()
+                        .get_str("collection")
+                        .unwrap()
+                        != lifecycle_v2::LEDGER
+                });
+            }
             db.run_command(role).await.unwrap();
             let password = uuid::Uuid::new_v4().simple().to_string();
             db.run_command(
@@ -333,7 +372,7 @@ mod mongo {
             uri.set_password(Some(&password)).unwrap();
             uri.query_pairs_mut()
                 .append_pair("authSource", db.name())
-                .append_pair("appName", "e1-startup");
+                .append_pair("appName", profile::APP);
             let files = std::env::temp_dir().join(format!("cma-e1-{id}"));
             std::fs::create_dir(&files).unwrap();
             std::fs::write(
@@ -350,7 +389,21 @@ mod mongo {
             }
         }
 
-        fn launch(&self, bind: &str, inventory: &str) -> tokio::process::Child {
+        pub(in crate::startup::recovery) fn launch(
+            &self,
+            bind: &str,
+            inventory: &str,
+            authority: &str,
+        ) -> tokio::process::Child {
+            self.command(bind, inventory, authority).spawn().unwrap()
+        }
+
+        pub(in crate::startup::recovery) fn command(
+            &self,
+            bind: &str,
+            inventory: &str,
+            authority: &str,
+        ) -> tokio::process::Command {
             let kubeconfig = self.files.join("kubeconfig");
             let body = serde_json::json!({
                 "apiVersion": "v1",
@@ -361,7 +414,8 @@ mod mongo {
                 "users": [{"name": "fixture", "user": {}}],
             });
             std::fs::write(&kubeconfig, serde_json::to_vec(&body).unwrap()).unwrap();
-            tokio::process::Command::new(std::env::current_exe().unwrap())
+            let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+            command
                 .args(["--exact", NAME, "--ignored", "--nocapture"])
                 .env_clear()
                 .env("RUST_MIN_STACK", "33554432")
@@ -371,7 +425,7 @@ mod mongo {
                 .env("CHRONO_METRICS_BIND", "127.0.0.1:0")
                 .env("CHRONO_MONGODB_URI", &self.uri)
                 .env("CHRONO_MONGODB_DATABASE", self.db.name())
-                .env("CHRONO_MONGODB_AUTHORITY_MODE", "shared-schema")
+                .env("CHRONO_MONGODB_AUTHORITY_MODE", authority)
                 .env("CHRONO_SANDBOX_PROVIDER", "agent-sandbox")
                 .env("CHRONO_RETAIN_OPENSANDBOX", "false")
                 .env(
@@ -403,42 +457,11 @@ mod mongo {
                 .env("CHRONO_AGENT_MANAGER_FAILURE_CONTAINMENT_ENABLED", "true")
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()
-                .unwrap()
+                .kill_on_drop(true);
+            command
         }
 
-        async fn assert_no_historical_scan(&self) {
-            let scans: Vec<Document> = self.db.collection("system.profile").find(doc! {
-                "appName": "e1-startup",
-                "$and": [
-                    {"$or": [
-                        {"command.find": {"$in": ["sandboxes", "workspaces", "worktrees", "agents", "agent_commands", "outbox_debts"]}},
-                        {"command.aggregate": {"$in": ["sandboxes", "workspaces", "worktrees", "agents", "agent_commands", "outbox_debts"]}}
-                    ]},
-                    {"$or": [{"planSummary": "COLLSCAN"}, {"docsExamined": {"$gte": 1000}}]}
-                ],
-            }).await.unwrap().try_collect().await.unwrap();
-            assert!(
-                scans.is_empty(),
-                "startup issued {} historical collection scans",
-                scans.len()
-            );
-        }
-
-        async fn authority_read(&self) -> bool {
-            self.db
-                .collection::<Document>("system.profile")
-                .find_one(doc! {
-                    "appName": "e1-startup", "command.find": "sandboxes",
-                    "command.sort._id": 1, "nreturned": {"$gt": 0},
-                })
-                .await
-                .unwrap()
-                .is_some()
-        }
-
-        async fn cleanup(self) {
+        pub(in crate::startup::recovery) async fn cleanup(self) {
             self.db.run_command(doc! {"profile":0}).await.unwrap();
             self.db.drop().await.unwrap();
         }

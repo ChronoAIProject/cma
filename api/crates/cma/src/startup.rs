@@ -100,6 +100,8 @@ async fn start_pool_recovery(
     admission: &Admission,
     shutdown: &mut ShutdownCoordinator,
 ) -> Result<(), String> {
+    #[cfg(test)]
+    hold_pool_recovery_for_test().await?;
     if let Some(controller) = pointer {
         let (writer_ready, booting) = watch::channel(false);
         controller.register_boot().await?;
@@ -355,4 +357,20 @@ async fn finish(
             "{count} background worker or lifecycle shutdowns did not complete"
         )),
     }
+}
+
+#[cfg(test)]
+async fn hold_pool_recovery_for_test() -> Result<(), String> {
+    use tokio::io::AsyncReadExt as _;
+
+    let Some(peer) = std::env::var_os("CMA_E1_TEST_POOL_BARRIER") else {
+        return Ok(());
+    };
+    let address = peer.to_str().unwrap().parse::<SocketAddr>().unwrap();
+    assert!(address.ip().is_loopback());
+    let mut socket = tokio::net::TcpStream::connect(address)
+        .await
+        .map_err(|e| e.to_string())?;
+    socket.read_u8().await.map_err(|e| e.to_string())?;
+    Ok(())
 }
