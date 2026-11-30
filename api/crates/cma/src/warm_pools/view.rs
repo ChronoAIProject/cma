@@ -9,9 +9,15 @@ impl PoolTarget {
         let ready = exact
             .filter(|_| observed)
             .map(|status| status.ready_replicas);
-        let status = if !available || self.error.is_some() {
+        let applied = self.applied_revision == self.revision;
+        let at_zero = self.target_replicas == 0 && ready == Some(0);
+        let retirement_pending = self
+            .reconciliation_failure
+            .as_ref()
+            .is_some_and(super::failure::is_pending_retirement);
+        let status = if !available || (self.error.is_some() && !retirement_pending) {
             "unavailable"
-        } else if self.applied_revision != self.revision || !observed {
+        } else if !applied || !observed || retirement_pending {
             "pending"
         } else {
             match (self.target_replicas, ready) {
@@ -20,6 +26,16 @@ impl PoolTarget {
                 _ => "pending",
             }
         };
+        // A later retirement error can hold the pool definition and its homes
+        // while the applied zero target and exact provider observation still
+        // confirm the spare capacity is drained.
+        let retirement_status = self.retiring.then(|| {
+            if available && applied && at_zero && !retirement_pending {
+                "drained".into()
+            } else {
+                "pending".into()
+            }
+        });
         WarmPoolView {
             id: self.id.clone(),
             revision: self.revision as u64,
@@ -28,9 +44,11 @@ impl PoolTarget {
             cpu_millis: self.plan.spec.cpu_millis,
             memory_mib: self.plan.spec.memory_mib,
             target_replicas: self.target_replicas,
+            provider_target_replicas: exact.map(|status| status.desired_replicas),
             ready_replicas: ready,
             observed,
             status: status.into(),
+            retirement_status,
             resource_name: self.binding.as_ref().map(|binding| binding.name.clone()),
             error: self.error.clone().or_else(|| {
                 if !available {
@@ -44,7 +62,9 @@ impl PoolTarget {
                     None
                 }
             }),
+            reconciliation_failure: self.reconciliation_failure.clone(),
             machine: self.machine,
+            current_runtime: None,
         }
     }
 }

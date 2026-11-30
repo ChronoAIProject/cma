@@ -141,6 +141,59 @@ it.each([false, true])(
   },
 );
 
+it('keeps settings disabled while the initial message is queued and makes the draft available after startup', async () => {
+  const client = agentClient({
+    readAgentSettings: async () => ({
+      model: 'gpt-6',
+      reasoning_effort: 'high',
+      permission_mode: 'autonomous',
+    }),
+    updateAgentSettings: vi.fn(),
+  });
+  const draw = (starting: boolean) => (
+    <CmaClientProvider client={client}>
+      <AgentSurface
+        agentId="agt_1"
+        controller={controller({
+          status: 'ready',
+          detail: starting
+            ? {
+                ...AGENT_DETAIL,
+                status: 'starting',
+                readyAt: undefined,
+                firstMessage: { state: 'queued', queuedAt: AGENT_DETAIL.createdAt },
+              }
+            : AGENT_DETAIL,
+          workspace: workspaceFixture(),
+          conversation: conversationFromTranscript({
+            ...AGENT_TRANSCRIPT,
+            throughSeq: 0,
+            turns: [],
+          }),
+        })}
+        detailsOpen={false}
+        onDetailsOpenChange={vi.fn()}
+        onNavigate={vi.fn()}
+      />
+    </CmaClientProvider>
+  );
+  const actor = userEvent.setup();
+  const view = render(draw(true));
+  await actor.click(await screen.findByRole('button', { name: /^Agent settings:/ }));
+  await actor.click(screen.getByRole('button', { name: 'Permission mode' }));
+  await actor.click(screen.getByRole('menuitemradio', { name: 'Guarded' }));
+  const apply = screen.getByRole('button', { name: 'Apply settings' });
+  const reason = 'Settings can be applied after the Agent finishes starting.';
+  expect(apply).toBeDisabled();
+  expect(screen.getByText(reason)).toBeVisible();
+  expect(screen.queryByText('Settings can be changed after the current turn finishes.')).toBeNull();
+  expect(client.updateAgentSettings).not.toHaveBeenCalled();
+  view.rerender(draw(false));
+  expect(apply).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Permission mode' })).toHaveTextContent('Guarded');
+  expect(screen.queryByText(reason)).toBeNull();
+});
+
 it('places settings inside the composer box and preserves draft and busy-turn apply rules', async () => {
   const defaults = {
     model: 'gpt-6',
@@ -190,6 +243,9 @@ it('places settings inside the composer box and preserves draft and busy-turn ap
   await actor.keyboard('{ArrowLeft}');
   expect(slider).toHaveAttribute('aria-valuetext', 'Medium');
   expect(screen.getByRole('button', { name: 'Apply settings' })).toBeDisabled();
+  expect(
+    screen.getByText('Settings can be changed after the current turn finishes.'),
+  ).toBeVisible();
   expect(controls).toContainElement(screen.getByRole('button', { name: 'Apply settings' }));
   expect(update).not.toHaveBeenCalled();
   view.rerender(draw(false));

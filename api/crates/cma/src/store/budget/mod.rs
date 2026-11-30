@@ -1,7 +1,11 @@
 //! Transactional reservations backed by CMA's recorded model usage.
 
 use layer2_core::budget::{BudgetError, BudgetPolicy, OwnerBudget, TurnReservation};
-use layer2_core::sandbox::{store::AgentConversationMutation, Agent, AgentLogKind};
+use layer2_core::sandbox::{
+    agent_io::CommandLedgerError,
+    store::{AgentConversationMutation, SandboxStoreError},
+    Agent, AgentLogKind,
+};
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
 use serde::{Deserialize, Serialize};
@@ -11,6 +15,7 @@ use super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 
 mod baseline;
 mod cancellation;
+mod certification;
 mod counter_accounting;
 #[cfg(test)]
 mod counter_tests;
@@ -50,6 +55,8 @@ struct TurnRecord {
     period_start: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     period_shard: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    certification: Option<certification::Certification>,
 }
 
 fn domain(reason: BudgetError) -> ApplyError {
@@ -59,6 +66,12 @@ fn domain(reason: BudgetError) -> ApplyError {
 }
 
 fn decode<T: serde::de::DeserializeOwned>(document: &Document) -> Result<T, ApplyError> {
+    if document
+        .get_document("record")
+        .is_ok_and(certification::present)
+    {
+        return Err(domain(BudgetError::Unavailable));
+    }
     super::sandbox_mongo::read_record(document).map_err(|_| domain(BudgetError::Unavailable))
 }
 
@@ -70,10 +83,14 @@ async fn save<T: Serialize>(
 ) -> Result<(), ApplyError> {
     let record =
         mongodb::bson::serialize_to_bson(record).map_err(|_| domain(BudgetError::Unavailable))?;
+    if record.as_document().is_some_and(certification::present) {
+        return Err(domain(BudgetError::Unavailable));
+    }
+    // The target may be a canonical turn copied from a command reservation.
     store
         .model_budget
         .replace_one(
-            doc! {"_id": key},
+            doc! {"_id": key, "record.certification": {"$exists": false}},
             doc! {
                 "_id": key, "document_schema_version": DOCUMENT_SCHEMA_VERSION, "record": record,
             },
@@ -170,19 +187,13 @@ pub(super) async fn reserve_command(
     cause: layer2_core::admission::AdmissionCause,
     existing_consumer: bool,
     session: &mut ClientSession,
-) -> Result<(), ApplyError> {
+) -> Result<(), super::agent_commands::ApplyError> {
     let snapshot = period::fenced_snapshot(store, &agent.owner, session).await?;
-    let Some(policy) = snapshot.owner.clone() else {
+    let Some(policy) = snapshot.owner.as_ref() else {
         period::require_unbudgeted(store, &snapshot, now, cause, session).await?;
-        return require_command_capacity(
-            store,
-            agent,
-            &snapshot,
-            cause,
-            existing_consumer,
-            session,
-        )
-        .await;
+        require_command_capacity(store, agent, &snapshot, cause, existing_consumer, session)
+            .await?;
+        return Ok(());
     };
     reserve(
         store,
@@ -193,9 +204,20 @@ pub(super) async fn reserve_command(
         now,
         session,
     )
-    .await?;
+    .await
+    .map_err(|error| match error {
+        ApplyError::Domain(SandboxStoreError::Budget(BudgetError::OwnerExhausted)) => {
+            let refusal = match policy.next_reset_at(now) {
+                Ok(reset_at) => CommandLedgerError::OwnerBudgetExhausted { reset_at },
+                Err(_) => CommandLedgerError::Budget(BudgetError::OwnerExhausted),
+            };
+            super::agent_commands::ApplyError::Domain(refusal)
+        }
+        other => other.into(),
+    })?;
     period::require_operator_open(&snapshot, cause)?;
-    require_command_capacity(store, agent, &snapshot, cause, existing_consumer, session).await
+    require_command_capacity(store, agent, &snapshot, cause, existing_consumer, session).await?;
+    Ok(())
 }
 
 async fn require_command_capacity(
@@ -224,7 +246,7 @@ async fn reserve(
     store: &MongoSandboxStore,
     agent: &Agent,
     key: String,
-    policy: BudgetPolicy,
+    policy: &BudgetPolicy,
     snapshot: &period::PolicySnapshot,
     now: u64,
     session: &mut ClientSession,
@@ -243,8 +265,8 @@ async fn reserve(
         }
         return Ok(());
     }
-    let mut owner = owner_budget(store, agent, &policy, now, session).await?;
-    owner.reserve(&policy, now).map_err(domain)?;
+    let mut owner = owner_budget(store, agent, policy, now, session).await?;
+    owner.reserve(policy, now).map_err(domain)?;
     let charge = period::admit_liability(
         store,
         snapshot,
@@ -263,9 +285,10 @@ async fn reserve(
             agent_id: agent.id.clone(),
             turn_sequence: None,
             runtime_generation: None,
-            reservation: TurnReservation::new(policy, now),
+            reservation: TurnReservation::new(policy.clone(), now),
             period_start: charge.map(|charge| charge.start),
             period_shard: charge.and_then(|charge| charge.shard),
+            certification: None,
         },
         session,
     )
@@ -343,7 +366,7 @@ async fn start_turn(
                 )
                 .await;
             };
-            reserve(store, agent, key.clone(), policy, &snapshot, now, session).await?;
+            reserve(store, agent, key.clone(), &policy, &snapshot, now, session).await?;
             let document = store
                 .model_budget
                 .find_one(doc! {"_id": &key})

@@ -36,12 +36,9 @@ for (const theme of ['light', 'dark']) {
       await page.goto('/agents/agt_contract');
       const wait = page.getByRole('heading', { name: 'Waiting for your approval', exact: true });
       const review = page.getByRole('link', { name: 'Review and approve', exact: true });
+      const progress = page.locator('.thinking');
       await expect(wait).toBeVisible();
       await expect(review).toBeVisible();
-      await expect(page.locator('.approval .character-avatar')).toHaveAttribute(
-        'data-tone',
-        'warning',
-      );
       await expect(page.locator('.thinking')).toHaveCount(0);
       await expect(page.getByRole('heading', { name: 'Working on it', exact: true })).toHaveCount(
         0,
@@ -69,6 +66,7 @@ for (const theme of ['light', 'dark']) {
       await popup.close();
       await page.bringToFront();
       await page.clock.fastForward(600_000);
+      await expect(progress).toHaveCount(0);
       await expect(wait).toBeVisible();
       await expect(page.locator('.approval time')).toHaveAttribute('datetime', request.deadline_at);
       expect(fixture.writes).toEqual([]);
@@ -85,7 +83,7 @@ for (const theme of ['light', 'dark']) {
       });
       await expect(wait).toHaveCount(0);
       await expect(review).toHaveCount(0);
-      await expect(page.getByText('Thinking', { exact: true })).toBeVisible();
+      await expect(progress.getByText('Working', { exact: true })).toBeVisible();
       fixture.append({ ...request, revision: 3 });
       await expect(wait).toHaveCount(0);
       fixture.append({ ...request, approval_id: 'ea_browser_second' });
@@ -214,13 +212,13 @@ for (const theme of ['light', 'dark']) {
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.clock.install();
       await page.goto('/agents/agt_contract');
-      const waiting = page.getByText(/Still waiting for this turn to finish/);
-      await expect(waiting).toBeVisible();
-      await expect(waiting.locator('time')).toHaveAttribute('datetime', fixture.started);
+      const waiting = page.locator('.thinking');
+      const stalled = waiting.getByText('No new activity seen here');
+      await expect(waiting.getByText('Working', { exact: true })).toBeVisible();
+      await expect(waiting.locator('time')).toHaveCount(0);
       await expect.poll(() => fixture.streams.size).toBe(1);
       await page.clock.fastForward(60 * 60_000);
-      fixture.gap(1, 'reconnected');
-      await expect(waiting.locator('time')).toHaveAttribute('datetime', fixture.started);
+      await expect(stalled).toBeVisible();
       await expect(page.getByText('Agent run failed', { exact: true })).toHaveCount(0);
       await expect(page.getByText('Waiting for your approval', { exact: true })).toHaveCount(0);
       await page.evaluate(
@@ -236,7 +234,8 @@ for (const theme of ['light', 'dark']) {
         });
       }
       await page.reload();
-      await expect(waiting.locator('time')).toHaveAttribute('datetime', fixture.started);
+      await expect(waiting.getByText('Working', { exact: true })).toBeVisible();
+      await expect(stalled).toHaveCount(0);
       await expect.poll(() => fixture.streams.size).toBe(1);
       fixture.append({
         type: 'message',
@@ -314,14 +313,14 @@ for (const theme of ['light', 'dark']) {
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.clock.install();
       await page.goto('/agents/agt_contract');
-      await expect(page.getByText('Waiting for a response', { exact: true })).toBeVisible();
+      await expect(page.locator('.thinking').getByText('Working', { exact: true })).toBeVisible();
       await expect.poll(() => fixture.streams.size).toBe(1);
       await page.evaluate(
         (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
         theme === 'dark',
       );
       await page.clock.fastForward(THINKING_NO_PROGRESS_THRESHOLD_MS);
-      const progress = page.getByText('No new activity observed here for 5 minutes.');
+      const progress = page.getByText('No new activity seen here', { exact: true });
       await expect(progress).toBeVisible();
       await page.setViewportSize({ width: 390, height: 900 });
       await expect(progress).toBeVisible();
@@ -344,7 +343,7 @@ for (const theme of ['light', 'dark']) {
       });
       await expect(page.getByText('Agent run failed', { exact: true })).toBeVisible();
       await expect(page.getByText('Refreshing live updates…', { exact: true })).toHaveCount(0);
-      await expect(page.getByText('Waiting for a response', { exact: true })).toHaveCount(0);
+      await expect(page.locator('.thinking').getByText('Working', { exact: true })).toHaveCount(0);
       fixture.gap(null);
       fixture.append({ type: 'status_changed', from: 'working', to: 'ready' });
       fixture.gap(null, 'reconnected');
@@ -369,7 +368,7 @@ for (const theme of ['light', 'dark']) {
           turn_sequence: next,
         },
       );
-      await expect(page.getByText('Waiting for a response', { exact: true })).toBeVisible();
+      await expect(page.locator('.thinking').getByText('Working', { exact: true })).toBeVisible();
       fixture.gap(next);
       await expect(page.getByText('Refreshing live updates…', { exact: true })).toHaveCount(1);
       expect(fixture.writes).toEqual([]);

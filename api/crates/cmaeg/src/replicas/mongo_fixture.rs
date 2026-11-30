@@ -39,6 +39,7 @@ pub(crate) struct Node {
     pub partitions: Partitions,
     pub worker: Option<Worker>,
     pub control: Control,
+    pub readiness: Readiness,
     counter: Option<Arc<CommandCounter>>,
 }
 impl Node {
@@ -80,7 +81,7 @@ impl Fixture {
     }
 
     pub async fn new() -> Self {
-        let uri = std::env::var("CMA_IM_TEST_MONGODB_URI")
+        let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI")
             .unwrap_or_else(|_| panic!("authenticated disposable Mongo required"));
         let admin = Client::with_uri_str(&uri)
             .await
@@ -139,6 +140,7 @@ impl Fixture {
                 .build(),
         );
         options.max_pool_size = Some(4);
+        options.app_name = Some(self.database.clone());
         options.command_event_handler = handler;
         Client::with_options(options)
             .unwrap_or_else(|_| panic!("fixture client configuration failed"))
@@ -196,7 +198,7 @@ impl Fixture {
         let (membership, worker) = Membership::join(
             store.clone(),
             "https://replica-fixture.invalid",
-            readiness,
+            readiness.clone(),
             format!("http://127.0.0.1:{port}"),
             control.clone(),
         )
@@ -206,6 +208,7 @@ impl Fixture {
             partitions: Partitions::new(store, membership),
             worker: Some(worker),
             control,
+            readiness,
             counter,
         }
     }

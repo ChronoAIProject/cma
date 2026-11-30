@@ -26,6 +26,7 @@ pub struct SandboxRuntimeUpdateService {
     store: Arc<dyn SandboxStore>,
     released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
     recovery: Option<Arc<dyn SandboxUnpublishedRecoveryVerifier>>,
+    automatic_policy: Option<Arc<dyn super::SandboxPolicySource>>,
 }
 
 impl SandboxRuntimeUpdateService {
@@ -49,6 +50,7 @@ impl SandboxRuntimeUpdateService {
             store,
             released,
             recovery: None,
+            automatic_policy: None,
         }
     }
 
@@ -58,6 +60,45 @@ impl SandboxRuntimeUpdateService {
     ) -> Self {
         self.recovery = Some(verifier);
         self
+    }
+
+    pub fn with_automatic_policy(mut self, policy: Arc<dyn super::SandboxPolicySource>) -> Self {
+        self.automatic_policy = Some(policy);
+        self
+    }
+
+    pub fn machine_scope_blocks(&self, sandbox: &Sandbox) -> bool {
+        sandbox.managed_runtime_lane() == Some(ReleasedLane::Machine)
+            && !self.store.machine_runtime_update_scope_allows(&sandbox.id)
+    }
+
+    pub async fn automatic_eligibility(
+        &self,
+        sandbox: &Sandbox,
+        target: &str,
+    ) -> Option<Result<(), &'static str>> {
+        let policy = self.automatic_policy.as_ref()?;
+        let reason = if !sandbox.has_managed_runtime_image() {
+            "Automatic updates require a confirmed managed image origin."
+        } else if self.machine_scope_blocks(sandbox) {
+            "Managed Machine runtime updates are disabled for this Sandbox."
+        } else if let Some(reason) = sandbox.daily_runtime_update_blocked_reason() {
+            reason
+        } else if !self.target_is_qualified(sandbox, target) {
+            "An eligible runtime release is unavailable."
+        } else {
+            match policy
+                .automatic_pause_allowed(&crate::rfc3339_at(std::time::SystemTime::now()))
+                .await
+            {
+                Ok(true) => return Some(Ok(())),
+                Ok(false) => {
+                    "Daily runtime updates are disabled or in their enablement grace period."
+                }
+                Err(_) => return None,
+            }
+        };
+        Some(Err(reason))
     }
 
     pub fn latest_version(&self) -> String {
@@ -87,17 +128,25 @@ impl SandboxRuntimeUpdateService {
 
     /// `can_update` against a release the caller already captured.
     pub fn can_update_to(&self, sandbox: &Sandbox, latest: &str) -> bool {
-        if !sandbox.has_managed_runtime_image() || scoped_explicit_retry(sandbox) {
+        if !sandbox.has_managed_runtime_image()
+            || sandbox.requires_retained_runtime_transition()
+            || scoped_explicit_retry(sandbox)
+        {
             return false;
         }
         if sandbox.unpublished_recovery_candidate() {
+            let pinned = sandbox
+                .runtime_update_request()
+                .filter(|request| request.completed_at.is_none())
+                .map(|request| request.target_version.as_str());
             return self.recovery.is_some()
-                && (self.target_is_qualified(sandbox, latest)
-                    || sandbox
-                        .runtime_update_request()
-                        .is_some_and(|request| request.completed_at.is_none()));
+                && self
+                    .explicit_recovery_target(sandbox, pinned, latest)
+                    .is_some();
         }
-        if !sandbox.supports_retained_runtime_update() {
+        let parked_rotation = sandbox.status == SandboxStatus::Rotating
+            && super::lifecycle_result::runtime_update_parked(sandbox);
+        if !sandbox.supports_retained_runtime_update() && !parked_rotation {
             return false;
         }
         if let Some(request) = sandbox
@@ -123,11 +172,26 @@ impl SandboxRuntimeUpdateService {
     /// Whether a retry of the pinned target may recover onto the observed release.
     pub fn retry_uses_latest(&self, sandbox: &Sandbox, pinned: &str, latest: &str) -> bool {
         sandbox.has_managed_runtime_image()
-            && self.target_is_qualified(sandbox, latest)
+            && !sandbox.requires_retained_runtime_transition()
             && !scoped_explicit_retry(sandbox)
             && self.recovery.is_some()
             && sandbox.unpublished_recovery_candidate()
-            && recover_on_latest(sandbox, pinned, latest)
+            && self
+                .explicit_recovery_target(sandbox, Some(pinned), latest)
+                .is_some_and(|target| target != pinned)
+    }
+
+    fn explicit_recovery_target<'a>(
+        &self,
+        sandbox: &Sandbox,
+        requested: Option<&'a str>,
+        latest: &'a str,
+    ) -> Option<&'a str> {
+        // Reopen recovery uses the current qualified release for the retained lane.
+        if sandbox.managed_reopen() {
+            return self.store.managed_runtime_target(sandbox, latest);
+        }
+        requested.or_else(|| self.store.managed_runtime_target(sandbox, latest))
     }
 
     pub async fn request(
@@ -173,16 +237,23 @@ impl SandboxRuntimeUpdateService {
             .managed_runtime_lane()
             .and_then(|lane| lane.version_in(&release))
             .unwrap_or_default();
-        let target = sandbox
-            .automatic_unpublished_recovery_target_for_release(latest)
+        let target = self
+            .automatic_recovery_target(&sandbox, latest)
             .ok_or(SandboxRuntimeUpdateError::NotAvailable)?;
-        if sandbox.has_managed_runtime_image() && !self.target_is_qualified(&sandbox, target) {
-            return Err(SandboxRuntimeUpdateError::NotAvailable);
-        }
-        let released_runtime = sandbox.has_managed_runtime_image().then_some(release);
+        let released_runtime = sandbox.has_managed_runtime_image().then(|| release.clone());
         self.recover_unpublished(&sandbox, target, true, released_runtime)
             .await
             .map_err(store_error)
+    }
+
+    pub fn automatic_recovery_target<'a>(
+        &self,
+        sandbox: &'a Sandbox,
+        latest: &'a str,
+    ) -> Option<&'a str> {
+        let target = sandbox.automatic_unpublished_recovery_target_for_release(latest)?;
+        (!sandbox.has_managed_runtime_image() || self.target_is_qualified(sandbox, target))
+            .then_some(target)
     }
 
     async fn recover_unpublished(
@@ -251,7 +322,7 @@ impl SandboxRuntimeUpdateService {
             let lane = sandbox
                 .managed_runtime_lane()
                 .ok_or(SandboxRuntimeUpdateError::NotAvailable)?;
-            if scoped_explicit_retry(&sandbox) {
+            if sandbox.requires_retained_runtime_transition() || scoped_explicit_retry(&sandbox) {
                 return Err(SandboxRuntimeUpdateError::NotAvailable);
             }
             let latest = lane.version_in(&released).unwrap_or_default();
@@ -266,22 +337,18 @@ impl SandboxRuntimeUpdateService {
             if !pinned && target_version != latest {
                 return Err(SandboxRuntimeUpdateError::TargetChanged);
             }
+            let managed_recovery =
+                sandbox.managed_reopen() && sandbox.unpublished_recovery_candidate();
             if !pinned
                 && (!self.target_is_qualified(&sandbox, latest)
-                    || !sandbox.managed_desktop_runtime_confirmed())
+                    || (!managed_recovery && !sandbox.managed_desktop_runtime_confirmed()))
             {
                 return Err(SandboxRuntimeUpdateError::NotAvailable);
             }
             if sandbox.unpublished_recovery_candidate() {
-                // Agent reopens can recover on the current release after a
-                // terminal refusal of the pinned release (#2257).
-                let target = if self.target_is_qualified(&sandbox, latest)
-                    && recover_on_latest(&sandbox, target_version, latest)
-                {
-                    latest
-                } else {
-                    target_version
-                };
+                let target = self
+                    .explicit_recovery_target(&sandbox, Some(target_version), latest)
+                    .ok_or(SandboxRuntimeUpdateError::NotAvailable)?;
                 if self.released.require_current(&released).is_err() {
                     superseded_release(&released).await;
                     continue;
@@ -343,36 +410,50 @@ async fn superseded_release(released: &layer3_adapter::ReleasedRuntime) {
 
 impl Sandbox {
     /// Discovery and the fresh admission read apply the same image policy.
-    pub fn automatic_unpublished_recovery_target_for_release(&self, latest: &str) -> Option<&str> {
+    pub(super) fn automatic_unpublished_recovery_target_for_release<'a>(
+        &'a self,
+        latest: &'a str,
+    ) -> Option<&'a str> {
         if self.lifecycle.unpublished_recovery_attempted
             || self.lifecycle.unpublished_recovery.is_some()
         {
             return None;
         }
         let target = self.automatic_unpublished_recovery_target()?;
-        let eligible = if !self.has_managed_runtime_image() {
-            self.validate_custom_recovery_target(target).is_ok()
-        } else {
-            target == latest
-        };
-        eligible.then_some(target)
+        if !self.has_managed_runtime_image() {
+            return self
+                .validate_custom_recovery_target(target)
+                .is_ok()
+                .then_some(target);
+        }
+        if self.can_advance_unpublished_reopen() && !latest.is_empty() {
+            return Some(latest);
+        }
+        (target == latest).then_some(target)
     }
-}
 
-/// Agent recovery can rebuild a reopen stalled on a superseded release.
-fn recover_on_latest(sandbox: &Sandbox, requested: &str, latest: &str) -> bool {
-    sandbox.managed_runtime_lane() == Some(ReleasedLane::Agent)
-        && requested != latest
-        && matches!(
-            sandbox.lifecycle.operation,
-            Some(SandboxLifecycleOperation::ImageRotation {
-                phase: SandboxImageRotationPhase::ConversationReopen,
-                ..
-            }) | Some(SandboxLifecycleOperation::Revive {
-                phase: SandboxRevivePhase::ConversationReopen,
-                ..
+    pub(super) fn can_advance_unpublished_reopen(&self) -> bool {
+        self.managed_reopen()
+            && !self.requires_retained_runtime_transition()
+            && self.lifecycle.runtime_migration_admission.is_none()
+            && self.runtime_update_request().is_none_or(|request| {
+                request.completed_at.is_some() || request.retained_transition.is_none()
             })
-        )
+    }
+
+    fn managed_reopen(&self) -> bool {
+        self.managed_runtime_lane().is_some()
+            && matches!(
+                self.lifecycle.operation,
+                Some(SandboxLifecycleOperation::ImageRotation {
+                    phase: SandboxImageRotationPhase::ConversationReopen,
+                    ..
+                }) | Some(SandboxLifecycleOperation::Revive {
+                    phase: SandboxRevivePhase::ConversationReopen,
+                    ..
+                })
+            )
+    }
 }
 
 fn scoped_explicit_retry(sandbox: &Sandbox) -> bool {

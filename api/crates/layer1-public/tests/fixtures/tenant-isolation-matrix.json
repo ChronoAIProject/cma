@@ -172,6 +172,7 @@
   {"operation":"POST /api/v2/agents/{agent_id}/responses","positive":"responses-v2-alias-retry","negative":"responses-v2-alias-foreign","proof":"contract"},
   {"operation":"POST /api/v2/agents/{agent_id}/responses/receipt","positive":"responses-v2-input-receipt-unknown","negative":"responses-v2-input-receipt-foreign","proof":"contract"},
   {"operation":"POST /api/v2/agents/{agent_id}/responses/{response_id}/controls","positive":"response-controls-v2-cancel","negative":"response-controls-v2-foreign-submit","proof":"contract"},
+  {"operation":"POST /api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup","positive":"stop-receipt-v2-unknown","negative":"stop-receipt-v2-foreign-submit","proof":"contract"},
   {"operation":"POST /api/v2/agents/{agent_id}/responses/{response_id}/interrupt","positive":"interruption-v2-admit","negative":"interruption-v2-foreign","proof":"contract"},
   {"operation":"POST /api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation","positive":"queued-cancellation-v2-owner-cancel","negative":"queued-cancellation-v2-foreign-submit","proof":"contract"},
   {"operation":"POST /api/v2/agents/{agent_id}/responses/{response_id}/queued-input","positive":"queued-input-v2-owner-edit","negative":"queued-input-v2-foreign-submit","proof":"contract"},

@@ -13,6 +13,26 @@ use super::support::{
 use super::{retirement_credentials::custody_provider_ids, SandboxWorker};
 
 impl SandboxWorker {
+    pub(super) async fn retirement_retry_exhausted(
+        &self,
+        sandbox: &Sandbox,
+        failure: &WorkerFailure,
+    ) -> Result<bool, SandboxStoreError> {
+        let exhausted = self.retirement_reauthorization_disabled(sandbox)
+            || (sandbox.status == SandboxStatus::Retiring
+                && sandbox.work.step.is_retirement()
+                && sandbox.work.attempts >= failure.retry_kind().retry_budget());
+        if let Some(finalizer) = self
+            .config
+            .retirement_finalizer
+            .as_ref()
+            .filter(|_| exhausted)
+        {
+            return Ok(!finalizer.has_dispatched(sandbox).await?);
+        }
+        Ok(exhausted)
+    }
+
     pub(super) async fn stop_agents(
         &self,
         mut sandbox: Sandbox,
@@ -98,7 +118,7 @@ impl SandboxWorker {
         let reason = match result {
             Ok(RetirementOutcome::Settled | RetirementOutcome::Superseded) => return Ok(()),
             Ok(RetirementOutcome::GracefulPending | RetirementOutcome::GracefulWithCustody) => {
-                "sandbox agents are still stopping"
+                super::AGENTS_STOPPING_DETAIL
             }
             Ok(RetirementOutcome::ProviderPending(reason)) => reason,
             Err(SandboxStoreError::Conflict) => "native retirement authority changed",
@@ -169,12 +189,22 @@ impl SandboxWorker {
             return self.retry_failure(sandbox, failure, now).await;
         }
         if let Some(home) = &mut sandbox.lifecycle.home {
+            let was_released = home.released;
             if let Err(error) =
                 crate::sandbox::home::release_home(self.dependencies.adapter.as_ref(), home).await
             {
                 return self
                     .retry_failure(sandbox, adapter_failure(error), now)
                     .await;
+            }
+            if !was_released {
+                let expected = sandbox.revision;
+                sandbox.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
+                sandbox.updated_at = sandbox.updated_at.max(rfc3339_at(now));
+                self.dependencies
+                    .store
+                    .save_sandbox(expected, sandbox.clone())
+                    .await?;
             }
         }
         let policy = match self.config.policy.current_sandbox_policy().await {

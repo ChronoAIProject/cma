@@ -33,7 +33,6 @@ use super::profiles_sandbox::readable_revision;
 use super::BodyProblem;
 use crate::{AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredential};
 pub use agent_state::AgentRoutesState;
-use inventory::personal_agent_page;
 pub(crate) use inventory::AgentPageParams;
 pub use inventory::{personal_agent_inventory_router, PersonalAgentInventory};
 
@@ -255,8 +254,8 @@ pub(crate) async fn list(
         })
         .into_response());
     }
-    let stored = state.reads.list(&caller, &query, &page).await?;
-    Ok(personal_agent_page(stored))
+    let stored = state.reads.list_inventory(&caller, &query, &page).await?;
+    Ok(inventory::personal_agent_page(stored))
 }
 
 #[utoipa::path(

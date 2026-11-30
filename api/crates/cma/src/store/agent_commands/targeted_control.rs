@@ -14,6 +14,27 @@ use crate::store::sandbox_mongo::{
 mod apply;
 mod fences;
 
+pub(super) async fn read_receipt(
+    store: &MongoSandboxStore,
+    scope: &str,
+    key_sha256: &str,
+) -> Result<Option<AdmittedTargetedControl>, CommandLedgerError> {
+    use mongodb::bson::doc;
+
+    let Some(document) = store
+        .agent_commands
+        .find_one(doc! { "scope": scope, "key_sha256": key_sha256 })
+        .await
+        .map_err(|_| CommandLedgerError::Unavailable)?
+    else {
+        return Ok(None);
+    };
+    let record = super::records::read(&document)?;
+    let binding = apply::binding(&document)?.ok_or(CommandLedgerError::Corrupt)?;
+    binding.validate(&record)?;
+    Ok(Some(AdmittedTargetedControl { record, binding }))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
     Lookup,
@@ -151,7 +172,10 @@ async fn execute(
         "response control transaction retries exhausted"
     );
     record_outcome("conflict_exhausted", attempt);
-    Err(CommandLedgerError::Conflict)
+    // A busy store leaves the exact intent recoverable. Only an expired
+    // authority deadline or a domain refusal should become a conflict.
+    request.command.require_current_authority()?;
+    Err(CommandLedgerError::ControlBusy)
 }
 
 fn record_outcome(outcome: &'static str, attempts: u32) {

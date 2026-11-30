@@ -1,4 +1,5 @@
 import type { AgentLiveEvent } from '../api/types';
+import { isSignedInt32 } from '../api-client/schema';
 import type { ConversationState, ToolCall } from './model';
 import { isPendingTool } from './toolStatus';
 import { object } from './conversationValues';
@@ -93,4 +94,14 @@ export function liveTool(state: ConversationState, event: AgentLiveEvent): Conve
     false,
     event.timestamp,
   );
+}
+
+export function reportToolExitCode(
+  state: ConversationState,
+  callId: unknown,
+  exitCode: unknown,
+): ConversationState {
+  if (typeof callId !== 'string' || !isSignedInt32(exitCode)) return state;
+  const tool = state.toolCalls.find(({ id }) => id === callId);
+  return tool ? updateTool(state, { ...tool, exitCode }) : state;
 }

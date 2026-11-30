@@ -21,6 +21,7 @@ export const refusalSentences = {
     'CMA is still processing this request. Your choices are saved; check again in a moment.',
   idempotency_recovery_required:
     'This request needs review. Your choices are saved. Contact your CMA administrator to check its result.',
+  response_review_required: 'Needs review. Contact your CMA administrator about this response.',
   idempotency_key_reused:
     'This request has different saved choices. Start over to use the new choices.',
   invalid_launch_cursor: 'Progress could not be updated. Check again in a moment.',

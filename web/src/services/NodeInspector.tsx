@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   ConfigurationSections,
   OpenProducerConfiguration,
@@ -10,6 +10,7 @@ import { ChannelToolsets } from './ChannelToolsets';
 import type { Channel } from './ChannelEditor';
 import { ChannelEndpoints } from './ChannelEndpoints';
 import { Modal } from '../ui/Modal';
+import { revealHorizontalItem, useRevealHorizontalItem } from '../ui/revealHorizontalItem';
 import {
   admissionSummary,
   channelNodes,
@@ -23,6 +24,15 @@ import {
   words,
   type ChannelSelection,
 } from './channelTopology';
+
+// Match the breakpoint that switches configuration navigation to a row.
+const horizontalNavigationQuery = '(max-width: 720px)';
+const horizontalNavigation = () => window.matchMedia(horizontalNavigationQuery).matches;
+const subscribeHorizontalNavigation = (notify: () => void) => {
+  const query = window.matchMedia(horizontalNavigationQuery);
+  query.addEventListener('change', notify);
+  return () => query.removeEventListener('change', notify);
+};
 
 type Fact = readonly [string, ReactNode];
 function Facts({ facts }: { readonly facts: readonly Fact[] }) {
@@ -171,16 +181,25 @@ export function NodeInspector({
 }) {
   const heading = useId();
   const panel = useRef<HTMLElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const navButtons = useRef(new Map<string, HTMLButtonElement>());
+  const horizontal = useSyncExternalStore(
+    subscribeHorizontalNavigation,
+    horizontalNavigation,
+    () => false,
+  );
   const { sections: settings, register } = useConfigurationSections();
-  const [activeSection, setActiveSection] = useState(`${id}-overview`);
-  const requestedSection = useRef<string | undefined>(`${id}-overview`);
+  const [activeSection, setActiveSection] = useState(`${id}-${initialSection}`);
+  const requestedSection = useRef<string | undefined>(`${id}-${initialSection}`);
   const selectionId = selectionKey(selection);
   useEffect(() => {
     if (!open) return;
-    requestedSection.current = `${id}-${initialSection}`;
+    const targetSection = `${id}-${initialSection}`;
+    requestedSection.current = targetSection;
     const frame = requestAnimationFrame(() => {
-      scrollToConfiguration(`${id}-${initialSection}`, false, false);
-      setActiveSection(`${id}-${initialSection}`);
+      scrollToConfiguration(targetSection, false, false);
+      setActiveSection(targetSection);
+      revealHorizontalItem(navRef.current, navButtons.current.get(targetSection));
     });
     return () => cancelAnimationFrame(frame);
   }, [id, open, initialSection, selectionId]);
@@ -202,6 +221,7 @@ export function NodeInspector({
     requestedSection.current = section;
     setActiveSection(section);
     scrollToConfiguration(section);
+    revealHorizontalItem(navRef.current, navButtons.current.get(section));
   }
   const sections = [
     ['overview', 'Overview', true],
@@ -227,6 +247,14 @@ export function NodeInspector({
     return [{ id: `${id}-${key}`, label }];
   });
   const navigationIds = navigation.map((entry) => entry.id).join(',');
+  useRevealHorizontalItem({
+    containerRef: navRef,
+    itemsRef: navButtons,
+    activeKey: activeSection,
+    // Observing the desktop sidebar participates in unrelated layout deliveries.
+    enabled: open && horizontal,
+    layoutKey: navigationIds,
+  });
   useEffect(() => {
     const root = panel.current;
     if (!open || !root) return;
@@ -283,7 +311,7 @@ export function NodeInspector({
   return (
     <Modal open={open} onClose={onClose} title={title} layout="sections" keepMounted>
       <div className="channel-config-layout">
-        <nav className="channel-config-nav" aria-label="Configuration sections">
+        <nav className="channel-config-nav" aria-label="Configuration sections" ref={navRef}>
           <span className="channel-config-nav__label">
             {selection.kind === 'toolsets' ? 'Tools' : 'Settings'}
           </span>
@@ -291,7 +319,12 @@ export function NodeInspector({
             <button
               type="button"
               key={entry.id}
+              ref={(element) => {
+                if (element === null) navButtons.current.delete(entry.id);
+                else navButtons.current.set(entry.id, element);
+              }}
               aria-current={activeSection === entry.id ? 'location' : undefined}
+              onFocus={(event) => revealHorizontalItem(navRef.current, event.currentTarget)}
               onClick={() => navigate(entry.id)}
             >
               {entry.label}

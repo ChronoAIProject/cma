@@ -61,16 +61,45 @@ pub(super) async fn sandbox(db: &Database, owner: &str, id: &str) {
     )
     .await;
 }
-pub(super) async fn drain(
+pub(in crate::store) async fn drain(
     db: &Database,
     owner: &str,
     inventory: &mut ErasureInventory,
 ) -> BTreeMap<String, u64> {
+    try_drain(
+        db,
+        owner,
+        inventory,
+        TransactionDrainQualification::fixture(),
+    )
+    .await
+    .unwrap()
+}
+
+pub(in crate::store) async fn try_drain_execution(
+    db: &Database,
+    owner: &str,
+    inventory: &mut ErasureInventory,
+    qualified: bool,
+) -> Result<BTreeMap<String, u64>, Error> {
+    let mut qualification = TransactionDrainQualification::fixture();
+    if qualified {
+        qualification = qualification.with_execution_erasure([2; 32]).unwrap();
+    }
+    try_drain(db, owner, inventory, qualification).await
+}
+
+async fn try_drain(
+    db: &Database,
+    owner: &str,
+    inventory: &mut ErasureInventory,
+    qualification: TransactionDrainQualification,
+) -> Result<BTreeMap<String, u64>, Error> {
     let mut counts = BTreeMap::new();
     let mut cursor = Cursor::default();
     for _ in 0..2000 {
         let subject = SubjectId::new(owner);
-        let batch = super::erase_records(
+        let batch = super::erase_records_for_test(
             db,
             &[Target {
                 subject: &subject,
@@ -78,23 +107,31 @@ pub(super) async fn drain(
             }],
             &mut cursor,
             NOW,
+            qualification,
         )
-        .await
-        .unwrap();
-        super::progress::acknowledge(inventory, &batch, owner);
+        .await?;
+        acknowledge_test_batch(inventory, &batch, owner);
         for (collection, count) in batch.deleted {
             *counts.entry(collection).or_default() += count;
         }
-        for id in batch.pending_key_ids.get(owner).into_iter().flatten() {
-            if !inventory.pending_key_ids.contains(id) {
-                inventory.pending_key_ids.push(id.clone());
-            }
-        }
         if !batch.has_more {
-            return counts;
+            return Ok(counts);
         }
     }
     panic!("erasure failed to finish within its bounded batch budget");
+}
+
+pub(in crate::store) fn acknowledge_test_batch(
+    inventory: &mut ErasureInventory,
+    batch: &Batch,
+    owner: &str,
+) {
+    super::progress::acknowledge(inventory, batch, owner);
+    for id in batch.pending_key_ids.get(owner).into_iter().flatten() {
+        if !inventory.pending_key_ids.contains(id) {
+            inventory.pending_key_ids.push(id.clone());
+        }
+    }
 }
 
 #[tokio::test]

@@ -50,16 +50,18 @@ For vulnerabilities, read the [security reporting policy](.github/SECURITY.md)
 before sharing any technical detail. Community participation expectations remain
 in the [code of conduct draft](.github/CODE_OF_CONDUCT.md).
 
-Follow these steps when adding or updating a dependency or vendored asset.
+When you add or update a dependency, commit any resulting lockfile changes and
+review the licenses of the resolved packages. For copied code, media, or fonts,
+record the upstream revision, the files you copied, and any changes you made.
+Update the vendor catalog and keep the applicable upstream copyright, license,
+and NOTICE text. Run the source license inventory and include any missing terms
+or collection errors in your PR. Keep generated drafts in private storage.
+[Source license inventory](.github/scripts/license-inventory/README.md) ·
+[Third-party notices](.github/THIRD_PARTY_NOTICES.md)
 
-1. Run the [source license inventory](.github/scripts/license-inventory/README.md)
-   against the updated lockfiles, and review the changed license declarations.
-2. When adding or updating a vendored asset, record its upstream revision and
-   keep its copyright, license and required notices with the asset. Update the
-   [vendor catalog](.github/scripts/license-inventory/vendors.json) and the
-   [source notices index](.github/THIRD_PARTY_NOTICES.md) in the same change.
-3. Flag unknown licenses or provenance for review before redistribution. Keep
-   generated inventory drafts out of commits.
+Open your PR against `develop`. Request a review from a maintainer other than
+the author. For changes to CI or security-sensitive code, request review from
+the responsible maintainer. [Community decisions](.github/COMMUNITY_DECISIONS.md)
 
 ## Development and review
 

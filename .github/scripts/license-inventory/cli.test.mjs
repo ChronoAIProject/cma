@@ -54,7 +54,7 @@ test('end-to-end draft generation is deterministic and binds every lock', async 
   const first = await generate({ ...setup, offline: true });
   const second = await generate(setup);
   assert.equal(canonicalJson(first), canonicalJson(second));
-  assert.deepEqual(first.counts, { workspace: 1, cargo: 1, npm: 5, vendored: 1 });
+  assert.deepEqual(first.counts, { workspace: 1, cargo: 1, npm: 6, vendored: 1 });
   assert.deepEqual(first.unmappedNotices, ['other/NOTICE.txt']);
   assert.ok(NPM_LOCKS.every((path) => first.inputHashes.some((input) => input.path === path && input.sha256)));
   assert.ok(setup.state.calls.some(([, args]) => args.includes('--offline')));

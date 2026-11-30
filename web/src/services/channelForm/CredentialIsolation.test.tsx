@@ -219,6 +219,7 @@ it('creates from the visible producer after switching types without submitting h
   enter('Meta access token', bundle.access_token);
   select('Direct Discord bot');
   enter('Discord bot user ID', '77');
+  enter('Model', 'gpt-fixture');
   enter('Discord bot token', 'visible-discord-private');
   fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
   await waitFor(() => expect(done).toHaveBeenCalledOnce());

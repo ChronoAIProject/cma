@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use futures_util::{stream, StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
 
 use crate::resource_access::{ResourceAccessError, ResourceAccessService};
@@ -87,6 +86,24 @@ pub trait HierarchyReadStore: Send + Sync {
         exclude_retired: bool,
         page: &PageRequest,
     ) -> Result<Page<SandboxInventoryRecord>, SandboxStoreError>;
+
+    /// Select the same validated page without child counts when the caller
+    /// computes them from an authorized hierarchy snapshot.
+    async fn list_owner_sandbox_roots(
+        &self,
+        owner: &SubjectId,
+        status: Option<SandboxStatus>,
+        exclude_retired: bool,
+        page: &PageRequest,
+    ) -> Result<Page<Sandbox>, SandboxStoreError> {
+        let selected = self
+            .list_owner_sandbox_inventory(owner, status, exclude_retired, page)
+            .await?;
+        Ok(Page {
+            items: selected.items.into_iter().map(|row| row.sandbox).collect(),
+            next: selected.next,
+        })
+    }
 
     async fn read_sandbox_hierarchy(
         &self,
@@ -230,7 +247,10 @@ impl HierarchyReadError {
                     R::Access(A::RevalidationRequired) | R::Membership(_) => {
                         "organization_authority_unavailable"
                     }
-                    R::Store(S::Unavailable | S::Corrupt) => "resource_access_unavailable",
+                    R::OwnerAgentSandboxMissing
+                    | R::Store(S::Unavailable | S::Corrupt | S::AgentSandboxAbsent(_)) => {
+                        "resource_access_unavailable"
+                    }
                 }
             }
             Self::Forbidden => "forbidden",
@@ -305,82 +325,6 @@ impl HierarchyReadService {
         )
         .await
         .map_err(|_| HierarchyReadError::Unavailable("hierarchy inventory timed out".into()))?
-    }
-
-    async fn personal_inventory(
-        &self,
-        caller: &Caller,
-        query: &OwnerSandboxQuery,
-    ) -> Result<Page<SandboxHierarchySummary>, HierarchyReadError> {
-        require(caller)?;
-        PageRequest::new(query.page.limit, query.page.cursor.clone()).map_err(store_error)?;
-        let stored = self
-            .store
-            .list_owner_sandbox_inventory(
-                &caller.subject,
-                query.status,
-                query.exclude_retired,
-                &query.page,
-            )
-            .await
-            .map_err(store_error)?;
-        if stored.items.len() > usize::from(query.page.limit)
-            || stored.next.as_ref().is_some_and(|next| {
-                stored.items.len() != usize::from(query.page.limit)
-                    || stored
-                        .items
-                        .last()
-                        .is_none_or(|record| record.sandbox.id.as_str() != next)
-            })
-        {
-            return Err(corrupt("invalid personal inventory boundary"));
-        }
-        let mut previous = query.page.cursor.clone();
-        for record in &stored.items {
-            if record.sandbox.owner != caller.subject
-                || !query.matches_status(record.sandbox.status)
-            {
-                return Err(corrupt("owner sandbox inventory escaped its query"));
-            }
-            if previous
-                .as_ref()
-                .is_some_and(|id| id.as_str() >= record.sandbox.id.as_str())
-            {
-                return Err(corrupt("personal inventory order is invalid"));
-            }
-            previous = Some(record.sandbox.id.to_string());
-        }
-        // Bound concurrency and the whole page's deadline. Each emitted root
-        // derives its counts from one validated hierarchy snapshot.
-        let items = stream::iter(stored.items)
-            .map(|record| async move {
-                if self.access.is_some() {
-                    let current = self.sandbox_personal(caller, &record.sandbox.id).await?;
-                    if current.sandbox.created_at != record.sandbox.created_at
-                        || !query.matches_status(current.sandbox.status)
-                    {
-                        return Err(HierarchyReadError::Access(
-                            crate::resource_access::ResourceAccessStoreError::Conflict.into(),
-                        ));
-                    }
-                    Ok(SandboxHierarchySummary {
-                        sandbox: current.sandbox,
-                        counts: current.counts,
-                    })
-                } else {
-                    Ok(SandboxHierarchySummary {
-                        sandbox: record.sandbox,
-                        counts: record.counts,
-                    })
-                }
-            })
-            .buffered(8)
-            .try_collect()
-            .await?;
-        Ok(Page {
-            items,
-            next: stored.next,
-        })
     }
 
     pub async fn sandbox(

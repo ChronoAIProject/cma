@@ -38,16 +38,27 @@ pub(super) fn stream_budget(resources: Router, limit: usize) -> Router {
     ))
 }
 
-pub(super) fn health(
+pub(super) async fn health(
     stores: &Arc<MongoStores>,
     workers: &crate::worker_supervision::Workers,
     config: &crate::config::Config,
 ) -> Result<Router, String> {
+    let release = crate::health::pointer_release_source(stores, config)?;
     Ok(crate::health::router_with_workers(
-        stores.clone(),
+        mongo_readiness(config).await?,
         workers.clone(),
-        crate::health::pointer_release_source(stores, config)?,
+        release,
     ))
+}
+
+pub(super) async fn mongo_readiness(
+    config: &crate::config::Config,
+) -> Result<Arc<dyn crate::health::ReadinessProbe>, String> {
+    let probe =
+        crate::store::mongo::MongoReadiness::connect(&config.mongodb_uri, &config.mongodb_database)
+            .await
+            .map_err(|error| error.to_string())?;
+    Ok(Arc::new(probe))
 }
 
 pub(super) fn compose(
@@ -59,6 +70,14 @@ pub(super) fn compose(
     (health, tools): (Router, Router),
     relay: Option<&Arc<crate::agent_manager::relay::Relay>>,
 ) -> Router {
+    let ingress_audit = config
+        .activity_ingress_audit_enabled
+        .then(|| crate::activity::ingress::Admission::new(&recorder, relay));
+    let gateway_audit = config
+        .activity_gateway_audit_subject
+        .clone()
+        .map(|subject| crate::activity::gateway::router(subject, &recorder, auth.clone()))
+        .unwrap_or_default();
     let public = crate::rest_router(resources)
         .merge(crate::connections::router(connections, auth.clone()))
         .merge(crate::auth::router(auth.clone()))
@@ -78,7 +97,14 @@ pub(super) fn compose(
     // Public Stop/Delete charge directly after authentication. Runtime-effect
     // routes retain owner routing before their existing operation budgets.
     let public = match relay {
-        Some(relay) => relay.authenticated_control_routes(public, auth, limits.lifecycle()),
+        Some(relay) => {
+            let public = relay.authenticated_control_routes(public, auth, limits.lifecycle());
+            if config.features.agent_file_single_exchange {
+                crate::agent_manager::relay::Relay::file_preview_identity_route(public)
+            } else {
+                public
+            }
+        }
         None => {
             let public = crate::control_admission::routes(public, limits.lifecycle());
             public.layer(axum::middleware::from_fn_with_state(
@@ -87,8 +113,17 @@ pub(super) fn compose(
             ))
         }
     };
+    let public = if let Some(admission) = ingress_audit {
+        public.layer(axum::middleware::from_fn_with_state(
+            admission,
+            crate::activity::ingress::audit,
+        ))
+    } else {
+        public
+    };
     Router::new()
         .merge(public)
+        .merge(gateway_audit)
         .merge(tools)
         .layer(axum::middleware::from_fn(
             crate::background::interactive_request,
@@ -101,6 +136,9 @@ pub(super) fn compose(
         ))
         .layer(DefaultBodyLimit::max(REQUEST_BODY_LIMIT_BYTES))
         .layer(axum::middleware::from_fn(creation_outcome_cache_policy))
+        .layer(axum::middleware::from_fn(
+            layer1_public::responses::v2::bound_control_receipt_request,
+        ))
 }
 
 async fn creation_outcome_cache_policy(
@@ -160,6 +198,10 @@ pub(super) fn agent_files(
             filesystem_adapter,
         )
         .with_task_experience(config.task_experience.clone())
+        .with_computer_recovery(
+            config.features.computer_recovery_enabled,
+            config.agent_manager_replicas.is_some(),
+        )
         .with_background_environment(config.features.agent_environment_async)
         .with_read_timings(config.features.agent_file_read_timings),
     ))
@@ -226,7 +268,10 @@ pub(super) fn tools(
 ) -> Result<Router, String> {
     Ok(tools.merge(crate::auth::service_portal::router(
         auth.clone(),
-        config.gateway.as_ref(),
+        config
+            .gateway
+            .as_ref()
+            .map(|gateway| gateway.base_url.as_str()),
     )?))
 }
 
@@ -257,3 +302,6 @@ pub(super) fn retained_runtime_transitions(
         Arc::new(service),
     ))
 }
+
+#[cfg(test)]
+mod readiness_tests;

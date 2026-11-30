@@ -37,7 +37,11 @@ impl MongoProviderToolSource {
             .await?
             .ok_or_else(refused)?;
         let record = self.read_relay(&document)?;
-        let (snapshot, binding) = self.current_relay_lineage(&record.scope, session).await?;
+        let relay_transport::RelayLineage {
+            snapshot,
+            binding,
+            conversation,
+        } = self.current_relay_lineage(&record.scope, session).await?;
         let lineage = &snapshot.resource.lineage;
         let agent = lineage.agent.as_ref().ok_or_else(refused)?;
         let sandbox = &lineage.sandbox;
@@ -57,6 +61,12 @@ impl MongoProviderToolSource {
             // Native discovery can follow confirm_open before the worker
             // publishes Ready. A confirmed receipt proves the native identity;
             // actual tool effects additionally require published agent state.
+            let restart_open = record.request.restart_runtime.is_some();
+            let generation_matches = if restart_open {
+                crate::store::agent_tool_open::matches(lineage, &record.request)
+            } else {
+                agent.conversation.runtime_generation == record.scope.runtime.provision_generation
+            };
             let allowed = if setup {
                 (published || agent.status == AgentStatus::Starting)
                     && agent
@@ -64,17 +74,12 @@ impl MongoProviderToolSource {
                         .conversation_id
                         .as_ref()
                         .is_none_or(|id| Some(id) == record.conversation.as_ref())
-                    && agent
-                        .conversation
-                        .runtime_generation
-                        .is_none_or(|generation| {
-                            Some(generation) == record.scope.runtime.provision_generation
-                        })
+                    && (generation_matches
+                        || !restart_open && agent.conversation.runtime_generation.is_none())
             } else {
                 published
                     && agent.conversation.conversation_id == record.conversation
-                    && agent.conversation.runtime_generation
-                        == record.scope.runtime.provision_generation
+                    && generation_matches
             };
             if !allowed
                 || record
@@ -113,9 +118,8 @@ impl MongoProviderToolSource {
                 )?;
             } else {
                 // Setup has no external tool effect. The original startup
-                // lease and exact request must still own this pending open.
-                let conversation=self.store.bindings.conversations.find_one(doc!{"record.agent_id":record.scope.agent_id.as_str(),"record.binding_id":&record.scope.binding_id,"record.borrowed":{"$ne":true}})
-                    .session(&mut *session).await?.map(read_conversation).transpose().map_err(unavailable)?.ok_or_else(refused)?;
+                // lease and exact request must still own this pending open,
+                // using the conversation already loaded in this snapshot.
                 let (scope, _) = validation::validate(
                     &snapshot,
                     &binding,

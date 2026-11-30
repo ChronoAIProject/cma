@@ -107,9 +107,15 @@ impl AgentAccessWorker {
         ) {
             self.advance(record, Phase::Succeeded).await?;
         } else if status.status.is_terminal() {
-            self.store
-                .fail_access_request(lease, "agent_notification_not_delivered")
-                .await?;
+            if record.progress.hot_update.is_some() {
+                self.store
+                    .settle_access_notification(lease, record, &status.receipt.command_id)
+                    .await?;
+            } else {
+                self.store
+                    .fail_access_request(lease, "agent_notification_not_delivered")
+                    .await?;
+            }
         }
         Ok(())
     }

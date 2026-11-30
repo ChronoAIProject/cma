@@ -12,7 +12,7 @@ pub(super) async fn read(
     target: &ResourceTarget,
     session: &mut ClientSession,
 ) -> Result<ResourceAccessSnapshot, ReadError> {
-    read_with_concern(store, target, session, false).await
+    read_with_concern(store, target, session, false, false).await
 }
 
 pub(super) async fn read_with_concern(
@@ -20,9 +20,16 @@ pub(super) async fn read_with_concern(
     target: &ResourceTarget,
     session: &mut ClientSession,
     snapshot_session: bool,
+    observe_absence: bool,
 ) -> Result<ResourceAccessSnapshot, ReadError> {
-    let (lineage, policy) =
-        snapshot_lineage::read(store, target, session, snapshot_session).await?;
+    let (lineage, policy) = snapshot_lineage::read_initial(
+        store.into(),
+        target,
+        session,
+        snapshot_session,
+        observe_absence,
+    )
+    .await?;
     let sandbox_id = lineage.sandbox.id.clone();
     let mut selectors = vec![doc! {"selector_kind":"sandbox","selector_id":sandbox_id.as_str()}];
     if let Some(agent) = &lineage.agent {

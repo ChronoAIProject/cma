@@ -452,9 +452,10 @@ mod consumption;
 
 mod delivery;
 
-mod composed;
+pub(in crate::sandbox::worker_tests) mod composed;
 
 #[cfg(unix)]
 mod process_crash;
 
 mod controls;
+mod starting_agent_tests;
