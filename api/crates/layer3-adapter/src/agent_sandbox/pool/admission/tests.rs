@@ -2,7 +2,7 @@ use super::super::{
     fixture::{prefix, Fixture},
     selection_read_tests,
     tests::{request, spec},
-    NativePoolTarget,
+    NativePoolDispatchMarker, NativePoolTarget,
 };
 use super::*;
 use std::sync::{
@@ -18,7 +18,7 @@ pub(in crate::agent_sandbox::pool) struct Admission {
     target_attempts: AtomicUsize,
     audit_enabled: AtomicBool,
     marker_enabled: AtomicBool,
-    markers: Mutex<Vec<(String, String)>>,
+    markers: Mutex<Vec<NativePoolDispatchMarker>>,
     reject_audit_append: AtomicBool,
     audit_steps: Mutex<Vec<(String, String)>>,
 }
@@ -56,10 +56,7 @@ impl NativePoolAdmissionFence for Admission {
         assert_eq!(request.request_digest.len(), 64);
         if let Some(marker) = &request.marker {
             assert_ne!(request.audit_id, marker.id);
-            self.markers
-                .lock()
-                .unwrap()
-                .push((marker.id.clone(), marker.checkpoint.clone()));
+            self.markers.lock().unwrap().push(marker.clone());
         }
         self.audit_steps
             .lock()

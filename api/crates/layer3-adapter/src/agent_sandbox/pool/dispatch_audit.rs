@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use http::{HeaderValue, Method, Request};
 use kube::{
-    api::{DynamicObject, ListParams, Patch, PatchParams, PostParams},
+    api::{DynamicObject, ListParams, ObjectMeta, Patch, PatchParams, PostParams},
+    core::TypeMeta,
     Api, ResourceExt,
 };
 use serde::{Deserialize, Serialize};
@@ -10,7 +11,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    super::api_error, admission::DispatchOutcome, rejected, NativePoolAdmissionFence, Result,
+    super::api_error, admission::DispatchOutcome, model, rejected, NativePoolAdmissionFence,
+    Result, API_VERSION, OWNER_LABEL,
 };
 
 pub const DISPATCH_MARKER_ANNOTATION: &str = "cma/native-dispatch-marker";
@@ -21,10 +23,12 @@ pub enum NativePoolAuditMode {
     Marker,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct NativePoolDispatchMarker {
     pub id: String,
     pub checkpoint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch_identity: Option<ObjectMeta>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -39,6 +43,51 @@ pub struct NativePoolAuditRequest {
     pub receiver_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marker: Option<NativePoolDispatchMarker>,
+}
+
+/// Reuses the live resource identity checks on both evidence projections.
+pub fn verify_native_pool_dispatch_identity(
+    kind: &str,
+    entry: &NativePoolAuditRequest,
+    request: &Value,
+    response: &Value,
+    watched: &Value,
+) -> bool {
+    let (Ok(mut desired), Ok(response), Ok(watched)) = (
+        serde_json::from_value::<DynamicObject>(request.clone()),
+        serde_json::from_value::<DynamicObject>(response.clone()),
+        serde_json::from_value::<DynamicObject>(watched.clone()),
+    ) else {
+        return false;
+    };
+    let types = TypeMeta {
+        api_version: API_VERSION.into(),
+        kind: kind.into(),
+    };
+    if entry.method == "PATCH" {
+        let Some(expected) = entry
+            .marker
+            .as_ref()
+            .and_then(|marker| marker.patch_identity.as_ref())
+        else {
+            return false;
+        };
+        let annotations = desired.metadata.annotations.take().unwrap_or_default();
+        desired.metadata = expected.clone();
+        desired
+            .metadata
+            .annotations
+            .get_or_insert_default()
+            .extend(annotations);
+        desired.types = Some(types.clone());
+    }
+    desired.types.as_ref() == Some(&types)
+        && desired
+            .labels()
+            .get(OWNER_LABEL)
+            .is_some_and(|deployment| !deployment.is_empty())
+        && model::verify_identity(&response, &desired).is_ok()
+        && model::verify_identity(&watched, &desired).is_ok()
 }
 
 pub(super) struct DispatchAudit {
@@ -71,11 +120,14 @@ impl DispatchAudit {
         api: &Api<DynamicObject>,
         name: &str,
         mut request: Request<Vec<u8>>,
+        patch_identity: Option<&ObjectMeta>,
     ) -> Result<kube::Result<DynamicObject>> {
         let mut body: Value = serde_json::from_slice(request.body())
             .map_err(|_| rejected("native pool audit request body is invalid"))?;
         let marker = if self.mode == NativePoolAuditMode::Marker {
-            Some(mark_dispatch(api, name, request.method(), &mut body).await?)
+            let mut marker = mark_dispatch(api, name, request.method(), &mut body).await?;
+            marker.patch_identity = patch_identity.cloned();
+            Some(marker)
         } else {
             None
         };
@@ -175,7 +227,11 @@ async fn mark_dispatch(
             "native pool request already has a dispatch marker",
         ));
     }
-    Ok(NativePoolDispatchMarker { id, checkpoint })
+    Ok(NativePoolDispatchMarker {
+        id,
+        checkpoint,
+        patch_identity: None,
+    })
 }
 
 impl DispatchOutcome {
@@ -192,7 +248,7 @@ impl DispatchOutcome {
                 .create(&params, bytes)
                 .map_err(|_| rejected("native pool create cannot be built"))?;
             request.extensions_mut().insert("create");
-            audit.send(api, &desired.name_any(), request).await
+            audit.send(api, &desired.name_any(), request, None).await
         } else {
             Ok(api.create(&params, desired).await)
         };
@@ -202,19 +258,22 @@ impl DispatchOutcome {
     pub(super) async fn patch(
         &mut self,
         api: &Api<DynamicObject>,
-        name: &str,
+        desired: &DynamicObject,
         patch: Value,
     ) -> Result<kube::Result<DynamicObject>> {
+        let name = desired.name_any();
         let params = PatchParams::default();
         let patch = Patch::Merge(patch);
         let response = if let Some(audit) = self.audit.as_mut() {
             let mut request = kube::core::Request::new(api.resource_url())
-                .patch(name, &params, &patch)
+                .patch(&name, &params, &patch)
                 .map_err(|_| rejected("native pool patch cannot be built"))?;
             request.extensions_mut().insert("patch");
-            audit.send(api, name, request).await
+            audit
+                .send(api, &name, request, Some(&desired.metadata))
+                .await
         } else {
-            Ok(api.patch(name, &params, &patch).await)
+            Ok(api.patch(&name, &params, &patch).await)
         };
         self.observe_response(response)
     }

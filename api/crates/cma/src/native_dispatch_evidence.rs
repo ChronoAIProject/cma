@@ -1,7 +1,9 @@
 //! Offline join of a sealed permit export with qualified Kubernetes evidence.
 
 use layer3_adapter::{
-    agent_sandbox::{NativePoolAuditRequest, DISPATCH_MARKER_ANNOTATION},
+    agent_sandbox::{
+        verify_native_pool_dispatch_identity, NativePoolAuditRequest, DISPATCH_MARKER_ANNOTATION,
+    },
     HomeVolumeScope,
 };
 use serde::Deserialize;
@@ -172,6 +174,12 @@ fn matches_request(
             (resource, Some(name))
         });
     let collection = format!("{PROVIDER_PATH}{namespace}/{resource}");
+    let kind = match resource {
+        "sandboxclaims" => "SandboxClaim",
+        "sandboxwarmpools" => "SandboxWarmPool",
+        "sandboxtemplates" => "SandboxTemplate",
+        _ => return false,
+    };
     let (verb, code, event_kind) = match (request.method.as_str(), object_name) {
         ("POST", None) if request.receiver_version.is_none() && request.receiver_uid.is_none() => {
             ("create", 201, "ADDED")
@@ -191,10 +199,6 @@ fn matches_request(
     };
     if namespace.is_empty()
         || request.name.is_empty()
-        || !matches!(
-            resource,
-            "sandboxclaims" | "sandboxwarmpools" | "sandboxtemplates"
-        )
         || completion.scope != journal.scope
         || watch.scope != journal.scope
         || journal.principal.is_empty()
@@ -275,7 +279,14 @@ fn matches_request(
         identity(&event.object) == Some((uid, version))
             && (verb != "patch" || request.receiver_uid.as_deref() == Some(uid))
             && version != watch.checkpoint
-            && same_effect(&completion.request, &completion.response, &event.object)
+            && verify_native_pool_dispatch_identity(
+                kind,
+                request,
+                &completion.request,
+                &completion.response,
+                &event.object,
+            )
+            && same_spec(&completion.request, &completion.response, &event.object)
     })
 }
 
@@ -293,33 +304,17 @@ fn annotation(object: &Value) -> Option<&str> {
         .as_str()
 }
 
-fn same_effect(request: &Value, response: &Value, watched: &Value) -> bool {
-    let Some(request_spec) = request.get("spec").and_then(Value::as_object) else {
-        return false;
-    };
-    let Some(response_spec) = response.get("spec").and_then(Value::as_object) else {
-        return false;
-    };
-    let Some(annotations) = request
-        .pointer("/metadata/annotations")
-        .and_then(Value::as_object)
-    else {
+fn same_spec(request: &Value, response: &Value, watched: &Value) -> bool {
+    let (Some(request_spec), Some(response_spec)) = (
+        request.get("spec").and_then(Value::as_object),
+        response.get("spec").and_then(Value::as_object),
+    ) else {
         return false;
     };
     watched.get("spec").and_then(Value::as_object) == Some(response_spec)
         && request_spec
             .iter()
             .all(|(key, value)| response_spec.get(key) == Some(value))
-        && annotations.iter().all(|(key, value)| {
-            response
-                .pointer("/metadata/annotations")
-                .and_then(|annotations| annotations.get(key))
-                == Some(value)
-                && watched
-                    .pointer("/metadata/annotations")
-                    .and_then(|annotations| annotations.get(key))
-                    == Some(value)
-        })
 }
 
 #[cfg(test)]
