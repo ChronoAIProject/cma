@@ -71,6 +71,9 @@ impl RuntimeServices {
                 config.deployment_id.clone(),
             ),
         );
+        let cold_pool_scope = admission
+            .as_deref()
+            .map(MongoNativePoolAdmission::cold_pool_scope);
         let targets = stores.native_warm_pools.clone().with_admission(admission);
         let warm_pools = NativeWarmPools::new(
             targets.clone(),
@@ -99,6 +102,7 @@ impl RuntimeServices {
             warm_pools.with_cold_pool_discovery(
                 targets.cold_pool_retirements(),
                 config.runtime.runtime_canary_releases.clone(),
+                cold_pool_scope,
             )
         } else {
             warm_pools

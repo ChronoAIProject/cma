@@ -55,10 +55,11 @@ impl NativePoolAdmissionFence for Admission {
         Ok(())
     }
     async fn close_for_retirement(&self, _: &NativePoolBinding) -> Result<bool> {
-        unreachable!()
+        *self.blocked.lock().unwrap() = true;
+        Ok(true)
     }
     async fn retirement_closed(&self, _: &NativePoolBinding) -> Result<bool> {
-        unreachable!()
+        Ok(*self.blocked.lock().unwrap())
     }
 }
 

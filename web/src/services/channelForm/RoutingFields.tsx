@@ -1,6 +1,37 @@
 import { Button } from '../../ui/Button';
 import { Choice, NumberField, Section, StringList, TextField, Toggle } from './Fields';
-import { object, optional, records, strings, without, type Fields } from './model';
+import {
+  object,
+  optional,
+  records,
+  strings,
+  without,
+  type EditorSection,
+  type Fields,
+} from './model';
+
+export const consumerNamePattern = '[a-z][a-z0-9_-]{1,31}';
+const consumerNameRegex = new RegExp(`^${consumerNamePattern}$`);
+export const consumerNameErrorMessage =
+  'Use 2 to 32 characters: start with a lowercase letter, followed by lowercase letters, digits, _ or -.';
+
+export function consumerNameError(value: unknown): string | undefined {
+  return typeof value === 'string' && consumerNameRegex.test(value)
+    ? undefined
+    : consumerNameErrorMessage;
+}
+
+export function selectedConsumer(
+  routing: Fields,
+  section: EditorSection,
+): { consumer?: Fields; path?: string } {
+  if (section.kind !== 'consumer') return {};
+  if (section.id === 'default')
+    return { consumer: object(routing.default_consumer), path: '/routing/default_consumer' };
+  const consumers = records(routing.consumers);
+  const index = consumers.findIndex((v) => v.id === section.id);
+  return index >= 0 ? { consumer: consumers[index], path: `/routing/consumers/${index}` } : {};
+}
 
 const routingLimits = {
   max_targets: 8,
@@ -59,9 +90,11 @@ export function routingRequest(value: Fields): Fields {
 export function ConsumerPolicyFields({
   value,
   onChange,
+  path,
 }: {
   value: Fields;
   onChange: (v: Fields) => void;
+  path?: string;
 }) {
   const reply = object(value.reply),
     publish = object(value.publish);
@@ -72,9 +105,14 @@ export function ConsumerPolicyFields({
       description="Control how this agent is addressed, which senders it accepts, and how it replies."
     >
       <TextField
+        path={path ? `${path}/name` : undefined}
         label="Consumer name"
         value={value.name}
         onChange={(v) => set('name', v)}
+        minLength={2}
+        maxLength={32}
+        pattern={consumerNamePattern}
+        validationMessage={consumerNameError(value.name)}
         required
       />
       <TextField

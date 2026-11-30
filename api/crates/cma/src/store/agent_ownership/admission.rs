@@ -1,6 +1,7 @@
 //! Schedule the local writes that contend on one Manager's member document.
 
 use super::MongoAgentOwnership;
+use crate::store::member_write_diagnostics::AdmissionTiming;
 use std::sync::Arc;
 use tokio::sync::watch;
 use tokio::time::{timeout_at, Instant};
@@ -47,7 +48,7 @@ impl MemberAdmission {
                         true
                     })
                 {
-                    return MemberPermit(self.clone());
+                    return MemberPermit(self.clone(), None);
                 }
                 if Instant::now() >= deadline {
                     std::future::pending::<()>().await;
@@ -81,7 +82,13 @@ impl Drop for MaintenanceWaiter<'_> {
     }
 }
 
-pub(in crate::store) struct MemberPermit(Arc<MemberAdmission>);
+pub(in crate::store) struct MemberPermit(Arc<MemberAdmission>, Option<AdmissionTiming>);
+
+impl MemberPermit {
+    pub(in crate::store) fn diagnostic_id(&self) -> Option<u64> {
+        self.1.as_ref().map(|timing| timing.id)
+    }
+}
 
 impl Drop for MemberPermit {
     fn drop(&mut self) {
@@ -106,9 +113,16 @@ impl MongoAgentOwnership {
             return Ok(None);
         };
         let started = Instant::now();
-        let permit = gate
+        let mut timing = AdmissionTiming::start(member, operation, started, deadline);
+        let mut permit = gate
             .acquire(deadline, operation != "publish_connection")
             .await;
+        if let Ok(permit) = &mut permit {
+            if let Some(timing) = &mut timing {
+                timing.acquired(Instant::now());
+            }
+            permit.1 = timing.take();
+        }
         metrics::histogram!(
             "cma_member_write_admission_wait_seconds",
             "operation" => operation,
