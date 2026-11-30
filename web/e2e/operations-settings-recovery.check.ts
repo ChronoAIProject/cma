@@ -1,4 +1,5 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { operationsAccessibilityTest as test } from './operations-a11y-matrix';
+import { expect, type Locator, type Page } from '@playwright/test';
 import type { PlatformSettings, StoredPlatformSettings } from '@cma/client';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
@@ -56,8 +57,6 @@ test('LOCAL #4950 Collection editors recover from empty and last-row removal sta
   await metrics.session(page, ADMIN_CAPABILITIES);
   const { writes } = await routeSettings(page, initialStoredSettings());
 
-  const theme = info.project.use.colorScheme;
-  await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme!);
   await page.goto('/operations?tab=settings');
   await expect(page.getByRole('navigation', { name: 'Settings overview' })).toBeVisible();
 
@@ -166,8 +165,6 @@ test('LOCAL #4953 Scalar editors expose unique Cancel buttons in DOM and AXTree 
   };
   const { writes } = await routeSettings(page, initial);
 
-  const theme = info.project.use.colorScheme;
-  await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme!);
   await page.goto('/operations?tab=settings');
   await expect(page.getByRole('navigation', { name: 'Settings overview' })).toBeVisible();
 
@@ -202,7 +199,6 @@ test('LOCAL #4953 Scalar editors expose unique Cancel buttons in DOM and AXTree 
     expect(axButtons).not.toContain('Cancel');
   }
 
-  await expect(page.locator('html')).toHaveCSS('color-scheme', theme!);
   await cancelIdle.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('scalar-editors.png') });
 
@@ -282,10 +278,7 @@ test('LOCAL #3408 Numeric settings expose validity, a live description and keybo
   await metrics.route(page);
   await metrics.session(page, ADMIN_CAPABILITIES);
   const { writes } = await routeSettings(page, initialStoredSettings());
-  const theme = info.project.use.colorScheme;
-  await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme!);
   await page.goto('/operations?tab=settings');
-  await expect(page.locator('html')).toHaveCSS('color-scheme', theme!);
 
   const save = page.getByRole('button', { name: 'Save settings' });
   for (const [title, label, max] of [

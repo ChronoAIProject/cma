@@ -188,11 +188,19 @@ async fn held_release_cannot_admit_an_agent_reopen_until_unheld() {
                 crate::Capability::UseOwnSandboxes
             }]),
         };
+        assert_eq!(
+            before
+                .sandbox
+                .runtime_update_request()
+                .unwrap()
+                .target_version,
+            pinned
+        );
         let request = || async {
             if operator {
-                service.request_as_operator(&caller, &id, pinned).await
+                service.request_as_operator(&caller, &id, latest).await
             } else {
-                service.request(&caller, &id, pinned).await
+                service.request(&caller, &id, latest).await
             }
         };
 
@@ -208,7 +216,7 @@ async fn held_release_cannot_admit_an_agent_reopen_until_unheld() {
                 && matches!(result, Err(crate::sandbox::SandboxRuntimeUpdateError::NotAvailable)),
             "revive={revive}, operator={operator}, pinned={pinned}, latest={latest}: can_update={can_update}, request={result:?}"
         );
-        assert!(!service.retry_uses_latest(&before.sandbox, pinned, latest));
+        assert_eq!(service.retry_target(&before.sandbox, latest), None);
         assert_eq!(verifier.0.load(Ordering::SeqCst), 0);
         assert_eq!(
             store
@@ -226,10 +234,7 @@ async fn held_release_cannot_admit_an_agent_reopen_until_unheld() {
             state.expected_recovery_release = Some(release.snapshot());
         }
         assert!(service.can_update(&before.sandbox));
-        assert_eq!(
-            service.retry_uses_latest(&before.sandbox, pinned, latest),
-            pinned != latest
-        );
+        assert_eq!(service.retry_target(&before.sandbox, latest), Some(latest));
         let after = request().await.unwrap();
         assert_eq!(after.admitted_runtime_update_target(), Some(latest));
         assert_eq!(after.lifecycle.home, before.sandbox.lifecycle.home);
@@ -281,7 +286,7 @@ async fn agent_reopen_requires_a_nonempty_and_qualified_release() {
             authorization: crate::Authorization::new([crate::Capability::UseOwnSandboxes]),
         };
         assert!(!service.can_update(&before.sandbox));
-        assert!(!service.retry_uses_latest(&before.sandbox, "image-v2", latest));
+        assert_eq!(service.retry_target(&before.sandbox, latest), None);
         assert!(matches!(
             service.request(&owner, &id, "image-v2").await,
             Err(crate::sandbox::SandboxRuntimeUpdateError::NotAvailable)
@@ -291,8 +296,7 @@ async fn agent_reopen_requires_a_nonempty_and_qualified_release() {
 }
 
 #[tokio::test]
-async fn retrying_a_reopen_parked_on_a_superseded_target_recovers_onto_the_latest_runtime() {
-    // #2257: the owner's Retry sends the pinned target after the latest runtime moved on.
+async fn retrying_a_parked_reopen_requires_the_confirmed_release() {
     for operator in [false, true] {
         let (store, id) = parked(None);
         let before = store
@@ -305,7 +309,10 @@ async fn retrying_a_reopen_parked_on_a_superseded_target_recovers_onto_the_lates
         );
         let service = SandboxRuntimeUpdateService::new(store.clone(), "image-v3".into())
             .with_unpublished_recovery(Arc::new(VerifyOriginalProcesses));
-        assert!(service.retry_uses_latest(&before.sandbox, "image-v2", "image-v3"));
+        assert_eq!(
+            service.retry_target(&before.sandbox, "image-v3"),
+            Some("image-v3")
+        );
         let caller = crate::Caller {
             subject: before.sandbox.owner.clone(),
             authorization: crate::Authorization::new([if operator {
@@ -314,12 +321,28 @@ async fn retrying_a_reopen_parked_on_a_superseded_target_recovers_onto_the_lates
                 crate::Capability::UseOwnSandboxes
             }]),
         };
-        let after = if operator {
-            service.request_as_operator(&caller, &id, "image-v2").await
-        } else {
-            service.request(&caller, &id, "image-v2").await
-        }
-        .unwrap();
+        let (service, caller, id_ref) = (&service, &caller, &id);
+        let request = |target| async move {
+            if operator {
+                service.request_as_operator(caller, id_ref, target).await
+            } else {
+                service.request(caller, id_ref, target).await
+            }
+        };
+        assert!(matches!(
+            request("image-v2").await,
+            Err(crate::sandbox::SandboxRuntimeUpdateError::TargetChanged)
+        ));
+        assert_eq!(
+            store
+                .unpublished_runtime_recovery_snapshot(&id)
+                .await
+                .unwrap(),
+            before
+        );
+        assert!(!store.lock().sandbox_events.contains_key(&id));
+
+        let after = request("image-v3").await.unwrap();
         assert_eq!(after.admitted_runtime_update_target(), Some("image-v3"));
         assert_eq!(
             after.runtime_update_request().unwrap().target_version,
@@ -358,6 +381,7 @@ async fn retrying_a_parked_update_before_reopen_keeps_its_pinned_target() {
         subject: before.owner.clone(),
         authorization: crate::Authorization::new([crate::Capability::UseOwnSandboxes]),
     };
+    assert_eq!(service.retry_target(&before, "image-v3"), Some("image-v2"));
     let after = service.request(&caller, &id, "image-v2").await.unwrap();
     assert_eq!(after.admitted_runtime_update_target(), Some("image-v2"));
     assert_eq!(
@@ -369,7 +393,7 @@ async fn retrying_a_parked_update_before_reopen_keeps_its_pinned_target() {
 }
 
 #[tokio::test]
-async fn rotation_recovery_uses_qualified_managed_lane_for_retry_and_automatic_reopen() {
+async fn rotation_recovery_keeps_the_admitted_image_until_an_explicit_retry() {
     for origin in [
         SandboxRuntimeImageOrigin::ManagedMachine,
         SandboxRuntimeImageOrigin::ManagedDesktop,
@@ -381,13 +405,10 @@ async fn rotation_recovery_uses_qualified_managed_lane_for_retry_and_automatic_r
                 store.desktop_runtime_version = Some("image-v3".into());
             }
             if automatic {
-                store
-                    .lock()
-                    .sandboxes
-                    .get_mut(&id)
-                    .unwrap()
-                    .lifecycle
-                    .unpublished_recovery_attempted = false;
+                let mut state = store.lock();
+                let sandbox = state.sandboxes.get_mut(&id).unwrap();
+                sandbox.lifecycle.unpublished_recovery_attempted = false;
+                sandbox.runtime.as_mut().unwrap().runtime_version = "image-v2".into();
             }
             let store = Arc::new(store);
             let release = if origin == SandboxRuntimeImageOrigin::ManagedMachine {
@@ -406,24 +427,31 @@ async fn rotation_recovery_uses_qualified_managed_lane_for_retry_and_automatic_r
                 subject: before.sandbox.owner.clone(),
                 authorization: crate::Authorization::new([crate::Capability::UseOwnSandboxes]),
             };
-            store.lock().held_runtime_target = Some("image-v3".into());
-            assert!(service
-                .automatic_recovery_target(&before.sandbox, "image-v3")
-                .is_none());
-            assert!(!service.can_update(&before.sandbox));
+            let held = if automatic { "image-v2" } else { "image-v3" };
+            store.lock().held_runtime_target = Some(held.into());
+            assert!(service.automatic_recovery_target(&before.sandbox).is_none());
+            if !automatic {
+                assert!(!service.can_update(&before.sandbox));
+            }
             store.lock().held_runtime_target = None;
 
             let after = if automatic {
                 assert_eq!(
-                    service.automatic_recovery_target(&before.sandbox, "image-v3"),
-                    Some("image-v3")
+                    service.automatic_recovery_target(&before.sandbox),
+                    Some("image-v2")
                 );
                 service.recover_failed_unpublished(&id).await.unwrap()
             } else {
-                assert!(service.retry_uses_latest(&before.sandbox, "image-v2", "image-v3"));
-                service.request(&owner, &id, "image-v2").await.unwrap()
+                assert_eq!(
+                    service.retry_target(&before.sandbox, "image-v3"),
+                    Some("image-v3")
+                );
+                service.request(&owner, &id, "image-v3").await.unwrap()
             };
-            assert_eq!(after.admitted_runtime_update_target(), Some("image-v3"));
+            assert_eq!(
+                after.admitted_runtime_update_target(),
+                Some(if automatic { "image-v2" } else { "image-v3" }),
+            );
             assert_eq!(after.runtime_update_request().unwrap().automatic, automatic);
             assert_eq!(after.lifecycle.home, before.sandbox.lifecycle.home);
             assert_eq!(
@@ -433,3 +461,6 @@ async fn rotation_recovery_uses_qualified_managed_lane_for_retry_and_automatic_r
         }
     }
 }
+
+#[path = "unpublished_recovery_release_tests.rs"]
+mod released;

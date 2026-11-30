@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineConfig } from '@playwright/test';
-import { operationsReviewProjects } from './operations-review-projects';
+import { browserProjects } from './browser-projects';
 
 const preview = new URL(
   process.env.CMA_OPERATIONS_A11Y_COPY_PREVIEW_URL ?? 'http://127.0.0.1:4697',
@@ -20,9 +20,13 @@ if (
   throw new Error('Operations accessibility checks require a loopback preview port.');
 
 export default defineConfig({
-  projects: operationsReviewProjects(),
+  projects: browserProjects(),
   testDir: '.',
-  testMatch: ['operations-a11y-copy.check.ts', 'operations-refresh-a11y-copy.check.ts'],
+  testMatch: [
+    'operations-a11y-copy.check.ts',
+    'operations-refresh-a11y-copy.check.ts',
+    'operations-settings-recovery.check.ts',
+  ],
   workers: 1,
   retries: 0,
   forbidOnly: true,
