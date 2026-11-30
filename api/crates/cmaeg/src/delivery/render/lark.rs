@@ -1,4 +1,4 @@
-use super::links::links;
+use super::{links::links, text::post_label};
 use serde_json::{json, Value};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,7 +35,9 @@ pub(crate) fn content(text: &str, existing: Option<TextKind>) -> (TextKind, Valu
             &mut paragraph,
             &mut paragraphs,
         );
-        paragraph.push(json!({"tag":"a","text":link.label,"href":link.target}));
+        // The parser decodes Markdown entities after source sanitation.
+        let label = post_label(&link);
+        paragraph.push(json!({"tag":"a","text":label,"href":link.target}));
         start = link.range.end;
     }
     push_text(&text[start..], &mut paragraph, &mut paragraphs);

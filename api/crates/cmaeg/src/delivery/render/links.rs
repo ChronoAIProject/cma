@@ -17,6 +17,7 @@ pub(super) enum LinkKindInSource {
     Bare,
     Angle,
     Markdown,
+    Reference,
 }
 
 pub(super) fn links(source: &str) -> Vec<Link<'_>> {
@@ -45,10 +46,12 @@ pub(super) fn links(source: &str) -> Vec<Link<'_>> {
                         range,
                         target: dest_url.into_string(),
                         label: String::new(),
-                        kind: if link_type == LinkType::Autolink {
-                            LinkKindInSource::Angle
-                        } else {
-                            LinkKindInSource::Markdown
+                        kind: match link_type {
+                            LinkType::Autolink => LinkKindInSource::Angle,
+                            LinkType::Reference | LinkType::Collapsed | LinkType::Shortcut => {
+                                LinkKindInSource::Reference
+                            }
+                            _ => LinkKindInSource::Markdown,
                         },
                     });
                 }
