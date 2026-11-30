@@ -119,10 +119,14 @@ pub(in crate::store) async fn apply_with_cause(
                 doc! {"$inc": {"agent_command_admission_fence": 1_i64}},
             )
             .session(&mut *session)
-            .await?;
-        if fenced.matched_count != 1 {
-            return Err(CommandLedgerError::Conflict.into());
-        }
+            .await;
+        require_admission_fence(
+            fenced,
+            "bootstrap_workspace_fence",
+            request,
+            agent.revision,
+            parent.revision,
+        )?;
     }
     let policy = store
         .resource_policies
@@ -174,10 +178,14 @@ pub(in crate::store) async fn apply_with_cause(
             doc! { "$inc": { "agent_command_admission_fence": 1_i64 } },
         )
         .session(&mut *session)
-        .await?;
-    if result.matched_count != 1 {
-        return Err(CommandLedgerError::Conflict.into());
-    }
+        .await;
+    require_admission_fence(
+        result,
+        "agent_write_fence",
+        request,
+        agent.revision,
+        parent.revision,
+    )?;
     let result = store
         .sandboxes
         .update_one(
@@ -189,10 +197,14 @@ pub(in crate::store) async fn apply_with_cause(
             doc! { "$inc": { "agent_command_admission_fence": 1_i64 } },
         )
         .session(&mut *session)
-        .await?;
-    if result.matched_count != 1 {
-        return Err(CommandLedgerError::Conflict.into());
-    }
+        .await;
+    require_admission_fence(
+        result,
+        "sandbox_write_fence",
+        request,
+        agent.revision,
+        parent.revision,
+    )?;
 
     let waiting = store
         .agent_commands
@@ -285,10 +297,14 @@ pub(in crate::store) async fn apply_with_cause(
                             doc! { "$set": { "agent_log_integrity_v1": integrity } },
                         )
                         .session(&mut *session)
-                        .await?;
-                    if repaired.matched_count != 1 {
-                        return Err(CommandLedgerError::Conflict.into());
-                    }
+                        .await;
+                    require_admission_fence(
+                        repaired,
+                        "answer_context_agent_fence",
+                        request,
+                        agent.revision,
+                        parent.revision,
+                    )?;
                     semantic.answer_context()
                 }
             },
@@ -302,6 +318,13 @@ pub(in crate::store) async fn apply_with_cause(
         .await?
         .is_some()
     {
+        tracing::info!(agent_hash = %request.admission_agent_hash(),
+            condition = "command_id_exists",
+            expected_agent_revision = request.expected_agent_revision,
+            observed_agent_revision = agent.revision,
+            expected_sandbox_revision = request.parent.expected_revision,
+            observed_sandbox_revision = parent.revision,
+            "Command admission identity refused");
         return Err(CommandLedgerError::Conflict.into());
     }
     let previous = store
@@ -328,10 +351,14 @@ pub(in crate::store) async fn apply_with_cause(
                     doc! { "$set": { "last_order": order } },
                 )
                 .session(&mut *session)
-                .await?;
-            if updated.matched_count != 1 {
-                return Err(CommandLedgerError::Conflict.into());
-            }
+                .await;
+            require_admission_fence(
+                updated,
+                "command_order_fence",
+                request,
+                agent.revision,
+                parent.revision,
+            )?;
             order
         }
         None => {
@@ -367,4 +394,34 @@ fn map_integrity_error(error: TransactionLogError) -> ApplyError {
         TransactionLogError::Driver(error) => ApplyError::Driver(error),
         TransactionLogError::Domain(_) => ApplyError::Domain(CommandLedgerError::Corrupt),
     }
+}
+
+fn require_admission_fence(
+    result: mongodb::error::Result<mongodb::results::UpdateResult>,
+    condition: &'static str,
+    request: &CommandReservation,
+    agent_revision: u64,
+    sandbox_revision: u64,
+) -> Result<(), ApplyError> {
+    let (matched, driver_code) = match &result {
+        Ok(update) if update.matched_count == 1 => return Ok(()),
+        Ok(_) => (Some(false), None),
+        Err(error) => (
+            None,
+            crate::store::member_write_diagnostics::driver_code(error),
+        ),
+    };
+    tracing::info!(
+        agent_hash = %request.admission_agent_hash(),
+        condition,
+        expected_agent_revision = request.expected_agent_revision,
+        observed_agent_revision = agent_revision,
+        expected_sandbox_revision = request.parent.expected_revision,
+        observed_sandbox_revision = sandbox_revision,
+        fence_matched = matched,
+        driver_code,
+        "Command admission write fence refused"
+    );
+    result?;
+    Err(CommandLedgerError::Conflict.into())
 }

@@ -191,6 +191,7 @@ fn absent_retiring_pool_shows_zero_only_with_clean_applied_revision_and_provider
         Some(layer1_public::rest::admin::warm_pools::WarmPoolFailure {
             phase: "retirement".into(),
             reason: "provider_barrier".into(),
+            subreason: None,
             observed_at_ms: 1,
             retry_after_ms: 15_001,
         });
@@ -356,6 +357,7 @@ fn pending_retirement_deferrals_stay_pending_instead_of_unavailable_or_drained()
             Some(layer1_public::rest::admin::warm_pools::WarmPoolFailure {
                 phase: failure.phase.into(),
                 reason: failure.reason.into(),
+                subreason: None,
                 observed_at_ms: 1,
                 retry_after_ms: 15_001,
             });
