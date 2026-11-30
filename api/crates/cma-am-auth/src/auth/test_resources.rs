@@ -131,6 +131,12 @@ pub fn agent(
     owner: &str,
     status: AgentStatus,
 ) -> Agent {
+    // Starting agents have an admitted startup and no conversation log yet.
+    let (startup, last_seq) = if status == AgentStatus::Starting {
+        (AgentWorkStep::AddWorktree, 0)
+    } else {
+        (AgentWorkStep::None, 1)
+    };
     Agent {
         id: AgentId(id.into()),
         worktree_id: WorktreeId(worktree_id.into()),
@@ -166,13 +172,13 @@ pub fn agent(
             settings: None,
             conversation_id: None,
             runtime_generation: None,
-            last_seq: 1,
+            last_seq,
             first_message: None,
             active_turn: None,
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
+        work: AgentWorkState::new(startup, NOW.into()),
         failure: None,
         title: None,
         created_at: NOW.into(),
