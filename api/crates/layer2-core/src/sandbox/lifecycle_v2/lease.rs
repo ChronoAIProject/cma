@@ -63,4 +63,50 @@ pub struct ActiveOpLease {
 
 impl ActiveOpLease {
     pub const LEASE_DURATION: Duration = Duration::from_secs(5);
+
+    /// Build the successor for a new operation. Commit it under the admission
+    /// transaction's predecessor status, custody, and fence predicates.
+    pub fn successor(
+        previous: Option<&Self>,
+        op_id: String,
+        op_kind: MajorOpKind,
+        owner_member: String,
+        admitted_at_ms: i64,
+    ) -> Option<Self> {
+        if op_id.is_empty()
+            || owner_member.is_empty()
+            || previous.is_some_and(|lease| lease.op_id == op_id)
+        {
+            return None;
+        }
+        let op_fence = previous.map_or(0, |lease| lease.op_fence).checked_add(1)?;
+        // The durable fence is stored as a signed integer.
+        i64::try_from(op_fence).ok()?;
+        let lease_ms = i64::try_from(Self::LEASE_DURATION.as_millis()).ok()?;
+        let budget_ms = i64::try_from(op_kind.hard_deadline().as_millis()).ok()?;
+        Some(Self {
+            op_id,
+            op_kind,
+            op_fence,
+            owner_member,
+            lease_until_ms: admitted_at_ms.checked_add(lease_ms)?,
+            deadline_at_ms: admitted_at_ms.checked_add(budget_ms)?,
+            phase: OpExecPhase::Executing,
+        })
+    }
+
+    /// Prepare the same operation for a renewal or authorized ownership
+    /// transfer. The store must verify the existing lease and custody before
+    /// committing the change. An expired deadline still permits fenced cleanup.
+    pub fn with_custody(&self, owner_member: String, now_ms: i64) -> Option<Self> {
+        if owner_member.is_empty() {
+            return None;
+        }
+        let lease_ms = i64::try_from(Self::LEASE_DURATION.as_millis()).ok()?;
+        Some(Self {
+            owner_member,
+            lease_until_ms: now_ms.checked_add(lease_ms)?,
+            ..self.clone()
+        })
+    }
 }
