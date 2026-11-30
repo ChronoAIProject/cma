@@ -111,6 +111,25 @@ fn invalid_assigned_tmpdir_is_rejected_without_ambient_fallback() {
 }
 
 #[test]
+fn explicit_home_identity_must_be_canonical() {
+    let key = "CHRONO_RUNTIME_HOME_IDENTITY";
+    let mut environment = runtime_environment();
+    let expected = environment[key].clone();
+    assert_eq!(
+        RuntimeConfig::from_values(environment.clone())
+            .unwrap()
+            .home_identity,
+        Some(expected)
+    );
+    for value in ["", " ", "malformed"] {
+        environment.insert(key.into(), value.into());
+        assert!(RuntimeConfig::from_values(environment.clone())
+            .unwrap_err()
+            .contains(key));
+    }
+}
+
+#[test]
 fn assigned_storage_keeps_foreign_installation_journals_rejected() {
     let temporary = std::env::temp_dir().join(format!(
         "cma-assigned-install-{}",

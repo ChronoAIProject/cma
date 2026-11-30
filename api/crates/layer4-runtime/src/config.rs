@@ -88,10 +88,7 @@ impl RuntimeConfig {
             })
             .transpose()?
             .unwrap_or(1);
-        let home_identity = process_env
-            .get("CHRONO_RUNTIME_HOME_IDENTITY")
-            .filter(|value| !value.is_empty())
-            .cloned();
+        let home_identity = process_env.get("CHRONO_RUNTIME_HOME_IDENTITY").cloned();
         if home_identity
             .as_ref()
             .is_some_and(|value| !layer3_adapter::valid_home_identity(value))
