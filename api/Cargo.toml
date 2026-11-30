@@ -9,6 +9,7 @@ members = [
     "crates/cma-am-auth",
     "crates/cma-am-mongo-primitives",
     "crates/cma-am-reporting",
+    "crates/cma-effective-config",
     "crates/cma-qualification",
     "crates/cmaeg-core",
     "crates/cmaeg-engine",
@@ -157,6 +158,7 @@ zeroize = "1.9.0"
 layer2-core = { path = "crates/layer2-core" }
 layer3-adapter = { path = "crates/layer3-adapter" }
 layer1-public = { path = "crates/layer1-public" }
+cma-effective-config = { path = "crates/cma-effective-config" }
 
 # Debug codecs are 10-50x slower; the test-enforced decode wall time and
 # realistic fixtures need release-grade codecs. The test profile inherits these

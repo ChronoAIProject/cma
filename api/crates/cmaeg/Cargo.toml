@@ -6,6 +6,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+cma-effective-config = { workspace = true }
 cma-service-migrations = { path = "../cma-service-migrations" }
 cma-allocator-qualification = { path = "../cma-allocator-qualification" }
 aes = "0.8"
