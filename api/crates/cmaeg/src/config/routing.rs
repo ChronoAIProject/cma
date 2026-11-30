@@ -31,6 +31,7 @@ pub struct RoutingConfig {
     pub recovery_enabled: bool,
     /// Collect bounded first-write observations for routed events.
     pub provider_start_measurement_enabled: bool,
+    pub external_outcome_observation_enabled: bool,
     /// Reader-first writer gate for immutable self-service Custom selection.
     pub custom_durable_execution_enabled: bool,
     /// Keep the generation reader active after any binding migrates.
@@ -83,6 +84,9 @@ pub(super) fn config_from_env(providers: &ProviderRegistry) -> Result<RoutingCon
         accepted_answer_receipts_enabled: write_flag("CMAEG_ACCEPTED_ANSWER_RECEIPTS_ENABLED")?,
         recovery_enabled: write_flag(CMAEG_ROUTED_RECOVERY_ENABLED)?,
         provider_start_measurement_enabled: write_flag("CMAEG_PROVIDER_START_MEASUREMENT_ENABLED")?,
+        external_outcome_observation_enabled: write_flag(
+            "CMAEG_EXTERNAL_OUTCOME_OBSERVATION_ENABLED",
+        )?,
         admission_enabled: write_flag(CMAEG_ROUTED_ADMISSION_ENABLED)?,
         execution_records: execution_records(
             env::var(CMAEG_ROUTED_CHANNEL_RECORDS)
@@ -116,6 +120,7 @@ impl RoutingConfig {
             && (self.custom_durable_execution_enabled
                 || self.admission_enabled
                 || self.provider_start_measurement_enabled
+                || self.external_outcome_observation_enabled
                 || self.quoted_context_enabled
                 || self.media_continuations_enabled
                 || self.accepted_answer_receipts_enabled
@@ -265,6 +270,20 @@ pub(super) fn write_flag(name: &str) -> Result<bool, super::ConfigError> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn external_outcome_observation_is_opt_in() {
+        let key = "CMAEG_EXTERNAL_OUTCOME_OBSERVATION_ENABLED";
+        assert!(
+            !super::super::graduated::flag(key, &mut |_| Err(env::VarError::NotPresent)).unwrap()
+        );
+        assert!(super::super::graduated::flag(key, &mut |_| Ok("true".into())).unwrap());
+        let config = RoutingConfig {
+            external_outcome_observation_enabled: true,
+            ..Default::default()
+        };
+        assert!(config.validate().is_err());
+    }
 
     #[test]
     fn provider_start_measurement_requires_the_durable_reader() {

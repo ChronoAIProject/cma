@@ -6,6 +6,7 @@ use crate::{
     ingress::routing_store::{
         AdmissionError, AdmittedPlan, EventIdentity, PlanStore, StoredTarget,
     },
+    telemetry::external_outcome::{Attempt, AttemptResult, Observation, Scope, Stage},
 };
 use std::sync::Arc;
 
@@ -235,10 +236,17 @@ impl Dispatcher {
             return Err(ExecutionError::Unsupported);
         }
         let current = self.current(plan, target).await?;
-        if matches!(lease.state.phase, Phase::Starting | Phase::Unknown)
-            && !support.exact_body_idempotency
-        {
+        let recovering = matches!(lease.state.phase, Phase::Starting | Phase::Unknown);
+        let outcome_scope = Scope {
+            stage: Stage::ProviderStart,
+            operation: &target.id,
+            target: &target.id,
+            admitted_at: plan.admitted_at,
+        };
+        if recovering && !support.exact_body_idempotency {
             self.journal.transition(lease, Phase::Unknown).await?;
+            self.journal
+                .observe_external(&outcome_scope, Observation::NoIdempotency, None);
             return Ok(RunResult::Done(DispatchOutcome::Unknown));
         }
         // Pending has no prepared body or durable start marker. A Prepared
@@ -298,6 +306,10 @@ impl Dispatcher {
         let timing = attempt.clone().map(|a| {
             crate::telemetry::timing::IngressTiming::with_provider_start("routed", Some(a))
         });
+        if recovering {
+            self.journal
+                .observe_external(&outcome_scope, Observation::ReplayingRequest, None);
+        }
         let started = scope
             .run(
                 "provider_acceptance",
@@ -311,7 +323,8 @@ impl Dispatcher {
                 if let Some(attempt) = &attempt {
                     attempt.accepted();
                 }
-                self.journal
+                let recorded = self
+                    .journal
                     .transition(
                         lease,
                         Phase::Accepted {
@@ -319,7 +332,23 @@ impl Dispatcher {
                             durable_cursor: None,
                         },
                     )
-                    .await?;
+                    .await;
+                if let Err(ExecutionError::Unavailable | ExecutionError::Uncertain) = recorded {
+                    self.journal.observe_external(
+                        &outcome_scope,
+                        Observation::WriteUnconfirmed,
+                        recovering
+                            .then_some(Attempt::RetryOriginalRequest(AttemptResult::Unavailable)),
+                    );
+                }
+                recorded?;
+                if recovering {
+                    self.journal.observe_external(
+                        &outcome_scope,
+                        Observation::Accepted,
+                        Some(Attempt::RetryOriginalRequest(AttemptResult::Recovered)),
+                    );
+                }
                 self.journal
                     .observe(
                         &plan.identity,
@@ -377,6 +406,16 @@ impl Dispatcher {
             }
             _ => {
                 self.journal.transition(lease, Phase::Unknown).await?;
+                self.journal.observe_external(
+                    &outcome_scope,
+                    if support.exact_body_idempotency {
+                        Observation::ProviderUncertain
+                    } else {
+                        Observation::NoIdempotency
+                    },
+                    recovering
+                        .then_some(Attempt::RetryOriginalRequest(AttemptResult::StillUnknown)),
+                );
                 self.journal
                     .observe(
                         &plan.identity,

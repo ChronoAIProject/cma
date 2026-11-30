@@ -111,6 +111,7 @@ impl Operator {
                 lease_live,
                 guard_live: false,
                 eligible: !lease_live,
+                recovery: None,
             },
         }))
     }

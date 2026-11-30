@@ -1,6 +1,9 @@
 use super::{test_support::*, *};
 use std::sync::atomic::Ordering;
 
+#[path = "provider_receipt_loss_tests.rs"]
+mod provider_receipt_loss;
+
 #[tokio::test]
 async fn first_replay_includes_event_zero_until_its_delivery_is_acknowledged() {
     let setup = Setup::new(supported()).await;
