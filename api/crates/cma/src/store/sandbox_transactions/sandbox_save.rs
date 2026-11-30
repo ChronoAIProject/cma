@@ -10,9 +10,7 @@ pub(in crate::store) mod operation_phase {
     };
     use crate::store::sandboxes::sandbox_phase_filter;
     use crate::store::transaction_terminal::GuardedTerminal;
-    use cma_am_mongo_primitives::guarded::{
-        check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
-    };
+    use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteError};
     use layer2_core::sandbox::lifecycle::OpExecPhase;
     use mongodb::bson::{self, Document};
     use mongodb::{ClientSession, Collection};
@@ -144,9 +142,20 @@ pub(in crate::store) mod operation_phase {
             let Some(cause) = cause else {
                 return Ok(Confirmed::Superseded);
             };
-            if self
-                .read_phase(ctx, OpExecPhase::Executing, Some(session))
-                .await?
+            let mut ready = self.filters(ctx, OpExecPhase::Executing, true)?;
+            if cause == RollbackCause::Deadline {
+                ready.insert(
+                    "$and",
+                    [doc! { "$expr": {
+                        "$gte": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"]
+                    } }],
+                );
+            }
+            if collection
+                .find_one(ready)
+                .session(&mut *session)
+                .await
+                .map_err(unavailable)?
                 .is_none()
             {
                 return Ok(Confirmed::Superseded);
@@ -306,16 +315,6 @@ pub(in crate::store) mod operation_phase {
                 CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
                     Err(unavailable(error))
                 }
-            }
-        }
-    }
-
-    impl From<TransitionOutcome> for Confirmed<()> {
-        fn from(outcome: TransitionOutcome) -> Self {
-            match outcome {
-                TransitionOutcome::Applied => Self::Applied(()),
-                TransitionOutcome::StaleFence => Self::StaleFence,
-                TransitionOutcome::Superseded => Self::Superseded,
             }
         }
     }

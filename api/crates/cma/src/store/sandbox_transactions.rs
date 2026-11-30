@@ -12,6 +12,8 @@ use super::sandbox_mongo::{
 use super::sandboxes::{read_sandbox, sandbox_origin_fields, sandbox_replacement_fields};
 use super::workspaces::{read_workspace, workspace_replacement_fields};
 use super::worktrees::{read_worktree, worktree_document};
+use crate::sandbox::worker::fenced_timeout::Confirmed;
+use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransaction, SandboxTransactionStore};
 use layer2_core::sandbox::{SandboxEvent, SandboxEventKind, WorkspaceStatus};
 use mongodb::bson::{doc, Timestamp};
@@ -27,6 +29,16 @@ mod workspace_ready;
 pub(super) enum ApplyError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
+}
+
+impl From<TransitionOutcome> for Confirmed<()> {
+    fn from(outcome: TransitionOutcome) -> Self {
+        match outcome {
+            TransitionOutcome::Applied => Self::Applied(()),
+            TransitionOutcome::StaleFence => Self::StaleFence,
+            TransitionOutcome::Superseded => Self::Superseded,
+        }
+    }
 }
 
 mod operation_renewal {

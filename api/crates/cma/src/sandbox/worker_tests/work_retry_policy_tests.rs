@@ -18,6 +18,13 @@ pub(in crate::sandbox::worker_tests) async fn assert_standalone_retry_after_leas
     let due_at_ms = admitted.lease.lease_until_ms + 100;
     let shard = layer2_core::sandbox_shard_id(admitted.resource_id());
     assert_eq!(
+        phases
+            .mark_fencing_rollback(admitted, Some(RollbackCause::Deadline))
+            .await
+            .unwrap(),
+        Confirmed::Superseded
+    );
+    assert_eq!(
         phases.schedule_retry(admitted, due_at_ms).await.unwrap(),
         Confirmed::Applied(())
     );
