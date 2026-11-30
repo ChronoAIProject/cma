@@ -2,7 +2,7 @@ use super::*;
 use crate::{RetirementPod, RetirementReceiverProbe};
 
 #[path = "provider_control/guarded_close_telemetry.rs"]
-mod guarded_close_telemetry;
+pub(super) mod guarded_close_telemetry;
 
 impl ProviderHostedControlTransport {
     pub(super) async fn probe_owned_retirement_receiver(
@@ -107,7 +107,10 @@ impl ProviderHostedControlTransport {
             ));
         }
         let exchange = async {
-            let _receiver = self.receiver_lease(&endpoint).await?;
+            let receiver = self.receiver_lease(&endpoint).await?;
+            if let Some(receiver) = &receiver {
+                receiver.check_control(self, &endpoint, None).await?;
+            }
             let frame = RequestFrame::RuntimeStatus(request.clone());
             let body = serde_json::to_vec(&frame).map_err(|_| {
                 AdapterError::Rejected("runtime status request could not be encoded".into())
@@ -213,19 +216,24 @@ impl ProviderHostedControlTransport {
         request: &RequestFrame,
     ) -> crate::Result<ResponseFrame> {
         if matches!(request, RequestFrame::RuntimeStatus(_)) {
-            let _ownership = crate::reopen_diagnostics::measure(
+            let ownership = crate::reopen_diagnostics::measure(
                 "status_receiver",
                 self.receiver_lease_for_control(endpoint, request),
             )
             .await?;
             return crate::reopen_diagnostics::measure(
                 "status_wire",
-                self.control_exchange(endpoint, request),
+                self.exchange_on_receiver(endpoint, ownership.as_ref(), None, || {
+                    self.control_exchange(endpoint, request)
+                }),
             )
             .await;
         }
-        let _ownership = self.receiver_lease_for_control(endpoint, request).await?;
-        self.control_exchange(endpoint, request).await
+        let ownership = self.receiver_lease_for_control(endpoint, request).await?;
+        self.exchange_on_receiver(endpoint, ownership.as_ref(), None, || {
+            self.control_exchange(endpoint, request)
+        })
+        .await
     }
 
     pub(super) async fn control_bound_file_read(
@@ -234,8 +242,12 @@ impl ProviderHostedControlTransport {
         file: crate::AgentFileReadRequest,
     ) -> crate::Result<ResponseFrame> {
         let request = RequestFrame::ReadAgentFile(file);
-        if let Some(_lease) = self.live_file_receiver(endpoint).await? {
-            return self.control_exchange(endpoint, &request).await;
+        if let Some(lease) = self.live_file_receiver(endpoint).await? {
+            return self
+                .exchange_on_receiver(endpoint, Some(&lease), None, || {
+                    self.control_exchange(endpoint, &request)
+                })
+                .await;
         }
         self.control(endpoint, &request).await
     }
@@ -266,7 +278,6 @@ impl ProviderHostedControlTransport {
         if !lease.matches(self, endpoint, &authority, &owner.agent_id)? {
             return Ok(None);
         }
-        authority.check().await?;
         Ok(Some(lease))
     }
 
@@ -278,15 +289,20 @@ impl ProviderHostedControlTransport {
     ) -> crate::Result<ResponseFrame> {
         let request = RequestFrame::OpenAgent(launch.clone());
         self.require_supported_operation(&request)?;
-        ownership
-            .check_open(self, endpoint, &launch.request.agent_id)
-            .await?;
         tracing::debug!(
             stage = "open_receiver_lease_reuse",
             "Open reuses its live receiver lease"
         );
-        crate::reopen_diagnostics::measure("open_wire", self.control_exchange(endpoint, &request))
-            .await
+        crate::reopen_diagnostics::measure(
+            "open_wire",
+            self.exchange_on_receiver(
+                endpoint,
+                Some(ownership),
+                Some(&launch.request.agent_id),
+                || self.control_exchange(endpoint, &request),
+            ),
+        )
+        .await
     }
 
     fn control_exchange<'a>(
@@ -376,9 +392,6 @@ impl ProviderHostedControlTransport {
             )
             .await?;
             control_correlation::validate(request, &response)?;
-            if let Some(authority) = crate::owner_protocol::current_authority() {
-                authority.check().await?;
-            }
             Ok(response)
         })
     }
@@ -414,15 +427,13 @@ impl ProviderHostedControlTransport {
         reply: native_transport::NativeHttpResponse,
     ) -> crate::Result<ResponseFrame> {
         let (_, token) = self.auth_header(endpoint);
-        let response =
-            decode_native_control_reply(endpoint, request, reply.status, &reply.bytes, token)?;
+        let response = decode_native_control_reply(request, reply.status, &reply.bytes, token)?;
         reply.recycle().await?;
         Ok(response)
     }
 }
 
 fn decode_native_control_reply(
-    endpoint: &RuntimeEndpoint,
     request: &RequestFrame,
     status: http::StatusCode,
     bytes: &[u8],
@@ -436,7 +447,6 @@ fn decode_native_control_reply(
         }
     }
     control_correlation::validate(request, &response)?;
-    guarded_close_telemetry::record(endpoint, request, &response);
     Ok(response)
 }
 

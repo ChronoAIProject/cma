@@ -31,17 +31,43 @@ fn rejected() -> AdapterError {
 }
 
 impl ReceiverLease {
-    pub(super) async fn check_open(
+    /// Admit a control exchange on the exact endpoint acknowledged by the receiver.
+    pub(super) async fn check_control(
         &self,
         transport: &ProviderHostedControlTransport,
         endpoint: &RuntimeEndpoint,
-        agent: &AgentSlot,
+        agent: Option<&AgentSlot>,
     ) -> crate::Result<()> {
         let authority = current_authority().ok_or_else(rejected)?;
-        if !self.matches(transport, endpoint, &authority, agent.as_str())? {
+        let agent = agent.map_or(self.owner.agent_id.as_str(), AgentSlot::as_str);
+        self.check_bound_control(transport, endpoint, &authority, agent)
+            .await
+    }
+
+    async fn check_bound_control(
+        &self,
+        transport: &ProviderHostedControlTransport,
+        endpoint: &RuntimeEndpoint,
+        authority: &Arc<dyn TransportAuthority>,
+        agent: &str,
+    ) -> crate::Result<()> {
+        if !self.matches(transport, endpoint, authority, agent)? {
             return Err(rejected());
         }
-        authority.check().await
+        if let Err(error) = transport.check_selected_receiver(endpoint).await {
+            authority
+                .record_failure_and_revoke(OwnershipFailure::new(
+                    Phase::Confirm,
+                    Reason::AuthorityLost,
+                ))
+                .await;
+            return Err(error);
+        }
+        check_owner(authority, &self.owner, Phase::Confirm).await?;
+        if !self.matches(transport, endpoint, authority, agent)? {
+            return Err(rejected());
+        }
+        Ok(())
     }
 
     pub(super) fn matches(
@@ -59,6 +85,7 @@ impl ReceiverLease {
             && self.state.ptr_eq(&Arc::downgrade(&transport.state))
             && self.endpoint.control()? == endpoint.control()?
             && self.endpoint.control_token() == endpoint.control_token()
+            && self.endpoint.retirement_receiver() == endpoint.retirement_receiver()
             && self.endpoint.native_identity() == endpoint.native_identity()
             && self.endpoint.native_binding() == endpoint.native_binding())
     }
@@ -96,9 +123,16 @@ impl ProviderHostedControlTransport {
         let Some(authority) = current_authority() else {
             return Ok(None);
         };
+        let owner = authority.owner();
+        owner.validate()?;
         let mut template = self.clone();
         template.state = Arc::new(Mutex::new(TransportState::default()));
-        let identity = format!("{}:{:?}", endpoint.control()?, endpoint.native_binding());
+        let identity = format!(
+            "{}:{:?}:{:?}",
+            endpoint.control()?,
+            endpoint.retirement_receiver(),
+            endpoint.native_binding()
+        );
         let lookup_deadline = attempt_deadline(deadline)?;
         let legacy_incarnation = match tokio::time::timeout_at(
             lookup_deadline,
@@ -125,13 +159,14 @@ impl ProviderHostedControlTransport {
             template,
             state: Arc::downgrade(&self.state),
             endpoint: endpoint.clone(),
-            owner: authority.owner(),
+            owner: owner.clone(),
             authority: Arc::downgrade(&authority),
             legacy_incarnation,
         }))?;
         self.negotiate_and_revoke_on_failure(
             endpoint,
             &authority,
+            &owner,
             &identity,
             first_deadline,
             deadline,
@@ -140,7 +175,7 @@ impl ProviderHostedControlTransport {
         authority.receiver_confirmed(&identity);
         let lease_authority = authority.clone();
         let lease_endpoint = endpoint.clone();
-        let owner = authority.owner();
+        let lease_owner = owner.clone();
         // A live link owns this task; the task must not own the link's state.
         let state = Arc::downgrade(&self.state);
         let mut transport = self.clone();
@@ -159,6 +194,7 @@ impl ProviderHostedControlTransport {
                     .negotiate_and_revoke_on_failure(
                         &endpoint,
                         &authority,
+                        &owner,
                         &identity,
                         tokio::time::Instant::now() + NEGOTIATION_DEADLINE,
                         None,
@@ -173,7 +209,7 @@ impl ProviderHostedControlTransport {
         Ok(Some(ReceiverLease {
             renewal,
             authority: lease_authority,
-            owner,
+            owner: lease_owner,
             endpoint: lease_endpoint,
             state: Arc::downgrade(&self.state),
         }))
@@ -183,6 +219,7 @@ impl ProviderHostedControlTransport {
         &self,
         endpoint: &RuntimeEndpoint,
         authority: &Arc<dyn TransportAuthority>,
+        owner: &TransportOwner,
         identity: &str,
         first_deadline: tokio::time::Instant,
         deadline: Option<tokio::time::Instant>,
@@ -190,7 +227,7 @@ impl ProviderHostedControlTransport {
         let evidence = authority.retry_evidence();
         let _negotiation = evidence.as_ref().map(|evidence| evidence.negotiation());
         let mut failed = match self
-            .negotiate_attempt(endpoint, authority, identity, first_deadline, false)
+            .negotiate_attempt(endpoint, authority, owner, identity, first_deadline, false)
             .await
         {
             Ok(()) => return Ok(()),
@@ -198,13 +235,16 @@ impl ProviderHostedControlTransport {
         };
         let retry_deadline = deadline
             .filter(|_| {
-                failed.retryable && authority.is_current() && crate::file_receiver_retry::take()
+                failed.retryable
+                    && authority.is_current()
+                    && authority.owner() == *owner
+                    && crate::file_receiver_retry::take()
             })
             .and_then(|deadline| attempt_deadline(Some(deadline)).ok());
         if let Some(retry_deadline) = retry_deadline {
             let reason = failed.failure.observation.reason.as_str();
             let result = self
-                .negotiate_attempt(endpoint, authority, identity, retry_deadline, true)
+                .negotiate_attempt(endpoint, authority, owner, identity, retry_deadline, true)
                 .await;
             metrics::counter!(
                 "cma_agent_file_receiver_retries_total",
@@ -218,19 +258,27 @@ impl ProviderHostedControlTransport {
             }
         }
         let failure = failed.failure;
+        let observation = failure.observation;
+        tracing::debug!(
+            phase = observation.phase.as_str(),
+            reason = observation.reason.as_str(),
+            http_status = observation.http_status,
+            owner_epoch = owner.epoch,
+            "receiver authority negotiation failed"
+        );
         let receiver = endpoint.native_binding().and_then(|(handle, binding)| {
             crate::owner_protocol::OwnershipReceiver::from_native(handle, binding)
         });
         if let Some(receiver) = receiver.clone() {
             crate::owner_protocol::record_inspection_refusal(
-                authority.owner(),
+                owner.clone(),
                 receiver,
                 failure.observation,
             );
         }
         if let Some(evidence) = evidence.as_ref() {
             evidence.record(
-                authority.owner(),
+                owner.clone(),
                 receiver,
                 failure.observation,
                 failed.challenge_valid,
@@ -372,6 +420,21 @@ impl ProviderHostedControlTransport {
                 .into()
             })
     }
+}
+
+async fn check_owner(
+    authority: &Arc<dyn TransportAuthority>,
+    owner: &TransportOwner,
+    phase: Phase,
+) -> crate::Result<()> {
+    if !authority.is_current() || authority.owner() != *owner {
+        return Err(rejected());
+    }
+    authority.check_for_phase(phase).await?;
+    if !authority.is_current() || authority.owner() != *owner {
+        return Err(rejected());
+    }
+    Ok(())
 }
 
 fn validate_acknowledgement(
