@@ -17,6 +17,7 @@ pub(super) enum Reply {
 pub(super) enum BatchReply {
     Renew,
     Partial,
+    PartialOnce,
     DifferentToken,
     Failure(OwnershipError),
 }
@@ -24,7 +25,8 @@ pub(super) enum BatchReply {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum RenewalEvent {
     Heartbeat,
-    Chunk(Vec<AgentId>),
+    Batch(Vec<AgentId>),
+    Observe(Vec<AgentId>),
     Individual(AgentId),
 }
 
@@ -175,9 +177,30 @@ impl OwnershipStore for Store {
         self.batch_supported.load(Ordering::SeqCst)
     }
 
+    async fn observe_renewal_batch(
+        &self,
+        tokens: &[OwnershipToken],
+    ) -> Result<Vec<OwnershipLease>, OwnershipError> {
+        self.batch_events
+            .lock()
+            .unwrap()
+            .push(RenewalEvent::Observe(
+                tokens.iter().map(|token| token.agent_id.clone()).collect(),
+            ));
+        let mut leases = Vec::with_capacity(tokens.len());
+        for token in tokens {
+            if let Some(lease) = self.inner.owner(&token.agent_id).await? {
+                if lease.token == *token {
+                    leases.push(lease);
+                }
+            }
+        }
+        Ok(leases)
+    }
+
     async fn renew_batch(&self, tokens: &[OwnershipToken]) -> Result<RenewalBatch, OwnershipError> {
         assert!(self.batch_supported.load(Ordering::SeqCst));
-        self.batch_events.lock().unwrap().push(RenewalEvent::Chunk(
+        self.batch_events.lock().unwrap().push(RenewalEvent::Batch(
             tokens.iter().map(|token| token.agent_id.clone()).collect(),
         ));
         if self.gate.load(Ordering::SeqCst) {
@@ -188,9 +211,16 @@ impl OwnershipStore for Store {
         if !delay.is_zero() {
             tokio::time::sleep(delay).await;
         }
-        let reply = self.batch_reply.lock().unwrap().clone();
+        let reply = {
+            let mut reply = self.batch_reply.lock().unwrap();
+            if matches!(*reply, BatchReply::PartialOnce) {
+                std::mem::replace(&mut *reply, BatchReply::Renew)
+            } else {
+                reply.clone()
+            }
+        };
         match reply {
-            BatchReply::Partial => Ok(RenewalBatch::PartialMatchAborted),
+            BatchReply::Partial | BatchReply::PartialOnce => Ok(RenewalBatch::PartialMatchAborted),
             BatchReply::Failure(error) => Err(error),
             BatchReply::Renew | BatchReply::DifferentToken => {
                 let mut leases = Vec::new();

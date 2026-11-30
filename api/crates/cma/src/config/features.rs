@@ -36,6 +36,9 @@ impl FeatureFlags {
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
         let tail = rollout_tail::read(lookup)?;
+        // Accept deployed configuration values while both policies use the same
+        // mandatory bulk implementation.
+        flag(lookup, "CHRONO_AM_BATCH_OWNERSHIP_RENEWAL")?;
         let flags = Self {
             binding_diagnostics: flag(lookup, "CHRONO_BINDING_DIAGNOSTICS_ENABLED")?,
             session_guidance_v4: flag(lookup, "CHRONO_AGENT_SESSION_GUIDANCE_V4_ENABLED")?,
@@ -107,7 +110,6 @@ impl FeatureFlags {
             command_reconcile_pacing: flag(lookup, "CHRONO_COMMAND_RECONCILE_PACING_ENABLED")?,
             command_cancel_wake: flag(lookup, "CHRONO_COMMAND_CANCEL_WAKE_ENABLED")?,
             ownership_cleanup_pacing: flag(lookup, "CHRONO_OWNERSHIP_CLEANUP_PACING_ENABLED")?,
-            batch_ownership_renewal: flag(lookup, "CHRONO_AM_BATCH_OWNERSHIP_RENEWAL")?,
             am_member_write_admission: flag(lookup, "CHRONO_AM_MEMBER_WRITE_ADMISSION_ENABLED")?,
             am_failure_containment_enabled: flag(
                 lookup,
