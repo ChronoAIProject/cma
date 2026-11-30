@@ -43,6 +43,20 @@ impl NativeBackend {
         });
     }
 
+    pub(super) fn retirement_preflight(
+        &self,
+        request: &RequestFrame,
+    ) -> layer3_adapter::Result<()> {
+        if matches!(request, RequestFrame::RuntimeStatus(_))
+            && self.fail_retirement_status_preflight.load(Ordering::SeqCst)
+        {
+            return Err(layer3_adapter::AdapterError::Unavailable(
+                "runtime assignment retired during inspection".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn retirement_exchange(
         &self,
         handle: &RuntimeHandle,

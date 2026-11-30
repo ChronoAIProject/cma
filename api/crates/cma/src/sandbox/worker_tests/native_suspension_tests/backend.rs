@@ -358,13 +358,7 @@ impl HostedBackend for NativeBackend {
         handle: &RuntimeHandle,
         request: RequestFrame,
     ) -> layer3_adapter::Result<ResponseFrame> {
-        if matches!(request, RequestFrame::RuntimeStatus(_))
-            && self.fail_retirement_status_preflight.load(Ordering::SeqCst)
-        {
-            return Err(layer3_adapter::AdapterError::Unavailable(
-                "runtime assignment retired during inspection".into(),
-            ));
-        }
+        self.retirement_preflight(&request)?;
         if let Some((transport, target)) = self.retirement_exchange(handle, &request) {
             use layer3_adapter::hosted::HostedControlTransport;
             return transport.exchange(&target, request).await;
