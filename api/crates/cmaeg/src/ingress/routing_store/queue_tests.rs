@@ -11,6 +11,7 @@ struct Queue {
     paused: AtomicBool,
     unavailable: AtomicBool,
     calls: AtomicUsize,
+    repair_wakes: AtomicUsize,
     admitted: Mutex<Vec<AdmittedPlan>>,
 }
 impl AdmissionQueue for Queue {
@@ -19,6 +20,10 @@ impl AdmissionQueue for Queue {
             return Err(AdmissionError::Unavailable);
         }
         Ok(())
+    }
+
+    fn notify_repair(&self) {
+        self.repair_wakes.fetch_add(1, Ordering::SeqCst);
     }
 
     fn enqueue<'a>(&'a self, plan: &'a AdmittedPlan) -> BoxFuture<'a, Result<(), AdmissionError>> {
@@ -78,6 +83,7 @@ async fn replica_acceptance_and_replay_require_queue_custody_but_reads_do_not_en
         store.admit(&candidate).await,
         Err(AdmissionError::Uncertain)
     );
+    assert_eq!(queue.repair_wakes.load(Ordering::SeqCst), 1);
     let retained = store.load(candidate.identity()).await.unwrap().unwrap();
     assert!(queue.admitted.lock().unwrap().is_empty());
     assert_eq!(queue.calls.load(Ordering::SeqCst), 1);
@@ -85,8 +91,10 @@ async fn replica_acceptance_and_replay_require_queue_custody_but_reads_do_not_en
         store.replay(&request, b"verified-original-body").await,
         Err(AdmissionError::Uncertain)
     );
+    assert_eq!(queue.repair_wakes.load(Ordering::SeqCst), 2);
     queue.unavailable.store(false, Ordering::SeqCst);
     assert_eq!(store.admit(&candidate).await.unwrap(), retained);
+    assert_eq!(queue.repair_wakes.load(Ordering::SeqCst), 2);
     assert_eq!(
         store
             .replay(&request, b"verified-original-body")

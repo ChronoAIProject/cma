@@ -32,6 +32,7 @@ export default defineConfig({
     'agent-v2-tool-exit-codes.check.ts',
     'agent-code-copy.check.ts',
     'agent-active-turn.check.ts',
+    'answer-feedback-focus.check.ts',
     'agent-v2-queued.check.ts',
     'agent-v2-queued-edit.check.ts',
     'agent-v2-composer.check.ts',
