@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import ts from 'typescript';
 
@@ -29,7 +29,7 @@ registerHooks({
 
 const { ResponsesV2 } = await import('../src/api-client/responses-v2.ts');
 const { resolveConfig, responseRequestId } = await import('../src/api-client/config.ts');
-const [baseUrl, conversation, incrementalText] = process.argv.slice(2);
+const [baseUrl, conversation, incrementalText, progressPath] = process.argv.slice(2);
 assert.ok(['true', 'false'].includes(incrementalText));
 const writerOn = incrementalText === 'true';
 const calls = [];
@@ -37,7 +37,26 @@ const events = [];
 const recoveries = [];
 const receipts = [];
 const replayRequests = [];
+let lastAcknowledgedCursor = null;
 let sawLiveDelta = false;
+
+function replayProgress() {
+  return JSON.stringify({
+    incrementalText: writerOn,
+    firstReplayGetRequestId: replayRequests[0]?.requestId ?? null,
+    finalReplayGetRequestId: replayRequests.at(-1)?.requestId ?? null,
+    lastAcknowledgedCursor,
+  });
+}
+
+function saveReplayProgress() {
+  if (!progressPath) return;
+  const pendingPath = `${progressPath}.tmp`;
+  // Leave the last complete snapshot readable even if the watchdog kills this process mid-write.
+  writeFileSync(pendingPath, replayProgress());
+  renameSync(pendingPath, progressPath);
+}
+
 const sdk = new ResponsesV2(
   resolveConfig({
     baseUrl,
@@ -47,9 +66,16 @@ const sdk = new ResponsesV2(
         options.method === 'GET' && /^\/api\/v2\/responses\/[^/]+\/events$/.test(pathname)
           ? { requestId: new Headers(options.headers).get('x-request-id') }
           : undefined;
-      if (replay) replayRequests.push(replay);
+      if (replay) {
+        replayRequests.push(replay);
+        saveReplayProgress();
+      }
       const response = await fetch(url, options);
-      if (replay) replay.requestId = responseRequestId(response) ?? replay.requestId;
+      const returnedRequestId = responseRequestId(response);
+      if (replay && returnedRequestId && returnedRequestId !== replay.requestId) {
+        replay.requestId = returnedRequestId;
+        saveReplayProgress();
+      }
       calls.push({
         method: options.method,
         path: pathname,
@@ -63,6 +89,7 @@ const sdk = new ResponsesV2(
   }),
 );
 try {
+  saveReplayProgress();
   const result = await sdk.create(
     { conversation, input: 'question', stream: true },
     {
@@ -72,6 +99,10 @@ try {
         recoveries.push({ cursor: notice.startingAfter, reason: notice.reason }),
       onEvent: (event) => {
         events.push(event);
+        if (event.type !== 'error') {
+          lastAcknowledgedCursor = event.sequence_number;
+          saveReplayProgress();
+        }
         if (writerOn && event.type === 'response.output_text.delta' && !sawLiveDelta) {
           sawLiveDelta = true;
           console.log('first-live-delta');
@@ -108,15 +139,6 @@ try {
   console.log(commandId);
 } catch (error) {
   // The Rust fixture reads stdout as a protocol. Keep failure diagnostics on stderr.
-  console.error(
-    'Web SDK replay failed',
-    JSON.stringify({
-      incrementalText: writerOn,
-      firstReplayGetRequestId: replayRequests[0]?.requestId ?? null,
-      finalReplayGetRequestId: replayRequests.at(-1)?.requestId ?? null,
-      lastAcknowledgedCursor:
-        events.findLast((event) => event.type !== 'error')?.sequence_number ?? null,
-    }),
-  );
+  console.error('Web SDK replay failed', replayProgress());
   throw error;
 }
