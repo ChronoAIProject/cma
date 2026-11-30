@@ -88,19 +88,16 @@ export function UsageReceiptDetail({
         {time(receipt.from_ms)} to {time(receipt.to_ms)} (end exclusive)
       </p>
       <p>Evidence cutoff {time(receipt.source_cutoff_ms)}</p>
-      <p>
-        Revision {receipt.revision}
-        {receipt.correction_of && ' · Corrected'}
-      </p>
       <p>Provider settlement status unavailable</p>
       {receipt.correction_of && (
         <Button size="sm" onClick={onPrevious}>
           View previous revision
         </Button>
       )}
-      <Button size="sm" disabled={exportState === 'loading'} onClick={() => void download()}>
-        {exportState === 'loading' ? 'Preparing usage receipt…' : 'Download usage receipt JSON'}
+      <Button size="sm" aria-disabled={exportState === 'loading'} onClick={() => void download()}>
+        Download usage receipt JSON
       </Button>
+      <div role="status">{exportState === 'loading' && 'Preparing usage receipt…'}</div>
       {exportState === 'unavailable' && (
         <p role="alert">This receipt could not be downloaded. Retry or reopen the period.</p>
       )}
