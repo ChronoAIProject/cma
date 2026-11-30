@@ -235,7 +235,7 @@ async fn terminal_agents_reject_matching_generation_runtime_updates_without_writ
             let mut assembly = AgentMessageAssembly::default();
             assert_eq!(
                 recorder
-                    .record_update(&terminal.id, 1, &mut assembly, update, TWO_MINUTES.into())
+                    .record_update(&terminal.id, 1, &mut assembly, &update, TWO_MINUTES.into())
                     .await,
                 Err(layer2_core::sandbox::AgentConversationError::InvalidState(
                     "conversation updates require a live agent"

@@ -24,7 +24,7 @@ async fn record(
     update: Option<ConversationUpdate>,
 ) -> AgentOutputCommit {
     recorder
-        .record_output(id, 1, assembly, retained(cursor, update), NOW.into())
+        .record_output(id, 1, assembly, &retained(cursor, update), NOW.into())
         .await
         .unwrap()
 }
@@ -272,7 +272,7 @@ async fn buffered_duplicates_never_ack_and_invalid_positions_are_refused() {
         assert!(
             matches!(
                 enabled
-                    .record_output(&working.id, 1, &mut assembly, update, NOW.into())
+                    .record_output(&working.id, 1, &mut assembly, &update, NOW.into())
                     .await,
                 Err(AgentConversationError::Corrupt(_))
             ),
@@ -311,7 +311,13 @@ async fn older_durable_replay_preserves_newer_buffer_and_generation_is_fenced() 
     assert_eq!(assembly.quiet_buffer().generation, generation);
     assert_eq!(
         enabled
-            .record_output(&working.id, 2, &mut assembly, retained(3, None), NOW.into())
+            .record_output(
+                &working.id,
+                2,
+                &mut assembly,
+                &retained(3, None),
+                NOW.into()
+            )
             .await,
         Err(AgentConversationError::StaleGeneration)
     );
@@ -361,7 +367,13 @@ async fn uncertain_flush_keeps_identity_and_blocks_another_input_until_reconcile
     assert_eq!(saved.update_id, pending.id);
     assert!(matches!(
         enabled
-            .record_output(&working.id, 1, &mut assembly, retained(4, None), NOW.into())
+            .record_output(
+                &working.id,
+                1,
+                &mut assembly,
+                &retained(4, None),
+                NOW.into()
+            )
             .await,
         Err(AgentConversationError::InvalidState(_))
     ));
@@ -455,7 +467,7 @@ async fn cancelled_threshold_commit_keeps_quiet_batch_for_exact_retry() {
             &working.id,
             1,
             &mut assembly,
-            update.clone(),
+            &update,
             NOW.into(),
         ));
         assert!(futures_util::poll!(&mut commit).is_pending());
@@ -469,7 +481,7 @@ async fn cancelled_threshold_commit_keeps_quiet_batch_for_exact_retry() {
         Some(committed)
     );
     let result = enabled
-        .record_output(&working.id, 1, &mut assembly, update, NOW.into())
+        .record_output(&working.id, 1, &mut assembly, &update, NOW.into())
         .await
         .unwrap();
     let source = result.committed.unwrap();

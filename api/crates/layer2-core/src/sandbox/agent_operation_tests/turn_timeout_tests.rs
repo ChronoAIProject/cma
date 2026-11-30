@@ -81,7 +81,7 @@ async fn turn_timeout_preserves_partial_output_settles_command_and_blocks_next_i
             &agent.id,
             3,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::RuntimeOutput {
+            &ConversationUpdate::RuntimeOutput {
                 receipt: layer3_adapter::RuntimeOutputReceipt::new(
                     layer3_adapter::RuntimeOutputSource {
                         stream_id: "d99003d1-0c3c-46cd-aa47-9bbdbed50b12".into(),
@@ -190,7 +190,7 @@ async fn turn_timeout_preserves_partial_output_settles_command_and_blocks_next_i
             &agent.id,
             3,
             &mut AgentMessageAssembly::default(),
-            ConversationUpdate::FailedForPrompt {
+            &ConversationUpdate::FailedForPrompt {
                 prompt_id: old_prompt,
                 message: "late failure".into(),
                 capability: None,
@@ -223,7 +223,7 @@ async fn turn_timeout_loses_to_a_real_result_or_stop_intent() {
                     &agent.id,
                     3,
                     &mut AgentMessageAssembly::default(),
-                    ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
+                    &ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
                         layer3_adapter::TurnStopReason::EndTurn,
                     )),
                     now,
