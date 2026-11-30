@@ -183,7 +183,7 @@ async fn verify_purge_evidence(ledger: &Ledger) -> Result<()> {
     let readback = retirement_inventory::BoundedRetirementEvidence::decode_verified(
         &bytes, &digest, &store, &request,
     )?;
-    if readback.receipt() != &receipt {
+    if readback.receipt() != &receipt || readback.active_revision() != evidence.active_revision() {
         return Err(invalid());
     }
     Ok(())
