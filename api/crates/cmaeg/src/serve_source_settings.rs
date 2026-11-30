@@ -1,12 +1,22 @@
 //! Native source configuration and optional persistent-store readiness.
-use crate::{http::ManagementState, Config};
+use crate::{
+    effective_config::{effect, registry},
+    http::ManagementState,
+    Config,
+};
 use std::sync::Arc;
 
 pub(super) fn lark_issuance(config: &Config, state: &ManagementState) -> (bool, bool) {
     let admitted = config.native_lark_intake_enabled && state.native_lark_admission_enabled;
     (
-        admitted && config.native_lark_controls_enabled,
-        admitted && config.native_lark_thread_start_enabled,
+        effect(
+            &registry::LARK_CONTROLS,
+            admitted && config.native_lark_controls_enabled,
+        ),
+        effect(
+            &registry::LARK_THREAD_START,
+            admitted && config.native_lark_thread_start_enabled,
+        ),
     )
 }
 
@@ -69,10 +79,13 @@ pub(super) async fn configure(
     state.native_bot_mentions_writes_enabled = config.native_bot_mentions_writes_enabled;
     state.thread_contract_writes_enabled = config.thread_contract_writes_enabled;
     state.multi_consumer_writes_enabled = config.multi_consumer_writes_enabled;
-    state.custom_durable_execution_enabled = config.routing.custom_durable_execution_enabled
-        && config.routing.recovery_enabled
-        && config.routing.admission_enabled
-        && config.multi_consumer_writes_enabled;
+    state.custom_durable_execution_enabled = effect(
+        &registry::CUSTOM_DURABLE_EXECUTION,
+        config.routing.custom_durable_execution_enabled
+            && config.routing.recovery_enabled
+            && config.routing.admission_enabled
+            && config.multi_consumer_writes_enabled,
+    );
     state.dynamic_sources_writes_enabled = config.dynamic_sources_writes_enabled;
     state.relay_raw_verification_writes_enabled = config.relay_raw_verification_writes_enabled;
     state.lark_resource_writes_enabled = config.lark_resource_writes_enabled;
@@ -105,17 +118,27 @@ pub(super) async fn configure(
     state.native_telegram_durable_admission_enabled =
         config.routing.recovery_enabled && config.routing.admission_enabled;
     state.native_discord_thread_history_enabled = config.native_discord_thread_history_enabled;
-    state.native_telegram_topic_lifecycle_enabled = config.native_telegram_topic_lifecycle_enabled
-        && state.native_telegram_durable_admission_enabled
-        && state.records.thread_fences_ready().await;
-    state.native_telegram_topic_creation_enabled = config.native_telegram_topic_creation_enabled
-        && state.native_telegram_durable_admission_enabled
-        && state.records.thread_fences_ready().await;
-    state.native_telegram_general_topic_lifecycle_enabled = config
-        .native_telegram_general_topic_lifecycle_enabled
-        && state.native_telegram_topic_lifecycle_enabled;
-    state.native_discord_thread_lifecycle_enabled =
-        config.native_discord_thread_lifecycle_enabled && state.records.thread_fences_ready().await;
+    state.native_telegram_topic_lifecycle_enabled = effect(
+        &registry::TELEGRAM_TOPIC_LIFECYCLE,
+        config.native_telegram_topic_lifecycle_enabled
+            && state.native_telegram_durable_admission_enabled
+            && state.records.thread_fences_ready().await,
+    );
+    state.native_telegram_topic_creation_enabled = effect(
+        &registry::TELEGRAM_TOPIC_CREATION,
+        config.native_telegram_topic_creation_enabled
+            && state.native_telegram_durable_admission_enabled
+            && state.records.thread_fences_ready().await,
+    );
+    state.native_telegram_general_topic_lifecycle_enabled = effect(
+        &registry::TELEGRAM_GENERAL_TOPIC_LIFECYCLE,
+        config.native_telegram_general_topic_lifecycle_enabled
+            && state.native_telegram_topic_lifecycle_enabled,
+    );
+    state.native_discord_thread_lifecycle_enabled = effect(
+        &registry::DISCORD_THREAD_LIFECYCLE,
+        config.native_discord_thread_lifecycle_enabled && state.records.thread_fences_ready().await,
+    );
     state.native_lark_conversation_history_enabled =
         config.native_lark_conversation_history_enabled;
     state.native_discord_conversation_history_enabled =

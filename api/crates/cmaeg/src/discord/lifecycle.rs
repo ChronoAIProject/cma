@@ -157,6 +157,9 @@ impl Worker {
         // Authoring a native source does not activate sockets. The explicit
         // runtime gate plus explicit canaries or bounded discovery must be present.
         if !config.enabled || (config.records.is_empty() && !config.discovery_enabled) {
+            crate::effective_config::conditional(
+                &crate::effective_config::registry::flags::CMAEG_DISCORD_MESSAGE_EVENTS_ENABLED,
+            );
             return Ok(None);
         }
         let selected = config.records.clone();
