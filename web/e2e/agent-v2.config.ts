@@ -33,6 +33,7 @@ export default defineConfig({
     'agent-code-copy.check.ts',
     'agent-active-turn.check.ts',
     'answer-feedback-focus.check.ts',
+    'contextual-suggestions.check.ts',
     'agent-v2-queued.check.ts',
     'agent-v2-queued-edit.check.ts',
     'agent-v2-composer.check.ts',
