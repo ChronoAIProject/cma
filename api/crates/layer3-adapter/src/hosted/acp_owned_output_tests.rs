@@ -169,20 +169,23 @@ async fn owned_ready_requires_exact_epoch_and_durable_output_without_legacy_down
     })
     .await
     .is_ok());
-    for defect in ["missing", "epoch", "protocol", "ack"] {
+    for defect in ["wire", "missing", "epoch", "protocol", "ack", "ack_version"] {
         let mut ready = base.clone();
         match defect {
+            "wire" => ready["wireVersion"] = 2.into(),
             "missing" => {
                 ready.as_object_mut().unwrap().remove("managerOwnership");
             }
             "epoch" => ready["managerOwnership"]["owner"]["epoch"] = 1.into(),
             "protocol" => ready["managerOwnership"]["protocol"] = 2.into(),
-            _ => {
+            "ack_version" => ready["outputAcknowledgement"]["version"] = 2.into(),
+            "ack" => {
                 ready
                     .as_object_mut()
                     .unwrap()
                     .remove("outputAcknowledgement");
             }
+            _ => unreachable!(),
         }
         assert!(scope(authority.clone(), async {
             validate_ready(Message::Text(ready.to_string()), "agent-1", false, None)

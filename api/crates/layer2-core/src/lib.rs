@@ -46,6 +46,8 @@ pub mod qualification;
 pub mod released_runtime;
 pub mod resource_access;
 mod retry_schedule;
+#[path = "sandbox/runtime_compatibility.rs"]
+pub mod runtime_compatibility;
 pub mod sandbox;
 pub mod sandbox_metrics;
 pub mod sandbox_usage;
