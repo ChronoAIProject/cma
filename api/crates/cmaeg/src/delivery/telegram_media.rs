@@ -94,7 +94,7 @@ impl Sender {
                 .iter()
                 .map(|item| item.kind)
                 .collect();
-            if self.relay.native_telegram_albums && crate::telegram::album_supported(&kinds) {
+            if crate::telegram::album_supported(&kinds) {
                 let album = self
                     .relay
                     .telegram

@@ -51,7 +51,7 @@ fn depends_on(name: &str, off: &str) -> bool {
 
 #[test]
 fn every_graduated_gate_is_on_when_unset_and_off_when_explicitly_false() {
-    assert_eq!(GRADUATED.len(), 82);
+    assert_eq!(GRADUATED.len(), 71);
     for name in names() {
         assert!(read(name, &[]).unwrap(), "{name} unset");
         assert!(read(name, &[(name, "true")]).unwrap(), "{name}=true");
@@ -634,10 +634,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             config.native_telegram_media_controls_enabled,
         ),
         (
-            "CMAEG_NATIVE_SPLIT_TEXT_REFS_ENABLED",
-            config.native_split_text_refs_enabled,
-        ),
-        (
             "CMAEG_NATIVE_TELEGRAM_MEDIA_EDITS_ENABLED",
             config.native_telegram_media_edits_enabled,
         ),
@@ -682,14 +678,9 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             config.native_whatsapp_message_events_enabled,
         ),
         (
-            "CMAEG_NATIVE_WHATSAPP_FORMS_ENABLED",
-            config.native_whatsapp_forms_enabled,
-        ),
-        (
             "CMAEG_NATIVE_WHATSAPP_FLOW_WRITES_ENABLED",
             config.native_whatsapp_flow_writes_enabled,
         ),
-        ("CMAEG_NATIVE_TYPING_ENABLED", config.native_typing_enabled),
         (
             "CMAEG_NATIVE_WHATSAPP_WRITES_ENABLED",
             config.native_whatsapp_writes_enabled,
@@ -701,22 +692,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
         (
             "CMAEG_NATIVE_LARK_MEDIA_CONTROLS_ENABLED",
             config.native_lark_media_controls_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_MEDIA_PRESENTATIONS_ENABLED",
-            config.native_media_presentations_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_TELEGRAM_STRUCTURED_REPLIES_ENABLED",
-            config.native_telegram_structured_replies_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_WHATSAPP_STRUCTURED_REPLIES_ENABLED",
-            config.native_whatsapp_structured_replies_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_TELEGRAM_ALBUMS_ENABLED",
-            config.native_telegram_albums_enabled,
         ),
         (
             "CMAEG_NATIVE_LARK_MULTI_IMAGE_CONTROLS_ENABLED",
@@ -739,20 +714,8 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
             config.native_whatsapp_outbound_media_enabled,
         ),
         (
-            "CMAEG_NATIVE_WHATSAPP_INTERACTIONS_ENABLED",
-            config.native_whatsapp_interactions_enabled,
-        ),
-        (
             "CMAEG_NATIVE_WHATSAPP_MEDIA_CONTROLS_ENABLED",
             config.native_whatsapp_media_controls_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_WHATSAPP_REACTIONS_ENABLED",
-            config.native_whatsapp_reactions_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_TELEGRAM_RECEIVED_REACTIONS_ENABLED",
-            config.native_telegram_received_reactions_enabled,
         ),
         (
             "CMAEG_NATIVE_DISCORD_RECEIVED_REACTIONS_ENABLED",
@@ -761,10 +724,6 @@ fn observed() -> Result<BTreeMap<&'static str, bool>, String> {
         (
             "CMAEG_NATIVE_WHATSAPP_TEMPLATES_ENABLED",
             config.native_whatsapp_templates_enabled,
-        ),
-        (
-            "CMAEG_NATIVE_WHATSAPP_MEDIA_ENABLED",
-            config.native_whatsapp_media_enabled,
         ),
         (
             "CMAEG_NATIVE_DISCORD_WRITES_ENABLED",

@@ -163,7 +163,6 @@ impl Fixture {
             &self.state.master_keys,
             Instant::now(),
             self.now,
-            false,
         )
         .unwrap() else {
             panic!()

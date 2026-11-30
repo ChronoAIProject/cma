@@ -47,10 +47,7 @@ fn selected(state: &ToolsState) -> Vec<SelectedTool> {
         .native_media_edits
         .as_ref()
         .is_some_and(|c| c.telegram_issuance || c.discord_issuance)
-        || state
-            .whatsapp_reactions
-            .as_ref()
-            .is_some_and(|client| client.issuance_enabled)
+        || state.whatsapp_reactions.is_some()
         || state.native_lark_effects.as_ref().is_some_and(|c| {
             c.confirmed_issuance_enabled
                 || c.received_issuance_enabled
