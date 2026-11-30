@@ -103,7 +103,16 @@ impl PoolTargetStore for Memory {
                 "A saved allocation still depends on the pool.",
             )))
         } else {
-            Ok(RetirementScan::Ready(NativePoolDrain::default()))
+            let definitions_removable = !self
+                .retirement_block
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(false);
+            Ok(RetirementScan::Ready {
+                drain: NativePoolDrain::default(),
+                definitions_removable,
+            })
         }
     }
     async fn retirement_homes(

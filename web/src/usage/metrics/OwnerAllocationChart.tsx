@@ -168,7 +168,8 @@ export function OwnerAllocationChart({
                       <OwnerAllocationName label={row.label} disambiguator={row.disambiguator} />
                       <span className="usage-owner-allocation__sr">
                         {displayQuantity(row.allocated_hours)} {unit};{' '}
-                        {sandboxCount(row.sandbox_count)}; {allocationCoverage(row).label}
+                        {sandboxCount(row.sandbox_count)};{' '}
+                        {allocationCoverage(row, 'sandboxes').label}
                       </span>
                     </li>
                   ))}

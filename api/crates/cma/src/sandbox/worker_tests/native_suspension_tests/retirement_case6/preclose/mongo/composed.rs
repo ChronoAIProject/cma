@@ -313,9 +313,17 @@ pub(super) fn child_worker(
     coordinator: Arc<OwnershipCoordinator>,
     delivery: CaptureDelivery,
 ) -> Arc<AgentWorker> {
+    let config = AgentWorkerConfig::new("child-owner", "test").with_ownership(Some(coordinator));
+    configured_child_worker(f, store, delivery, config)
+}
+
+pub(super) fn configured_child_worker(
+    f: &super::super::super::Fixture,
+    store: Arc<MongoSandboxStore>,
+    delivery: CaptureDelivery,
+    mut config: AgentWorkerConfig,
+) -> Arc<AgentWorker> {
     let registry = Arc::new(LiveAgentRegistry::default());
-    let mut config =
-        AgentWorkerConfig::new("child-owner", "test").with_ownership(Some(coordinator));
     config.capture_delivery = Some(delivery);
     AgentWorker::new(
         AgentWorkerDependencies {

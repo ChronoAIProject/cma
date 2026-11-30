@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Channel } from '../ChannelEditor';
+import { fieldError } from './fieldErrors';
 import { channelRequest, type Fields } from './model';
 import {
   hmacCredentialIdMessage,
@@ -11,6 +12,11 @@ import {
 
 const secret = btoa('synthetic signing material');
 const source = (key_id = 'events') => ({ type: 'custom', auth: { type: 'hmac', key_id } });
+const webhook = (hmac_key_id = 'events', url = 'https://example.test/result') => ({
+  type: 'result_webhook',
+  url,
+  hmac_key_id,
+});
 const credentials = {
   agent_key: 'synthetic-provider-value',
   hmac_secrets: [{ key_id: 'events', secret }],
@@ -163,5 +169,95 @@ describe('credential references (#3201)', () => {
         credentials,
       ).credentials,
     ).toEqual(credentials);
+  });
+});
+
+describe('result webhook destination references (#4755)', () => {
+  it('refuses a missing or mismatched result webhook key ID on create and replacement without exposing secrets', () => {
+    for (const create of [true, false]) {
+      const values = { ...credentials, replace_hmac: !create };
+      for (const key of ['missing-key', 'Events', 'events ']) {
+        let thrown = '';
+        try {
+          validateHmacCredentials(
+            { reply: { sinks: [{ type: 'source' }, webhook(key)] } },
+            values,
+            create,
+          );
+        } catch (error) {
+          thrown = error instanceof Error ? error.message : String(error);
+        }
+        expect(thrown).toContain(
+          '/reply/sinks/1/hmac_key_id: Add an HMAC credential with this exact key ID',
+        );
+        expect(thrown).not.toContain(secret);
+      }
+    }
+    expect(() =>
+      channelRequest(
+        { sources: [], reply: { sinks: [webhook('missing-key')] } },
+        { agent_key: 'synthetic' },
+      ),
+    ).toThrow('/reply/sinks/0/hmac_key_id: Add an HMAC credential with this exact key ID');
+  });
+
+  it('checks every result webhook destination alongside producers and managed connections', () => {
+    const draft: Fields = {
+      sources: [source('events')],
+      reply: {
+        sinks: [
+          { type: 'source' },
+          webhook('events', 'https://example.test/a'),
+          webhook('second', 'https://example.test/b'),
+        ],
+      },
+    };
+    expect(() => validateHmacCredentials(draft, credentials, true)).toThrow(
+      '/reply/sinks/2/hmac_key_id',
+    );
+    const values = {
+      ...credentials,
+      hmac_secrets: [...credentials.hmac_secrets, { key_id: 'second', secret }],
+    };
+    expect(() => validateHmacCredentials(draft, values, true)).not.toThrow();
+    expect(() =>
+      channelRequest(
+        {
+          connection_ref: 'ready-connection',
+          sources: [],
+          reply: { sinks: [webhook('missing-key')] },
+        },
+        credentials,
+      ),
+    ).toThrow('/reply/sinks/0/hmac_key_id');
+  });
+
+  it('retains saved destination references on edit unless replacing HMAC credentials', () => {
+    const draft: Fields = {
+      sources: [],
+      reply: { sinks: [webhook('retained-webhook')] },
+    };
+    expect(() => validateHmacCredentials(draft, {}, false)).not.toThrow();
+    expect(channelRequest(draft, {}, saved)).not.toHaveProperty('credentials');
+    expect(() => channelRequest(draft, { replace_hmac: true, hmac_secrets: [] }, saved)).toThrow(
+      '/reply/sinks/0/hmac_key_id',
+    );
+    expect(
+      channelRequest(
+        draft,
+        { replace_hmac: true, hmac_secrets: [{ key_id: 'retained-webhook', secret }] },
+        saved,
+      ).credentials,
+    ).toEqual({ hmac_secrets: [{ key_id: 'retained-webhook', secret }] });
+  });
+
+  it('maps result webhook HMAC key ID pointers to destination labels', () => {
+    expect(
+      fieldError('/reply/sinks/1/hmac_key_id: Add an HMAC credential with this exact key ID.'),
+    ).toEqual({
+      path: '/reply/sinks/1/hmac_key_id',
+      label: 'Destination 2 HMAC key ID',
+      message: 'Add an HMAC credential with this exact key ID.',
+    });
   });
 });

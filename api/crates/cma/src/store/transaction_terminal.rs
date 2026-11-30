@@ -30,6 +30,7 @@ use std::{
 };
 
 use super::agent_ownership::admission::MemberPermit;
+use super::member_write_diagnostics::CommandTiming;
 use mongodb::{
     bson::{doc, Document},
     error::Result,
@@ -43,7 +44,14 @@ const KILL_DEADLINE: Duration = Duration::from_secs(10);
 
 tokio::task_local! {
     static TERMINAL_CLEANUP: Arc<Mutex<Vec<JoinHandle<()>>>>;
-    static ADMITTED_SESSION: Document;
+    static ADMITTED_SESSION: (Document, Option<u64>);
+}
+
+pub(super) fn admitted_permit_id(session: &Document) -> Option<u64> {
+    ADMITTED_SESSION
+        .try_with(|(id, permit)| if id == session { *permit } else { None })
+        .ok()
+        .flatten()
 }
 
 /// An admitted attempt keeps its slot through session cleanup if its caller
@@ -72,7 +80,10 @@ pub(super) async fn with_member_permit<T>(
     let Some(AdmittedTransaction { session_id, guard }) = admission else {
         return attempt.await;
     };
-    let result = ADMITTED_SESSION.scope(session_id, attempt).await;
+    let permit_id = guard.permit.as_ref().and_then(MemberPermit::diagnostic_id);
+    let result = ADMITTED_SESSION
+        .scope((session_id, permit_id), attempt)
+        .await;
     guard.disarm();
     result
 }
@@ -107,14 +118,23 @@ pub(crate) trait GuardedTerminal {
 impl GuardedTerminal for ClientSession {
     async fn abort_guarded(&mut self) -> Result<()> {
         let guard = KillOnDrop::arm(self);
+        // The driver's convenience abort suppresses some command failures.
+        let mut timing = CommandTiming::start("driver_abort_transaction", Some(self.id()));
         let result = self.abort_transaction().await;
+        if let Some(timing) = &mut timing {
+            timing.finish(&result, None);
+        }
         guard.disarm();
         result
     }
 
     async fn commit_guarded(&mut self) -> Result<()> {
         let guard = KillOnDrop::arm(self);
+        let mut timing = CommandTiming::start("commit_transaction", Some(self.id()));
         let result = self.commit_transaction().await;
+        if let Some(timing) = &mut timing {
+            timing.finish(&result, None);
+        }
         guard.disarm();
         result
     }
@@ -139,7 +159,7 @@ impl KillOnDrop {
     pub(super) fn arm(session: &ClientSession) -> Self {
         // The whole-attempt guard already owns cancellation for this session.
         let covered = ADMITTED_SESSION
-            .try_with(|id| id == session.id())
+            .try_with(|(id, _)| id == session.id())
             .unwrap_or(false);
         Self {
             armed: (!covered).then(|| (session.client(), session.id().clone())),
@@ -166,8 +186,20 @@ impl Drop for KillOnDrop {
         };
         let cleanup = runtime.spawn(
             async move {
+                let mut timing = CommandTiming::start("kill_session", Some(&lsid));
+                if let Some(timing) = &mut timing {
+                    timing.set_permit(permit.as_ref().and_then(MemberPermit::diagnostic_id));
+                }
                 let _permit = permit;
-                match tokio::time::timeout(KILL_DEADLINE, kill_session(&client, &lsid)).await {
+                let result =
+                    tokio::time::timeout(KILL_DEADLINE, kill_session(&client, &lsid)).await;
+                if let Some(timing) = &mut timing {
+                    match &result {
+                        Ok(result) => timing.finish(result, None),
+                        Err(_) => timing.deadline(),
+                    }
+                }
+                match result {
                     Ok(Ok(())) => {
                         tracing::debug!("ended the session of a cancelled terminal command")
                     }

@@ -5,6 +5,7 @@ import type { SandboxDetail } from '../api/types';
 import type { TreePermissions } from '../shell/Tree';
 import { agentClient } from '../test/agent';
 import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
+import { stubHorizontalStripLayout } from '../test/horizontalStrip';
 import { SandboxPage } from './SandboxPage';
 
 const permissions: TreePermissions = {
@@ -146,4 +147,57 @@ it('holds New agent here for a Workspace that is not ready', async () => {
   const button = await screen.findByRole('button', { name: 'New agent in chrono-bot' });
   expect(button).toBeDisabled();
   expect(button).toHaveAccessibleDescription('The Workspace is not ready.');
+});
+
+it('reveals the selected Activity tab on ?tab=activity deep link and View progress at narrow widths', async () => {
+  const layout = stubHorizontalStripLayout({
+    containerSelector: '.sandbox-tabs__list',
+    left: 16,
+    clientWidth: 333,
+    itemWidths: {
+      Overview: 95,
+      Workspaces: 112,
+      Access: 80,
+      Activity: 85,
+    },
+  });
+  try {
+    window.history.replaceState(null, '', '/sandboxes/sbx_1?tab=activity');
+    const first = page(async () => sandboxFixture('paused'));
+    const deepLinkedActivity = await screen.findByRole('tab', { name: 'Activity' });
+    const deepLinkedList = screen.getByRole('tablist', { name: 'Sandbox sections' });
+    expect(deepLinkedActivity).toHaveAttribute('aria-selected', 'true');
+    expect(deepLinkedList.scrollLeft).toBe(39);
+    expect(deepLinkedActivity.getBoundingClientRect().right).toBeLessThanOrEqual(
+      deepLinkedList.getBoundingClientRect().right,
+    );
+    first.unmount();
+
+    // Start on Overview of a paused Sandbox, click View progress, return, and repeat.
+    window.history.replaceState(null, '', '/sandboxes/sbx_1');
+    page(async () => sandboxFixture('paused'));
+    const overview = await screen.findByRole('tab', { name: 'Overview' });
+    const list = screen.getByRole('tablist', { name: 'Sandbox sections' });
+    const activity = screen.getByRole('tab', { name: 'Activity' });
+    expect(list.scrollLeft).toBe(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'View progress' }));
+    expect(window.location.search).toBe('?tab=activity');
+    expect(activity).toHaveAttribute('aria-selected', 'true');
+    expect(list.scrollLeft).toBe(39);
+    expect(activity.getBoundingClientRect().right).toBeLessThanOrEqual(
+      list.getBoundingClientRect().right,
+    );
+
+    fireEvent.click(overview);
+    expect(list.scrollLeft).toBe(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'View progress' }));
+    expect(list.scrollLeft).toBe(39);
+    expect(activity.getBoundingClientRect().right).toBeLessThanOrEqual(
+      list.getBoundingClientRect().right,
+    );
+  } finally {
+    layout.restore();
+  }
 });

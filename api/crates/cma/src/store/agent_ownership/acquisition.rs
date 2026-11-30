@@ -1,5 +1,6 @@
 use super::renewal_diagnostics::RenewalDiagnostic;
 use super::*;
+use crate::store::member_write_diagnostics::MemberWrite;
 use crate::store::transaction_terminal::{
     with_member_permit, AdmittedTransaction, GuardedTerminal as _,
 };
@@ -301,7 +302,10 @@ impl MongoAgentOwnership {
         // The expired row still occupies one slot on its previous member. A
         // same-member reclaim replaces it atomically, even at the load limit.
         let reclaim = previous == Some(instance);
-        let reserved = self
+        let prior_member = previous.filter(|_| !reclaim);
+        let operation = if reclaim { "reclaim" } else { "acquire" };
+        let trace = MemberWrite::start(operation, instance, prior_member, None, Some(session.id()));
+        let reserved = trace.observe(self
             .members
             .update_one(
                 doc! {
@@ -313,7 +317,7 @@ impl MongoAgentOwnership {
                 },
                 doc! {"$inc": {"owned_agents": if reclaim { 0_i64 } else { 1_i64 }, "renewal_revision": 1_i64}},
             )
-            .session(&mut *session)
+            .session(&mut *session))
             .await?;
         if reserved.matched_count != 1 {
             return Ok(None);
@@ -338,8 +342,9 @@ impl MongoAgentOwnership {
             .session(&mut *session)
             .await?
             .ok_or(OwnershipError::Stale)?;
-        if let Some(previous) = previous.filter(|_| !reclaim) {
-            self.decrement(previous, session).await?;
+        if let Some(previous) = prior_member {
+            self.decrement("transfer_release", previous, session)
+                .await?;
         }
         Ok(Some(owner_from(&acquired)?))
     }
@@ -355,17 +360,26 @@ impl MongoAgentOwnership {
         diagnostic.phase("fence_member");
         // Writing the member row conflicts with drain and prevents renewing an
         // owner from a stale snapshot of membership.
-        let member = self
-            .members
-            .update_one(
-                doc! {
-                    "_id": &token.instance_id, "draining": false,
-                    "protocol": i64::from(PROTOCOL_VERSION),
-                    "$expr": {"$gt": ["$expires_at", "$$NOW"]},
-                },
-                doc! {"$inc": {"renewal_revision": 1_i64}},
+        let trace = MemberWrite::start(
+            "renew",
+            &token.instance_id,
+            None,
+            Some(token),
+            Some(session.id()),
+        );
+        let member = trace
+            .observe(
+                self.members
+                    .update_one(
+                        doc! {
+                            "_id": &token.instance_id, "draining": false,
+                            "protocol": i64::from(PROTOCOL_VERSION),
+                            "$expr": {"$gt": ["$expires_at", "$$NOW"]},
+                        },
+                        doc! {"$inc": {"renewal_revision": 1_i64}},
+                    )
+                    .session(&mut *session),
             )
-            .session(&mut *session)
             .await?;
         if member.matched_count != 1 {
             return Err(OwnershipError::Stale.into());
@@ -408,22 +422,28 @@ impl MongoAgentOwnership {
             .session(&mut *session)
             .await?;
         if released.matched_count == 1 {
-            self.decrement(&token.instance_id, session).await?;
+            self.decrement("release", &token.instance_id, session)
+                .await?;
         }
         Ok(None)
     }
 
     async fn decrement(
         &self,
+        operation: &'static str,
         instance: &str,
         session: &mut ClientSession,
     ) -> Result<(), AttemptError> {
-        self.members
-            .update_one(
-                doc! {"_id": instance, "owned_agents": {"$gt": 0_i64}},
-                doc! {"$inc": {"owned_agents": -1_i64}},
+        let trace = MemberWrite::start(operation, instance, None, None, Some(session.id()));
+        trace
+            .observe(
+                self.members
+                    .update_one(
+                        doc! {"_id": instance, "owned_agents": {"$gt": 0_i64}},
+                        doc! {"$inc": {"owned_agents": -1_i64}},
+                    )
+                    .session(session),
             )
-            .session(session)
             .await?;
         Ok(())
     }

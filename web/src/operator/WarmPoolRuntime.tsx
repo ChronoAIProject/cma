@@ -53,6 +53,7 @@ export function WarmPoolRuntime({
       !pool.observed ||
       pool.error !== null,
   );
+  const previousLabel = `${title} previous pools`;
   const versionFor = (image: string) =>
     versions?.find((release) => release.image === image)?.version;
   return (
@@ -109,7 +110,7 @@ export function WarmPoolRuntime({
         <details className="warm-pool-create" open={previousNeedsAttention}>
           <summary>Previous runtime pools ({previous.length})</summary>
           <div className="warm-pool-list">
-            <Table label="Previous runtime pools" columns={warmPoolColumns(true)} actions="Actions">
+            <Table label={previousLabel} columns={warmPoolColumns(true)} actions="Actions">
               {previous.map((pool) => (
                 <WarmPoolRow
                   key={pool.id}

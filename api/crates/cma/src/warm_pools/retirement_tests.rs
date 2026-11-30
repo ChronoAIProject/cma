@@ -37,7 +37,6 @@ async fn late_allocation_after_provider_marker_prevents_drain_and_definition_rem
             "drain-scan",
             "persist-retiring",
             "mark-provider",
-            "scan",
             "drain-scan",
             "finish:false"
         ]
@@ -66,7 +65,6 @@ async fn retirement_drains_before_removal_and_replays_without_recreating_definit
             "drain-scan",
             "persist-retiring",
             "mark-provider",
-            "scan",
             "drain-scan",
             "prove-retirement",
             "prove-drain",
@@ -83,7 +81,6 @@ async fn retirement_drains_before_removal_and_replays_without_recreating_definit
             "drain-scan",
             "persist-retiring",
             "mark-provider",
-            "scan",
             "drain-scan",
             "prove-retirement",
             "remove-target"
@@ -116,7 +113,11 @@ async fn actual_reconciler_drains_obsolete_zero_and_positive_targets_while_retai
 ) {
     for explicit_zero in [false, true] {
         let (store, provider) = fixture(&[]);
-        store.retirement_block.lock().unwrap().extend([true, true]);
+        store
+            .retirement_block
+            .lock()
+            .unwrap()
+            .extend([true, true, true, true]);
         let original = store.target.lock().unwrap().clone();
         let store = Arc::new(store);
         let service = service(store.clone(), provider);
@@ -153,7 +154,6 @@ async fn actual_reconciler_drains_obsolete_zero_and_positive_targets_while_retai
                     "drain-scan",
                     "persist-retiring",
                     "mark-provider",
-                    "scan",
                     "drain-scan",
                     "prove-drain",
                     "resize:0",
@@ -175,7 +175,7 @@ async fn actual_reconciler_drains_obsolete_zero_and_positive_targets_while_retai
 async fn actual_reconciler_keeps_replaced_uid_failure_unapplied_and_preserves_original_binding() {
     let (store, provider) = fixture(&[]);
     provider.refuse_replaced_uid.store(true, Ordering::SeqCst);
-    store.retirement_block.lock().unwrap().push_back(true);
+    store.retirement_block.lock().unwrap().extend([true, true]);
     let original = store.target.lock().unwrap().clone();
     let store = Arc::new(store);
     let service = service(store.clone(), provider);
@@ -186,7 +186,6 @@ async fn actual_reconciler_keeps_replaced_uid_failure_unapplied_and_preserves_or
             "drain-scan",
             "persist-retiring",
             "mark-provider",
-            "scan",
             "drain-scan",
             "prove-drain",
             "resize:0",
@@ -222,7 +221,7 @@ async fn lost_binding_ack_preserves_retirement_marker_and_reuses_binding() {
     assert_eq!(interrupted.binding, Some(provider.binding()));
 
     store.calls.lock().unwrap().clear();
-    store.retirement_block.lock().unwrap().push_back(true);
+    store.retirement_block.lock().unwrap().extend([true, true]);
     reconcile(&store, &provider).await;
     assert_eq!(
         *store.calls.lock().unwrap(),
@@ -230,7 +229,6 @@ async fn lost_binding_ack_preserves_retirement_marker_and_reuses_binding() {
             "drain-scan",
             "persist-retiring",
             "mark-provider",
-            "scan",
             "drain-scan",
             "prove-drain",
             "resize:0",
@@ -413,7 +411,6 @@ async fn pending_foreground_gc_defers_pending_without_calling_request_spare_drai
             "drain-scan",
             "persist-retiring",
             "mark-provider",
-            "scan",
             "drain-scan",
             "prove-retirement-pending-gc",
             "finish:false",
@@ -423,3 +420,6 @@ async fn pending_foreground_gc_defers_pending_without_calling_request_spare_drai
     assert_eq!(after.applied_revision, original.applied_revision);
     assert!(after.error.is_some());
 }
+
+#[path = "retirement_binding_tests.rs"]
+mod retirement_binding_tests;
