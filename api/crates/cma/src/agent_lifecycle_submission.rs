@@ -11,6 +11,7 @@ pub(super) enum SubmissionOutcome {
     },
 }
 
+#[derive(Debug)]
 pub(super) enum SubmissionError {
     PayloadMismatch,
     StaleFence,
@@ -153,7 +154,7 @@ impl InlineAgentLifecycle {
             return Ok(receipt);
         }
         let operation = self
-            .admit_operation(
+            .admit_operation_in_parent(
                 caller,
                 context,
                 delegated_credential,

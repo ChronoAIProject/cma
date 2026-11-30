@@ -151,7 +151,31 @@ pub(super) fn sandbox_admission_error(
 }
 
 impl InlineAgentLifecycle {
+    #[cfg(test)]
     pub(super) async fn admit_operation(
+        &self,
+        caller: &Caller,
+        context: Option<&CallerContext>,
+        delegated_credential: Option<&str>,
+        request: AgentLifecycleCreateRequest,
+        submission: (
+            &str,
+            Option<layer1_public::rest::creation_outcomes::Submission>,
+        ),
+        instructions: &str,
+    ) -> Result<CreateResult, SubmissionError> {
+        self.admit_operation_in_parent(
+            caller,
+            context,
+            delegated_credential,
+            request,
+            submission,
+            (instructions, None),
+        )
+        .await
+    }
+
+    pub(super) async fn admit_operation_in_parent(
         &self,
         caller: &Caller,
         context: Option<&CallerContext>,
