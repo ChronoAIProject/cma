@@ -1,0 +1,109 @@
+use layer3_adapter::{agent_sandbox::NativePoolAuditRequest, Result};
+use mongodb::bson::{self, doc, DateTime, Document};
+
+use super::{exact, invalid, unavailable, MongoNativePoolAdmission, DOCUMENT_SCHEMA_VERSION, KIND};
+
+const VERSION: i64 = 1;
+
+pub(super) fn dispatched(permit: &str) -> Document {
+    doc! {
+        "_id": permit, "kind": exact(KIND), "state": exact("dispatched"),
+        "document_schema_version": exact(DOCUMENT_SCHEMA_VERSION),
+    }
+}
+
+pub(super) fn sealed_or_legacy() -> Document {
+    doc! {"$or": [
+        {"dispatch_audit": {"$exists": false}},
+        {"dispatch_audit.version": exact(VERSION), "dispatch_audit.sealed": exact(true),
+         "dispatch_audit.pending": {"$exists": false}},
+    ]}
+}
+
+impl MongoNativePoolAdmission {
+    pub(crate) fn with_audit_principal(mut self, principal: Option<String>) -> Self {
+        self.audit_principal = principal;
+        self
+    }
+
+    pub(super) async fn record_audit_request(
+        &self,
+        permit: &str,
+        writer: &str,
+        request: &NativePoolAuditRequest,
+    ) -> Result<()> {
+        let principal = self.audit_principal.as_ref().ok_or_else(invalid)?;
+        let mut entry = bson::serialize_to_document(request).map_err(|_| invalid())?;
+        entry.insert("writer", writer);
+        entry.insert("recorded_at", DateTime::now());
+        let pending =
+            doc! {"writer":writer, "audit_id":&request.audit_id, "sequence":request.sequence};
+        let mut filter = dispatched(permit);
+        let update = if request.sequence == 1 {
+            // A dispatch has exactly one writer. Evidence for an existing
+            // history can never be replaced by opening a fresh history.
+            filter.insert("dispatch_audit", doc! {"$exists":false});
+            let scope = bson::serialize_to_bson(&self.scope).map_err(|_| invalid())?;
+            doc! {"$set":{"dispatch_audit":{
+                "version":VERSION, "writer":writer, "sequence":request.sequence, "sealed":false,
+                "scope":scope, "principal":principal, "pending":pending, "requests":[entry],
+            }}}
+        } else {
+            filter.extend(open_history(writer, request.sequence - 1));
+            doc! {
+                "$set":{"dispatch_audit.sequence":request.sequence, "dispatch_audit.pending":pending},
+                "$push":{"dispatch_audit.requests":entry},
+            }
+        };
+        self.update_audit(filter, update).await
+    }
+
+    pub(super) async fn finish_audit_send(
+        &self,
+        permit: &str,
+        writer: &str,
+        audit_id: &str,
+        sequence: i64,
+    ) -> Result<()> {
+        let mut filter = dispatched(permit);
+        // An already authorized send can return after the writer is fenced.
+        filter.extend(doc! {
+            "dispatch_audit.version":exact(VERSION), "dispatch_audit.sealed":exact(false),
+            "dispatch_audit.pending": exact(doc! {"writer":writer, "audit_id":audit_id, "sequence":sequence}),
+        });
+        self.update_audit(filter, doc! {"$unset":{"dispatch_audit.pending":""}})
+            .await
+    }
+
+    pub(super) async fn seal_audit_history(
+        &self,
+        permit: &str,
+        writer: &str,
+        sequence: i64,
+    ) -> Result<()> {
+        let mut filter = dispatched(permit);
+        filter.extend(open_history(writer, sequence));
+        self.update_audit(filter, doc! {"$set":{"dispatch_audit.sealed":true}})
+            .await
+    }
+
+    async fn update_audit(&self, filter: Document, update: Document) -> Result<()> {
+        let result = self
+            .rows
+            .update_one(filter, update)
+            .await
+            .map_err(|_| unavailable())?;
+        if result.matched_count != 1 {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
+fn open_history(writer: &str, sequence: i64) -> Document {
+    doc! {
+        "dispatch_audit.version":exact(VERSION), "dispatch_audit.writer":exact(writer),
+        "dispatch_audit.sequence":exact(sequence), "dispatch_audit.sealed":exact(false),
+        "dispatch_audit.pending":{"$exists":false},
+    }
+}

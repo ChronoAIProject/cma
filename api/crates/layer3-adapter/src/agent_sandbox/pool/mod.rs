@@ -9,6 +9,7 @@ mod cleanup_inventory;
 mod cold_retirement;
 mod control;
 mod discovery;
+mod dispatch_audit;
 mod drain;
 mod home;
 mod home_origin;
@@ -40,7 +41,7 @@ pub use target_fence::NativePoolTarget;
 pub(crate) mod runtime_upgrade;
 
 use kube::{
-    api::{DynamicObject, PostParams},
+    api::DynamicObject,
     core::{ApiResource, GroupVersionKind},
     Api, Client, ResourceExt,
 };
@@ -55,6 +56,7 @@ pub use control::{
     ColdPoolMutationGuard, NativePoolControl, NativePoolDrain, NativePoolDrainStatus,
     NativePoolRetirement,
 };
+pub use dispatch_audit::NativePoolAuditRequest;
 pub use home_origin::NativePoolHomeOrigin;
 pub use management::NativePoolConfiguration;
 pub use model::{
@@ -159,7 +161,7 @@ impl AgentSandboxPools {
         let permit = self
             .reserve_target(&model::digest(&self.config, spec)?)
             .await?;
-        let mut outcome = admission::DispatchOutcome::default();
+        let mut outcome = self.dispatch_outcome(permit.as_deref());
         let result = self
             .configure_target(spec, replicas, &desired_template, &mut outcome)
             .await;
@@ -283,8 +285,7 @@ async fn create_observed(
     desired: &DynamicObject,
     outcome: &mut admission::DispatchOutcome,
 ) -> Result<DynamicObject> {
-    let response = api.create(&PostParams::default(), desired).await;
-    outcome.observe_write(&response);
+    let response = outcome.create(api, desired).await?;
     let actual = match response {
         Ok(actual) => actual,
         Err(error) => {

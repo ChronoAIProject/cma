@@ -1,12 +1,16 @@
 //! The allocation writer and collector serialize on one configuration document.
 use layer3_adapter::{
-    agent_sandbox::{NativePoolAdmissionFence, NativePoolAllocation, NativePoolBinding},
+    agent_sandbox::{
+        NativePoolAdmissionFence, NativePoolAllocation, NativePoolAuditRequest, NativePoolBinding,
+    },
     AdapterError, HomeVolumeScope,
 };
 use mongodb::{
     bson::{doc, Document},
     ClientSession, Collection, Database,
 };
+
+mod dispatch_audit;
 
 use super::{
     commit_transaction, durability::majority_collection, schema::DOCUMENT_SCHEMA_VERSION,
@@ -21,6 +25,7 @@ pub(crate) struct MongoNativePoolAdmission {
     database: Database,
     scope: HomeVolumeScope,
     deployment: String,
+    audit_principal: Option<String>,
 }
 
 struct Intent {
@@ -60,6 +65,7 @@ impl MongoNativePoolAdmission {
             database: database.clone(),
             scope,
             deployment: deployment.into(),
+            audit_principal: None,
         })
     }
 
@@ -198,12 +204,27 @@ impl MongoNativePoolAdmission {
         permit: &str,
         session: &mut ClientSession,
     ) -> layer3_adapter::Result<()> {
-        let row = self.rows.find_one_and_delete(doc! {
-            "_id":permit,"kind":KIND,"state":"dispatched","document_schema_version":DOCUMENT_SCHEMA_VERSION,
-        }).session(&mut *session).await.map_err(|_| unavailable())?;
+        let mut filter = dispatch_audit::dispatched(permit);
+        filter.extend(dispatch_audit::sealed_or_legacy());
+        let row = self
+            .rows
+            .find_one_and_delete(filter)
+            .session(&mut *session)
+            .await
+            .map_err(|_| unavailable())?;
         if let Some(row) = row {
             self.decrement(row.get_str("gate").map_err(|_| invalid())?, 1, session)
                 .await?;
+        } else if self
+            .rows
+            .find_one(dispatch_audit::dispatched(permit))
+            .projection(doc! {"_id":1})
+            .session(session)
+            .await
+            .map_err(|_| unavailable())?
+            .is_some()
+        {
+            return Err(invalid());
         }
         Ok(())
     }
@@ -239,6 +260,39 @@ impl MongoNativePoolAdmission {
 
 #[async_trait::async_trait]
 impl NativePoolAdmissionFence for MongoNativePoolAdmission {
+    fn records_dispatch_audit(&self) -> bool {
+        self.audit_principal.is_some()
+    }
+
+    async fn append_dispatch_audit(
+        &self,
+        permit: &str,
+        writer: &str,
+        request: &NativePoolAuditRequest,
+    ) -> layer3_adapter::Result<()> {
+        self.record_audit_request(permit, writer, request).await
+    }
+
+    async fn finish_dispatch_send(
+        &self,
+        permit: &str,
+        writer: &str,
+        audit_id: &str,
+        sequence: i64,
+    ) -> layer3_adapter::Result<()> {
+        self.finish_audit_send(permit, writer, audit_id, sequence)
+            .await
+    }
+
+    async fn seal_dispatch_audit(
+        &self,
+        permit: &str,
+        writer: &str,
+        sequence: i64,
+    ) -> layer3_adapter::Result<()> {
+        self.seal_audit_history(permit, writer, sequence).await
+    }
+
     async fn reserve(
         &self,
         allocation: &NativePoolAllocation<'_>,
@@ -260,10 +314,11 @@ impl NativePoolAdmissionFence for MongoNativePoolAdmission {
         permit: &str,
         binding: &NativePoolBinding,
     ) -> layer3_adapter::Result<()> {
-        let result = self.rows.update_one(doc! {
-            "_id":permit,"kind":KIND,"gate":self.gate(&binding.config_sha256)?,
-            "state":"dispatched","document_schema_version":DOCUMENT_SCHEMA_VERSION,
-        }, doc! {"$set":{"state":"selected","pool_uid":&binding.uid,"template_uid":&binding.template_uid}})
+        let mut filter = dispatch_audit::dispatched(permit);
+        filter.insert("gate", self.gate(&binding.config_sha256)?);
+        filter.extend(dispatch_audit::sealed_or_legacy());
+        let result = self.rows.update_one(filter,
+            doc! {"$set":{"state":"selected","pool_uid":&binding.uid,"template_uid":&binding.template_uid}})
             .await.map_err(|_| unavailable())?;
         if result.matched_count != 1 {
             return Err(invalid());
