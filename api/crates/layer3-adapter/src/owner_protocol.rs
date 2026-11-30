@@ -56,8 +56,20 @@ pub enum ReceiverCleanup {
     NoReceiver,
 }
 
+#[cfg(feature = "qualification-hooks")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RevokeQualificationFault {
+    Stale,
+    Invalid,
+}
+
 #[async_trait::async_trait]
 pub trait TransportAuthority: Send + Sync {
+    #[cfg(feature = "qualification-hooks")]
+    fn qualification_revoke_fault(&self, _receiver: &str) -> Option<RevokeQualificationFault> {
+        None
+    }
+
     fn retry_evidence(&self) -> Option<Arc<OwnershipEvidence>> {
         None
     }

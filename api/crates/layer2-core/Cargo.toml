@@ -6,7 +6,7 @@ license.workspace = true
 publish = false
 
 [features]
-qualification-hooks = []
+qualification-hooks = ["layer3-adapter/qualification-hooks"]
 # Deterministic read/store contracts for cross-crate tests, absent from release builds.
 test-support = []
 
