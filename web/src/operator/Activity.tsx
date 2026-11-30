@@ -96,6 +96,41 @@ function activityDateRangeError(from: string, before: string): string | undefine
   return undefined;
 }
 
+function activityHasFilters(filters: ActivityFilters): boolean {
+  return Boolean(
+    filters.actor ||
+    filters.action ||
+    filters.channel ||
+    filters.result ||
+    filters.from ||
+    filters.before,
+  );
+}
+
+function activityStatusMessage({
+  count,
+  pageNumber,
+  offset,
+  hasNext,
+  filtered,
+}: {
+  readonly count: number;
+  readonly pageNumber: number;
+  readonly offset: number;
+  readonly hasNext: boolean;
+  readonly filtered: boolean;
+}): string {
+  const pageTail = hasNext ? 'More records available' : 'Last page';
+  if (count === 0) {
+    const emptyLead = filtered
+      ? 'No activity records match these filters.'
+      : 'No activity records found.';
+    return `${emptyLead} Page ${String(pageNumber)} · 0 records · ${pageTail}.`;
+  }
+  const noun = count === 1 ? 'activity record' : 'activity records';
+  return `Showing ${String(count)} ${noun}. Page ${String(pageNumber)} · Records ${String(offset + 1)}–${String(offset + count)} · ${pageTail}.`;
+}
+
 export function Activity({
   client,
   canSearchActors = false,
@@ -117,6 +152,7 @@ export function Activity({
     from,
     before,
   });
+  const [resultStatus, setResultStatus] = useState('');
   const [search, setSearch] = useState('');
   const [reply, setReply] = useState<{ text: string; options?: readonly ActorOption[] }>();
   const [selection, setSelection] = useState<ActorOption>();
@@ -126,6 +162,7 @@ export function Activity({
   const rangeError = activityDateRangeError(from, before);
   const rangeInvalid = rangeError !== undefined;
   const rangeDescribedBy = rangeInvalid ? rangeErrorId : undefined;
+  const filterKey = JSON.stringify(filters);
   const text = search.trim();
   const bytes = new TextEncoder().encode(text).length;
   const searching = canSearchActors && bytes >= 2 && bytes <= 128;
@@ -186,7 +223,16 @@ export function Activity({
             fromInput.current?.focus();
             return;
           }
-          setFilters({ actor, action, channel, result: outcome, from, before });
+          const nextFilters: ActivityFilters = {
+            actor,
+            action,
+            channel,
+            result: outcome,
+            from,
+            before,
+          };
+          if (JSON.stringify(nextFilters) !== filterKey) setResultStatus('');
+          setFilters(nextFilters);
         }}
       >
         <label className="operator-field">
@@ -283,11 +329,15 @@ export function Activity({
           </p>
         )}
       </form>
+      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {resultStatus}
+      </p>
       <ActivitySummarys
-        key={JSON.stringify(filters)}
+        key={filterKey}
         client={client}
         filters={filters}
         onItemsLoaded={rememberActors}
+        onStatusChange={setResultStatus}
       />
     </section>
   );
@@ -297,10 +347,12 @@ function ActivitySummarys({
   client,
   filters,
   onItemsLoaded,
+  onStatusChange,
 }: {
   readonly client: OperatorClient;
   readonly filters: ActivityFilters;
   readonly onItemsLoaded: (items: readonly ActivitySummary[]) => void;
+  readonly onStatusChange: (status: string) => void;
 }) {
   const load = useCallback(
     (cursor: string | undefined, signal: AbortSignal) =>
@@ -323,13 +375,26 @@ function ActivitySummarys({
     if (records.page !== undefined) onItemsLoaded(records.page.items);
   }, [records.page, onItemsLoaded]);
   const count = records.page?.items.length ?? 0;
+  const statusAnnouncement =
+    records.page !== undefined && !records.loading && records.error === undefined
+      ? activityStatusMessage({
+          count,
+          pageNumber: records.pageNumber,
+          offset: records.offset,
+          hasNext: records.next !== undefined,
+          filtered: activityHasFilters(filters),
+        })
+      : '';
+  useEffect(() => {
+    onStatusChange(statusAnnouncement);
+  }, [onStatusChange, statusAnnouncement]);
   return (
     <>
       <RecordControls
         {...records}
         position={
           records.page && !records.loading ? (
-            <span role="status">
+            <span>
               Page {records.pageNumber} ·{' '}
               {count === 0
                 ? '0 records'

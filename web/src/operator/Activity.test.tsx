@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ApiError, type ActivitySummary } from '@cma/client';
@@ -243,7 +243,9 @@ describe('Activity summary pages', () => {
     );
     await user.click(screen.getByRole('button', { name: 'Refresh records' }));
     expect(screen.getByText('first')).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('Refreshing records');
+    expect(
+      within(screen.getByRole('region', { name: 'Activity' })).getByRole('status'),
+    ).toHaveTextContent('Refreshing records');
     expect(screen.getByRole('button', { name: 'Refresh records' })).toBeDisabled();
     await act(async () => held.resolve({ items: [row('fresh')], next: null }));
     expect(screen.queryByText('first')).not.toBeInTheDocument();

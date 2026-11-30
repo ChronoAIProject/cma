@@ -28,6 +28,7 @@ export default defineConfig({
     'usage-search.check.ts',
     'usage-legal-consent.check.ts',
     'usage-runtime-status.check.ts',
+    'operations-activity-sandbox-a11y.check.ts',
     'spend-controls.check.ts',
   ],
   workers: 1,
