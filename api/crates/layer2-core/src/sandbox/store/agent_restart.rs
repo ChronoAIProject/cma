@@ -96,11 +96,19 @@ impl AgentRestartTeardown {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentRestartTeardownProof {
+    /// Exact runtime fence acknowledgement from the pinned supervisor.
+    RuntimeFence(Box<layer3_adapter::wire::AgentRestartFence>),
+    /// Provider-verified absence of the retired native home allocation and runtime.
+    MissingNativeRuntime,
+}
+
 #[derive(Clone)]
 pub struct AgentRestartTeardownPublication {
     pub claimed: Agent,
     pub teardown: AgentRestartTeardown,
-    pub acknowledgement: layer3_adapter::wire::AgentRestartFence,
+    pub proof: AgentRestartTeardownProof,
     pub parents: super::AgentWorkPublicationParents,
     pub published_at: String,
 }

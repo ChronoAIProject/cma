@@ -20,6 +20,64 @@ impl Agent {
             .map(|(agent, _)| agent)
     }
 
+    /// The caller must verify terminal evidence for this exact first-message turn.
+    pub fn owner_restart_first_message_turn(&self) -> Option<u64> {
+        let first = self
+            .conversation
+            .first_message
+            .as_ref()
+            .filter(|first| !first.is_terminal())?;
+        let turn = first.turn_sequence?;
+        (self.status == AgentStatus::Stopped
+            && self.stop_reason == Some(AgentStopReason::Owner)
+            && turn > 0
+            && turn <= self.conversation.last_seq
+            && self
+                .conversation
+                .active_turn
+                .is_none_or(|active| active == turn))
+        .then_some(turn)
+    }
+
+    /// Check the retained Agent and Worktree state before proving Runtime closure.
+    pub fn validate_owner_restart_preflight(
+        &self,
+        worktree: &Worktree,
+        at: String,
+    ) -> Result<(), SandboxModelError> {
+        let mut candidate = self.clone();
+        if let Some(turn) = self.owner_restart_first_message_turn() {
+            candidate.settle_interrupted_first_message(turn, &at)?;
+        }
+        candidate.plan_owner_restart(worktree, at).map(|_| ())
+    }
+
+    /// Plan a restart after the store has verified the retained owner Stop and turn evidence.
+    pub fn plan_owner_restart_after_interruption(
+        &self,
+        worktree: &Worktree,
+        at: String,
+        turn: u64,
+    ) -> Result<(Self, Vec<super::AgentLogKind>), SandboxModelError> {
+        let invalid = || SandboxModelError::invalid_value("agent.restart.first_message");
+        if self.owner_restart_first_message_turn() != Some(turn) {
+            return Err(invalid());
+        }
+        let mut candidate = self.clone();
+        let first = candidate
+            .settle_interrupted_first_message(turn, &at)?
+            .ok_or_else(invalid)?;
+        let (mut next, interruption) = candidate.plan_owner_restart(worktree, at)?;
+        next.conversation.last_seq = next
+            .conversation
+            .last_seq
+            .checked_add(1)
+            .ok_or_else(invalid)?;
+        let mut logs: Vec<_> = interruption.into_iter().collect();
+        logs.push(first);
+        Ok((next, logs))
+    }
+
     /// Plan the same restart for records whose original Stop left a turn open.
     /// The store must prove the exact owner Stop and native Close, then append
     /// the interruption and admit the restart together under the same fence.

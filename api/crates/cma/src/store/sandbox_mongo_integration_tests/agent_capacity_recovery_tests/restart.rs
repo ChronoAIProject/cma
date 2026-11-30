@@ -27,6 +27,8 @@ use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 mod later;
+mod ordinary;
+mod ordinary_races;
 
 #[derive(Clone, Default)]
 struct Native {
@@ -148,7 +150,9 @@ async fn capacity_completed_mongo_restart_retries_activation_without_republicati
         RecoveryReconnect::new(service.clone(), legacy_native.clone(), "legacy".into());
     assert_eq!(
         legacy_router.route(&agent.id).await.unwrap(),
-        ReconnectAction::Ordinary
+        ReconnectAction::Ordinary {
+            expected_revision: agent.revision,
+        }
     );
     assert_eq!(legacy_native.attaches.load(Ordering::SeqCst), 0);
     assert_eq!(

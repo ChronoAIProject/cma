@@ -1,14 +1,39 @@
 use super::{NativePoolStatus, PoolTarget, WarmPoolView};
 
 impl PoolTarget {
+    pub(super) fn has_confirmed_retirement_drain(&self) -> bool {
+        self.retiring
+            && self.binding.is_some()
+            && self.target_replicas == 0
+            && self.applied_revision == self.revision
+            && self.error.is_none()
+            && self.reconciliation_failure.is_none()
+    }
+
     pub fn view(&self, live: Option<&NativePoolStatus>, available: bool) -> WarmPoolView {
+        self.view_with_retirement_absence(live, available, false)
+    }
+
+    pub fn view_with_retirement_absence(
+        &self,
+        live: Option<&NativePoolStatus>,
+        available: bool,
+        pool_absent: bool,
+    ) -> WarmPoolView {
         let exact = live.filter(|status| self.binding.as_ref() == Some(&status.binding));
-        let observed = exact.is_some_and(|status| {
-            status.observed && status.desired_replicas == self.target_replicas
-        });
-        let ready = exact
-            .filter(|_| observed)
-            .map(|status| status.ready_replicas);
+        let drained_absence =
+            available && pool_absent && live.is_none() && self.has_confirmed_retirement_drain();
+        let observed = drained_absence
+            || exact.is_some_and(|status| {
+                status.observed && status.desired_replicas == self.target_replicas
+            });
+        let ready = if drained_absence {
+            Some(0)
+        } else {
+            exact
+                .filter(|_| observed)
+                .map(|status| status.ready_replicas)
+        };
         let applied = self.applied_revision == self.revision;
         let at_zero = self.target_replicas == 0 && ready == Some(0);
         let retirement_pending = self
@@ -44,7 +69,11 @@ impl PoolTarget {
             cpu_millis: self.plan.spec.cpu_millis,
             memory_mib: self.plan.spec.memory_mib,
             target_replicas: self.target_replicas,
-            provider_target_replicas: exact.map(|status| status.desired_replicas),
+            provider_target_replicas: if drained_absence {
+                Some(0)
+            } else {
+                exact.map(|status| status.desired_replicas)
+            },
             ready_replicas: ready,
             observed,
             status: status.into(),

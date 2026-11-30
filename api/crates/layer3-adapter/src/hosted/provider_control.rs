@@ -1,16 +1,20 @@
 use super::*;
+use crate::{RetirementPod, RetirementReceiverProbe};
+
+#[path = "provider_control/guarded_close_telemetry.rs"]
+mod guarded_close_telemetry;
 
 impl ProviderHostedControlTransport {
-    pub(super) async fn probe_retirement_receiver(
+    pub(super) async fn probe_owned_retirement_receiver(
         &self,
         handle: &RuntimeHandle,
         request: &crate::provider::ProviderSandboxRequest,
         home: &crate::HomeVolumeAttachment,
         owner: &crate::owner_protocol::TransportOwner,
         expected_uid: Option<&str>,
-    ) -> crate::Result<Option<crate::RetirementPod>> {
+    ) -> crate::Result<RetirementReceiverProbe> {
         let RuntimeDiscovery::AgentSandbox(client) = &self.client else {
-            return Ok(None);
+            return Ok(RetirementReceiverProbe::Inconclusive);
         };
         owner.validate()?;
         let first = client.retirement_probe_pod(handle, request, home).await?;
@@ -54,10 +58,14 @@ impl ProviderHostedControlTransport {
                 ));
             }
             if !unreachable {
-                return Ok(None);
+                return Ok(RetirementReceiverProbe::Reachable(RetirementPod::by_uid(
+                    current.0,
+                )));
             }
         }
-        Ok(Some(crate::RetirementPod::by_uid(first.0)))
+        Ok(RetirementReceiverProbe::Unreachable(RetirementPod::by_uid(
+            first.0,
+        )))
     }
 
     /// Read the negotiated policy on the same native Pod and boot that supplied
@@ -405,19 +413,31 @@ impl ProviderHostedControlTransport {
         request: &RequestFrame,
         reply: native_transport::NativeHttpResponse,
     ) -> crate::Result<ResponseFrame> {
-        let mut response =
-            super::super::provider_http::decode_control_bytes(reply.status, &reply.bytes)?;
         let (_, token) = self.auth_header(endpoint);
-        if let ResponseFrame::Failure(failure) = &mut response {
-            if !token.is_empty() {
-                failure.code = failure.code.replace(token, "[redacted]");
-                failure.detail = failure.detail.replace(token, "[redacted]");
-            }
-        }
-        control_correlation::validate(request, &response)?;
+        let response =
+            decode_native_control_reply(endpoint, request, reply.status, &reply.bytes, token)?;
         reply.recycle().await?;
         Ok(response)
     }
+}
+
+fn decode_native_control_reply(
+    endpoint: &RuntimeEndpoint,
+    request: &RequestFrame,
+    status: http::StatusCode,
+    bytes: &[u8],
+    token: &str,
+) -> crate::Result<ResponseFrame> {
+    let mut response = super::super::provider_http::decode_control_bytes(status, bytes)?;
+    if let ResponseFrame::Failure(failure) = &mut response {
+        if !token.is_empty() {
+            failure.code = failure.code.replace(token, "[redacted]");
+            failure.detail = failure.detail.replace(token, "[redacted]");
+        }
+    }
+    control_correlation::validate(request, &response)?;
+    guarded_close_telemetry::record(endpoint, request, &response);
+    Ok(response)
 }
 
 // Exhaustive classification prevents a new operation from silently borrowing reserve.
@@ -436,6 +456,7 @@ fn request_capacity_class(request: &RequestFrame) -> RuntimeWorkloadClass {
         | RequestFrame::Browser(_)
         | RequestFrame::UploadAgentAttachment(_)
         | RequestFrame::WriteAgentFile(_)
+        | RequestFrame::RenameAgentFile(_)
         | RequestFrame::DeleteAgentFile(_) => RuntimeWorkloadClass::Ordinary,
         RequestFrame::CacheSkillArchive(_)
         | RequestFrame::ReconcileWorkspaceRemoval(_)
@@ -453,6 +474,7 @@ fn request_capacity_class(request: &RequestFrame) -> RuntimeWorkloadClass {
         | RequestFrame::RemoveAgentHome(_)
         | RequestFrame::CloseAgent(_)
         | RequestFrame::FenceAgentRestart(_)
+        | RequestFrame::CloseConfirmedAgentOpen(_)
         | RequestFrame::Checkpoint(_)
         | RequestFrame::CheckpointForTeardown(_)
         | RequestFrame::ResumeCheckpointWriters(_)

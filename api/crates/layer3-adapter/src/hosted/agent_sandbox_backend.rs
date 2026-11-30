@@ -152,15 +152,15 @@ impl HostedBackend for AgentSandboxBackend {
         timing.completed("runtime_binding");
         Ok(handle)
     }
-    async fn probe_unreachable_receiver(
+    async fn probe_retirement_receiver(
         &self,
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
         home: &crate::HomeVolumeAttachment,
         owner: &crate::owner_protocol::TransportOwner,
-    ) -> Result<Option<crate::RetirementPod>> {
+    ) -> Result<crate::RetirementReceiverProbe> {
         self.transport
-            .probe_unreachable_receiver(handle, request, home, owner, None)
+            .probe_retirement_receiver(handle, request, home, owner, None)
             .await
     }
     async fn challenge_retirement_receiver(

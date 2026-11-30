@@ -28,6 +28,9 @@ mod cleanup_retry;
 pub(super) use cleanup_retry::same_cleanup_claim;
 mod completion_lookup;
 mod connection;
+#[cfg(test)]
+pub(in crate::sandbox) mod connection_output;
+#[cfg(not(test))]
 mod connection_output;
 mod connection_recovery_progress;
 mod connection_retry;
@@ -101,6 +104,7 @@ pub(crate) struct AgentWorkerConfig {
     pub work_retry_policy_enabled: bool,
     pub cleanup_continuation_enabled: bool,
     pub owner_stop_settlement_enabled: bool,
+    pub confirmed_open_close_enabled: bool,
     pub access_transport_migration: Option<crate::config::AgentAccessMigration>,
     pub managed_documents_enabled: bool,
     pub holder: String,
@@ -130,6 +134,7 @@ impl AgentWorkerConfig {
             work_retry_policy_enabled: false,
             cleanup_continuation_enabled: false,
             owner_stop_settlement_enabled: false,
+            confirmed_open_close_enabled: false,
             managed_documents_enabled: false,
             access_transport_migration: None,
             holder: holder.into(),

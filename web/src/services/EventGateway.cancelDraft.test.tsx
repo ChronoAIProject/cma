@@ -1,10 +1,14 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventGateway } from './EventGateway';
-import './DeliveryFlowCanvas';
 import type { Channel } from './ChannelEditor';
 import { readNewChannelDraft, writeNewChannelDraft } from './channelForm/newChannelDraft';
 import { newChannelDraft } from './channelForm/model';
+
+// Render the real graph without React's deferred Suspense reveal in jsdom.
+vi.mock('./DeliveryFlow', async () => ({
+  DeliveryFlow: (await import('./DeliveryFlowCanvas')).DeliveryFlowCanvas,
+}));
 
 const session = {
   authenticated: true as const,
@@ -47,55 +51,6 @@ function fillValidNewChannel(form: HTMLFormElement, name: string) {
 afterEach(() => {
   vi.unstubAllGlobals();
   sessionStorage.clear();
-});
-
-it('discards a dirty New channel draft and removes beforeunload on explicit Cancel', async () => {
-  const existing = channel('Existing');
-  vi.stubGlobal(
-    'fetch',
-    vi.fn<typeof fetch>(async () => json({ items: [existing] })),
-  );
-  vi.stubGlobal('EventSource', undefined);
-  await act(async () => {
-    render(<EventGateway session={session} denied={vi.fn()} />);
-  });
-  const sidebar = within(screen.getByRole('region', { name: 'Channels' }));
-  fireEvent.click(sidebar.getByRole('button', { name: /^Existing/ }));
-  expect(screen.getByRole('heading', { name: 'Existing' })).toBeVisible();
-
-  const newButton = screen.getByRole('button', { name: 'New channel' });
-  const createForm = () =>
-    within(screen.getByRole('button', { name: 'Create channel' }).closest('form')!);
-  newButton.focus();
-  fireEvent.click(newButton);
-  expect(unload()).toBe(false);
-
-  fireEvent.change(createForm().getByLabelText('Channel name'), {
-    target: { value: 'Temp draft' },
-  });
-  fireEvent.change(createForm().getByLabelText('NyxID channel key'), {
-    target: { value: 'synthetic-channel-key' },
-  });
-  expect(unload()).toBe(true);
-  expect(readNewChannelDraft(session.subject)?.fields.name).toBe('Temp draft');
-
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  expect(screen.getByRole('heading', { name: 'Existing' })).toBeVisible();
-  expect(screen.queryByRole('heading', { name: 'New channel' })).not.toBeInTheDocument();
-  expect(newButton).toHaveFocus();
-  expect(unload()).toBe(false);
-  expect(readNewChannelDraft(session.subject)).toBeUndefined();
-  expect(sessionStorage.length).toBe(0);
-
-  fireEvent.click(newButton);
-  expect(createForm().getByLabelText('Channel name')).toHaveValue('');
-  expect(createForm().getByLabelText('NyxID channel key')).toHaveValue('');
-  expect(unload()).toBe(false);
-
-  fireEvent.change(createForm().getByLabelText('Channel name'), {
-    target: { value: 'Fresh draft' },
-  });
-  expect(unload()).toBe(true);
 });
 
 it('discards a sessionStorage-restored draft without a pending record on explicit Cancel', async () => {

@@ -44,6 +44,7 @@ enum Mode {
 
 #[derive(Default)]
 struct State {
+    desktop_readiness: std::sync::Mutex<&'static str>,
     replaced: AtomicBool,
     wrong_owner: AtomicBool,
     restarted: AtomicBool,

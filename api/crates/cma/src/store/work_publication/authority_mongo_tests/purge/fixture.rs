@@ -30,13 +30,20 @@ impl PurgeFixture {
                 (&f.independent.checkpoints, format!("checkpoint-{id}")),
                 (&f.independent.sandbox_events, format!("event-{id}")),
             ] {
-                rows.insert_one(
-                    doc! {"_id":&key,"document_schema_version":1_i32,"sandbox_id":id,"name":&key,
-                    "workspace_id":format!("workspace-{id}"),"worktree_id":format!("worktree-{id}"),
-                    "owner":"synthetic-owner","creation_key":&key},
-                )
-                .await
-                .unwrap();
+                let mut document = doc! {
+                    "_id": &key,
+                    "document_schema_version": 1_i32,
+                    "sandbox_id": id,
+                    "name": &key,
+                    "workspace_id": format!("workspace-{id}"),
+                    "worktree_id": format!("worktree-{id}"),
+                    "owner": "synthetic-owner",
+                    "creation_key": &key,
+                };
+                if key == agent {
+                    document.insert("record", doc! { "sandbox_id": id, "conversation": {} });
+                }
+                rows.insert_one(document).await.unwrap();
             }
             for (rows, key) in [
                 (&f.independent.agent_log, format!("log-{id}")),

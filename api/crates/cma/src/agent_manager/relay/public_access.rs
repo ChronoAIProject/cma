@@ -54,7 +54,14 @@ pub(super) fn authorize_public<'a>(
             super::http::unavailable_with(diagnostic, Refusal::AuthorizationUnavailable)
         })?;
         let input = input.ok_or_else(|| StatusCode::UNAUTHORIZED.into_response())?;
-        access.authorize(input).await.map_err(refusal)
+        access.authorize(input).await.map_err(|error| {
+            if let (Some(diagnostic), PublicRefusal::Status(StatusCode::SERVICE_UNAVAILABLE)) =
+                (diagnostic, &error)
+            {
+                diagnostic.record_skills_authorization_unavailable();
+            }
+            refusal(error)
+        })
     }
 }
 
@@ -294,6 +301,7 @@ fn operation(method: &Method, uri: &Uri) -> Result<Operation, StatusCode> {
         "files" if method == Method::POST || method == Method::DELETE => {
             Operation::Files(OperateAgent, true)
         }
+        "files/rename" if method == Method::POST => Operation::Files(OperateAgent, true),
         "browser" if read || method == Method::DELETE => Operation::Files(ViewHistory, false),
         "browser" if method == Method::PUT => Operation::Files(ManageSharing, true),
         "browser/control" if read => {

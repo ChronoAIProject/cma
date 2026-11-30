@@ -6,13 +6,7 @@ import {
   type ReconcilePendingHomesRequest,
 } from './pending-homes.js';
 export type * from './pending-homes.js';
-import {
-  warmPoolList,
-  warmPoolView,
-  validateWarmPoolTarget,
-  type ConfigureWarmPoolBody,
-  type ResizeWarmPoolBody,
-} from './warm-pools.js';
+import * as warmPools from './warm-pools.js';
 export type * from './warm-pools.js';
 import type { ResolvedConfig } from '../config.js';
 import { bindingHoldOverview } from './binding-holds.js';
@@ -145,40 +139,23 @@ export class Administration {
   }
 
   listWarmPools(options: OperationOptions = {}) {
-    return read(this.config, '/api/v1/admin/warm-pools', warmPoolList, options);
+    return warmPools.listWarmPools(this.config, options);
   }
   configureWarmPool(
-    body: ConfigureWarmPoolBody,
+    body: warmPools.ConfigureWarmPoolBody,
     options: OperationOptions & { readonly idempotencyKey: string },
   ) {
-    validateWarmPoolTarget(body);
-    if (
-      !options.idempotencyKey ||
-      options.idempotencyKey.length > 128 ||
-      !/^[\x21-\x7e]+$/.test(options.idempotencyKey)
-    )
-      throw new ValidationError('a valid Idempotency-Key is required');
-    return read(this.config, '/api/v1/admin/warm-pools', warmPoolView, {
-      ...options,
-      method: 'POST',
-      expectedStatus: 202,
-      body,
-      headers: { 'Idempotency-Key': options.idempotencyKey },
-    });
+    return warmPools.configureWarmPool(this.config, body, options);
   }
-  resizeWarmPool(id: string, body: ResizeWarmPoolBody, options: OperationOptions = {}) {
-    validateWarmPoolTarget(body);
-    return read(
-      this.config,
-      `/api/v1/admin/warm-pools/${segment(id)}`,
-      identity(warmPoolView, id),
-      {
-        ...options,
-        method: 'PUT',
-        expectedStatus: 202,
-        body,
-      },
-    );
+  resizeWarmPool(id: string, body: warmPools.ResizeWarmPoolBody, options: OperationOptions = {}) {
+    return warmPools.resizeWarmPool(this.config, id, body, options);
+  }
+  reconcileWarmPool(
+    id: string,
+    body: warmPools.ReconcileWarmPoolBody,
+    options: OperationOptions = {},
+  ) {
+    return warmPools.reconcileWarmPool(this.config, id, body, options);
   }
   listSandboxes(options: AdminSandboxListOptions = {}) {
     bound(options);

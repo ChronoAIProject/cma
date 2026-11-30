@@ -11,6 +11,7 @@ export function NavigationFilters({
   scopeSummary,
   scopeActive = false,
   view,
+  selectedView = view,
   onView,
   open,
   onOpenChange,
@@ -24,6 +25,8 @@ export function NavigationFilters({
   /** Whether the scope differs from the default, Personal. */
   readonly scopeActive?: boolean;
   readonly view: NavigationView;
+  /** Which navigation view matches the active route, or null on non-resource routes. */
+  readonly selectedView?: NavigationView | null;
   readonly onView: (view: NavigationView) => void;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
@@ -63,7 +66,7 @@ export function NavigationFilters({
             <Button
               key={option}
               size="sm"
-              aria-pressed={view === option}
+              aria-pressed={selectedView === option}
               data-navigation-mode={option}
               onClick={() => {
                 restoreFocusAfterClear.current = false;

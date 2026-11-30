@@ -4,6 +4,9 @@ use std::{
     time::Duration,
 };
 
+use futures_util::{stream, StreamExt};
+use tokio::time::{timeout_at, Instant};
+
 use super::{current, released::ReleasedImages, NativePoolStatus, NativeWarmPools, PoolTarget};
 use layer1_public::rest::admin::warm_pools::{WarmPoolError, WarmPoolList, WarmPoolView};
 
@@ -36,17 +39,42 @@ impl NativeWarmPools {
             }
         };
         let inventory = async {
-            match self.adapter.native_pools() {
-                Some(provider) if self.home.is_some() => {
-                    tokio::time::timeout(Duration::from_secs(8), provider.inventory())
-                        .await
-                        .ok()
-                        .and_then(Result::ok)
+            let mut absent = HashSet::new();
+            let Some(provider) = self.adapter.native_pools().filter(|_| self.home.is_some()) else {
+                return (None, absent);
+            };
+            let deadline = Instant::now() + Duration::from_secs(8);
+            let Ok(Ok(live)) = timeout_at(deadline, provider.inventory()).await else {
+                return (None, absent);
+            };
+            // Inventory deliberately omits malformed or drifted pools. Treat a
+            // clean drain as absent only on an exact provider read.
+            let present: HashSet<_> = live
+                .iter()
+                .map(|status| status.binding.name.as_str())
+                .collect();
+            let mut probes = Vec::new();
+            for target in &targets {
+                let Some(binding) = &target.binding else {
+                    continue;
+                };
+                if !target.has_confirmed_retirement_drain()
+                    || present.contains(binding.name.as_str())
+                {
+                    continue;
                 }
-                _ => None,
+                let id = target.id.as_str();
+                probes.push(async move { (id, provider.retirement_pool_absent(binding).await) });
             }
+            let mut checks = stream::iter(probes).buffer_unordered(8);
+            while let Ok(Some((id, result))) = timeout_at(deadline, checks.next()).await {
+                if matches!(result, Ok(true)) {
+                    absent.insert(id);
+                }
+            }
+            (Some(live), absent)
         };
-        let (inventory, runtime_versions) = tokio::join!(inventory, versions);
+        let ((inventory, absent), runtime_versions) = tokio::join!(inventory, versions);
         let available = inventory.is_some();
         let live = inventory.unwrap_or_default();
         let inventory = self.inventory_view(
@@ -54,6 +82,7 @@ impl NativeWarmPools {
             &targets,
             &live,
             available,
+            &absent,
             [
                 default_config_sha256.as_deref(),
                 machine_config_sha256.as_deref(),
@@ -84,6 +113,7 @@ impl NativeWarmPools {
         targets: &[PoolTarget],
         live: &[NativePoolStatus],
         available: bool,
+        absent: &HashSet<&str>,
         default_plans: [Option<&str>; 2],
     ) -> InventoryView {
         let provider = self.adapter.native_pools().zip(self.home.as_ref());
@@ -100,6 +130,9 @@ impl NativeWarmPools {
                 }
                 image
             } else {
+                if current::is_superseded_standard_default_size(target, self.default_capacity) {
+                    return Some(false);
+                }
                 &released.agent
             };
             if target.plan.spec.image.uri != image.uri {
@@ -151,7 +184,11 @@ impl NativeWarmPools {
             {
                 continue;
             }
-            let mut view = target.view(status, available);
+            let mut view = target.view_with_retirement_absence(
+                status,
+                available,
+                absent.contains(target.id.as_str()),
+            );
             view.current_runtime = current;
             items.push(view);
         }

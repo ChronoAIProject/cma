@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useState, type Ref } from 'react';
 import { signInPath } from '../../auth/nyxid';
 import { classifyReturnTarget } from '../../auth/returnTarget';
 import { Alert } from '../../ui/Alert';
@@ -11,10 +11,14 @@ export function MetricsNotice({
   failure,
   onRetry,
   retryLabel = 'Retry usage',
+  retryButtonRef,
+  signInLinkRef,
 }: {
   readonly failure?: MetricsFailure;
   readonly onRetry: () => void;
   readonly retryLabel?: string;
+  readonly retryButtonRef?: Ref<HTMLButtonElement>;
+  readonly signInLinkRef?: Ref<HTMLAnchorElement>;
 }) {
   const { principal } = useContext(UsageReportOwnerContext);
   const [now, setNow] = useState(Date.now);
@@ -33,6 +37,7 @@ export function MetricsNotice({
       <Alert tone="warning" title={failure.title}>
         <p>{failure.message}</p>
         <a
+          ref={signInLinkRef}
           className="button button--outline button--sm"
           href={signInPath(destination.kind === 'reject' ? undefined : destination.target)}
           onClick={() => retainUsageSelectionForSignIn(principal)}
@@ -46,7 +51,7 @@ export function MetricsNotice({
   return (
     <Alert tone="error" title={failure.title}>
       <p>{failure.message}</p>
-      <Button variant="outline" size="sm" disabled={waiting} onClick={onRetry}>
+      <Button ref={retryButtonRef} variant="outline" size="sm" disabled={waiting} onClick={onRetry}>
         {waiting ? 'Waiting to retry' : failure.expired ? 'Refresh usage report' : retryLabel}
       </Button>
     </Alert>

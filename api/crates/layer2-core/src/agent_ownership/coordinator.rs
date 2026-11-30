@@ -174,6 +174,22 @@ impl OwnershipCoordinator {
         }
     }
 
+    /// Resolve local authority for an observed owner and correlate any refusal
+    /// with the request hash supplied by the caller.
+    pub async fn acquire_observed_owner(
+        &self,
+        id: &AgentId,
+        token: &OwnershipToken,
+        request_sha256: &str,
+    ) -> Result<Option<Arc<Authority>>, OwnershipError> {
+        let acquire = self.acquire(id);
+        if token.agent_id == *id && self.store.receiver_diagnostics_enabled() {
+            super::receiver_diagnostics::trace_acquisition(token, request_sha256, acquire).await
+        } else {
+            acquire.await
+        }
+    }
+
     pub async fn owned(&self) -> Vec<Arc<Authority>> {
         self.owned
             .lock()
@@ -227,9 +243,11 @@ impl OwnershipCoordinator {
         }
         let started = Instant::now();
         let established_deadline = *self.member_deadline.lock().unwrap();
-        let heartbeat = tokio::time::timeout(
-            Duration::from_millis(STORE_DEADLINE_MS),
-            self.store.heartbeat(&self.instance_id, false),
+        let store_until = started + Duration::from_millis(STORE_DEADLINE_MS);
+        let heartbeat = tokio::time::timeout_at(
+            store_until,
+            self.store
+                .heartbeat_until(&self.instance_id, store_until.min(established_deadline)),
         );
         let heartbeat = tokio::time::timeout_at(established_deadline, heartbeat)
             .await

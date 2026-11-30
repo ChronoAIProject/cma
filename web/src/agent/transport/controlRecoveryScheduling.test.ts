@@ -2,6 +2,7 @@ import { beforeEach, expect, it } from 'vitest';
 import { TransportError } from '@cma/client';
 import { harness, json } from './controller.fixture';
 import { recoverV2Control } from './controls';
+import { controlReceipt } from './controls.fixture';
 import { clearAgentTransport } from './journal';
 import { IdentityChangedError } from './identity';
 
@@ -20,27 +21,41 @@ async function retained(retry = false) {
   return { ...h, session, intent };
 }
 
-it('dispatches retained Stop after one fresh check and separately authorizes its receipt', async () => {
-  const h = await retained();
-  const order: string[] = [];
-  h.currentUser.mockImplementation(async () => {
-    order.push('identity');
-    return 'alice';
-  });
-  const submit = h.control.getMockImplementation()!;
-  h.control.mockImplementation(async (...args) => {
-    order.push('POST');
-    return submit(...args);
-  });
-  await recoverV2Control(h.session, new AbortController().signal);
-  expect(order).toEqual(['identity', 'POST', 'identity']);
-  expect(h.observe).not.toHaveBeenCalled();
-  expect(h.control.mock.calls[0]![0]).toBe(h.intent.responseId);
-  const request = h.control.mock.calls[0]![1]!;
-  expect(JSON.parse(String(request.body))).toEqual(h.intent.body);
-  expect(new Headers(request.headers).get('idempotency-key')).toBe(h.intent.key);
-  expect(h.session.journal.readControl()?.commandId).toBe('cmd_control');
-});
+it.each([
+  ['unknown', () => json({ state: 'unknown' })],
+  ['disabled', () => problem(404)],
+  ['absent', () => new Response(null, { status: 404 })],
+] as const)(
+  'resubmits a retained Stop with fresh authority when its receipt lookup is %s',
+  async (_name, lookupResponse) => {
+    const h = await retained();
+    const order: string[] = [];
+    h.currentUser.mockImplementation(async () => {
+      order.push('identity');
+      return 'alice';
+    });
+    h.controlLookup.mockImplementationOnce(async () => {
+      order.push('lookup');
+      return lookupResponse();
+    });
+    const submit = h.control.getMockImplementation()!;
+    h.control.mockImplementation(async (...args) => {
+      order.push('POST');
+      return submit(...args);
+    });
+
+    await recoverV2Control(h.session, new AbortController().signal);
+
+    expect(order).toEqual(['identity', 'lookup', 'identity', 'POST', 'identity']);
+    expect(h.observe).not.toHaveBeenCalled();
+    expect(h.control.mock.calls[0]![0]).toBe(h.intent.responseId);
+    const request = h.control.mock.calls[0]![1]!;
+    expect(JSON.parse(String(request.body))).toEqual(h.intent.body);
+    expect(new Headers(request.headers).get('idempotency-key')).toBe(h.intent.key);
+    expect(h.controlLookup.mock.calls[0]![1]?.body).toBe(request.body);
+    expect(h.session.journal.readControl()?.commandId).toBe('cmd_control');
+  },
+);
 
 it.each(['account', 'unavailable', 'abort', 'epoch', 'intent'] as const)(
   'refuses recovery when %s changes during its fresh pre-dispatch check',
@@ -57,6 +72,7 @@ it.each(['account', 'unavailable', 'abort', 'epoch', 'intent'] as const)(
     });
     await expect(recoverV2Control(h.session, controller.signal)).rejects.toThrow();
     expect(h.control).not.toHaveBeenCalled();
+    expect(h.controlLookup).not.toHaveBeenCalled();
     expect(h.observe).not.toHaveBeenCalled();
   },
 );
@@ -65,7 +81,7 @@ it.each(['account', 'unavailable'] as const)(
   'does not publish acceptance after a post-response %s failure',
   async (failure) => {
     const h = await retained();
-    h.currentUser.mockResolvedValueOnce('alice');
+    h.currentUser.mockResolvedValueOnce('alice').mockResolvedValueOnce('alice');
     if (failure === 'account') h.currentUser.mockResolvedValueOnce('bob');
     else h.currentUser.mockRejectedValueOnce(new Error('identity unavailable'));
     await expect(recoverV2Control(h.session, new AbortController().signal)).rejects.toThrow();
@@ -80,7 +96,7 @@ it('recovers an unavailable pre-dispatch check with a fresh read and no observat
   const h = await retained(true);
   h.currentUser.mockRejectedValueOnce(new TransportError('temporary identity failure'));
   await recoverV2Control(h.session, new AbortController().signal);
-  expect(h.currentUser).toHaveBeenCalledTimes(3);
+  expect(h.currentUser).toHaveBeenCalledTimes(4);
   expect(h.control).toHaveBeenCalledOnce();
   expect(h.observe).not.toHaveBeenCalled();
 });
@@ -91,7 +107,7 @@ it('retains a lost receipt and retries the exact key and body under fresh author
   await expect(recoverV2Control(h.session, new AbortController().signal)).rejects.toThrow();
   expect(h.session.journal.readControl()).toEqual(h.intent);
   await recoverV2Control(h.session, new AbortController().signal);
-  expect(h.currentUser).toHaveBeenCalledTimes(3);
+  expect(h.currentUser).toHaveBeenCalledTimes(5);
   expect(h.control).toHaveBeenCalledTimes(2);
   const [first, next] = h.control.mock.calls;
   expect(next![0]).toBe(first![0]);
@@ -123,7 +139,7 @@ it.each([
     code,
   });
   expect(h.session.journal.readControl()).toBeNull();
-  expect(h.currentUser).toHaveBeenCalledOnce();
+  expect(h.currentUser).toHaveBeenCalledTimes(2);
   expect(h.control).toHaveBeenCalledOnce();
   expect(h.observe).not.toHaveBeenCalled();
 });
@@ -139,3 +155,51 @@ it.each(['accepted', 'absent'] as const)(
     expect(h.control).not.toHaveBeenCalled();
   },
 );
+
+it('refuses to release a looked-up Cancel receipt after the account changes', async () => {
+  const h = await retained();
+  h.controlLookup.mockResolvedValueOnce(
+    json({
+      state: 'admitted',
+      control: controlReceipt(h.intent.responseId, h.intent.body),
+    }),
+  );
+  h.currentUser.mockResolvedValueOnce('alice').mockResolvedValueOnce('bob');
+
+  await expect(recoverV2Control(h.session, new AbortController().signal)).rejects.toBeInstanceOf(
+    IdentityChangedError,
+  );
+
+  expect(h.controlLookup).toHaveBeenCalledOnce();
+  expect(h.control).not.toHaveBeenCalled();
+  expect(() => h.session.journal.readControl()).toThrow(IdentityChangedError);
+});
+
+it.each([401, 403, 409, 503])(
+  'keeps the Cancel pending when receipt lookup fails with %i',
+  async (status) => {
+    const h = await retained();
+    h.controlLookup.mockResolvedValueOnce(problem(status));
+
+    await expect(recoverV2Control(h.session, new AbortController().signal)).rejects.toMatchObject({
+      status,
+    });
+
+    expect(h.control).not.toHaveBeenCalled();
+    expect(h.session.journal.readControl()).toEqual(h.intent);
+  },
+);
+
+function problem(status: number) {
+  return json(
+    {
+      error: {
+        type: status === 503 ? 'server_error' : 'invalid_request_error',
+        code: status === 404 ? 'response_not_found' : 'lookup_refused',
+        message: 'The receipt is unavailable.',
+        param: null,
+      },
+    },
+    status,
+  );
+}

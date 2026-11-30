@@ -1,7 +1,10 @@
 //! One physical legacy unit: fold once and retain raw leaf hashes, never text.
 use super::*;
 use crate::store::{agent_log::read_entry, agent_log_integrity::read::legacy_proof_for_context};
-use layer2_core::sandbox::{AgentLogKind, BoundedAgentLogFold};
+use layer2_core::sandbox::{
+    normalize_reply_preview, AgentLogEvidenceChange, AgentLogKind, AgentTranscriptRole,
+    AssistantReplyPreview, BoundedAgentLogFold,
+};
 use mongodb::bson::RawDocumentBuf;
 use std::future::IntoFuture;
 
@@ -128,5 +131,90 @@ pub(super) async fn read(
         active_head: head,
         active_leaf_digests: digest::binary(leaves),
         context,
+    })
+}
+
+const MAX_PREVIEW_ROWS: u64 = 128;
+
+pub(super) async fn preview(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    row: &Document,
+    session: &mut ClientSession,
+    budget: &mut preview_budget::PreviewBudget,
+) -> Result<AgentReplyPreview, TransactionLogError> {
+    let through = agent.conversation.last_seq;
+    if through > MAX_PREVIEW_ROWS {
+        tracing::debug!(
+            reason = "legacy_row_limit",
+            "Agent reply preview unavailable"
+        );
+        return Ok(AgentReplyPreview::Unavailable);
+    }
+    crate::store::agent_log_integrity::read::preview_legacy_proof(
+        store, agent, row, session, budget,
+    )
+    .await?;
+    let filter = doc! {"agent_id": agent.id.as_str()};
+    let mut fold = BoundedAgentLogFold::default();
+    let mut reply = None;
+    // The bounded offset traverses the whole ordered source, including malformed
+    // sequence keys that a numeric seek could skip.
+    for offset in 0..=through {
+        let raw = budget
+            .raw_at_offset(
+                &store.agent_log,
+                filter.clone(),
+                Some(doc! {"seq": 1}),
+                offset,
+                session,
+            )
+            .await?;
+        let Some(raw) = raw else {
+            if offset != through {
+                return Err(SandboxStoreError::SequenceConflict.into());
+            }
+            break;
+        };
+        let entry = read_entry(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
+        if offset == through || entry.agent_id != agent.id || entry.seq != offset + 1 {
+            return Err(SandboxStoreError::SequenceConflict.into());
+        }
+        let changes = fold
+            .observe(agent, &entry)
+            .map_err(SandboxStoreError::Corrupt)?;
+        if let AgentLogKind::AgentMessage { content } = &entry.kind {
+            let turn_sequence = changes
+                .into_iter()
+                .find_map(|change| match change {
+                    AgentLogEvidenceChange::Message {
+                        sequence,
+                        turn_sequence,
+                        role: AgentTranscriptRole::Agent,
+                    } if sequence == entry.seq => Some(turn_sequence),
+                    _ => None,
+                })
+                .ok_or_else(corrupt)?;
+            if let Some((text, truncated)) = normalize_reply_preview(content) {
+                reply = Some(AssistantReplyPreview {
+                    text,
+                    truncated,
+                    message_sequence: entry.seq,
+                    turn_sequence,
+                    appended_at: entry.appended_at,
+                });
+            }
+        }
+    }
+    fold.finish(agent).map_err(SandboxStoreError::Corrupt)?;
+    budget.check()?;
+    Ok(match reply {
+        Some(reply) => AgentReplyPreview::Ready {
+            source_through_seq: through,
+            reply,
+        },
+        None => AgentReplyPreview::None {
+            source_through_seq: through,
+        },
     })
 }

@@ -24,6 +24,17 @@ export interface CreateChannelOptions extends OperationOptions {
   readonly idempotencyKey?: string;
 }
 
+export interface UpdateChannelOptions extends OperationOptions {
+  /** Use the original key and body to recover a committed update after response loss. */
+  readonly idempotencyKey?: string;
+}
+
+function idempotencyHeaders(key?: string): Record<string, string> {
+  if (key !== undefined && !/^[\x21-\x7e]{1,256}$/.test(key))
+    throw new ValidationError('idempotencyKey must contain 1–256 visible ASCII bytes');
+  return key === undefined ? {} : { 'Idempotency-Key': key };
+}
+
 export interface ListChannelOptions extends OperationOptions {
   /** Opaque owner-scoped cursor returned by the previous page. */
   readonly after?: string;
@@ -38,15 +49,12 @@ export class CmaegChannels {
   constructor(private readonly config: ResolvedConfig) {}
 
   createChannel(body: ChannelCreateRequest, options: CreateChannelOptions = {}) {
-    const key = options.idempotencyKey;
-    if (key !== undefined && !/^[\x21-\x7e]{1,256}$/.test(key))
-      throw new ValidationError('idempotencyKey must contain 1–256 visible ASCII bytes');
     return read(this.config, '/v1/channels', ChannelResponseSchema, {
       ...options,
       method: 'POST',
       expectedStatus: 201,
       body: input(ChannelCreateRequestSchema, body),
-      headers: key === undefined ? {} : { 'Idempotency-Key': key },
+      headers: idempotencyHeaders(options.idempotencyKey),
     });
   }
 
@@ -113,11 +121,12 @@ export class CmaegChannels {
     );
   }
 
-  updateChannel(channelId: string, body: ChannelUpdateRequest, options: OperationOptions = {}) {
+  updateChannel(channelId: string, body: ChannelUpdateRequest, options: UpdateChannelOptions = {}) {
     return read(this.config, `/v1/channels/${segment(channelId)}`, ChannelResponseSchema, {
       ...options,
       method: 'PUT',
       body: input(ChannelUpdateRequestSchema, body),
+      headers: idempotencyHeaders(options.idempotencyKey),
     });
   }
 

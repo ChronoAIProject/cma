@@ -1,8 +1,7 @@
 use super::agent_work_identity::{immutable_agent_fields_changed, validate_agent_delta};
-use crate::sandbox::agent_worktree_recovery::exact_recorded_worktree_debt;
 use crate::sandbox::{
     Agent, AgentStatus, AgentStopReason, AgentWorkStep, Sandbox, SandboxStatus, SandboxWorkStep,
-    Worktree, WorktreeStatus,
+    Worktree,
 };
 use crate::seconds_from_rfc3339;
 
@@ -13,6 +12,9 @@ use super::agent_work_transition_validation::{
     classify_publication, validate_position, PublicationKind,
 };
 use super::agent_worktree_validation::validate_worktree_delta;
+use super::retired_cleanup::{
+    retired_sandbox_cleanup_is_absent, validate_retired_initial_worktree_cleanup,
+};
 use super::{agent_work_prepared_pair::paired_intent, AgentWorkMutation, SandboxStoreError};
 
 /// Stores must read and write-fence both parents in the same transaction as this publication.
@@ -79,71 +81,9 @@ pub fn validate_agent_work_mutation_with_sandbox(
         retiring_sandbox_process_is_absent(current, sandbox)
             || missing_runtime_stop_is_eligible(current, sandbox)
             || retired_sandbox_cleanup_is_absent(current, sandbox)
-            || retired_failed_worktree_cleanup_is_absent(current, current_worktree, sandbox),
+            || validate_retired_initial_worktree_cleanup(current, current_worktree, sandbox)
+                .is_ok(),
     )
-}
-
-/// Completed retirement has removed the entire runtime, not just an Agent process.
-/// A stopped Agent may retain its interrupted turn as history; it cannot execute again.
-pub fn retired_sandbox_cleanup_is_absent(agent: &Agent, sandbox: &Sandbox) -> bool {
-    agent.work.cleanup_debt.is_empty() && retired_cleanup_parent_matches(agent, sandbox)
-}
-
-/// A released Sandbox home can settle the exact failed Worktree addition in its lineage.
-pub fn retired_failed_worktree_cleanup_is_absent(
-    agent: &Agent,
-    worktree: &Worktree,
-    sandbox: &Sandbox,
-) -> bool {
-    retired_cleanup_parent_matches(agent, sandbox)
-        && sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .is_some_and(|home| home.released)
-        && agent.status == AgentStatus::Failed
-        && matches!(agent.work.cleanup_debt.as_slice(), [debt] if exact_recorded_worktree_debt(debt, worktree))
-        && agent.work.receipts.is_empty()
-        && agent.work.warm_conversation_id.is_none()
-        && agent.ready_at.is_none()
-        && agent.conversation.conversation_id.is_none()
-        && agent.conversation.runtime_generation.is_none()
-        && agent.conversation.active_turn.is_none()
-        && agent.conversation.operation.is_none()
-        && worktree.id == agent.worktree_id
-        && worktree.workspace_id == agent.workspace_id
-        && worktree.sandbox_id == sandbox.id
-        && worktree.owner == agent.owner
-        && worktree.agent_id.as_ref() == Some(&agent.id)
-        && matches!(
-            (agent.work.step, worktree.status),
-            (AgentWorkStep::EnsureProcessClosed, WorktreeStatus::Failed)
-                | (
-                    AgentWorkStep::RemoveHome | AgentWorkStep::RemoveWorktree,
-                    WorktreeStatus::Removing
-                )
-        )
-}
-
-fn retired_cleanup_parent_matches(agent: &Agent, sandbox: &Sandbox) -> bool {
-    matches!(agent.status, AgentStatus::Stopped | AgentStatus::Failed)
-        && matches!(
-            agent.work.step,
-            AgentWorkStep::EnsureProcessClosed
-                | AgentWorkStep::RemoveHome
-                | AgentWorkStep::RemoveWorktree
-        )
-        && agent.conversation.queued_messages.is_empty()
-        && agent.sandbox_id == sandbox.id
-        && agent.owner == sandbox.owner
-        && sandbox.status == SandboxStatus::Retired
-        && sandbox.retired_at.is_some()
-        && sandbox.runtime.is_none()
-        && sandbox.lifecycle.suspended_runtime.is_none()
-        && sandbox.lifecycle.runtime_provision.is_none()
-        && sandbox.lifecycle.operation.is_none()
-        && sandbox.lifecycle.checkpoint_capture.is_none()
-        && sandbox.validate().is_ok()
 }
 
 /// A retired-runtime close is not a runtime request receipt or a completed turn.
@@ -201,7 +141,9 @@ pub fn retiring_sandbox_process_is_absent(agent: &Agent, sandbox: &Sandbox) -> b
                 }))
 }
 
-pub use super::missing_runtime_stop::missing_runtime_stop_is_eligible;
+pub use super::missing_runtime_stop::{
+    missing_runtime_restart_teardown_is_eligible, missing_runtime_stop_is_eligible,
+};
 
 fn validate_mutation(
     current: &Agent,
@@ -211,6 +153,38 @@ fn validate_mutation(
     retired_process_absent: bool,
 ) -> Result<(), SandboxStoreError> {
     validate_common(current, current_worktree, actual_last_seq, mutation)?;
+    if current.work.step == AgentWorkStep::FenceInteraction
+        && mutation.agent.work.step == AgentWorkStep::PublishStopped
+    {
+        validate_position(current, current_worktree, retired_process_absent)?;
+        validate_histories(current, &mutation.agent, &mutation.appended_at)?;
+        let mut expected = current.clone();
+        expected
+            .complete_confirmed_initial_open_close(
+                &mutation.holder,
+                mutation.fence,
+                mutation.appended_at.clone(),
+            )
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        if mutation.agent != expected
+            || mutation.worktree.is_some()
+            || mutation.sandbox_event.is_some()
+            || !matches!(
+                mutation.agent_logs.as_slice(),
+                [
+                    crate::sandbox::AgentLogKind::WorkStepCompleted {
+                        step: AgentWorkStep::FenceInteraction
+                    },
+                    crate::sandbox::AgentLogKind::WorkStepCompleted {
+                        step: AgentWorkStep::CloseProcess
+                    },
+                ]
+            )
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        return Ok(());
+    }
     if current.work.step == AgentWorkStep::RestartConversation
         && mutation.agent.status == AgentStatus::Ready
     {
