@@ -79,7 +79,7 @@ pub(in crate::store::sandbox_usage_export) async fn seed(uri: &str) -> Database 
             .checkpoint_usage_one(parent.id.as_str(), &minute)
             .await
             .unwrap();
-        if *owner == OWNERS[0] {
+        if [OWNERS[0], OWNERS[1]].contains(owner) {
             fixture
                 .store
                 .checkpoint_usage_one(parent.id.as_str(), &two_minutes)
@@ -98,7 +98,23 @@ pub(in crate::store::sandbox_usage_export) async fn seed(uri: &str) -> Database 
     retired.credential.delivered = false;
     retired.credential.current = None;
     retired.work = SandboxWorkState::new(SandboxWorkStep::Purge, two_minutes.clone());
-    fixture.store.save_sandbox(1, retired).await.unwrap();
+    fixture
+        .store
+        .save_sandbox(1, retired.clone())
+        .await
+        .unwrap();
+    fixture
+        .store
+        .checkpoint_usage_one(retired.id.as_str(), &two_minutes)
+        .await
+        .unwrap();
+    let retired_usage = fixture.store.usage(&retired.id).await.unwrap().unwrap();
+    assert!(!retired_usage.allocation.running);
+    assert_eq!(retired_usage.allocation.cpu_millis, 0);
+    assert_eq!(
+        retired_usage.allocation.disk_gib, 0,
+        "Retired requires released storage"
+    );
 
     use futures_util::TryStreamExt;
     let rows: Vec<Document> = fixture
@@ -126,12 +142,13 @@ pub(in crate::store::sandbox_usage_export) async fn seed(uri: &str) -> Database 
         .await
         .unwrap()
         .unwrap();
-    super::super::measured::mongo_tests::shadow_correction(
-        capture,
-        fixture.db.clone(),
-        Stream::read(&funded).unwrap(),
-    )
-    .await;
+    let funded = Stream::read(&funded).unwrap();
+    // A measured declaration inherits the already closed allocation timeline.
+    for _ in 0..2 {
+        assert!(capture.backfill_completeness(&funded.id).await.unwrap());
+    }
+    super::super::measured::mongo_tests::shadow_correction(capture, fixture.db.clone(), funded)
+        .await;
     let observed: std::collections::BTreeSet<_> = fixture
         .wire_events()
         .await

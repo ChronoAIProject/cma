@@ -10,7 +10,11 @@ import subprocess
 import tempfile
 import time
 from urllib.parse import urlsplit
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 import uuid
+
+from usage_shadow_evidence import require, verify_delivery, verify_finance, verify_historical_scope
 
 
 CASE = "store::sandbox_usage_export::shadow_drill::real_receiver_child"
@@ -30,19 +34,35 @@ def digest(path):
         return checksum.hexdigest()
 
 
-def binary(pin):
+def binary(pin, expected_source, expected_base=None):
+    source = Path(pin["source"]).resolve(strict=True)
+    actual_source = subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD"], text=True).strip()
+    require(actual_source == expected_source == pin["source_sha"], "unexpected source revision")
+    require(not subprocess.check_output(["git", "-C", source, "status", "--porcelain", "--untracked-files=no"]),
+            "build source has tracked changes")
+    require(pin["toolchain"] and pin["build_command"], "build provenance lacks its command or toolchain")
+    files = pin["fixtures"]
+    require(bool(files), "build receipt is missing fixture inputs")
+
+    if expected_base is not None:
+        parent = subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD^"], text=True).strip()
+        require(parent == expected_base == pin["base_sha"], "receiver fixture has the wrong base revision")
+        modified = subprocess.check_output(
+            ["git", "-C", source, "diff", "--name-only", parent, "HEAD"], text=True,
+        ).splitlines()
+        require(set(files) == set(modified), "receiver build receipt omits a fixture change")
+
+    def source_file(relative):
+        path = (source / relative).resolve(strict=True)
+        require(path.is_relative_to(source), "build input is outside the source tree")
+        return path
+    require(digest(source_file(pin["lockfile"])) == pin["lock_sha256"], "lockfile digest differs from the build receipt")
+    for relative, expected in files.items():
+        require(digest(source_file(relative)) == expected, "fixture digest differs from the build receipt")
     path = Path(pin["binary"]).resolve(strict=True)
-    if digest(path) != pin["binary_sha256"]:
-        raise ValueError("test executable digest differs from the build receipt")
-    for key, length in (("source_sha", 40), ("lock_sha256", 64), ("fixture_sha256", 64)):
-        if not re.fullmatch(f"[0-9a-f]{{{length}}}", pin[key]):
-            raise ValueError(f"invalid build receipt field {key}")
+    require(path.is_file() and os.access(path, os.X_OK), "build receipt must identify an executable file")
+    require(digest(path) == pin["binary_sha256"], "test executable digest differs from the build receipt")
     return path
-
-
-def require(condition, reason):
-    if not condition:
-        raise RuntimeError(reason)
 
 
 def wait_for(readiness, name):
@@ -60,6 +80,8 @@ class Drill:
         self.scratch = scratch
         self.name = f"cma-usage-shadow-{uuid.uuid4().hex[:12]}"
         self.children = []
+        self.stages = {}
+        self.readiness = []
         # Neither child receives application credentials, proxy settings or feature flags.
         self.env = {name: os.environ[name] for name in ("PATH", "TMPDIR") if name in os.environ}
         self.env.update(CMA_SHADOW_DRILL_DIR=str(scratch), RUST_MIN_STACK="33554432")
@@ -91,6 +113,7 @@ class Drill:
             process = subprocess.Popen([binary_path, "--exact", "--ignored", "--test-threads=1", case],
                                        env={**self.env, **extra}, stdout=output, stderr=subprocess.STDOUT)
         self.children.append(process)
+        self.stages[phase] = process
         return process, log
 
     def stop(self):
@@ -102,6 +125,7 @@ class Drill:
                                         text=True, timeout=10).strip()
         if owned:
             subprocess.run(["docker", "rm", "-f", self.name], check=True, capture_output=True, timeout=20)
+        return {"children_exited": all(child.poll() is not None for child in self.children), "container_removed": True}
 
     def result(self, name, process):
         path = self.scratch / name
@@ -113,11 +137,14 @@ class Drill:
         wait_for(exists, name)
         return read(path)
 
-    def sender(self, path, phase, receiver=None):
+    def sender(self, path, phase, receiver=None, statement=None, index=None):
         extra = {"CMA_SHADOW_DRILL_PHASE": phase}
         if receiver:
             extra.update(CMA_SHADOW_DRILL_RECEIVER=receiver["base"], CMA_SHADOW_DRILL_BEARER=receiver["bearer"])
-        return self.start(path, CASE, f"sender-{phase}", extra)
+        if statement:
+            extra["CMA_SHADOW_DRILL_STATEMENT"] = statement
+        label = f"sender-{phase}" if index is None else f"sender-{phase}-{index}"
+        return self.start(path, CASE, label, extra)
 
     def receiver(self, path, case, phase, bind):
         (self.scratch / "ready.json").unlink(missing_ok=True)
@@ -128,14 +155,37 @@ class Drill:
         endpoint = urlsplit(ready["base"])
         require(endpoint.scheme == "http" and endpoint.hostname == "127.0.0.1" and endpoint.port,
                 "receiver must listen on loopback")
+        self.readiness.append({"phase": phase, "loopback": True})
         return process, log, ready
+
+    def export(self, destination):
+        names = ("manifest.json", "committed.json", "pending.json", "recovered.json",
+                 "receipts.json", "statements.json", "receiver.json", "http-scenarios.json",
+                 "provider.json", "provider-interrupt.json", "finance-restart.json")
+        for name in names:
+            path = self.scratch / name
+            if path.is_file():
+                write_json(destination / name, read(path))
+        for path in self.scratch.glob("statement-*.json"):
+            if re.fullmatch(r"statement-[0-9a-f-]{36}-\d+\.json", path.name):
+                write_json(destination / path.name, read(path))
+        stages = {}
+        for phase, process in self.stages.items():
+            output = (self.scratch / f"{phase}.log").read_text(encoding="utf-8", errors="replace")
+            # Retain only the test runner's status lines. Fixture output may contain credentials.
+            stages[phase] = {"exit_code": process.poll(), "status": [line for line in output.splitlines()
+                              if re.fullmatch(r"running \d+ tests?|test result: (OK|FAILED)\. [0-9a-z; .]+", line)]}
+        write_json(destination / "stages.json", {"stages": stages, "receiver_readiness": self.readiness})
+
+
+def write_json(path, value):
+    with path.open("x", encoding="utf-8") as output:
+        json.dump(value, output, indent=2)
 
 
 def completed(child):
     process, log = child
     code = process.wait(timeout=90)
-    if code != 0 and log.stem == "sender-seed":
-        raise RuntimeError(log.read_text(encoding="utf-8"))
     require(code == 0, f"{log.stem} failed")
     require("1 passed; 0 failed; 0 ignored" in log.read_text(encoding="utf-8"),
             f"{log.stem} did not execute exactly one test")
@@ -145,6 +195,88 @@ def kill(process):
     require(process.poll() is None, "child exited before the interruption")
     process.kill()
     process.wait(timeout=10)
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
+def request(receiver, endpoint, payload=None):
+    headers = {"Authorization": "Bearer " + receiver["bearer"]}
+    if payload is not None:
+        headers.update({"Content-Type": "application/json", "X-Shadow-Drill-Replay": "1"})
+        payload = payload.encode()
+    opener = build_opener(ProxyHandler({}), NoRedirect())
+    try:
+        with opener.open(Request(receiver["base"] + endpoint, data=payload, headers=headers), timeout=10) as response:
+            return response.status, json.load(response)
+    except HTTPError as error:
+        with error:
+            return error.code, json.load(error)
+
+
+def statement_order(drill, manifest, sender, receiver):
+    by_digest = {row["digest"]: row for row in manifest["statements"]}
+    third = next(row for row in by_digest.values() if json.loads(row["canonical"])["revision"] == "3")
+    second = by_digest[json.loads(third["canonical"])["previous_statement_digest"]]
+    first = by_digest[json.loads(second["canonical"])["previous_statement_digest"]]
+    stages = []
+
+    def attempt(index, statement, generation, status):
+        key = statement["id"]
+        completed(drill.sender(sender, "statement", receiver, statement=key, index=index))
+        result = read(drill.scratch / f"statement-{key}-{generation}.json")
+        require(result["digest"] == statement["digest"] and result["status"] == status,
+                f"unexpected statement outcome at delivery step {index + 1}")
+        observed_status, observation = request(receiver, f"usage-completeness/{key}")
+        require(observed_status == (200 if status == "accepted" else 404), "statement custody differs from sender")
+        if status == "accepted":
+            require(observation["receipt"] == result["receipt"], "sender statement receipt changed")
+        stages.append({"id": key, "attempt": result, "receiver": observation if observed_status == 200 else None})
+
+    completed(drill.sender(sender, "initial", receiver))
+    attempt(0, first, 0, "accepted")
+    require(stages[0]["receiver"]["validation"]["status"] == "validated", "initial statement did not validate")
+    completed(drill.sender(sender, "events", receiver))
+    status, superseded = request(receiver, f"usage-completeness/{first['id']}")
+    require(status == 200 and superseded["validation"]["status"] == "superseded",
+            "correction did not supersede the original statement")
+    require(superseded["receipt"] == stages[0]["receiver"]["receipt"], "superseding changed original receipt")
+    attempt(1, third, 0, "pending")
+    wrong = json.loads(third["canonical"])
+    wrong["previous_statement_digest"] = first["digest"]
+    status, error = request(receiver, "usage-completeness", json.dumps(wrong))
+    # The missing immediate predecessor takes priority over a different digest.
+    require(status == 409 and error["error"] == "statement_predecessor_missing",
+            "a missing statement predecessor did not defer the submission")
+    attempt(2, second, 0, "accepted")
+    status, error = request(receiver, "usage-completeness", json.dumps(wrong))
+    require(status == 409 and error["message"] == "statement_predecessor_changed",
+            "a wrong statement predecessor did not conflict")
+    attempt(3, third, 1, "accepted")
+    require(stages[-1]["receiver"]["validation"]["status"] == "validated", "final statement did not validate")
+    return {"attempts": stages, "superseded": superseded, "wrong_predecessor_status": status,
+            "wrong_predecessor_error": error}
+
+
+def leave_event_hole(manifest, receiver):
+    events = [row for row in manifest["events"] if row["owner"] == manifest["owners"][1]]
+    opening, gap, future = events[:3]
+    require([row["sequence"] for row in events[:3]] == [1, 2, 3], "sparse custody needs three events")
+    status, submitted = request(receiver, "usage-events", future["canonical"])
+    require(status == 201 and submitted["processing"]["validation_status"] == "pending",
+            "out-of-order event was not held pending")
+    status, sparse = request(receiver, f"usage-cursors/{opening['stream']}")
+    require(status == 200 and sparse["highest_received_sequence"] == "3", "highest receipt failed to retain the hole")
+    require(sparse["contiguous_custody_sequence"] == sparse["contiguous_validated_sequence"] == "1",
+            "receiver advanced a contiguous cursor across the hole")
+    require(sparse["custody_chain_head"] == sparse["validated_chain_head"] == opening["digest"],
+            "sparse custody has the wrong prefix digest")
+    require(sparse["missing_ranges"] == [{"first": "2", "last": "2"}], "receiver reported the wrong sequence hole")
+    status, _ = request(receiver, f"usage-receipts/{gap['id']}")
+    require(status == 404, "cursor obscured a missing event receipt")
+    return future, {"sparse": sparse, "pending": submitted, "missing_receipt": gap["id"]}
 
 
 def exercise(drill, sender, receiver, receiver_case):
@@ -163,59 +295,82 @@ def exercise(drill, sender, receiver, receiver_case):
     require(restored["base"] == ready["base"], "restart changed the delivery destination")
     completed(drill.sender(sender, "recover", restored))
     require(read(drill.scratch / "recovered.json") == original, "recovery changed the original receipt")
+    future, hole = leave_event_hole(manifest, restored)
+    statement_evidence = statement_order(drill, manifest, sender, restored)
+    status, repaired = request(restored, f"usage-receipts/{future['id']}")
+    require(status == 200 and repaired["processing"]["validation_status"] == "validated",
+            "filling the hole did not promote the event")
+    require(repaired["receipt"] == hole["pending"]["receipt"], "promotion changed the event receipt")
+    original_event = next(event for event in manifest["events"] if event["id"] == original["event_id"])
+    status, replay = request(restored, "usage-events", original_event["canonical"])
+    require(status == 200 and replay["receipt"] == original, "exact replay did not recover the same receipt")
+    write_json(drill.scratch / "http-scenarios.json", {
+        "hole": {**hole, "repaired": repaired}, "statements": statement_evidence, "replay": replay,
+    })
     completed(drill.sender(sender, "deliver", restored))
     (drill.scratch / "stop").touch()
     completed((second, log))
 
     observed = read(drill.scratch / "receiver.json")
-    expected = {event["id"] for event in manifest["events"]}
-    require(observed["delivery_posts"] == dict.fromkeys(expected, 1), "original delivery repeated or lost a POST")
-    expected_wallets = dict(zip(manifest["owners"][:3], ("positive", "absent", "zero")))
-    require(observed["wallet_preconditions"] == expected_wallets, "receiver wallet preconditions were not established")
-    require(observed["retained_owner"] == manifest["owners"][3] and observed["retired_owner"] == manifest["owners"][4],
-            "receiver historical cohort evidence is incomplete")
-    require(observed["receipts"] == read(drill.scratch / "receipts.json"), "sender and receiver receipts differ")
-    require(observed["validated_streams"] == len({event["stream"] for event in manifest["events"]}),
-            "some streams did not reach their validated heads")
-    require(observed["provider_calls"] == 0 and observed["financial_writes"] == 0,
-            "shadow usage caused a financial effect")
-    require(observed["priced_shadow_minutes"] > 0, "no usage reached shadow pricing")
-    for field in ("duplicate_replay", "cursor_hole", "replacement", "completeness_recovery"):
-        require(observed[field] is True, f"missing receiver scenario {field}")
-    return {"owners": len(manifest["owners"]), "events": len(expected),
-            "provider_calls": observed["provider_calls"], "financial_writes": observed["financial_writes"],
-            "priced_shadow_minutes": observed["priced_shadow_minutes"]}
+    statements = read(drill.scratch / "statements.json")
+    verify_historical_scope(manifest, statements)
+    streams = verify_delivery(
+        manifest, observed, read(drill.scratch / "receipts.json"), statements,
+        read(drill.scratch / "http-scenarios.json"),
+    )
+    verify_finance(
+        manifest, observed["finance"], read(drill.scratch / "finance-restart.json"),
+        [read(drill.scratch / phase) for phase in ("provider-interrupt.json", "provider.json")],
+    )
+    return {"owners": len(manifest["owners"]), "events": len(manifest["events"]),
+            "statements": len(statements["originals"]), "streams": streams}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
-        "Build receipt JSON supplies cma and nyxid records with binary, binary_sha256, source_sha, "
-        "lock_sha256 and fixture_sha256. NyxID also supplies test. The receiver test writes ready.json, "
-        "committed.json and receiver.json to CMA_SHADOW_DRILL_DIR. The final receipt is redacted of credentials."
+        "Build receipt JSON supplies cma and nyxid records with source, source_sha, binary, binary_sha256, "
+        "lockfile, lock_sha256, build_command, toolchain, and a fixtures map of source-relative paths to digests. "
+        "NyxID also supplies base_sha and test. The single receiver fixture commit must identify every changed file."
     ))
     parser.add_argument("build_receipt", type=Path)
-    parser.add_argument("result", type=Path)
+    parser.add_argument("evidence", type=Path, help="new directory for the synthetic manifest and phase receipts")
+    parser.add_argument("--cma-sha", required=True)
+    parser.add_argument("--nyxid-sha")
+    parser.add_argument("--nyxid-base")
     parser.add_argument("--seed-only", action="store_true", help="exercise just the CMA source fixture")
     args = parser.parse_args()
+    if not args.seed_only and not (args.nyxid_sha and args.nyxid_base):
+        parser.error("a paired drill requires both --nyxid-sha and --nyxid-base")
     pins = read(args.build_receipt)
-    sender = binary(pins["cma"])
-    receiver = None if args.seed_only else binary(pins["nyxid"])
+    sender = binary(pins["cma"], args.cma_sha)
+    receiver = None if args.seed_only else binary(pins["nyxid"], args.nyxid_sha, args.nyxid_base)
+    args.evidence.mkdir(mode=0o700)
+    run = {"status": "incomplete"}
     with tempfile.TemporaryDirectory(prefix="cma-usage-shadow-") as temporary:
         drill = Drill(Path(temporary))
         try:
             drill.start_mongo()
             if args.seed_only:
                 completed(drill.sender(sender, "seed"))
-                run = {"status": "seed_only", "events": len(read(drill.scratch / "manifest.json")["events"])}
+                manifest = read(drill.scratch / "manifest.json")
+                run = {"status": "seed_only", "events": len(manifest["events"]), "statements": len(manifest["statements"])}
             else:
                 run = {"status": "passed", **exercise(drill, sender, receiver, pins["nyxid"]["test"])}
+        except Exception:
+            run["last_started_stage"] = next(reversed(drill.stages), "mongo")
+            raise
         finally:
-            drill.stop()
-    fields = ("binary_sha256", "source_sha", "lock_sha256", "fixture_sha256")
-    run["builds"] = {name: {key: pins[name][key] for key in fields}
-                     for name in (("cma",) if args.seed_only else ("cma", "nyxid"))}
-    with args.result.open("x", encoding="utf-8") as output:
-        json.dump(run, output, indent=2)
+            try:
+                run["cleanup"] = drill.stop()
+            finally:
+                try:
+                    drill.export(args.evidence)
+                finally:
+                    fields = ("binary_sha256", "source_sha", "base_sha", "lock_sha256",
+                              "fixtures", "build_command", "toolchain")
+                    run["builds"] = {name: {key: pins[name][key] for key in fields if key in pins[name]}
+                                     for name in (("cma",) if args.seed_only else ("cma", "nyxid"))}
+                    write_json(args.evidence / "status.json", run)
 
 
 if __name__ == "__main__":

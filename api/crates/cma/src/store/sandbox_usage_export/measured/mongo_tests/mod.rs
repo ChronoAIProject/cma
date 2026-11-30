@@ -296,12 +296,21 @@ pub(in crate::store::sandbox_usage_export) async fn shadow_correction(
         minute,
     };
     f.bind().await;
-    for usage in [0.0, 30.0] {
+    let original_allocated = f.rows(OUTBOX).await;
+    for usage in [Some(0.0), Some(30.0), None, Some(60.0)] {
         let lease = f.lease().await;
+        let input = f.input(&lease).await;
+        assert_eq!(
+            input.minute,
+            if usage.is_some() { minute } else { minute + 60 }
+        );
         let publication = f
             .input(&lease)
             .await
-            .freeze(f.samples(usage), true)
+            .freeze(
+                usage.map(|usage| f.samples(usage)).unwrap_or_default(),
+                true,
+            )
             .unwrap();
         assert!(f
             .store
@@ -311,16 +320,46 @@ pub(in crate::store::sandbox_usage_export) async fn shadow_correction(
         f.store.release_measured(&lease).await.unwrap();
     }
     let rows = f.rows(OUTBOX).await;
-    let candidate = rows
+    assert!(original_allocated
         .iter()
+        .all(|original| rows.contains(original)));
+    let mut measured: Vec<_> = rows
+        .iter()
+        .filter(|row| !original_allocated.contains(row))
         .map(|row| FrozenUsageEvent::read(row).unwrap())
-        .find(|event| {
-            let payload: serde_json::Value = serde_json::from_slice(&event.payload).unwrap();
-            payload["kind"] == "correction"
-        })
-        .unwrap();
-    let corrected: serde_json::Value = serde_json::from_slice(&candidate.payload).unwrap();
-    assert_eq!(corrected["owner_ref"]["subject"], f.stream.owner);
+        .collect();
+    measured.sort_by_key(|event| event.sequence);
+    let documents: Vec<serde_json::Value> = measured
+        .iter()
+        .map(|event| serde_json::from_slice(&event.payload).unwrap())
+        .collect();
+    let [_, first, corrected, missing, final_correction] = documents.as_slice() else {
+        panic!("expected one measured stream with two corrections")
+    };
+    let quantity = "sandbox_cpu_core_nanoseconds_v1";
+    assert_eq!(first["facts"][0]["quantities"][quantity], "0");
+    assert!(missing["facts"][0]["quantities"][quantity].is_null());
+    for (prior_index, correction) in [(1, corrected), (2, final_correction)] {
+        let predecessor = &measured[prior_index];
+        assert_eq!(correction["kind"], "correction");
+        assert_eq!(correction["owner_ref"]["subject"], f.stream.owner);
+        assert_eq!(
+            correction["correction"]["expected_predecessor_event_id"],
+            predecessor.event_id
+        );
+        assert_eq!(
+            correction["correction"]["expected_predecessor_digest"],
+            predecessor.digest
+        );
+        assert_eq!(
+            correction["correction"]["replacement"]["bucket_start_ms"],
+            first["facts"][0]["bucket_start_ms"]
+        );
+    }
+    assert_eq!(
+        final_correction["correction"]["replacement"]["quantities"][quantity],
+        "60000000000"
+    );
 }
 fn binding_document(b: &Binding) -> Document {
     doc! {"_id":&b.id,"document_schema_version":1_i64,"revision":b.revision as i64,"sandbox_id":&b.sandbox_id,"owner":&b.owner_subject,

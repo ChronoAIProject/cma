@@ -13,6 +13,13 @@ pub(crate) struct UsageExporter {
     destination: String,
 }
 
+#[derive(Default)]
+pub(crate) struct SweepCursor {
+    events: String,
+    completeness: String,
+    source: String,
+}
+
 impl UsageExporter {
     pub(crate) fn from_config(
         store: &crate::store::MongoSandboxStore,
@@ -58,30 +65,14 @@ impl UsageExporter {
         tokio::spawn(async move {
             let mut ticks = tokio::time::interval(Duration::from_secs(5));
             ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            let mut after = String::new();
-            let mut completeness_after = String::new();
-            let mut source_after = String::new();
+            let mut cursor = SweepCursor::default();
             loop {
                 tokio::select! {
                     _ = stop.changed() => break,
                     _ = ticks.tick() => {
                         tokio::select! {
                             _ = stop.changed() => break,
-                            result = async {
-                                let result = self.sweep(&mut after).await;
-                                if self.store.completeness_enabled() {
-                                    if let Err(error) = self.sweep_completeness_source(&mut source_after).await {
-                                        tracing::warn!(%error, "usage completeness source remains pending");
-                                    }
-                                    if let Err(error) = self.store.rebuild_measured_completeness().await {
-                                        tracing::warn!(%error, "usage completeness repair remains pending");
-                                    }
-                                    if let Err(error) = self.sweep_completeness(&mut completeness_after).await {
-                                        tracing::warn!(%error, "usage completeness delivery remains pending");
-                                    }
-                                }
-                                result
-                            } => {
+                            result = self.tick(&mut cursor) => {
                                 if result.is_err() { tracing::warn!("usage evidence delivery remains pending"); }
                             }
                         }
@@ -89,6 +80,25 @@ impl UsageExporter {
                 }
             }
         })
+    }
+
+    pub(crate) async fn tick(
+        &self,
+        cursor: &mut SweepCursor,
+    ) -> Result<(), layer2_core::sandbox::store::SandboxStoreError> {
+        let result = self.sweep(&mut cursor.events).await;
+        if self.store.completeness_enabled() {
+            if let Err(error) = self.sweep_completeness_source(&mut cursor.source).await {
+                tracing::warn!(%error, "usage completeness source remains pending");
+            }
+            if let Err(error) = self.store.rebuild_measured_completeness().await {
+                tracing::warn!(%error, "usage completeness repair remains pending");
+            }
+            if let Err(error) = self.sweep_completeness(&mut cursor.completeness).await {
+                tracing::warn!(%error, "usage completeness delivery remains pending");
+            }
+        }
+        result
     }
 
     pub(crate) async fn sweep(
