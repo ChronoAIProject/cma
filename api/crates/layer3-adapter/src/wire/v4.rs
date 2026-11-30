@@ -444,7 +444,7 @@ pub struct RotateCredentialReceipt {
 )]
 pub enum ControlRequest {
     #[serde(rename = "prepare_agent_resources_v4")]
-    PrepareAgentResources(PrepareAgentResourcesRequest),
+    PrepareAgentResources(Box<PrepareAgentResourcesRequest>),
     RestartAgent(RestartAgentRequest),
     StopAgent(StopAgentRequest),
     InstallSkill(InstallSkillRequest),

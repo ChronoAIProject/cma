@@ -216,7 +216,7 @@ pub(super) async fn control(
                 &payload.launch,
             ));
             dispatch_control!(
-                request,
+                *request,
                 target,
                 fingerprint,
                 action!(

@@ -403,6 +403,7 @@ impl Supervisor {
         crate::history::export(&self.config, agent_id).await
     }
 
+    #[cfg(test)]
     pub(crate) fn checkpoint_store(&self) -> &CheckpointStore {
         &self.checkpoint
     }
