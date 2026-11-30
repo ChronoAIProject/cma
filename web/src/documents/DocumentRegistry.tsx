@@ -11,6 +11,27 @@ import { Modal } from '../ui/Modal';
 import { SkeletonRows } from '../ui/Skeleton';
 import { IconPlusOutline16, IconListPenOutline16 } from '../ui/icons';
 
+type DocumentScope = 'all' | 'owned' | 'shared';
+
+function emptyState(scope: DocumentScope, normalizedQuery: string) {
+  if (normalizedQuery) {
+    return {
+      title: 'No matching documents',
+      description: 'Try a different title or search term.',
+    };
+  }
+  if (scope === 'shared') {
+    return {
+      title: 'No documents have been shared with you yet',
+      description: 'When another owner shares a document with your account, it appears here.',
+    };
+  }
+  return {
+    title: 'A place for your next idea',
+    description: 'Create a document, or save something your Agent makes.',
+  };
+}
+
 export function DocumentRegistry({
   client,
   viewer,
@@ -22,7 +43,7 @@ export function DocumentRegistry({
   readonly canCreate: boolean;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
-  const [scope, setScope] = useState<'all' | 'owned' | 'shared'>('all');
+  const [scope, setScope] = useState<DocumentScope>('all');
   const [query, setQuery] = useState('');
   const normalizedQuery = query.trim();
   const [cursor, setCursor] = useState<string>();
@@ -147,6 +168,7 @@ export function DocumentRegistry({
       mutation.current = undefined;
     }
   };
+  const empty = emptyState(scope, normalizedQuery);
   return (
     <section className="documents-page" aria-label="Artifacts">
       <header className="documents-page__header">
@@ -263,14 +285,8 @@ export function DocumentRegistry({
       ) : items.length === 0 && !error ? (
         <div className="documents-page__empty">
           <IconListPenOutline16 size={24} />
-          <strong>
-            {normalizedQuery ? 'No matching documents' : 'A place for your next idea'}
-          </strong>
-          <p>
-            {normalizedQuery
-              ? 'Try a different title or search term.'
-              : 'Create a document, or save something your Agent makes.'}
-          </p>
+          <strong>{empty.title}</strong>
+          <p>{empty.description}</p>
         </div>
       ) : null}
       {next ? (
