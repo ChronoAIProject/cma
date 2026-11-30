@@ -190,6 +190,26 @@ fn startup_rejects_wrong_types_unknown_keys_duplicates_and_unbounded_bundles() {
 }
 
 #[test]
+fn retired_image_manager_key_is_accepted_but_not_returned_by_bundle_lookup() {
+    const RETIRED: &str = "CHRONO_IMAGE_MANAGER_RETIREMENT_ENABLED";
+    for value in ["true", "false"] {
+        let bundle = format!("{RETIRED}={value},{INCREMENTAL_TEXT}=true");
+        let mut lookup = crate::config::feature_switches::with_bundle(|key| {
+            Ok((key == BUNDLE).then(|| bundle.clone()))
+        })
+        .unwrap();
+        assert_eq!(lookup(RETIRED).unwrap(), None);
+        assert_eq!(lookup(INCREMENTAL_TEXT).unwrap().as_deref(), Some("true"));
+        assert!(
+            configured(&[(BUNDLE, &bundle)])
+                .unwrap()
+                .features
+                .incremental_text
+        );
+    }
+}
+
+#[test]
 fn startup_prefers_standalone_settings_and_refuses_invalid_explicit_overrides() {
     let bundle = format!(
         "{INGRESS}=true,{},{}",
