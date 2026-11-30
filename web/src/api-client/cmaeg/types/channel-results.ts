@@ -31,6 +31,8 @@ export const PartitionInspectionSchema = object({
   consumer_id: text,
   transport_conversation_id: text,
   mapping: ConversationInspectionSchema,
+  // Older Gateways still return the mapping without authoritative eligibility.
+  reset_advice: optional(object({ eligible: boolean, reason: nullable(text) })),
   assigned_profile_digest: optional(nullable(text)),
   desired_profile_drift: optional(nullable(DesiredProfileDriftSchema)),
 });

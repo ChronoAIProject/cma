@@ -32,6 +32,7 @@ const session = {
 const inspection = {
   consumer_id: 'default',
   transport_conversation_id: 'transport',
+  reset_advice: { eligible: true, reason: null },
   mapping: {
     binding_id: 'binding',
     generation: 1,
@@ -165,17 +166,56 @@ it.each([
   { status: null, message: /no retained Agent deletion record/ },
   { status: undefined, message: /did not report the Agent status/ },
 ])('shows $status without offering reset', async ({ status, message }) => {
-  const fetcher = vi
-    .fn()
-    .mockResolvedValue(
-      Response.json({ ...inspection, mapping: { ...inspection.mapping, agent_status: status } }),
-    );
+  const fetcher = vi.fn().mockResolvedValue(
+    Response.json({
+      ...inspection,
+      reset_advice: { eligible: false, reason: 'partition_reset_agent_not_deleted' },
+      mapping: { ...inspection.mapping, agent_status: status },
+    }),
+  );
   vi.stubGlobal('fetch', fetcher);
   recovery();
   inspect();
   expect(await screen.findByText(message)).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Reset deleted partition' })).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  {
+    advice: undefined,
+    message: /could not verify reset eligibility/,
+  },
+  {
+    advice: { eligible: false, reason: 'partition_reset_cleanup_pending' },
+    message: /cleanup is still in progress/,
+  },
+  {
+    advice: { eligible: false, reason: 'partition_reset_disabled' },
+    message: /reset is currently disabled/,
+  },
+  {
+    advice: { eligible: false, reason: 'partition_reset_eligibility_unknown' },
+    message: /could not verify reset eligibility/,
+  },
+  {
+    advice: { eligible: true, reason: 'partition_reset_parents_unavailable' },
+    message: /could not verify reset eligibility/,
+  },
+  {
+    advice: { eligible: 'true', reason: null },
+    message: /could not be inspected/,
+  },
+])('only offers a new reset on affirmative advice: $advice', async ({ advice, message }) => {
+  const fetcher = vi.fn().mockResolvedValue(Response.json({ ...inspection, reset_advice: advice }));
+  vi.stubGlobal('fetch', fetcher);
+  recovery();
+  inspect();
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Reset deleted partition' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Confirm reset' })).not.toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(sessionStorage.length).toBe(0);
 });
 
 it('does not allow a reset when inspection cannot access the mapping', async () => {
@@ -279,6 +319,12 @@ it('keeps the exact request across remount and a conflict until a scoped receipt
     .mockResolvedValueOnce(Response.json(inspection))
     .mockRejectedValueOnce(new DOMException('Timeout', 'TimeoutError'))
     .mockResolvedValueOnce(
+      Response.json({
+        ...inspection,
+        reset_advice: { eligible: false, reason: 'partition_reset_eligibility_unknown' },
+      }),
+    )
+    .mockResolvedValueOnce(
       Response.json(
         { code: 'conflict', detail: 'partition_reset_mapping_changed' },
         { status: 409 },
@@ -305,6 +351,9 @@ it('keeps the exact request across remount and a conflict until a scoped receipt
   recovery({ value: { ...channel, version: 4 } });
   const retry = () => fireEvent.click(screen.getByRole('button', { name: 'Retry original reset' }));
   expect(fetcher).toHaveBeenCalledTimes(2);
+  inspect(key);
+  expect(await screen.findByText(/could not verify reset eligibility/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Reset deleted partition' })).not.toBeInTheDocument();
   retry();
   expect(await screen.findByText(/earlier reset still needs confirmation/)).toBeVisible();
   retry();
@@ -314,7 +363,7 @@ it('keeps the exact request across remount and a conflict until a scoped receipt
   expect(screen.queryByRole('button', { name: 'Retry original reset' })).not.toBeInTheDocument();
   expect(sessionStorage.length).toBe(0);
 
-  const writes = fetcher.mock.calls.slice(1);
+  const writes = fetcher.mock.calls.filter(([, init]) => init?.method === 'POST');
   expect(writes).toHaveLength(4);
   const [url, init] = writes[0]!;
   expect(url).toBe('/api/event-gateway/v1/channels/channel/partition/resets');

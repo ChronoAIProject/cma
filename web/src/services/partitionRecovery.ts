@@ -174,8 +174,12 @@ const resetRefusals = new Map([
   ],
 ]);
 
+export function resetRefusalMessage(reason?: string | null) {
+  return reason ? resetRefusals.get(reason) : undefined;
+}
+
 export function resetRefusal(error: unknown) {
   if (!(error instanceof ServiceError) || error.status !== 409 || error.code !== 'conflict')
     return undefined;
-  return resetRefusals.get(error.message);
+  return resetRefusalMessage(error.message);
 }

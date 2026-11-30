@@ -39,6 +39,7 @@ export function registerChannelPartitionRecoveryCases() {
         );
         const calls: string[] = [];
         let refuseReset = true;
+        let eligible = false;
         await page.route('**/api/event-gateway/v1/channels/channel-local/partition?*', (route) => {
           calls.push(route.request().method());
           expect(new URL(route.request().url()).searchParams.get('partition_key')).toBe('demo');
@@ -46,6 +47,10 @@ export function registerChannelPartitionRecoveryCases() {
             json: {
               consumer_id: 'default',
               transport_conversation_id: 'example-transport',
+              reset_advice: {
+                eligible,
+                reason: eligible ? null : 'partition_reset_cleanup_pending',
+              },
               mapping: {
                 binding_id: 'binding-local',
                 generation: 1,
@@ -107,8 +112,13 @@ export function registerChannelPartitionRecoveryCases() {
           .locator('.channel-partition-recovery')
           .getByRole('button', { name: 'Inspect partition' });
         await inspect.press('Enter');
+        await expect(view.getByText(/cleanup is still in progress/)).toBeVisible();
+        await expect(view.getByRole('button', { name: 'Reset deleted partition' })).toHaveCount(0);
+
+        eligible = true;
+        await inspect.press('Enter');
         await expect(view.getByText(/mapped Agent is deleted/)).toBeVisible();
-        expect(calls).toEqual(['GET']);
+        expect(calls).toEqual(['GET', 'GET']);
         const reset = view.getByRole('button', { name: 'Reset deleted partition' });
         await reset.scrollIntoViewIfNeeded();
         await expect(reset).toBeInViewport();
@@ -123,11 +133,11 @@ export function registerChannelPartitionRecoveryCases() {
         const cancel = view.getByRole('button', { name: 'Keep it' });
         await reset.press('Enter');
         await expect(cancel).toBeFocused();
-        expect(calls).toEqual(['GET']);
+        expect(calls).toEqual(['GET', 'GET']);
         await cancel.press('Enter');
         await expect(reset).toBeFocused();
         await expect(review).toHaveCount(0);
-        expect(calls).toEqual(['GET']);
+        expect(calls).toEqual(['GET', 'GET']);
 
         await reset.press('Enter');
         await page.keyboard.press('Tab');
@@ -151,7 +161,7 @@ export function registerChannelPartitionRecoveryCases() {
         await expect(inspect).toBeFocused();
         await page.keyboard.press('Tab');
         await expect(openRecovery).toBeFocused();
-        expect(calls).toEqual(['GET', 'POST', 'GET', 'POST']);
+        expect(calls).toEqual(['GET', 'GET', 'POST', 'GET', 'POST']);
         expect(state.writes).toEqual([]);
         expect(boundary.unexpected).toEqual([]);
         expect(browserErrors).toEqual([]);

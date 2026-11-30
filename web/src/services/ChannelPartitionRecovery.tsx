@@ -11,6 +11,7 @@ import {
   readResetIntent,
   resetPartition,
   resetRefusal,
+  resetRefusalMessage,
   validPartitionKey,
 } from './partitionRecovery';
 import type { Channel } from './channelTypes';
@@ -69,9 +70,10 @@ export function ChannelPartitionRecovery({
   const canReset = useChannelWriteGuard(active && writable && can(session, 'channels:update'));
   const canInspect = useChannelWriteGuard(active && can(session, 'channels:read'));
   const resetAllowed = active && writable && can(session, 'channels:update') && !saved.unavailable;
+  const advice = inspection?.reset_advice;
   const canConfirm =
-    inspection?.mapping.agent_status === 'deleted' &&
-    ['provisioning', 'ready', 'failed'].includes(inspection.mapping.state) &&
+    advice?.eligible === true &&
+    advice.reason === null &&
     Number.isSafeInteger(channel.version) &&
     channel.version > 0 &&
     consumer &&
@@ -280,14 +282,17 @@ export function ChannelPartitionRecovery({
               <p>
                 The mapped Agent is deleted.
                 {resetAllowed
-                  ? ' Reset reserves a successor for future events when cleanup and parent resources are ready.'
+                  ? ' Reset reserves a successor for future events.'
                   : ' A channel owner with update access can request a reset.'}
               </p>
             ) : status === 'deleted' ? (
-              <p>
-                The mapped Agent is deleted, but the current mapping or channel version cannot be
-                reset here.
-              </p>
+              <>
+                <p>The mapped Agent is deleted.</p>
+                <p>
+                  {(advice?.eligible === false && resetRefusalMessage(advice.reason)) ||
+                    'The gateway could not verify reset eligibility. Inspect the partition again.'}
+                </p>
+              </>
             ) : status === null ? (
               <p>
                 The mapping has no retained Agent deletion record. Contact the service operator.
