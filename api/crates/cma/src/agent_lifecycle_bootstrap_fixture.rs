@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::sandbox::store::InMemorySandboxStore;
+use layer2_core::sandbox::store::{AgentStore, InMemorySandboxStore};
 use layer2_core::sandbox::{FixedSandboxCredentialPrerequisite, Sandbox, SandboxPolicy};
 use tokio::sync::OwnedSemaphorePermit;
 
@@ -194,4 +194,31 @@ pub(super) fn work(record: &crate::store::LifecycleRecord) -> ProvisionInput {
         canary_profiles: None,
         repository_access_pin: None,
     }
+}
+
+pub(super) async fn publish_ready_agent(
+    store: &InMemorySandboxStore,
+    mut agent: Agent,
+    at: String,
+) {
+    assert_eq!(agent.status, AgentStatus::Starting);
+    assert!(agent.has_no_runtime_effects());
+    assert!(agent.work.lease.is_none());
+    let mut settled = crate::auth::test_resources::agent(
+        agent.id.as_str(),
+        agent.worktree_id.as_str(),
+        agent.workspace_id.as_str(),
+        agent.sandbox_id.as_str(),
+        agent.owner.as_str(),
+        AgentStatus::Ready,
+    )
+    .work;
+    settled.next_fence = agent.work.next_fence;
+    settled.ready_at.clone_from(&agent.work.ready_at);
+    agent.work = settled;
+    agent.conversation.conversation_id = Some("original-conversation".into());
+    agent.conversation.runtime_generation = Some(1);
+    let revision = agent.revision;
+    agent.transition(AgentStatus::Ready, at, None).unwrap();
+    store.save_agent(revision, agent).await.unwrap();
 }

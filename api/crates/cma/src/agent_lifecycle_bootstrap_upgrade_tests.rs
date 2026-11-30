@@ -8,8 +8,8 @@ use axum::{
 use layer1_public::rest::creation_outcomes::Operation;
 use layer2_core::sandbox::{
     store::{AgentStore, InMemorySandboxStore, SandboxStore, WorkspaceStore, WorktreeStore},
-    AgentStatus, AgentWorkStep, FixedSandboxCredentialPrerequisite, SandboxOrigin, SandboxPolicy,
-    SandboxStatus, WorkspaceStatus, WorktreeStatus,
+    FixedSandboxCredentialPrerequisite, SandboxOrigin, SandboxPolicy, SandboxStatus,
+    WorkspaceStatus, WorktreeStatus,
 };
 use layer2_core::StoreError;
 use mongodb::bson::{doc, Document};
@@ -135,7 +135,7 @@ async fn predecessor_opaque_key_recovers_and_replays_with_lookup_off() {
     .await
     .unwrap();
     let agent_id = layer2_core::AgentId(published.agent_id.unwrap());
-    let mut agent = store.get_agent(&agent_id).await.unwrap().unwrap();
+    let agent = store.get_agent(&agent_id).await.unwrap().unwrap();
     let mut sandbox = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     assert_eq!(published.sandbox_id.as_deref(), Some(sandbox.id.as_str()));
     assert_eq!(
@@ -177,12 +177,7 @@ async fn predecessor_opaque_key_recovers_and_replays_with_lookup_off() {
         .save_worktree(worktree_revision, worktree)
         .await
         .unwrap();
-    let agent_revision = agent.revision;
-    agent.work.step = AgentWorkStep::None;
-    agent.conversation.conversation_id = Some("original-conversation".into());
-    agent.conversation.runtime_generation = Some(1);
-    agent.transition(AgentStatus::Ready, now, None).unwrap();
-    store.save_agent(agent_revision, agent).await.unwrap();
+    super::fixture::publish_ready_agent(&store, agent, now).await;
 
     timeout(Duration::from_secs(10), running)
         .await
