@@ -67,6 +67,14 @@ fn configured_with_removed_key(
     overrides: &[(&str, &str)],
     removed_key: Option<&str>,
 ) -> Result<Config, String> {
+    with_lookup(overrides, removed_key, |lookup| Config::from_lookup(lookup))
+}
+
+pub(super) fn with_lookup<T>(
+    overrides: &[(&str, &str)],
+    removed_key: Option<&str>,
+    run: impl FnOnce(&mut dyn FnMut(&str) -> Result<Option<String>, String>) -> Result<T, String>,
+) -> Result<T, String> {
     let secret = TemporaryEntry::file(format!("\n  {TEST_API_KEY}\t\n").as_bytes());
     let mut values = HashMap::from([
         ("CHRONO_AUTH_MODE".to_owned(), "trusted".to_owned()),
@@ -113,5 +121,5 @@ fn configured_with_removed_key(
     if let Some(key) = removed_key {
         values.remove(key);
     }
-    Config::from_lookup(|key| Ok(values.get(key).cloned()))
+    run(&mut |key| Ok(values.get(key).cloned()))
 }

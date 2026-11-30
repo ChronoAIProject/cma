@@ -116,6 +116,7 @@ async fn introspection(
 struct Fixture {
     auth: Arc<AuthState>,
     control: Arc<Control>,
+    store: Arc<crate::auth::persistence::MemoryAuthStore>,
     metadata: ProviderMetadata,
     server: tokio::task::JoinHandle<()>,
 }
@@ -140,7 +141,8 @@ impl Fixture {
             .route("/introspect", post(introspection))
             .with_state(control.clone());
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let auth = AuthState::in_memory(
+        let store = Arc::new(crate::auth::persistence::MemoryAuthStore::default());
+        let auth = AuthState::with_store(
             AuthMode::Provider {
                 base_url: base.clone(),
                 client_id: "fixture-client".into(),
@@ -148,6 +150,7 @@ impl Fixture {
                 public_url: "https://cma.example.test".into(),
             },
             None,
+            store.clone(),
         );
         let metadata = serde_json::from_value(json!({
             "authorization_endpoint":format!("{base}/authorize"),
@@ -161,6 +164,7 @@ impl Fixture {
         Self {
             auth,
             control,
+            store,
             metadata,
             server,
         }
@@ -463,3 +467,6 @@ async fn waiters_receive_the_same_immutable_receipt_but_later_calls_verify_again
     drop(later);
     assert_eq!(f.auth.identity_store.active_receipts(), 0);
 }
+
+#[path = "bearer_authorization_tests/settings_read_tests.rs"]
+mod settings_read_tests;

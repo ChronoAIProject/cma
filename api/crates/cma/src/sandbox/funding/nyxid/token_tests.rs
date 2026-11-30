@@ -98,7 +98,10 @@ async fn refresh_failure_does_not_replay_funding_or_change_static_mode() {
     );
     let server = Server::new(vec![(401, "".into())]).await;
     let mut provider = provider(&server);
-    provider.tokens = Arc::new(StaticTokenProvider("USER".into()));
+    provider.tokens = Arc::new(StaticTokenProvider::new(
+        "USER".into(),
+        ProducerScope::Funding,
+    ));
     assert_eq!(
         provider
             .send(reqwest::Method::POST, &["quotes"], Some(json!({})))

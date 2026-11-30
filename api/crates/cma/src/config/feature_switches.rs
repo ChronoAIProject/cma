@@ -1,5 +1,9 @@
 use std::collections::BTreeMap;
 
+use cma_effective_config::{BundleId, Origin};
+
+use super::bundle::select;
+
 const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
 const MAX_BUNDLE_BYTES: usize = 16 * 1024;
 
@@ -117,12 +121,28 @@ const SUPPORTED: &[&str] = &[
 /// Read comma-separated key=value entries once. String settings use JSON string
 /// literals so delimiters and whitespace survive unchanged. Each existing reader
 /// validates its effective value, with an explicit standalone value taking precedence.
+#[cfg(test)]
 pub(super) fn with_bundle(
-    mut lookup: impl FnMut(&str) -> Result<Option<String>, String>,
+    lookup: impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<impl FnMut(&str) -> Result<Option<String>, String>, String> {
-    let raw = lookup(BUNDLE)?.unwrap_or_default();
-    let bundled = parse(&raw)?;
-    Ok(move |key: &str| Ok(lookup(key)?.or_else(|| bundled.get(key).cloned())))
+    with_observation(lookup, |_, _| {})
+}
+
+pub(super) fn with_observation(
+    mut lookup: impl FnMut(&str) -> Result<Option<String>, String>,
+    mut observe: impl FnMut(&str, Origin),
+) -> Result<impl FnMut(&str) -> Result<Option<String>, String>, String> {
+    let raw = lookup(BUNDLE)?;
+    let bundled = parse(raw.as_deref().unwrap_or_default())?;
+    observe(BUNDLE, super::bundle::standalone_origin(raw.is_some()));
+    Ok(move |key: &str| {
+        Ok(select(
+            lookup(key)?,
+            bundled.get(key),
+            BundleId::FeatureSwitches,
+            |origin| observe(key, origin),
+        ))
+    })
 }
 
 fn parse(raw: &str) -> Result<BTreeMap<String, String>, String> {
@@ -174,4 +194,9 @@ fn parse_string(raw: &str) -> Option<(String, Option<&str>)> {
     } else {
         Some((value, Some(rest.strip_prefix(',')?)))
     }
+}
+
+#[cfg(test)]
+pub(super) fn children() -> impl Iterator<Item = &'static str> {
+    SUPPORTED.iter().chain(STRING_SETTINGS).copied()
 }

@@ -74,6 +74,7 @@ async fn seed_grant(fixture: &ResourceFixture) -> ProxyGrant {
 
 fn context(auth: &AuthState, grant: &ProxyGrant, credential: &str) -> CallerContext {
     auth.resource_request_context(&RequestAuth {
+        effective_config_read: None,
         binding: None,
         credential_source: CredentialSource::IdentityProxy {
             grant_digest: grant.id,

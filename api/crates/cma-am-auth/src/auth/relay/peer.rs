@@ -108,6 +108,7 @@ impl PeerBrowserClaim {
         let tokens = state.tokens.as_ref().ok_or(StatusCode::UNAUTHORIZED)?;
         let credential = tokens.access_token.expose();
         let resolved = RequestAuth {
+            effective_config_read: None,
             binding: None,
             credential_source: CredentialSource::Retained,
             subject: self.subject.clone(),

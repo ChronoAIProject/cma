@@ -2,6 +2,7 @@
 mod admission;
 #[cfg(test)]
 mod early;
+pub(crate) mod effective_config;
 mod recovery;
 pub(crate) use admission::Admission;
 pub(crate) use recovery::{observe_mongo_request_error, observe_mongo_startup_error, Dependency};
@@ -30,8 +31,9 @@ use crate::{
 // Match the Gateway's longest accepted connection before draining workers.
 const HTTP_DRAIN_TIMEOUT: Duration = Duration::from_secs(660);
 
-pub(crate) async fn serve() -> Result<(), String> {
+pub(crate) async fn serve(log_source: cma_effective_config::Origin) -> Result<(), String> {
     serve_inner(
+        log_source,
         #[cfg(feature = "qualification-hooks")]
         None,
     )
@@ -39,16 +41,21 @@ pub(crate) async fn serve() -> Result<(), String> {
 }
 
 #[cfg(feature = "qualification-hooks")]
-pub(crate) async fn serve_qualified(options: crate::qualification::Options) -> Result<(), String> {
-    serve_inner(Some(options)).await
+pub(crate) async fn serve_qualified(
+    options: crate::qualification::Options,
+    log_source: cma_effective_config::Origin,
+) -> Result<(), String> {
+    serve_inner(log_source, Some(options)).await
 }
 
 async fn serve_inner(
+    log_source: cma_effective_config::Origin,
     #[cfg(feature = "qualification-hooks")] qualification: Option<crate::qualification::Options>,
 ) -> Result<(), String> {
     let startup_started = Instant::now();
-    let config = StartupConfig::from_env()
+    let (config, settings) = crate::config::effective::parse(log_source)
         .map_err(|error| format!("configuration is not usable: {error}"))?;
+    let settings = effective_config::Publication::new(settings);
     let config = match config {
         StartupConfig::Execution(config) => *config,
         StartupConfig::BackendFree(config) => {
@@ -56,7 +63,9 @@ async fn serve_inner(
             if qualification.is_some() {
                 return Err("qualification requires an execution daemon".into());
             }
-            return composition::backend_free::serve(*config).await;
+            return settings
+                .observe(composition::backend_free::serve(*config, &settings))
+                .await;
         }
     };
     if std::env::args().nth(1).as_deref() == Some("--agent-manager-drain") {
@@ -76,14 +85,16 @@ async fn serve_inner(
     let _metrics_server =
         telemetry::server::Server::start(config.metrics_bind, recorder, task_cohorts.clone())
             .await?;
-    recovery::serve(
-        config,
-        task_cohorts,
-        startup_started,
-        #[cfg(feature = "qualification-hooks")]
-        qualification,
-    )
-    .await
+    settings
+        .observe(recovery::serve(
+            config,
+            &settings,
+            task_cohorts,
+            startup_started,
+            #[cfg(feature = "qualification-hooks")]
+            qualification,
+        ))
+        .await
 }
 
 async fn warm_pools(

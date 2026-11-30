@@ -1,5 +1,6 @@
 //! Explicit operator-only commands; output contains only aggregate state.
 use super::{quota::*, quota_baseline::*};
+use crate::config::effective::operator;
 use mongodb::{bson::doc, options::ClientOptions, Client};
 use std::io::Read;
 
@@ -34,7 +35,8 @@ async fn execute(arguments: &[String]) -> Result<serde_json::Value, &'static str
         },
         _ => return Err("unsupported document quota command; installation requires explicit --dry-run or --apply"),
     };
-    let name = std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| "database is required")?;
+    let name =
+        operator::read(&operator::CHRONO_MONGODB_DATABASE).map_err(|_| "database is required")?;
     if name.is_empty()
         || name.len() > 63
         || name
@@ -43,7 +45,8 @@ async fn execute(arguments: &[String]) -> Result<serde_json::Value, &'static str
     {
         return Err("invalid database name");
     }
-    let uri = std::env::var("CHRONO_MONGODB_URI").map_err(|_| "database URI is required")?;
+    let uri =
+        operator::read(&operator::CHRONO_MONGODB_URI).map_err(|_| "database URI is required")?;
     let mode = cma_service_auth::mongodb_authority::MongoAuthorityMode::from_env(
         "CHRONO_MONGODB_AUTHORITY_MODE",
     )?;

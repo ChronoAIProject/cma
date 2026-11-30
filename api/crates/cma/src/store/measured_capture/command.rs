@@ -1,5 +1,6 @@
 //! Bounded opt-in capture of a retained Sandbox metric window.
 use super::*;
+use crate::config::effective::operator;
 use cma_service_auth::mongodb_authority::{verify_shared_schema, MongoAuthorityMode};
 use layer2_core::sandbox_metrics::{
     measured_evidence::capture_observations, Binding, BindingKind, ProofStatus, Range,
@@ -71,7 +72,7 @@ pub(crate) async fn run(arguments: &[String]) -> Result<Value> {
     }
     let (sandbox, range) = invocation(arguments, usage_reports::now())?;
     let database = open_database().await?;
-    let source = std::env::var("CHRONO_USAGE_METRICS_URL").map_err(|_| UNAVAILABLE)?;
+    let source = operator::read(&operator::CHRONO_USAGE_METRICS_URL).map_err(|_| UNAVAILABLE)?;
     let source = MetricsClient::internal(&source).map_err(|_| UNAVAILABLE)?;
     tokio::time::timeout(Duration::from_secs(90), async {
         verify_authority(&database).await?;
@@ -96,7 +97,7 @@ async fn batch_command(arguments: &[String]) -> Result<Value> {
     let [command, input, output] = arguments else {
         return Err("measured evidence requires a private request and new output file");
     };
-    if std::env::var("CHRONO_MEASURED_BATCH_ENABLED").as_deref() != Ok("true") {
+    if operator::read(&operator::CHRONO_MEASURED_BATCH_ENABLED).as_deref() != Ok("true") {
         return Err("measured finalization is disabled");
     }
     let bytes = files::read(Path::new(input))?;
@@ -149,16 +150,14 @@ async fn batch_command(arguments: &[String]) -> Result<Value> {
 }
 
 async fn open_database() -> Result<Database> {
-    if std::env::var("CHRONO_MEASURED_CAPTURE_ENABLED").as_deref() != Ok("true") {
+    if operator::read(&operator::CHRONO_MEASURED_CAPTURE_ENABLED).as_deref() != Ok("true") {
         return Err("measured capture is disabled");
     }
-    if MongoAuthorityMode::from_env("CHRONO_MONGODB_AUTHORITY_MODE").map_err(|_| AUTHORITY)?
-        != MongoAuthorityMode::Isolated
-    {
+    if operator::mongo_authority().map_err(|_| AUTHORITY)? != MongoAuthorityMode::Isolated {
         return Err(AUTHORITY);
     }
-    let db_name = std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| UNAVAILABLE)?;
-    let uri = std::env::var("CHRONO_MONGODB_URI").map_err(|_| UNAVAILABLE)?;
+    let db_name = operator::read(&operator::CHRONO_MONGODB_DATABASE).map_err(|_| UNAVAILABLE)?;
+    let uri = operator::read(&operator::CHRONO_MONGODB_URI).map_err(|_| UNAVAILABLE)?;
     let client = Client::with_uri_str(uri).await.map_err(|_| UNAVAILABLE)?;
     Ok(client.database(&db_name))
 }
@@ -207,7 +206,7 @@ async fn verify_authority(database: &Database) -> Result<()> {
 }
 
 fn indexed_store(database: &Database) -> Result<Option<indexed::IndexedCustody>> {
-    match std::env::var("CHRONO_MEASURED_INDEX_WRITER_FLOOR_SHA256") {
+    match operator::read(&operator::CHRONO_MEASURED_INDEX_WRITER_FLOOR_SHA256) {
         Ok(floor) => indexed::IndexedCustody::new(database, floor)
             .map(Some)
             .map_err(|_| AUTHORITY),

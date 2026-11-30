@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::effective::operator;
 use mongodb::{options::ClientOptions, Client};
 
 pub(crate) async fn run_repair_command(arguments: &[String]) -> bool {
@@ -31,7 +32,8 @@ async fn command(arguments: &[String]) -> Result<serde_json::Value, &'static str
         evidence_digest: evidence.clone(),
         predecessor_event: predecessor.clone(),
     };
-    let lookup = |key| std::env::var(key).map_err(|_| "explicit repair configuration required");
+    let lookup =
+        |key| operator::read_for_parser(key).map_err(|_| "explicit repair configuration required");
     let name = lookup("CHRONO_MONGODB_DATABASE")?;
     if name.is_empty()
         || name.len() > 63
@@ -52,9 +54,7 @@ async fn command(arguments: &[String]) -> Result<serde_json::Value, &'static str
     {
         return Err("invalid producer identity");
     }
-    let authority = cma_service_auth::mongodb_authority::MongoAuthorityMode::from_env(
-        "CHRONO_MONGODB_AUTHORITY_MODE",
-    )?;
+    let authority = operator::mongo_authority()?;
     let mut options = ClientOptions::parse(lookup("CHRONO_MONGODB_URI")?)
         .await
         .map_err(|_| "database configuration unavailable")?;

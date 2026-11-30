@@ -161,7 +161,7 @@ async fn whole_service_worker_failures_recover_over_http() {
         http: format!("http://{}", config.bind),
         metrics: format!("http://{}/metrics", config.metrics_bind),
     };
-    let mut service = tokio::spawn(crate::serve());
+    let mut service = tokio::spawn(crate::serve(cma_effective_config::Origin::Default));
     tokio::select! {
         result = &mut service => panic!("whole service exited before readiness: {result:?}"),
         () = probe.ready_within(45) => {}

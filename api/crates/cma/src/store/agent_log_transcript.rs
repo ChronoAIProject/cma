@@ -10,8 +10,6 @@ use super::agent_log_integrity::read::read_proven_agent;
 use super::agent_log_segment_reads;
 use super::sandbox_mongo::{signed, MongoSandboxStore};
 
-const ROLLOUT_FLAG: &str = "CHRONO_AGENT_TRANSCRIPT_BOUNDED_READS_ENABLED";
-
 impl MongoSandboxStore {
     pub(crate) fn with_bounded_transcript_reads(mut self, enabled: bool) -> Self {
         self.bounded_transcript_reads = enabled;
@@ -22,7 +20,8 @@ impl MongoSandboxStore {
         &self,
         expected: &Agent,
     ) -> Result<Option<Vec<AgentLogEntry>>, SandboxStoreError> {
-        if !self.bounded_transcript_reads && std::env::var(ROLLOUT_FLAG).as_deref() != Ok("true") {
+        if !self.bounded_transcript_reads && !crate::config::effective::late::transcript_fallback()
+        {
             return Ok(None);
         }
         let mut session = self

@@ -61,6 +61,10 @@ fn is_release_version(version: &str) -> bool {
         && metadata.next().is_none_or(valid_suffix)
 }
 
+pub(crate) fn source_revision() -> &'static str {
+    compiled_stamp().map_or("unknown", |stamp| stamp.source_sha)
+}
+
 fn compiled_stamp() -> Option<BuildInfo> {
     BuildInfo::from_stamp(option_env!("CHRONO_BUILD"), option_env!("CHRONO_BUILD_SHA"))
 }

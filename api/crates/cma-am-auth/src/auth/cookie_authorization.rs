@@ -157,6 +157,7 @@ async fn verify(
     }
     let Some(tokens) = state.usable_tokens(SystemTime::now()) else {
         return Ok(Some(RequestAuth {
+            effective_config_read: None,
             binding: None,
             credential_source: layer2_core::resource_access::CredentialSource::Retained,
             subject: state.subject.clone(),
@@ -255,6 +256,9 @@ async fn verify(
         evidence: verified.clone(),
     });
     Ok(Some(RequestAuth {
+        effective_config_read: (!super::agent_keys::is_agent_key(tokens.access_token.expose()))
+            .then(|| super::settings_read::proof(&verified))
+            .flatten(),
         binding: None,
         credential_source: layer2_core::resource_access::CredentialSource::Retained,
         subject: verified.subject.clone(),

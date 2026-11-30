@@ -40,13 +40,15 @@ struct RefusalState {
 pub(super) fn router(stores: Arc<MongoAccountStores>, desktop_origins: Vec<String>) -> Router {
     let mut router = Router::new();
     for (path, operations) in layer1_public::rest::openapi::document().paths.paths {
-        if matches!(
-            path.as_str(),
-            "/api/v1/admin/settings"
-                | "/api/v1/admin/settings/reset"
-                | "/api/v1/conformance"
-                | "/auth/signup-options"
-        ) {
+        if path == layer1_public::rest::admin::effective_config::PATH
+            || matches!(
+                path.as_str(),
+                "/api/v1/admin/settings"
+                    | "/api/v1/admin/settings/reset"
+                    | "/api/v1/conformance"
+                    | "/auth/signup-options"
+            )
+        {
             continue;
         }
         let mut methods = MethodRouter::new();

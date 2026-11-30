@@ -1,4 +1,5 @@
 //! Explicit read-only entry point. No server loop or executing collector is enabled.
+use crate::config::effective::operator;
 use layer3_adapter::runtime_ledger_collection::{CollectionRequest, MAX_COLLECTION_REQUEST_BYTES};
 use sha2::{Digest, Sha256};
 use std::{
@@ -32,9 +33,9 @@ pub(crate) async fn command(request: &Path, destination: &Path) -> Result<()> {
         .mode(0o600)
         .open(destination)
         .map_err(|_| UNAVAILABLE)?;
-    let uri = std::env::var("CHRONO_MONGODB_URI").map_err(|_| UNAVAILABLE)?;
-    let name = std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| UNAVAILABLE)?;
-    let mode = std::env::var("CHRONO_MONGODB_AUTHORITY_MODE").ok();
+    let uri = operator::read(&operator::CHRONO_MONGODB_URI).map_err(|_| UNAVAILABLE)?;
+    let name = operator::read(&operator::CHRONO_MONGODB_DATABASE).map_err(|_| UNAVAILABLE)?;
+    let mode = operator::read(&operator::CHRONO_MONGODB_AUTHORITY_MODE).ok();
     let authority = cma_service_auth::mongodb_authority::MongoAuthorityMode::parse(mode.as_deref())
         .map_err(|_| UNAVAILABLE)?;
     let observation = tokio::time::timeout(Duration::from_secs(10), async {

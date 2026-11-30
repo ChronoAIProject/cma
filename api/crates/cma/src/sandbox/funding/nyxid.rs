@@ -21,22 +21,22 @@ impl NyxIdFundingProvider {
             .map_err(|_| "cannot construct funding HTTP client".to_string())?;
         let tokens: Arc<dyn ProducerTokenProvider> = match &config.client_credentials {
             Some((id, secret)) => {
-                let read = |key| {
-                    std::env::var(key)
-                        .ok()
-                        .filter(|value| !value.trim().is_empty())
-                        .ok_or_else(|| {
-                            "producer client credentials reference is unavailable".to_string()
-                        })
-                };
+                let (id, secret) = ProducerScope::Funding.read_client(
+                    id,
+                    secret,
+                    "producer client credentials reference is unavailable",
+                )?;
                 ClientCredentialsProvider::new(
                     &config.base_url,
-                    read(id)?,
-                    read(secret)?,
+                    id,
+                    secret,
                     ProducerScope::Funding,
                 )?
             }
-            None => Arc::new(StaticTokenProvider(config.credential_ref.clone())),
+            None => Arc::new(StaticTokenProvider::new(
+                config.credential_ref.clone(),
+                ProducerScope::Funding,
+            )),
         };
         Ok(Arc::new(Self {
             config,

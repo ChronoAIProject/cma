@@ -1,5 +1,6 @@
 //! Explicit named-query index operations; never composed into API startup.
 use super::{ledger, Result, IO};
+use crate::config::effective::operator;
 use mongodb::{options::ClientOptions, Client, Database};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -51,12 +52,12 @@ async fn open_database() -> Result<(
     Database,
     cma_service_auth::mongodb_authority::MongoAuthorityMode,
 )> {
-    let name = std::env::var("CHRONO_MONGODB_DATABASE").map_err(|_| "database is required")?;
+    let name =
+        operator::read(&operator::CHRONO_MONGODB_DATABASE).map_err(|_| "database is required")?;
     validate_database(&name)?;
-    let uri = std::env::var("CHRONO_MONGODB_URI").map_err(|_| "database URI is required")?;
-    let mode = cma_service_auth::mongodb_authority::MongoAuthorityMode::from_env(
-        "CHRONO_MONGODB_AUTHORITY_MODE",
-    )?;
+    let uri =
+        operator::read(&operator::CHRONO_MONGODB_URI).map_err(|_| "database URI is required")?;
+    let mode = operator::mongo_authority()?;
     let mut options = ClientOptions::parse(uri)
         .await
         .map_err(|_| "database configuration")?;

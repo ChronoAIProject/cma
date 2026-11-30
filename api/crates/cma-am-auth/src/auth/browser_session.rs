@@ -49,6 +49,7 @@ impl AuthState {
                 return Ok(None);
             }
             return Ok(Some(RequestAuth {
+                effective_config_read: None,
                 binding: None,
                 credential_source: layer2_core::resource_access::CredentialSource::Retained,
                 subject: login.subject,

@@ -1,4 +1,5 @@
 use super::{digest, observe, Identity, Limits, Result, MAX_OUTPUT};
+use crate::config::effective::operator;
 use crate::store::ledger_census::files;
 use mongodb::{options::ClientOptions, Client};
 use serde_json::json;
@@ -21,15 +22,15 @@ pub(crate) async fn command(arguments: &[String]) -> Result<String> {
     let output = Path::new(output);
     require_destination(output)?;
     let identity = Identity {
-        source_revision_claim: std::env::var("CHRONO_HOME_BACKUP_EXPORT_SOURCE_SHA")
+        source_revision_claim: operator::read(&operator::CHRONO_HOME_BACKUP_EXPORT_SOURCE_SHA)
             .map_err(|_| "catalog_export_identity_required")?,
         executable_sha256: executable_digest()?,
     };
     identity.validate()?;
     tokio::time::timeout(Duration::from_secs(75), async {
-        let uri = std::env::var("CHRONO_MONGODB_URI")
+        let uri = operator::read(&operator::CHRONO_MONGODB_URI)
             .map_err(|_| "catalog_export_configuration_required")?;
-        let name = std::env::var("CHRONO_MONGODB_DATABASE")
+        let name = operator::read(&operator::CHRONO_MONGODB_DATABASE)
             .map_err(|_| "catalog_export_configuration_required")?;
         let mut options = ClientOptions::parse(uri)
             .await
