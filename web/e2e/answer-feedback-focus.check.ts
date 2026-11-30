@@ -6,7 +6,7 @@ for (const width of [390, 1600]) {
     test(`LOCAL reconciles helpful votes across sessions at ${width}px in ${theme}`, async ({
       browser,
       baseURL,
-    }) => {
+    }, info) => {
       const boundary = new LocalStartup();
       const answer = 'The final answer is ready.';
       boundary.events = [
@@ -18,6 +18,10 @@ for (const width of [390, 1600]) {
       let holdSecondRead = false;
       let secondReads = 0;
       let releaseStaleRead: (() => void) | undefined;
+      let releaseFreshRead: (() => void) | undefined;
+      let holdFreshRead = false;
+      let failSecondRead = false;
+      let releaseWrite: (() => void) | undefined;
       const writes: { session: string; vote: 'up' | null }[] = [];
       const contexts = await Promise.all(
         ['first', 'second'].map(() =>
@@ -47,19 +51,31 @@ for (const width of [390, 1600]) {
                   await new Promise<void>((resolve) => {
                     releaseStaleRead = resolve;
                   });
+                } else if (holdFreshRead) {
+                  holdFreshRead = false;
+                  await new Promise<void>((resolve) => {
+                    releaseFreshRead = resolve;
+                  });
+                } else if (failSecondRead) {
+                  failSecondRead = false;
+                  return route.fulfill({ status: 503 });
                 }
               }
               await route.fulfill({ json: { items, next: null } });
             });
-            await page.route('**/api/v1/agents/agt_contract/messages/*/feedback', (route) => {
+            await page.route('**/api/v1/agents/agt_contract/messages/*/feedback', async (route) => {
               const request = route.request();
               expect(request.method()).toBe('PUT');
               expect(decodeURIComponent(new URL(request.url()).pathname)).toMatch(
                 /\/messages\/event:2\/feedback$/,
               );
-              vote = (request.postDataJSON() as { vote: typeof vote }).vote;
-              writes.push({ session, vote });
-              return route.fulfill({ json: { message_id: 'event:2', vote } });
+              const requested = (request.postDataJSON() as { vote: typeof vote }).vote;
+              writes.push({ session, vote: requested });
+              await new Promise<void>((resolve) => {
+                releaseWrite = resolve;
+              });
+              vote = requested;
+              return route.fulfill({ json: { message_id: 'event:2', vote: requested } });
             });
             await page.goto('/agents/agt_contract');
             await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
@@ -71,6 +87,7 @@ for (const width of [390, 1600]) {
             await expect(helpful).toHaveAttribute('aria-pressed', 'false');
             return {
               helpful,
+              page,
               // Drive the focus event explicitly since headless targets may all remain visible.
               focus: () => page.evaluate(() => window.dispatchEvent(new Event('focus'))),
               returnToForeground: () =>
@@ -87,16 +104,44 @@ for (const width of [390, 1600]) {
         await expect.poll(() => releaseStaleRead !== undefined).toBe(true);
         await expect(second!.helpful).toBeDisabled();
         await first!.helpful.click();
+        await expect.poll(() => writes.length).toBe(1);
+        await expect(first!.helpful).toBeDisabled();
+        await expect(first!.helpful).toHaveAttribute('aria-pressed', 'false');
+        expect(vote).toBeNull();
+        releaseWrite!();
         await expect(first!.helpful).toHaveAttribute('aria-pressed', 'true');
         await second!.returnToForeground();
         expect(secondReads).toBe(initialReads + 1);
+        holdFreshRead = true;
         releaseStaleRead!();
+        await expect.poll(() => releaseFreshRead !== undefined).toBe(true);
+        await expect(second!.helpful).toBeDisabled();
+        await expect(second!.helpful).toHaveAttribute('aria-pressed', 'false');
+        releaseFreshRead!();
         await expect(second!.helpful).toHaveAttribute('aria-pressed', 'true');
         expect(secondReads).toBe(initialReads + 2);
+
+        failSecondRead = true;
+        await second!.returnToForeground();
+        const retry = second!.page.getByRole('button', { name: 'Retry feedback' });
+        await expect(retry).toBeVisible();
+        await expect(second!.helpful).toBeDisabled();
+        await expect(second!.helpful).toHaveAttribute('aria-pressed', 'true');
+        await retry.click();
+        await expect(second!.helpful).toBeEnabled();
+        await expect(second!.helpful).toHaveAttribute('aria-pressed', 'true');
+        await second!.page.screenshot({ path: info.outputPath('saved-helpful.png') });
+
         await second!.helpful.click();
+        await expect.poll(() => writes.length).toBe(2);
+        await expect(second!.helpful).toBeDisabled();
+        await expect(second!.helpful).toHaveAttribute('aria-pressed', 'true');
+        expect(vote).toBe('up');
+        releaseWrite!();
         await expect(second!.helpful).toHaveAttribute('aria-pressed', 'false');
-        await first!.focus();
+        await first!.returnToForeground();
         await expect(first!.helpful).toHaveAttribute('aria-pressed', 'false');
+        await first!.page.screenshot({ path: info.outputPath('cleared-helpful.png') });
         expect(writes).toEqual([
           { session: 'first', vote: 'up' },
           { session: 'second', vote: null },
@@ -106,6 +151,8 @@ for (const width of [390, 1600]) {
         expect(boundary.errors).toEqual([]);
       } finally {
         releaseStaleRead?.();
+        releaseFreshRead?.();
+        releaseWrite?.();
         await Promise.all(contexts.map((context) => context.close()));
       }
     });

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ApiError } from '@cma/client';
 import { useCmaClient } from '../api/context';
 import type { MessageVote } from '../api/client';
 import { pendingFeedback, retainFeedback } from './feedbackRecovery';
@@ -116,13 +117,21 @@ export function useMessageFeedback(
           })
           .catch((cause: unknown) => {
             if (request.signal.aborted || active.current !== scope || refreshQueued) return;
-            setState({
+            const retryable =
+              cause instanceof ApiError ? cause.isRetryable : cause instanceof TypeError;
+            setState((previous) => ({
               scope,
               ready: false,
-              rows: {},
+              // A transient read error does not replace the last confirmed vote.
+              rows:
+                retryable && previous.scope === scope
+                  ? Object.fromEntries(
+                      Object.entries(previous.rows).map(([id, { vote }]) => [id, { vote }]),
+                    )
+                  : {},
               error:
                 cause instanceof Error ? cause.message : 'Message feedback could not be loaded.',
-            });
+            }));
           })
           .finally(() => {
             reading = undefined;

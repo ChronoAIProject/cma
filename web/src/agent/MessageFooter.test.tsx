@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { ApiError } from '@cma/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
 import { agentClient } from '../test/agent';
@@ -263,7 +264,7 @@ it('requires a successful refresh before another vote after a foreground read fa
   const read = vi
     .fn()
     .mockResolvedValueOnce([{ message_id: 'event:12', vote: 'up' }])
-    .mockRejectedValueOnce(new Error('Could not refresh votes'))
+    .mockRejectedValueOnce(new ApiError(503, 'Could not refresh votes'))
     .mockResolvedValue([]);
   const set = vi.fn();
   render(wrapped(agentClient({ readMessageFeedback: read, setMessageFeedback: set })));
@@ -274,10 +275,27 @@ it('requires a successful refresh before another vote after a foreground read fa
   fireEvent(window, new Event('focus'));
   expect(await first.findByText('Could not refresh votes')).toBeVisible();
   expect(helpful).toBeDisabled();
+  expect(helpful).toHaveAttribute('aria-pressed', 'true');
   await userEvent.click(helpful);
   expect(set).not.toHaveBeenCalled();
   await userEvent.click(first.getByRole('button', { name: 'Retry feedback' }));
   expect(helpful).toBeEnabled();
+  expect(helpful).toHaveAttribute('aria-pressed', 'false');
+});
+
+it.each([401, 403, 404])('clears the previous vote after a %i refresh response', async (status) => {
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce([{ message_id: 'event:12', vote: 'up' }])
+    .mockRejectedValueOnce(new ApiError(status, 'Could not refresh votes'));
+  render(wrapped(agentClient({ readMessageFeedback: read, setMessageFeedback: vi.fn() })));
+  const first = within(screen.getByRole('article', { name: 'event:12' }));
+  const helpful = first.getByRole('button', { name: 'Helpful' });
+  await waitFor(() => expect(helpful).toHaveAttribute('aria-pressed', 'true'));
+
+  fireEvent(window, new Event('focus'));
+  expect(await first.findByText('Could not refresh votes')).toBeVisible();
+  expect(helpful).toBeDisabled();
   expect(helpful).toHaveAttribute('aria-pressed', 'false');
 });
 
