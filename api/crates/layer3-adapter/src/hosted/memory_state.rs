@@ -250,3 +250,56 @@ pub(super) fn runtime_identity(
         boot_id: runtime.boot_id.clone(),
     })
 }
+
+#[cfg(test)]
+mod attachment_tests {
+    use super::super::lifecycle_tests;
+    use crate::{AdapterError, SandboxAdapter};
+    use tokio::sync::mpsc;
+
+    #[tokio::test]
+    async fn v4_hosted_reconnect_requires_the_recorded_worktree() {
+        let (adapter, backend, handle, receiver) = lifecycle_tests::fixture().await;
+        adapter
+            .bootstrap_runtime(
+                &handle,
+                &lifecycle_tests::bootstrap_request(&receiver, "fixture-attach"),
+            )
+            .await
+            .unwrap();
+        let (opened, _) = lifecycle_tests::open(&adapter, &handle, &receiver, "first").await;
+        let (sibling, _) = lifecycle_tests::open(&adapter, &handle, &receiver, "sibling").await;
+        let (updates, _receiver) = mpsc::channel(1);
+        let conversation_id = opened.conversation_id.0.as_ref();
+        let attach = |working_directory| {
+            crate::AgentOpenRequest::new(
+                "fixture-attach-first",
+                crate::RuntimeOptions {
+                    working_directory,
+                    home_directory: opened.home.clone(),
+                    slot: opened.agent_id.clone(),
+                    ..Default::default()
+                },
+                Some(conversation_id.to_owned()),
+            )
+        };
+        assert!(matches!(
+            adapter
+                .reconnect_agent(
+                    &handle,
+                    2,
+                    &attach(sibling.cwd),
+                    conversation_id,
+                    updates.clone()
+                )
+                .await,
+            Err(AdapterError::Rejected(_))
+        ));
+        let channel = adapter
+            .reconnect_agent(&handle, 2, &attach(opened.cwd), conversation_id, updates)
+            .await
+            .unwrap();
+        assert_eq!(channel.conversation_id.as_deref(), Some(conversation_id));
+        assert_eq!(backend.snapshot(&handle).await.unwrap().agents.len(), 2);
+    }
+}
