@@ -151,6 +151,15 @@ async fn paused_binding_delete_removes_retained_runtime_without_reopening_agent(
         assert_eq!(agent.status, AgentStatus::Paused);
         assert!(paused.runtime.is_none());
         assert!(paused.lifecycle.suspended_runtime.is_some());
+        let original_home = active.lifecycle.home.as_ref().expect("active native home");
+        let retained_home = paused
+            .lifecycle
+            .home
+            .as_ref()
+            .expect("retained native home");
+        assert_eq!(retained_home.request, original_home.request);
+        assert_eq!(retained_home.receipt, original_home.receipt);
+        assert!(!retained_home.released);
         let requests_before = f.harness.backend.requests().await.len();
         // Reproduce an already pending BindingRetired stop admitted by the older release.
         f.harness
@@ -220,10 +229,15 @@ async fn paused_binding_delete_removes_retained_runtime_without_reopening_agent(
         let terminal = bindings.read(&caller, "paused-binding").await.unwrap();
         assert_eq!(terminal.state, BindingState::Retired);
         assert_eq!(terminal.work, BindingWork::Idle);
-        assert_eq!(
-            f.harness.stored(&created.id).await.status,
-            SandboxStatus::Retired
-        );
+        let retired = f.harness.stored(&created.id).await;
+        assert_eq!(retired.status, SandboxStatus::Retired);
+        let released_home = retired
+            .lifecycle
+            .home
+            .as_ref()
+            .expect("retired home history");
+        assert_eq!(released_home.request, retained_home.request);
+        assert!(released_home.released);
         let deleted = f.harness.store.get_agent(&agent.id).await.unwrap().unwrap();
         assert_eq!(deleted.status, AgentStatus::Deleted);
         assert_eq!(deleted.stop_reason, Some(AgentStopReason::BindingRetired));

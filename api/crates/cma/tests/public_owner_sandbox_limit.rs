@@ -200,6 +200,7 @@ async fn configured_two_refuses_third_without_changing_accepted_sandboxes() {
     assert_eq!(defaults.max_sandboxes_per_visitor, 1);
     fixture.settings.set_owner_limit(2);
     let service = fixture.service();
+    let other = owner("synthetic-other-owner");
     let owner = owner("synthetic-owner");
     let first = service.create(&owner, fixture.request()).await.unwrap();
     let second = service.create(&owner, fixture.request()).await.unwrap();
@@ -218,11 +219,25 @@ async fn configured_two_refuses_third_without_changing_accepted_sandboxes() {
         before
     );
     assert_eq!(fixture.uses().await, 2);
+    assert!(service
+        .list_own(&other, &PageRequest::default())
+        .await
+        .unwrap()
+        .items
+        .is_empty());
     for sandbox in [first, second] {
         assert_eq!(sandbox.status, SandboxStatus::Provisioning);
         assert_eq!(sandbox.work.step, SandboxWorkStep::ProvisionRuntime);
         assert!(sandbox.runtime.is_none());
         assert_eq!(service.read(&owner, &sandbox.id).await.unwrap(), sandbox);
+        assert_eq!(
+            service.read(&other, &sandbox.id).await,
+            Err(SandboxServiceError::NotFound)
+        );
+        assert_eq!(
+            service.events(&other, &sandbox.id, 0, 10).await,
+            Err(SandboxServiceError::NotFound)
+        );
         assert_eq!(
             service
                 .events(&owner, &sandbox.id, 0, 10)
