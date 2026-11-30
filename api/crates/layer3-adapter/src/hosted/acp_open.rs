@@ -385,7 +385,7 @@ impl Bridge {
                     ingress.as_ref(),
                     "shared pending calls",
                 )?,
-                request_namespace: uuid::Uuid::new_v4().to_string(),
+                request_namespace: super::super::startup_timing::attachment_id(),
                 next_id: AtomicI64::new(1),
                 recovery: Mutex::new(
                     recovery::PromptRecovery::new(recovered_prompt, ingress.as_ref())?,

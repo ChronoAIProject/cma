@@ -1,4 +1,86 @@
 use super::*;
+use crate::hosted::{HostedControlTransport, HostedMutation, HostedMutationReceipt};
+
+#[tokio::test]
+async fn v4_native_and_exec_routes_keep_identity_and_typed_conflict() {
+    use super::super::super::open::{attachment_settings, open_fixture, serve_retained_open};
+    for mode in [
+        NativeRuntimeTransport::KubernetesPortforward,
+        NativeRuntimeTransport::KubernetesExec,
+    ] {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let fixture = Fixture::start(Mode::Forward(listener.local_addr().unwrap()), mode).await;
+            let token = fixture.endpoint().await.control_token().unwrap().to_owned();
+            let (request, receipt) = open_fixture();
+            let expected = request.clone();
+            let retained = receipt.receipt.clone();
+            let server = tokio::spawn(async move {
+                let retained =
+                    runtime_fixture::serve_open_replay(&listener, &token, expected, retained).await;
+                serve_retained_open(listener, &token, &retained).await;
+            });
+            let handle = handle();
+            let transport = fixture.transport.as_ref();
+            transport
+                .bind_runtime(&handle, "logical-sandbox")
+                .await
+                .unwrap();
+            let original = HostedMutation::OpenComplete(request.clone());
+            let replay = HostedMutation::OpenComplete(FencedRequest {
+                authority_fence: 8,
+                ..request
+            });
+            assert!(matches!(
+                transport.exchange_mutation(&handle, &original).await,
+                Err(AdapterError::Unavailable(_))
+            ));
+            assert_eq!(
+                transport.exchange_mutation(&handle, &original).await,
+                Err(AdapterError::StaleFence { current_fence: 8 })
+            );
+            for _ in 0..2 {
+                assert!(matches!(
+                    transport.exchange_mutation(&handle, &replay).await,
+                    Err(AdapterError::Rejected(_))
+                ));
+            }
+            assert_eq!(
+                transport.exchange_mutation(&handle, &replay).await.unwrap(),
+                HostedMutationReceipt::OpenComplete(FencedReceipt::new(8, receipt.receipt.clone()))
+            );
+            let (updates, mut received) = tokio::sync::mpsc::channel(8);
+            let attached = transport
+                .attach_agent(
+                    &handle,
+                    &receipt.receipt.resources.agent_id,
+                    8,
+                    receipt.receipt.conversation_id.0.as_ref(),
+                    &receipt.receipt.resources.worktree_path,
+                    attachment_settings(),
+                    updates,
+                )
+                .await
+                .unwrap();
+            assert_eq!(attached.conversation_id.as_deref(), Some("conversation-1"));
+            for cursor in 1..=3 {
+                let crate::ConversationUpdate::RuntimeOutput { receipt, update } =
+                    received.recv().await.unwrap()
+                else {
+                    panic!("expected retained output");
+                };
+                assert_eq!(receipt.source.cursor, cursor);
+                assert_eq!(update.is_some(), cursor == 3);
+                receipt.acknowledge().await.unwrap();
+            }
+            server.await.unwrap();
+            transport.retire(&handle).await.unwrap();
+            fixture.drained().await;
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{mode:?} open replay timed out"));
+    }
+}
 
 #[tokio::test]
 async fn native_api_stream_carries_authenticated_control_history_and_websocket() {
@@ -131,20 +213,23 @@ async fn native_api_stream_never_retries_a_control_request_after_lost_response()
         NativeRuntimeTransport::KubernetesExec,
     ] {
         let fixture = Fixture::start(Mode::LostResponse, transport_mode).await;
-        let endpoint = fixture.endpoint().await;
-        let mutation = RequestFrame::Install(crate::InstallRequest::new(
-            "install-once",
-            vec!["echo side-effect".into()],
-        ));
+        let (request, _) = super::super::super::open::open_fixture();
+        fixture
+            .transport
+            .bind_runtime(&handle(), "logical-sandbox")
+            .await
+            .unwrap();
+        let operation = request.request.rt_op_id.clone();
+        let mutation = HostedMutation::OpenComplete(request);
         assert!(fixture
             .transport
-            .control(&endpoint, &mutation)
+            .exchange_mutation(&handle(), &mutation)
             .await
             .is_err());
         fixture.drained().await;
         assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
         assert_eq!(fixture.state.requests.lock().unwrap().len(), 1);
-        assert!(fixture.state.requests.lock().unwrap()[0].contains("install-once"));
+        assert!(fixture.state.requests.lock().unwrap()[0].contains(&operation));
     }
 }
 

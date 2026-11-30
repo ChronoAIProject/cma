@@ -44,6 +44,7 @@ impl ProviderHostedControlTransport {
         let http = reqwest::Client::builder()
             .connect_timeout(CONNECT_DEADLINE)
             .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
             .build()
             .map_err(|error| {
                 AdapterError::Unavailable(format!(
@@ -86,26 +87,6 @@ impl ProviderHostedControlTransport {
             bounded_permission_state: false,
             bounded_update_relay: false,
         })
-    }
-
-    pub(super) fn require_supported_operation(&self, request: &RequestFrame) -> crate::Result<()> {
-        let native_writer_resume = matches!(self.client, RuntimeDiscovery::AgentSandbox(_))
-            && matches!(request, RequestFrame::ResumeCheckpointWriters(_));
-        if self.archive_factory.is_none()
-            && (native_writer_resume
-                || matches!(
-                    request,
-                    RequestFrame::Checkpoint(_)
-                        | RequestFrame::CheckpointForTeardown(_)
-                        | RequestFrame::BootstrapRestore(_)
-                        | RequestFrame::Restore(_)
-                ))
-        {
-            return Err(AdapterError::Unsupported(
-                "CMA archives are retired; Sandbox state belongs to its persistent volume".into(),
-            ));
-        }
-        Ok(())
     }
 
     pub(super) async fn endpoint(&self, handle: &RuntimeHandle) -> crate::Result<RuntimeEndpoint> {

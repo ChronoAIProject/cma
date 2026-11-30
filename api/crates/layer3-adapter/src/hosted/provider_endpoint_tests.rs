@@ -21,9 +21,17 @@ fn proxy_prefix_and_configured_schemes_are_preserved() {
         "runtime.example:9443/proxy/9090",
     )
     .unwrap();
+    let purge = crate::hosted::HostedMutation::PurgeSlot(crate::wire::FencedRequest::new(
+        3,
+        crate::wire::v4::PurgeAgentSlotPayload {
+            rt_op_id: "a".repeat(64),
+            slot: crate::AgentSlot::new("agent-1"),
+            worktree: None,
+        },
+    ));
     assert_eq!(
-        secure.checkpoint("home-a.cma").unwrap().as_str(),
-        "https://runtime.example:9443/proxy/9090/runtime/checkpoints/home-a.cma"
+        secure.v4_mutation(&purge).unwrap().as_str(),
+        "https://runtime.example:9443/proxy/9090/runtime/agents/agent-1/purge"
     );
     assert_eq!(secure.conversation("agent").unwrap().scheme(), "wss");
     assert_eq!(
@@ -37,6 +45,22 @@ fn proxy_prefix_and_configured_schemes_are_preserved() {
             .as_str(),
         "wss://runtime.example:9443/proxy/9090/runtime/agents/agent/conversation?capacityRecoveryChallenge=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     );
+}
+
+#[test]
+fn purge_path_refuses_slots_that_cannot_match_the_supervisor_payload() {
+    let endpoint = RuntimeEndpoint::parse("https://provider.example", "runtime.example").unwrap();
+    for slot in ["", ".", "..", ".hidden", "agent/a", "agent%2Fa"] {
+        let purge = crate::hosted::HostedMutation::PurgeSlot(crate::wire::FencedRequest::new(
+            3,
+            crate::wire::v4::PurgeAgentSlotPayload {
+                rt_op_id: "a".repeat(64),
+                slot: crate::AgentSlot::new(slot),
+                worktree: None,
+            },
+        ));
+        assert!(endpoint.v4_mutation(&purge).is_err(), "{slot}");
+    }
 }
 
 #[test]

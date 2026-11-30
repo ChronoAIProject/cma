@@ -24,7 +24,6 @@ mod capacity_recovery;
 pub use capacity_recovery::CapacityRecoveryNativeTransport;
 mod channel_tools;
 mod checkpoint_store;
-mod checkpoint_transport;
 mod context_goal;
 mod control_correlation;
 mod credit_error_json;
@@ -82,7 +81,7 @@ pub use deployment::{
     HostedDeployment, MODEL_PROXY_BASE_URL, NYXID_PROXY_BASE_URL, PLACEHOLDER_CREDENTIAL,
 };
 pub(crate) use deployment_request::JOURNAL_RECOVERY;
-pub use hosted_control_transport::HostedControlTransport;
+pub use hosted_control_transport::{HostedControlTransport, HostedMutation, HostedMutationReceipt};
 pub use managed_context::HostedContextRefresh;
 pub use memory::{InMemoryHostedBackend, InMemoryRuntimeSnapshot};
 pub(crate) use nonexecuting::IdleBootstrapProof;

@@ -102,9 +102,6 @@ pub(super) fn failure_error(failure: WireFailure) -> AdapterError {
 // Do not normalize, trim or search details, or mask other corruption as a hold.
 pub(super) fn ledger_hold(failure: &WireFailure) -> bool {
     match failure.code.as_str() {
-        "mutation_ledger_capacity" => {
-            failure.detail == "runtime mutation ledger capacity is exhausted"
-        }
         "mutation_ledger_storage_hold" => {
             failure.detail == "runtime mutation ledger storage requires verification"
         }

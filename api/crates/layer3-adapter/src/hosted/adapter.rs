@@ -1,17 +1,15 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, Mutex};
 
-use super::reply::{failure_error, operation_name, response_operation, valid_sha256};
+use super::reply::{failure_error, operation_name, response_operation};
 use super::{HostedAgentRuntime, HostedBackend, HostedDeployment};
 use crate::wire::{RequestFrame, ResponseFrame};
 use crate::{
-    AdapterCapabilities, AdapterError, AgentHomeRequest, AgentOpenRequest, AgentSlot,
-    ConversationChannel, ConversationUpdate, DesktopConnectionHandle, ResourceReading,
-    RuntimeAdoptionRequest, RuntimeHandle, RuntimeObservation, RuntimeProvisionRequest,
-    SandboxAdapter, SandboxSpec,
+    AdapterCapabilities, AdapterError, AgentOpenRequest, AgentSlot, ConversationChannel,
+    ConversationUpdate, DesktopConnectionHandle, ResourceReading, RuntimeAdoptionRequest,
+    RuntimeHandle, RuntimeObservation, RuntimeProvisionRequest, SandboxAdapter, SandboxSpec,
 };
 
 #[path = "adapter_agent.rs"]
