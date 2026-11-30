@@ -404,7 +404,7 @@ impl SandboxAdapter for CodexAdapter {
     }
 }
 
-pub(super) async fn checked_prepared_adoption(
+async fn checked_prepared_adoption(
     request: &v4::PrepareAgentResourcesRequest,
     effect: impl std::future::Future<Output = Result<v4::PrepareAgentResourcesResponse>>,
 ) -> Result<v4::PrepareAgentResourcesResponse> {
