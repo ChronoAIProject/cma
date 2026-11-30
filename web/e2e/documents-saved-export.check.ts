@@ -29,7 +29,15 @@ async function openFixture(page: Page, fixture: LocalDocuments, baseURL: string)
   );
 }
 
+function exportStatus(page: Page) {
+  return page.getByRole('status', { name: 'Saved document export', exact: true });
+}
+
 async function activatePendingExport(page: Page) {
+  const status = exportStatus(page);
+  await expect(status).toBeEmpty();
+  await expect(status).toHaveAttribute('aria-live', 'polite');
+  await expect(status).toHaveAttribute('aria-atomic', 'true');
   let release!: () => void;
   const pendingSource = new Promise<void>((resolve) => {
     release = resolve;
@@ -51,6 +59,8 @@ async function activatePendingExport(page: Page) {
     const exporting = page.getByRole('button', { name: 'Exporting saved JSON…' });
     await expect(exporting).toBeFocused({ timeout: 2000 });
     await expect(exporting).toBeDisabled();
+    await expect(status).toHaveText('Preparing saved document download.');
+    await expect(page.getByRole('status').filter({ hasText: 'Unsaved changes' })).toHaveCount(1);
     await page.keyboard.press('Enter');
     await page.keyboard.press('Space');
     await expect(exporting).toBeFocused();
@@ -65,6 +75,7 @@ if (!enabled) {
     await openFixture(page, fixture, baseURL!);
     await expect(page.getByRole('button', { name: /^Export saved/ })).toHaveCount(0);
     await expect(page.getByText(notice)).toHaveCount(0);
+    await expect(exportStatus(page)).toHaveCount(0);
     expect(fixture.reads.filter(({ path }) => path === documentPath)).toHaveLength(1);
     expect(fixture.writes).toEqual([]);
   });
@@ -93,6 +104,7 @@ if (!enabled) {
         const pending = page.waitForEvent('download');
         await activatePendingExport(page);
         const download = await pending;
+        await expect(exportStatus(page)).toHaveText('Saved document download started.');
         await expect(button).toBeFocused();
         expect(await download.failure()).toBeNull();
         expect(download.suggestedFilename()).toBe('document-Product-brief-r2.json');
@@ -114,6 +126,10 @@ if (!enabled) {
           { path: documentPath, query: '', token: undefined },
           { path: `${documentPath}/source`, query: '?revision=2', token: undefined },
         ]);
+        await expect(exportStatus(page)).toBeEmpty();
+        await expect(page.getByRole('status').filter({ hasText: 'Unsaved changes' })).toHaveCount(
+          1,
+        );
         await expect(title).toHaveValue('Local unsaved title');
         expect(fixture.writes).toEqual([]);
         expect(fixture.boundary.errors).toEqual([]);
@@ -157,9 +173,11 @@ if (!enabled) {
         );
         await button.click();
       } else {
+        await page.getByRole('textbox', { name: 'Document title' }).fill('Local unsaved title');
         fixture.markdown = markdown.replace('Saved', 'Other');
         await activatePendingExport(page);
       }
+      await expect(exportStatus(page)).toHaveText('Saved document export failed.');
       if (cause === 'access loss') {
         await expect(page.getByRole('alert')).toContainText('This document is no longer available');
         await expect(button).toHaveCount(0);
@@ -176,6 +194,8 @@ if (!enabled) {
           { path: `${documentPath}/source`, query: '?revision=2', token: undefined },
         ]);
       }
+      await expect(exportStatus(page)).toBeEmpty();
+      await expect(page.getByRole('alert')).toBeVisible();
       expect(downloads).toEqual([]);
       expect(fixture.writes).toEqual([]);
     });
