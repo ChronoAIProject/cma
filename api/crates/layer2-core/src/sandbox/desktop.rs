@@ -200,10 +200,12 @@ impl DesktopService {
         }
         let handle = layer3_adapter::RuntimeHandle::new(runtime.runtime_id.clone());
         let Some(receiver) = self.adapter.desktop_ownership(&handle) else {
-            return Ok(());
+            return Err(DesktopError::RuntimeUnavailable);
         };
         tokio::time::timeout(Duration::from_secs(3), async {
-            let readiness = receiver.check_readiness(&handle, &sandbox_id.0).await;
+            let readiness = receiver
+                .check_readiness(&handle, &sandbox_id.0, runtime.boot_id.as_deref())
+                .await;
             if !matches!(self.authorize(caller, id).await, Ok((id, binding))
                 if id == sandbox_id && binding == runtime)
             {

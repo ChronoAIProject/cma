@@ -100,6 +100,7 @@ async fn liveness() -> &'static str {
 struct Readiness {
     status: &'static str,
     phase: &'static str,
+    boot_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     desktop: Option<&'static str>,
 }
@@ -115,6 +116,7 @@ async fn readiness(State(supervisor): State<Arc<Supervisor>>) -> Json<Readiness>
     Json(Readiness {
         status: "ready",
         phase,
+        boot_id: supervisor.boot_id().to_owned(),
         desktop: supervisor
             .desktop_state()
             .map(crate::desktop_process::DesktopState::as_str),

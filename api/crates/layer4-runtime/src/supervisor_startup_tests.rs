@@ -269,6 +269,7 @@ async fn serves_readyz_and_runtime_status_immediately_while_desktop_starts() {
         panic!("expected RuntimeStatus while desktop is still starting");
     };
     assert_eq!(status.sandbox_id, supervisor.config.sandbox_id);
+    assert_eq!(readyz["boot_id"], status.boot_id);
 
     let challenge = DesktopChallengeRequest {
         sandbox_id: supervisor.config.sandbox_id.clone(),

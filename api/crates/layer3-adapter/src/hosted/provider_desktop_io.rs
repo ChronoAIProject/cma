@@ -46,6 +46,7 @@ impl Captured {
     pub(super) async fn readiness(
         &self,
         transport: &ProviderHostedControlTransport,
+        expected_boot: Option<&str>,
     ) -> crate::Result<()> {
         let body = self
             .http(transport, self.endpoint.readiness()?, None)
@@ -58,7 +59,12 @@ impl Captured {
         {
             return Err(refused());
         }
-        // Receivers that predate the field retain the existing discovery contract.
+        if expected_boot.is_some_and(|boot| {
+            readiness.get("boot_id").and_then(serde_json::Value::as_str) != Some(boot)
+        }) {
+            return Err(refused());
+        }
+        // An older receiver's omitted desktop field carries no readiness assertion.
         let Some(desktop) = readiness.get("desktop") else {
             return Ok(());
         };

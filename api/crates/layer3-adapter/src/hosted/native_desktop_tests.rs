@@ -229,7 +229,7 @@ async fn desktop_readiness_uses_the_exact_receiver_and_a_read_only_request() {
         .unwrap();
     let result = fixture
         .transport
-        .check_readiness(&handle, "wrong-sandbox")
+        .check_readiness(&handle, "wrong-sandbox", None)
         .await;
     assert!(matches!(result, Err(AdapterError::Unavailable(_))));
     assert!(fixture.state.requests.lock().unwrap().is_empty());
@@ -254,7 +254,7 @@ async fn desktop_readiness_uses_the_exact_receiver_and_a_read_only_request() {
         assert_eq!(
             fixture
                 .transport
-                .check_readiness(&handle, "logical-sandbox")
+                .check_readiness(&handle, "logical-sandbox", None)
                 .await,
             expected
         );
@@ -269,7 +269,7 @@ async fn desktop_readiness_uses_the_exact_receiver_and_a_read_only_request() {
         *fixture.state.desktop_readiness.lock().unwrap() = body;
         let result = fixture
             .transport
-            .check_readiness(&handle, "logical-sandbox")
+            .check_readiness(&handle, "logical-sandbox", None)
             .await;
         assert!(matches!(result, Err(AdapterError::Unavailable(_))));
     }
@@ -281,6 +281,45 @@ async fn desktop_readiness_uses_the_exact_receiver_and_a_read_only_request() {
             .all(|request| request.starts_with("GET /readyz ")));
     }
 
+    let boot = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    for body in [
+        r#"{"status":"ready","desktop":"ready","boot_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#,
+        r#"{"status":"ready","desktop":"failed","boot_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#,
+        r#"{"status":"ready","desktop":"starting"}"#,
+        r#"{"status":"ready"}"#,
+    ] {
+        *fixture.state.desktop_readiness.lock().unwrap() = body;
+        assert!(matches!(
+            fixture
+                .transport
+                .check_readiness(&handle, "logical-sandbox", Some(boot))
+                .await,
+            Err(AdapterError::Unavailable(_))
+        ));
+    }
+    for (body, expected) in [
+        (
+            r#"{"status":"ready","desktop":"ready","boot_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+            Ok(()),
+        ),
+        (
+            r#"{"status":"ready","desktop":"starting","boot_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+            Err(AdapterError::DesktopStarting),
+        ),
+        (
+            r#"{"status":"ready","boot_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+            Ok(()),
+        ),
+    ] {
+        *fixture.state.desktop_readiness.lock().unwrap() = body;
+        assert_eq!(
+            fixture
+                .transport
+                .check_readiness(&handle, "logical-sandbox", Some(boot))
+                .await,
+            expected
+        );
+    }
     fixture.state.fault.store(12, Ordering::SeqCst);
     assert!(matches!(
         fixture.transport.challenge(&handle).await,

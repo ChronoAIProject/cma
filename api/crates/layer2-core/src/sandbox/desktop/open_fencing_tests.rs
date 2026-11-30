@@ -165,8 +165,10 @@ impl DesktopOwnedRuntime for MockDesktopAdapter {
         &self,
         _: &RuntimeHandle,
         sandbox_id: &str,
+        expected_boot: Option<&str>,
     ) -> layer3_adapter::Result<()> {
         assert_eq!(sandbox_id, self.sandbox_id.0.as_str());
+        assert_eq!(expected_boot, None);
         if matches!(self.mode, OpenMode::DiscoveryStarting) {
             return Err(AdapterError::DesktopStarting);
         }
@@ -224,6 +226,14 @@ impl DesktopOwnedRuntime for MockDesktopAdapter {
     }
 }
 
+pub(super) fn fixture_adapter(sandbox_id: SandboxId) -> Arc<dyn layer3_adapter::SandboxAdapter> {
+    Arc::new(MockDesktopAdapter {
+        mode: OpenMode::ChallengeFailed(AdapterError::Unsupported("fixture challenge".into())),
+        sandbox_id,
+        revokes: Arc::default(),
+    })
+}
+
 async fn setup(
     sandbox_name: &str,
     mode: OpenMode,
@@ -278,6 +288,24 @@ async fn setup(
         caller,
         AgentId("agt_test".into()),
     )
+}
+
+#[tokio::test]
+async fn discovery_without_an_ownership_receiver_is_retryable() {
+    let (service, sessions, _, caller, id) = setup(
+        "sbx_desktop_no_receiver",
+        OpenMode::UnsupportedAfterInstall {
+            receiver: Arc::default(),
+            expose_port: false,
+        },
+        false,
+    )
+    .await;
+    assert!(matches!(
+        service.available(&caller, &id).await,
+        Err(DesktopError::RuntimeUnavailable)
+    ));
+    assert_eq!(sessions.acquires.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
