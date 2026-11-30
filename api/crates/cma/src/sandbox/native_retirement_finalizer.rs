@@ -5,8 +5,9 @@ use std::{
 };
 
 use layer2_core::sandbox::store::{
-    SandboxLifecycleExecutionStore, SandboxReconciliationStore, SandboxRuntimeLossOutcome,
-    SandboxRuntimeLossRequest, SandboxStore, SandboxStoreError, WorkAuthority,
+    AgentStore, SandboxLifecycleExecutionStore, SandboxReconciliationStore,
+    SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest, SandboxStore, SandboxStoreError,
+    WorkAuthority,
 };
 use layer2_core::sandbox::{Sandbox, SandboxInterruptionCause, SandboxStatus, SandboxWorkStep};
 use layer2_core::{rfc3339_at, seconds_from_rfc3339};
@@ -22,11 +23,12 @@ mod dispatch;
 mod receiver;
 
 trait RetirementStore:
-    SandboxStore + SandboxReconciliationStore + SandboxLifecycleExecutionStore
+    SandboxStore + SandboxReconciliationStore + SandboxLifecycleExecutionStore + AgentStore
 {
 }
-impl<S: SandboxStore + SandboxReconciliationStore + SandboxLifecycleExecutionStore> RetirementStore
-    for S
+impl<
+        S: SandboxStore + SandboxReconciliationStore + SandboxLifecycleExecutionStore + AgentStore,
+    > RetirementStore for S
 {
 }
 
@@ -59,7 +61,11 @@ impl NativeRetirementFinalizer {
         admit: bool,
     ) -> Self
     where
-        S: SandboxStore + SandboxReconciliationStore + SandboxLifecycleExecutionStore + 'static,
+        S: SandboxStore
+            + SandboxReconciliationStore
+            + SandboxLifecycleExecutionStore
+            + AgentStore
+            + 'static,
     {
         Self {
             store,

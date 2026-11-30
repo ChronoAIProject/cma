@@ -107,14 +107,22 @@ class GateTests(unittest.TestCase):
         self.assertEqual(entries["tool.rs"][0][:2], ["runtime", "env_read"])
 
     def test_reviewed_eg_fixture_binary_requires_a_test_only_source_graph(self):
-        fixture = "tests/support/media_probe.rs"
-        files = {
-            "Cargo.toml": f'[[bin]]\nname = "cmaeg-media-probe"\npath = "{fixture}"\n',
-            fixture: 'fn main() { std::env::vars_os().count(); }',
-        }
-        self.assertEqual(self.inventory(files, "cmaeg")[fixture][0][:2], ["test", "env_read"])
-        files["src/main.rs"] = '#[path = "../tests/support/media_probe.rs"] mod probe;'
-        self.assertEqual(self.inventory(files, "cmaeg")[fixture][0][:2], ["runtime", "env_read"])
+        manifest = (SOURCE_ROOT / "api/crates/cmaeg/Cargo.toml").read_text()
+        for fixture, source, kind in (
+            ("tests/support/media_probe.rs",
+             'fn main() { println!("{}", std::env::vars_os().count()); }', "macro_read"),
+            ("tests/admission_fixture/fixture.rs",
+             'fn main() { std::env::var_os("EG_DIAGNOSTIC_CONFIG"); }', "env_read"),
+        ):
+            with self.subTest(fixture=fixture):
+                files = {"Cargo.toml": manifest, fixture: source}
+                baseline = self.inventory(files, "cmaeg")
+                self.assertEqual(baseline[fixture][0][:2], ["test", kind])
+                files["src/main.rs"] = f'#[path = "../{fixture}"] mod probe;'
+                runtime = self.inventory(files, "cmaeg")
+                self.assertEqual(runtime[fixture][0][:2], ["runtime", kind])
+                self.assertTrue(any("unclassified runtime" in row
+                                    for row in gate.changes(baseline, runtime)))
 
     def test_a_cfg_that_also_runs_in_production_keeps_runtime_reads(self):
         entries = self.inventory({
