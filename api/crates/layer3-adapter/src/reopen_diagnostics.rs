@@ -129,6 +129,7 @@ pub fn error_kind(error: &AdapterError) -> &'static str {
         NativeClaimNotReady(_) => "native_claim_not_ready",
         Rejected(_) => "rejected",
         AdmittedSandboxSpecDrift => "sandbox_spec_drift",
+        NativePoolBindingUidMismatch => "native_pool_binding_uid_mismatch",
         NativePoolConfigurationDrift => "native_pool_configuration_drift",
         NativePoolDefinitionAbsent { .. } => "native_pool_definition_absent",
         AccessRevoked => "access_revoked",

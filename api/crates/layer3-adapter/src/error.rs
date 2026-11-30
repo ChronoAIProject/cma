@@ -40,6 +40,8 @@ pub enum AdapterError {
     AdmittedSandboxSpecDrift,
     #[error("native pool or template differs from its recorded configuration")]
     NativePoolConfigurationDrift,
+    #[error("native pool binding UID changed")]
+    NativePoolBindingUidMismatch,
     #[error("recorded native definitions absent (pool={pool}, template={template})")]
     NativePoolDefinitionAbsent { pool: bool, template: bool },
     /// Current authority no longer permits the operation.
@@ -101,6 +103,7 @@ impl AdapterError {
             Self::Rejected(message) => context(Self::Rejected, message, detail),
             Self::AdmittedSandboxSpecDrift => Self::AdmittedSandboxSpecDrift,
             Self::NativePoolConfigurationDrift => Self::NativePoolConfigurationDrift,
+            Self::NativePoolBindingUidMismatch => Self::NativePoolBindingUidMismatch,
             absent @ Self::NativePoolDefinitionAbsent { .. } => absent,
             Self::AccessRevoked => Self::AccessRevoked,
             refusal @ Self::SkillUpgradeRefused(_) => refusal,
