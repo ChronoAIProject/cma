@@ -260,3 +260,107 @@ async fn two_managers_keep_serving_through_one_members_bounded_effect_contention
     assert!(a.is_ready() && effect_owner.is_current() && renewing_owner.is_current());
     assert!(!*a.failure_signal().borrow());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires disposable replica set via CHRONO_TEST_MONGODB_FAILPOINT_URI"]
+async fn acquisition_retry_rechecks_assignment_after_known_abort() {
+    use layer2_core::sandbox_shard_id;
+    use mongodb::event::{command::CommandEvent, EventHandler};
+    use mongodb::options::ClientOptions;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
+        .expect("CHRONO_TEST_MONGODB_FAILPOINT_URI must name a disposable replica set");
+    let admin_client = Client::with_uri_str(&uri).await.unwrap();
+    let admin = admin_client.database("admin");
+    let name = format!("cma_e2_retry_{}", uuid::Uuid::new_v4().simple());
+    let database = admin_client.database(&name);
+    let joiner = MongoAgentOwnership::open(&admin_client, &name)
+        .await
+        .unwrap();
+    joiner.register(member("a")).await.unwrap();
+    database.create_collection("agents").await.unwrap();
+    let target = AgentPlacementTarget {
+        agent_id: AgentId("agt_e2_retry".into()),
+        sandbox_id: SandboxId("sbx-e2-rebalance-0731".into()),
+    };
+    let shard = i32::from(sandbox_shard_id(target.sandbox_id.as_str()));
+    assert_eq!(shard, 4);
+    database
+        .collection::<Document>("agents")
+        .insert_one(doc! {
+            "_id": target.agent_id.as_str(),
+            "sandbox_id": target.sandbox_id.as_str(),
+            "record": {"sandbox_id": target.sandbox_id.as_str()},
+            "shard_id": shard,
+        })
+        .await
+        .unwrap();
+
+    let joined = Arc::new(AtomicBool::new(false));
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    options.app_name = Some(name.clone());
+    options.command_event_handler = Some(EventHandler::callback({
+        let joiner = joiner.clone();
+        let joined = joined.clone();
+        move |event| {
+            if let CommandEvent::Failed(event) = event {
+                if event.command_name == "findAndModify"
+                    && event.failure.contains_label("TransientTransactionError")
+                {
+                    // The driver calls this synchronously before it returns the abort.
+                    let registered = tokio::task::block_in_place(|| {
+                        tokio::runtime::Handle::current().block_on(async {
+                            tokio::time::timeout(
+                                Duration::from_secs(1),
+                                joiner.register(member("b")),
+                            )
+                            .await
+                            .is_ok_and(|result| result.is_ok())
+                        })
+                    });
+                    joined.store(registered, Ordering::Release);
+                }
+            }
+        }
+    }));
+    let attempting_client = Client::with_options(options).unwrap();
+    let store = MongoAgentOwnership::open(&attempting_client, &name)
+        .await
+        .unwrap();
+    admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand",
+            "mode": {"times": 1},
+            "data": {
+                "failCommands": ["findAndModify"],
+                "appName": &name,
+                "errorCode": 112,
+                "errorLabels": ["TransientTransactionError"],
+            },
+        })
+        .await
+        .unwrap();
+
+    let result = store.acquire_target(&target, "a").await;
+    admin
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+        .await
+        .unwrap();
+    assert_eq!(result, Ok(None));
+    assert!(joined.load(Ordering::Acquire));
+    assert!(store.owner(&target.agent_id).await.unwrap().is_none());
+    let membership = store.membership().await.unwrap();
+    assert_eq!(
+        membership
+            .members
+            .iter()
+            .find(|member| member.instance_id == "a")
+            .unwrap()
+            .owned_agents,
+        0,
+    );
+    let retained = store.acquire_target(&target, "b").await.unwrap().unwrap();
+    assert_eq!(retained.token.instance_id, "b");
+    assert_eq!(retained.token.epoch, 1);
+    database.drop().await.unwrap();
+}
