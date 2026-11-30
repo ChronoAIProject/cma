@@ -251,6 +251,47 @@ fn takeover_advances_each_write_fence_and_keeps_issued_effect_keys() {
 }
 
 #[test]
+fn standalone_retry_reacquires_expired_custody_within_the_original_budget() {
+    let original = ActiveOpLease::successor(
+        None,
+        "pause".into(),
+        MajorOpKind::PauseSandbox,
+        "standalone".into(),
+        20_000,
+    )
+    .unwrap();
+    assert!(original.reacquire_expired(24_999).is_none());
+    assert!(original.renew(25_000).is_none());
+    let at_expiry = original.reacquire_expired(25_000).unwrap();
+    assert_eq!(at_expiry.lease_until_ms, 30_000);
+
+    let retry = original.reacquire_expired(27_000).unwrap();
+    assert_eq!(retry.owner_member, original.owner_member);
+    assert_eq!(retry.op_id, original.op_id);
+    assert_eq!(retry.op_kind, original.op_kind);
+    assert_eq!(retry.op_fence, original.op_fence + 1);
+    assert_eq!(retry.lease_until_ms, 32_000);
+    assert_eq!(retry.deadline_at_ms, 50_000);
+    assert_eq!(retry.phase, original.phase);
+    assert_eq!(
+        retry.effect_keys("sandbox-a"),
+        original.effect_keys("sandbox-a")
+    );
+
+    let persisted = from_value::<ActiveOpLease>(to_value(&retry).unwrap()).unwrap();
+    let mut rollback = persisted;
+    rollback.phase = OpExecPhase::FencingRollback;
+    let cleanup = rollback.reacquire_expired(52_000).unwrap();
+    assert_eq!(cleanup.op_fence, retry.op_fence + 1);
+    assert_eq!(cleanup.deadline_at_ms, retry.deadline_at_ms);
+    assert_eq!(cleanup.phase, OpExecPhase::FencingRollback);
+    assert_eq!(
+        cleanup.effect_keys("sandbox-a"),
+        original.effect_keys("sandbox-a")
+    );
+}
+
+#[test]
 fn lease_changes_reject_fence_and_clock_overflow() {
     use MajorOpKind::PauseSandbox;
     let mut previous =
@@ -266,6 +307,9 @@ fn lease_changes_reject_fence_and_clock_overflow() {
         )
         .is_none());
         assert!(previous.take_over("b".into(), 1).is_none());
+        assert!(previous
+            .reacquire_expired(previous.lease_until_ms)
+            .is_none());
     }
     assert!(ActiveOpLease::successor(
         None,
@@ -279,6 +323,7 @@ fn lease_changes_reject_fence_and_clock_overflow() {
     previous.lease_until_ms = i64::MAX;
     assert!(previous.renew(i64::MAX - 1).is_none());
     assert!(previous.take_over("b".into(), i64::MAX).is_none());
+    assert!(previous.reacquire_expired(i64::MAX).is_none());
     assert!(previous.take_over(String::new(), 0).is_none());
     assert!(previous.take_over("a".into(), 0).is_none());
 }
