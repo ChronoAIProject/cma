@@ -153,7 +153,7 @@ contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~turns::routed::compatibility_mongo_tests::)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
-  -E 'package(=cmaeg) and kind(lib) and test(~turns::routed::tool_relay::mongo_tests::)'
+  -E 'package(=cmaeg) and kind(lib) and (test(~turns::routed::tool_relay::mongo_tests::) or test(~turns::routed::stream_relay::mongo_tests::))'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cmaeg) and kind(lib) and test(~turns::routed::tool_effects::mongo_)'
 

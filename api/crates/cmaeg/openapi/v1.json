@@ -8023,6 +8023,13 @@
               "null"
             ]
           },
+          "routed_custom_sync_enabled": {
+            "description": "New routed Custom events can attach to the original authenticated live stream.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "thread_contract_writes_enabled": {
             "type": "boolean"
           }
