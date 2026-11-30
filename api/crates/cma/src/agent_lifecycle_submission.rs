@@ -13,6 +13,7 @@ pub(super) enum SubmissionOutcome {
 
 pub(super) enum SubmissionError {
     PayloadMismatch,
+    StaleFence,
     Provisioning(AgentLifecycleProvisioningError),
 }
 
@@ -28,6 +29,7 @@ impl From<SubmissionError> for AgentLifecycleProvisioningError {
             SubmissionError::PayloadMismatch => Self::Conflict(
                 "idempotency key was already used for a different lifecycle request".into(),
             ),
+            SubmissionError::StaleFence => Self::Unavailable,
             SubmissionError::Provisioning(error) => error,
         }
     }
@@ -212,6 +214,7 @@ impl AgentLifecycleProvisioner for InlineAgentLifecycle {
             Err(SubmissionError::PayloadMismatch) => {
                 Ok(AgentLifecycleCreateOutcome::IdempotencyPayloadMismatch)
             }
+            Err(SubmissionError::StaleFence) => Ok(AgentLifecycleCreateOutcome::StaleFence),
             Err(SubmissionError::Provisioning(error)) => Err(error),
         }
     }

@@ -49,11 +49,12 @@ impl InlineAgentLifecycle {
                 .replay_operation_id
                 .as_ref()
                 .is_some_and(|id| id != &record.id)
-                || record.creation_wire.as_ref().is_none_or(|wire| {
-                    wire.deployment != submission.deployment
-                        || wire.digest != submission.wire_digest
-                })
             {
+                return Err(SubmissionError::StaleFence);
+            }
+            if record.creation_wire.as_ref().is_none_or(|wire| {
+                wire.deployment != submission.deployment || wire.digest != submission.wire_digest
+            }) {
                 return Err(AgentLifecycleProvisioningError::Unavailable.into());
             }
         }
