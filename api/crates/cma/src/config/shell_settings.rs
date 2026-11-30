@@ -19,7 +19,7 @@ impl StartupConfig {
         Self::from_lookup_with_names(lookup, [])
     }
 
-    fn from_lookup_with_names(
+    pub(super) fn from_lookup_with_names(
         lookup: impl FnMut(&str) -> Result<Option<String>, String>,
         names: impl IntoIterator<Item = String>,
     ) -> Result<Self, String> {
