@@ -64,17 +64,17 @@ pub async fn manifest(db: &Database) -> Result<Manifest> {
     Ok(Manifest {
         id: MIGRATION_ID,
         prerequisites: &[],
-        definition: "register outbox and stream sequence indexes; converge legacy creation and revive; backfill CRC-32 shard buckets",
+        definition: "register outbox and stream sequence indexes; converge legacy creation, credential rotation and revive; backfill CRC-32 shard buckets",
         schema_fingerprint: crate::describe(async {
             schema::register(db).await?;
             crate::schema::record(doc! {
-                "convergence_version": 1,
+                "convergence_version": 2,
                 "debt_key": debts::KEY_NAMESPACE,
                 "shard_algorithm": "crc32-ieee-utf8",
                 "shard_bucket_count": i32::from(debts::SHARD_BUCKET_COUNT),
             })
             .map_err(crate::database_error)?;
-            convergence::inspect(db).await?;
+            convergence::inspect(db, false).await?;
             backfill::inspect(db).await
         })
         .await?,
@@ -124,9 +124,8 @@ async fn inspect(runner: &Runner, manifest: Manifest) -> Result<bool> {
     let completed = runner.completed(manifest).await?;
     crate::inspect(async {
         schema::register(db).await?;
-        // A completed data migration must not classify work written after cutover.
+        convergence::inspect(db, completed).await?;
         if !completed {
-            convergence::inspect(db).await?;
             backfill::inspect(db).await?;
         }
         Ok(())

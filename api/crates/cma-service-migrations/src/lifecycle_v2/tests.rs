@@ -7,6 +7,9 @@ use mongodb::{
 
 use super::{convergence, debts::*, *};
 
+#[path = "safety_tests.rs"]
+mod safety;
+
 #[test]
 fn deterministic_keys_and_crc_vectors() {
     for (kind, expected) in [
@@ -172,7 +175,7 @@ async fn migrates_exact_legacy_states_once_and_backfills_shards() {
             .find(|row| row.get_str("_id").ok() == Some(id))
             .unwrap()
     };
-    for id in ["provision", "sandbox-a"] {
+    for id in ["provision", "sandbox-a", "idle-creation"] {
         let row = find(id);
         assert_eq!(row.get_str("status").unwrap(), "failed");
         assert!(row.get_bool("owner_slot_released").unwrap());
@@ -195,7 +198,6 @@ async fn migrates_exact_legacy_states_once_and_backfills_shards() {
     for (id, status) in [
         ("active", "active"),
         ("retiring", "retiring"),
-        ("idle-creation", "installing"),
         ("idle-revive", "reviving"),
         ("other-lifecycle", "reviving"),
     ] {

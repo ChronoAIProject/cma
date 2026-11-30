@@ -12,13 +12,8 @@ pub(super) const SANDBOXES: &str = "sandboxes";
 const PROVISIONING: &str = "provisioning";
 const INSTALLING: &str = "installing";
 const PROVISION_RUNTIME: &str = "provision_runtime";
-const INSTALL_STEPS: &[&str] = &[
-    "run_install",
-    "mint_initial_credential",
-    "deliver_initial_credential",
-    "create_profile_workspace",
-    "activate",
-];
+const CREDENTIAL_ROTATING: &str = "credential_rotating";
+const ACTIVE: &str = "active";
 const REVIVING: &str = "reviving";
 const RUN_LIFECYCLE_OPERATION: &str = "run_lifecycle_operation";
 const REVIVE: &str = "revive";
@@ -28,22 +23,40 @@ const INVALID: &str = "invalid legacy sandbox record";
 
 pub(super) fn candidates() -> Document {
     doc! {
-        "work_pending": true,
         "retired_at": Bson::Null,
         "$expr": {"$eq": ["$status", "$record.status"]},
         "$or": [
-            {"status": PROVISIONING, "record.work.step.kind": PROVISION_RUNTIME},
-            {"status": INSTALLING, "record.work.step.kind": {"$in": INSTALL_STEPS}},
-            {"status": REVIVING, "record.work.step.kind": RUN_LIFECYCLE_OPERATION,
+            {"status": {"$in": [INSTALLING, CREDENTIAL_ROTATING]}},
+            {"status": PROVISIONING, "$or": [
+                {"work_pending": true, "record.work.step.kind": PROVISION_RUNTIME},
+                {"record.runtime": {"$ne": Bson::Null}},
+                {"record.lifecycle.runtime_provision": {"$ne": Bson::Null}},
+            ]},
+            {"status": REVIVING, "work_pending": true, "record.work.step.kind": RUN_LIFECYCLE_OPERATION,
              "record.lifecycle.operation.purpose": REVIVE},
         ],
     }
 }
 
-pub(super) async fn inspect(db: &Database) -> Result<()> {
-    schema::absent(db, SANDBOXES, candidates())
-        .await
-        .map_err(database_error)
+pub(super) async fn inspect(db: &Database, completed: bool) -> Result<()> {
+    // Check both projections without the candidate filter. A malformed row
+    // that is unsafe to rewrite must still prevent the reader cutover.
+    schema::absent(
+        db,
+        SANDBOXES,
+        doc! {"$or": [
+            {"status": {"$in": [INSTALLING, CREDENTIAL_ROTATING]}},
+            {"record.status": {"$in": [INSTALLING, CREDENTIAL_ROTATING]}},
+        ]},
+    )
+    .await
+    .map_err(database_error)?;
+    if !completed {
+        schema::absent(db, SANDBOXES, candidates())
+            .await
+            .map_err(database_error)?;
+    }
+    Ok(())
 }
 
 pub(super) async fn apply(db: &Database) -> Result<()> {
@@ -106,16 +119,22 @@ async fn converge_one(db: &Database, session: &mut ClientSession, id: &str) -> R
         "record.work.step": {"kind": "none"}, "record.work.attempts": 0,
         "record.work.ready_at": &stamp, "record.work.next_fence": next_fence,
     };
-    let mut unset = doc! {
-        "record.work.lease": "",
-        "record.lifecycle.operation": "",
-        "record.lifecycle.runtime_provision": "",
-        "record.lifecycle.failed_provision": "",
-        "record.lifecycle.unpublished_recovery": "",
-        "record.lifecycle.unpublished_recovery_attempted": "",
-    };
+    let mut unset = doc! {"record.work.lease": ""};
+    if status != CREDENTIAL_ROTATING {
+        unset.extend(doc! {
+            "record.lifecycle.operation": "",
+            "record.lifecycle.runtime_provision": "",
+            "record.lifecycle.failed_provision": "",
+            "record.lifecycle.unpublished_recovery": "",
+            "record.lifecycle.unpublished_recovery_attempted": "",
+        });
+    }
 
-    let target = if status == REVIVING {
+    let target = if status == CREDENTIAL_ROTATING {
+        // Rotation is credential maintenance on a running sandbox. Keep the
+        // runtime, current and pending credentials, and revocation evidence.
+        ACTIVE
+    } else if status == REVIVING {
         prepare_paused(record, &mut set, &mut unset)?;
         PAUSED
     } else {
