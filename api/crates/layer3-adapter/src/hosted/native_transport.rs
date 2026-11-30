@@ -12,7 +12,7 @@ use super::native_pool::{AbortOnDrop, NativeConnection, NativeLease};
 // Observations stay with the waiting caller even when a body read is cancelled.
 // Other native HTTP users retain the same request and error contract.
 #[derive(Default)]
-pub(super) struct NativeHttpObservation {
+pub(crate) struct NativeHttpObservation {
     status: std::sync::atomic::AtomicU16,
     oversized: std::sync::atomic::AtomicBool,
     connection_failure: std::sync::atomic::AtomicBool,
@@ -81,7 +81,7 @@ impl NativeHttpObservation {
         *self.settlement_origin.lock().unwrap()
     }
 
-    fn record_origin(origin: SettlementFailure) {
+    pub(crate) fn record_origin(origin: SettlementFailure) {
         let _ = HTTP_OBSERVATION.try_with(|observation| {
             *observation.settlement_origin.lock().unwrap() = Some(origin);
         });
@@ -92,13 +92,7 @@ impl NativeHttpObservation {
             let _ =
                 HTTP_OBSERVATION.try_with(|observation| observation.record_connection_failure());
         }
-        Self::record_origin(if error.is_parse() || error.is_user() {
-            SettlementFailure::Invalid
-        } else if error.is_closed() || error.is_incomplete_message() || error.is_timeout() {
-            SettlementFailure::Unavailable
-        } else {
-            SettlementFailure::Unclassified
-        });
+        Self::record_origin(crate::owner_protocol::settlement::hyper_failure(error));
     }
 
     fn record_oversized() {
@@ -199,6 +193,7 @@ impl ProviderHostedControlTransport {
             .and_then(|identity| identity.request_sha256.as_deref());
         let (lease, _request) =
             crate::agent_sandbox::relay_readiness_retry::prepare(runtime, pod, digest, |fresh| {
+                let _ = HTTP_OBSERVATION.try_with(|observation| observation.clear());
                 Box::pin(self.prepare_native_http(endpoint, policy, fresh))
             })
             .await?;
@@ -468,6 +463,6 @@ mod tests;
 
 fn cancelled_exchange() -> AdapterError {
     crate::agent_sandbox::relay_readiness_retry::clear_marker();
-    NativeHttpObservation::record_origin(SettlementFailure::Unclassified);
+    NativeHttpObservation::record_origin(SettlementFailure::AuthorityLost);
     native_pool::retired()
 }

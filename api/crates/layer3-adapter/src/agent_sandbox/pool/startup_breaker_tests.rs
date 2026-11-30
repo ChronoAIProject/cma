@@ -23,7 +23,7 @@ async fn fixture(enabled: bool) -> Bound {
     .await
 }
 
-fn restart(bound: &Bound, n: u32, elapsed: i64, exit: i32, reason: &str) {
+pub(super) fn restart(bound: &Bound, n: u32, elapsed: i64, exit: i32, reason: &str) {
     let mut state = bound.fixture.state.lock().unwrap();
     let status = &mut state.rows.get_mut(POD).unwrap()["status"]["containerStatuses"][0];
     let prior = status["containerID"].clone();
