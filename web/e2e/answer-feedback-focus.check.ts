@@ -1,8 +1,100 @@
 import { expect, test } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
+import { LocalAgentV2 } from './agent-v2.fixture';
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL durable conversation updates reconcile Helpful at ${width}px in ${theme}`, async ({
+      browser,
+      baseURL,
+    }, info) => {
+      const fixture = new LocalAgentV2();
+      const answer = 'This answer is ready for feedback.';
+      fixture.append({ type: 'turn_started', turn_sequence: 1 });
+      fixture.append({ type: 'message', role: 'assistant', content: answer });
+      fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+
+      let vote: 'up' | null = null;
+      const writes: { session: string; vote: 'up' | null }[] = [];
+      const contexts = await Promise.all(
+        ['first', 'second'].map(() =>
+          browser.newContext({
+            baseURL,
+            viewport: { width, height: 900 },
+            serviceWorkers: 'block',
+          }),
+        ),
+      );
+      const pages = await Promise.all(contexts.map((context) => context.newPage()));
+      try {
+        const [first, second] = await Promise.all(
+          pages.map(async (page, index) => {
+            const session = index === 0 ? 'first' : 'second';
+            let reads = 0;
+            await page.addInitScript(
+              (value) => localStorage.setItem('cma:appearance', value),
+              theme,
+            );
+            await fixture.route(page, baseURL!);
+            await page.route('**/api/v1/agents/agt_contract/message-feedback?*', (route) => {
+              reads += 1;
+              return route.fulfill({
+                json: { items: vote === null ? [] : [{ message_id: 'event:2', vote }], next: null },
+              });
+            });
+            await page.route('**/api/v1/agents/agt_contract/messages/*/feedback', (route) => {
+              expect(route.request().method()).toBe('PUT');
+              expect(decodeURIComponent(new URL(route.request().url()).pathname)).toMatch(
+                /\/messages\/event:2\/feedback$/,
+              );
+              vote = (route.request().postDataJSON() as { vote: typeof vote }).vote;
+              writes.push({ session, vote });
+              return route.fulfill({ json: { message_id: 'event:2', vote } });
+            });
+            await page.goto('/agents/agt_contract');
+            await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+            const helpful = page
+              .getByRole('article')
+              .filter({ hasText: answer })
+              .getByRole('button', { name: 'Helpful', exact: true });
+            await expect(helpful).toBeEnabled();
+            await expect(helpful).toHaveAttribute('aria-pressed', 'false');
+            return { page, helpful, reads: () => reads };
+          }),
+        );
+        await expect.poll(() => fixture.streams.size).toBe(2);
+        await first!.helpful.click();
+        await expect(first!.helpful).toHaveAttribute('aria-pressed', 'true');
+        const secondReads = second!.reads();
+        await expect(second!.helpful).toHaveAttribute('aria-pressed', 'false');
+
+        fixture.append({ type: 'conversation_available' });
+        await expect(second!.helpful).toHaveAttribute('aria-pressed', 'true');
+        await expect(second!.helpful).toBeEnabled();
+        expect(second!.reads()).toBe(secondReads + 1);
+        await second!.page.screenshot({ path: info.outputPath('remote-helpful.png') });
+        await second!.helpful.click();
+        await expect(second!.helpful).toHaveAttribute('aria-pressed', 'false');
+        const firstReads = first!.reads();
+        await expect(first!.helpful).toHaveAttribute('aria-pressed', 'true');
+
+        fixture.append({ type: 'conversation_available' });
+        await expect(first!.helpful).toHaveAttribute('aria-pressed', 'false');
+        await expect(first!.helpful).toBeEnabled();
+        expect(first!.reads()).toBe(firstReads + 1);
+        expect(writes).toEqual([
+          { session: 'first', vote: 'up' },
+          { session: 'second', vote: null },
+        ]);
+        expect(fixture.boundary.unexpected).toEqual([]);
+        expect(fixture.boundary.errors).toEqual([]);
+        expect(fixture.errors).toEqual([]);
+      } finally {
+        await Promise.all(contexts.map((context) => context.close()));
+        await fixture.close(pages[0]!);
+      }
+    });
+
     test(`LOCAL reconciles helpful votes across sessions at ${width}px in ${theme}`, async ({
       browser,
       baseURL,
