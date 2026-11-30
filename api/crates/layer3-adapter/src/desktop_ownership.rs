@@ -38,6 +38,11 @@ impl DesktopOpenError {
 /// Absence is unsupported; it must never select a legacy stream as a fallback.
 #[async_trait::async_trait]
 pub trait DesktopOwnedRuntime: Send + Sync {
+    /// An advisory read for discovery. Older receivers keep the existing descriptor contract.
+    async fn check_readiness(&self, _: &crate::RuntimeHandle, _: &str) -> crate::Result<()> {
+        Ok(())
+    }
+
     async fn challenge(
         &self,
         handle: &crate::RuntimeHandle,

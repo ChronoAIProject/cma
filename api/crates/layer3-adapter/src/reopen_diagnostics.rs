@@ -125,6 +125,7 @@ pub fn error_kind(error: &AdapterError) -> &'static str {
         PromptNotWritten(_) => "prompt_not_written",
         InputAuthorityUnavailable(_) => "input_authority_unavailable",
         Unavailable(_) => "unavailable",
+        DesktopStarting => "desktop_starting",
         DesktopFailed => "desktop_failed",
         NativeClaimNotReady(_) => "native_claim_not_ready",
         Rejected(_) => "rejected",

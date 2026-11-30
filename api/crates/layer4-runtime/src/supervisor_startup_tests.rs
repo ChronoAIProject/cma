@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use layer3_adapter::desktop_ownership::wire::{
-    DesktopChallengeRequest, DESKTOP_STATE_FAILED, DESKTOP_STATE_HEADER,
+    DesktopChallengeRequest, DESKTOP_STATE_FAILED, DESKTOP_STATE_HEADER, DESKTOP_STATE_STARTING,
 };
 use layer3_adapter::{wire::RequestFrame, wire::ResponseFrame, RuntimeStatusRequest};
 use tokio::time::Instant;
@@ -285,6 +285,10 @@ async fn serves_readyz_and_runtime_status_immediately_while_desktop_starts() {
     // Agent Manager acquires the durable claim after receiving a challenge.
     assert_eq!(response.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(response.headers()[axum::http::header::RETRY_AFTER], "1");
+    assert_eq!(
+        response.headers()[DESKTOP_STATE_HEADER],
+        DESKTOP_STATE_STARTING
+    );
 
     // /runtime/desktop refuses with retryable 503 + Retry-After until ready.
     let refused = tokio_tungstenite::connect_async(format!("ws://{address}/runtime/desktop"))

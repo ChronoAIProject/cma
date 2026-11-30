@@ -26,6 +26,14 @@ pub(super) struct Pending {
 
 #[async_trait::async_trait]
 impl DesktopOwnedRuntime for ProviderHostedControlTransport {
+    async fn check_readiness(&self, handle: &RuntimeHandle, sandbox_id: &str) -> crate::Result<()> {
+        let captured = self.capture_desktop(handle).await?;
+        if captured.identity.sandbox_id.as_deref() != Some(sandbox_id) {
+            return Err(refused());
+        }
+        captured.readiness(self).await
+    }
+
     async fn challenge(&self, handle: &RuntimeHandle) -> crate::Result<DesktopOwnershipChallenge> {
         let started = Instant::now();
         let captured = bounded(

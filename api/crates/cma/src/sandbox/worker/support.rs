@@ -424,6 +424,7 @@ pub(super) fn adapter_failure(error: AdapterError) -> WorkerFailure {
         AdapterError::Rejected(_)
         | AdapterError::AdmittedSandboxSpecDrift
         | AdapterError::NativePoolConfigurationDrift
+        | AdapterError::DesktopStarting
         | AdapterError::DesktopFailed
         | AdapterError::SkillUpgradeRefused(_)
         | AdapterError::OperationIdentityConflict(_)
@@ -437,7 +438,6 @@ pub(super) fn adapter_failure(error: AdapterError) -> WorkerFailure {
 }
 
 pub(super) use super::install_failure::install_failure;
-
 pub(super) fn dependency_failure(error: SandboxDependencyError) -> WorkerFailure {
     match error {
         SandboxDependencyError::AgentsStopping => {

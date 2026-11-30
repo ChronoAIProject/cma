@@ -27,6 +27,8 @@ pub enum DesktopError {
     Unavailable,
     #[error("this Sandbox desktop is already connected")]
     Busy,
+    #[error("the desktop display is starting")]
+    Starting,
     #[error("desktop runtime could not be reached")]
     RuntimeUnavailable,
     #[error(
@@ -179,7 +181,7 @@ impl DesktopService {
 
     pub async fn available(&self, caller: &Caller, id: &AgentId) -> Result<(), DesktopError> {
         self.require_protected()?;
-        let (sandbox_id, _) = self.authorize(caller, id).await?;
+        let (sandbox_id, runtime) = self.authorize(caller, id).await?;
         // Discovery makes the old viewer's outstanding lease observable before
         // a new WebSocket hides its refusal headers. Opening still checks atomically.
         let store = self
@@ -196,7 +198,21 @@ impl DesktopService {
         if occupied {
             return Err(DesktopError::Busy);
         }
-        Ok(())
+        let handle = layer3_adapter::RuntimeHandle::new(runtime.runtime_id.clone());
+        let Some(receiver) = self.adapter.desktop_ownership(&handle) else {
+            return Ok(());
+        };
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let readiness = receiver.check_readiness(&handle, &sandbox_id.0).await;
+            if !matches!(self.authorize(caller, id).await, Ok((id, binding))
+                if id == sandbox_id && binding == runtime)
+            {
+                return Err(DesktopError::RuntimeUnavailable);
+            }
+            readiness.map_err(DesktopError::adapter)
+        })
+        .await
+        .map_err(|_| DesktopError::RuntimeUnavailable)?
     }
 
     pub async fn still_authorized(
@@ -282,11 +298,12 @@ mod lease_tests;
 
 impl DesktopError {
     fn adapter(error: layer3_adapter::AdapterError) -> Self {
-        if matches!(error, layer3_adapter::AdapterError::DesktopFailed) {
-            return Self::RuntimeFailed;
+        match error {
+            layer3_adapter::AdapterError::DesktopStarting => Self::Starting,
+            layer3_adapter::AdapterError::DesktopFailed => Self::RuntimeFailed,
+            _ => super::RuntimeCapacityError::from_adapter(&error)
+                .map(Self::RuntimeCapacity)
+                .unwrap_or(Self::RuntimeUnavailable),
         }
-        super::RuntimeCapacityError::from_adapter(&error)
-            .map(Self::RuntimeCapacity)
-            .unwrap_or(Self::RuntimeUnavailable)
     }
 }

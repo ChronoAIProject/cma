@@ -104,7 +104,8 @@ impl SandboxSessionStore for SessionTracker {
 
 #[derive(Clone)]
 enum OpenMode {
-    ChallengeFailed,
+    ChallengeFailed(AdapterError),
+    DiscoveryStarting,
     OpenReleased(AdapterError),
     OpenUncertain(AdapterError),
     UnsupportedAfterInstall {
@@ -160,13 +161,26 @@ struct MockDesktopAdapter {
 
 #[async_trait::async_trait]
 impl DesktopOwnedRuntime for MockDesktopAdapter {
+    async fn check_readiness(
+        &self,
+        _: &RuntimeHandle,
+        sandbox_id: &str,
+    ) -> layer3_adapter::Result<()> {
+        assert_eq!(sandbox_id, self.sandbox_id.0.as_str());
+        if matches!(self.mode, OpenMode::DiscoveryStarting) {
+            return Err(AdapterError::DesktopStarting);
+        }
+        Ok(())
+    }
+
     async fn challenge(
         &self,
         _: &RuntimeHandle,
     ) -> layer3_adapter::Result<DesktopOwnershipChallenge> {
-        if matches!(self.mode, OpenMode::ChallengeFailed) {
-            return Err(AdapterError::DesktopFailed);
+        if let OpenMode::ChallengeFailed(error) = &self.mode {
+            return Err(error.clone());
         }
+        assert!(!matches!(self.mode, OpenMode::DiscoveryStarting));
         Ok(DesktopOwnershipChallenge {
             nonce: "nonce-1".into(),
             valid_for_ms: 10_000,
@@ -189,7 +203,9 @@ impl DesktopOwnedRuntime for MockDesktopAdapter {
         _: &DesktopOwnershipChallenge,
     ) -> Result<DesktopConnectionHandle, DesktopOpenError> {
         match &self.mode {
-            OpenMode::ChallengeFailed => unreachable!("challenge already failed"),
+            OpenMode::ChallengeFailed(_) | OpenMode::DiscoveryStarting => {
+                unreachable!("challenge already failed")
+            }
             OpenMode::OpenReleased(error) => Err(DesktopOpenError::released(error.clone())),
             OpenMode::OpenUncertain(error) => Err(DesktopOpenError::uncertain(error.clone())),
             OpenMode::UnsupportedAfterInstall { .. } => unreachable!("uses the receiver mock"),
@@ -265,9 +281,39 @@ async fn setup(
 }
 
 #[tokio::test]
+async fn discovery_and_the_upgrade_race_defer_before_claiming_the_desktop() {
+    let (starting, sessions, _, caller, id) =
+        setup("sbx_desktop_starting", OpenMode::DiscoveryStarting, false).await;
+    assert!(matches!(
+        starting.available(&caller, &id).await,
+        Err(DesktopError::Starting)
+    ));
+    assert_eq!(sessions.acquires.load(Ordering::SeqCst), 0);
+
+    let (restarting, sessions, _, caller, id) = setup(
+        "sbx_desktop_restarting",
+        OpenMode::ChallengeFailed(AdapterError::DesktopStarting),
+        false,
+    )
+    .await;
+    assert!(restarting.available(&caller, &id).await.is_ok());
+    assert!(matches!(
+        restarting
+            .open_authorized(&caller, &id, Arc::new(CurrentAuthority))
+            .await,
+        Err(DesktopError::Starting)
+    ));
+    assert_eq!(sessions.acquires.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn failed_challenge_returns_runtime_failed_without_acquiring_claim() {
-    let (service, sessions, _, caller, id) =
-        setup("sbx_challenge_failed", OpenMode::ChallengeFailed, false).await;
+    let (service, sessions, _, caller, id) = setup(
+        "sbx_challenge_failed",
+        OpenMode::ChallengeFailed(AdapterError::DesktopFailed),
+        false,
+    )
+    .await;
     assert!(matches!(
         service
             .open_authorized(&caller, &id, Arc::new(CurrentAuthority))
