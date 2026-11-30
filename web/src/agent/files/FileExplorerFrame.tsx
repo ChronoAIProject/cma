@@ -89,6 +89,7 @@ export function FileExplorerFrame({
 
 export function FileExplorerAlerts({
   error,
+  renameRefreshFailed,
   notice,
   downloading,
   confirm,
@@ -98,6 +99,7 @@ export function FileExplorerAlerts({
   onConfirm,
 }: {
   readonly error?: string;
+  readonly renameRefreshFailed: boolean;
   readonly notice?: string;
   readonly downloading: boolean;
   readonly confirm?: string;
@@ -131,6 +133,9 @@ export function FileExplorerAlerts({
         >
           {notice}
         </Alert>
+      ) : null}
+      {renameRefreshFailed ? (
+        <Alert tone="error">Directory refresh failed. Use Refresh files to try again.</Alert>
       ) : null}
       {downloading ? <p role="status">Downloading file…</p> : null}
       {confirm ? (

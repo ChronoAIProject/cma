@@ -48,13 +48,13 @@ async fn idle_resume_history_advances_output_cursor_without_reopening_a_complete
             &working.id,
             1,
             &mut assembly,
-            message_chunk("reply", "saved answer"),
+            &message_chunk("reply", "saved answer"),
             NOW.into(),
         )
         .await
         .unwrap();
     recorder
-        .record_update(&working.id, 1, &mut assembly, turn_ended(), NOW.into())
+        .record_update(&working.id, 1, &mut assembly, &turn_ended(), NOW.into())
         .await
         .unwrap();
     let ready = store.get_agent(&working.id).await.unwrap().unwrap();
@@ -78,7 +78,7 @@ async fn idle_resume_history_advances_output_cursor_without_reopening_a_complete
                 &working.id,
                 1,
                 &mut assembly,
-                retained(index as u64 + 1, Some(update)),
+                &retained(index as u64 + 1, Some(update)),
                 NOW.into(),
             )
             .await
@@ -105,7 +105,7 @@ async fn idle_resume_history_advances_output_cursor_without_reopening_a_complete
                 &working.id,
                 1,
                 &mut assembly,
-                message_chunk("unexpected", "no admitted turn"),
+                &message_chunk("unexpected", "no admitted turn"),
                 NOW.into()
             )
             .await,
@@ -117,7 +117,7 @@ async fn idle_resume_history_advances_output_cursor_without_reopening_a_complete
     let replacement = DurableAgentUpdateRecorder::new(Arc::new(store.clone()));
     let mut fresh = AgentMessageAssembly::default();
     replacement
-        .record_update(&working.id, 1, &mut fresh, retained(3, None), NOW.into())
+        .record_update(&working.id, 1, &mut fresh, &retained(3, None), NOW.into())
         .await
         .unwrap();
     store
@@ -129,7 +129,7 @@ async fn idle_resume_history_advances_output_cursor_without_reopening_a_complete
         retained(5, Some(turn_ended())),
     ] {
         replacement
-            .record_update(&working.id, 1, &mut fresh, update, NOW.into())
+            .record_update(&working.id, 1, &mut fresh, &update, NOW.into())
             .await
             .unwrap();
     }
@@ -151,7 +151,7 @@ async fn recovered_active_turn_keeps_output_without_new_prompt_evidence() {
         retained(2, Some(turn_ended().without_prompt_evidence())),
     ] {
         recorder
-            .record_update(&working.id, 1, &mut assembly, update, NOW.into())
+            .record_update(&working.id, 1, &mut assembly, &update, NOW.into())
             .await
             .unwrap();
     }
@@ -181,7 +181,7 @@ async fn idle_resume_keeps_conversation_metadata() {
             &ready.id,
             1,
             &mut AgentMessageAssembly::default(),
-            retained(1, Some(update)),
+            &retained(1, Some(update)),
             NOW.into(),
         )
         .await
@@ -205,7 +205,7 @@ async fn lost_ack_replays_prefix_and_terminal_once_across_replacement_and_next_t
         retained(3, Some(turn_ended())),
     ] {
         recorder
-            .record_update(&working.id, 1, &mut assembly, update, NOW.into())
+            .record_update(&working.id, 1, &mut assembly, &update, NOW.into())
             .await
             .unwrap();
     }
@@ -225,7 +225,7 @@ async fn lost_ack_replays_prefix_and_terminal_once_across_replacement_and_next_t
         retained(3, Some(turn_ended())),
     ] {
         let outcome = replacement
-            .record_update(&working.id, 1, &mut fresh, update, NOW.into())
+            .record_update(&working.id, 1, &mut fresh, &update, NOW.into())
             .await
             .unwrap();
         assert!(outcome.appended.is_empty());
@@ -242,13 +242,13 @@ async fn lost_ack_replays_prefix_and_terminal_once_across_replacement_and_next_t
             &working.id,
             1,
             &mut fresh,
-            message_chunk("next", "new "),
+            &message_chunk("next", "new "),
             NOW.into(),
         )
         .await
         .unwrap();
     replacement
-        .record_update(&working.id, 1, &mut fresh, retained(3, None), NOW.into())
+        .record_update(&working.id, 1, &mut fresh, &retained(3, None), NOW.into())
         .await
         .unwrap();
     assert_eq!(fresh.content, "new ");
@@ -257,7 +257,7 @@ async fn lost_ack_replays_prefix_and_terminal_once_across_replacement_and_next_t
             &working.id,
             1,
             &mut fresh,
-            retained(4, Some(message_chunk("next", "answer"))),
+            &retained(4, Some(message_chunk("next", "answer"))),
             NOW.into(),
         )
         .await
@@ -267,7 +267,7 @@ async fn lost_ack_replays_prefix_and_terminal_once_across_replacement_and_next_t
             &working.id,
             1,
             &mut fresh,
-            retained(5, Some(turn_ended())),
+            &retained(5, Some(turn_ended())),
             NOW.into(),
         )
         .await
@@ -296,7 +296,7 @@ async fn committed_output_survives_lost_store_reply_and_lost_ack_with_fresh_asse
                 &working.id,
                 1,
                 &mut AgentMessageAssembly::default(),
-                update.clone(),
+                &update,
                 NOW.into()
             )
             .await,
@@ -305,7 +305,7 @@ async fn committed_output_survives_lost_store_reply_and_lost_ack_with_fresh_asse
     let replacement = DurableAgentUpdateRecorder::new(Arc::new(store.clone()));
     let mut fresh = AgentMessageAssembly::default();
     replacement
-        .record_update(&working.id, 1, &mut fresh, update, NOW.into())
+        .record_update(&working.id, 1, &mut fresh, &update, NOW.into())
         .await
         .unwrap();
     assert_eq!(fresh.content, "exactly once");
@@ -316,7 +316,7 @@ async fn committed_output_survives_lost_store_reply_and_lost_ack_with_fresh_asse
                 &working.id,
                 1,
                 &mut fresh,
-                retained(2, Some(turn_ended())),
+                &retained(2, Some(turn_ended())),
                 NOW.into()
             )
             .await,
@@ -328,7 +328,7 @@ async fn committed_output_survives_lost_store_reply_and_lost_ack_with_fresh_asse
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            retained(2, None),
+            &retained(2, None),
             NOW.into(),
         )
         .await
@@ -352,7 +352,7 @@ async fn protocol_only_output_is_checkpointed_without_public_revision_or_log_cha
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            retained(1, None),
+            &retained(1, None),
             NOW.into(),
         )
         .await
@@ -378,7 +378,7 @@ async fn foreign_or_skipped_output_cannot_mutate_or_advance_the_receipt() {
             &working.id,
             1,
             &mut AgentMessageAssembly::default(),
-            retained(1, None),
+            &retained(1, None),
             NOW.into(),
         )
         .await
@@ -402,7 +402,7 @@ async fn foreign_or_skipped_output_cannot_mutate_or_advance_the_receipt() {
                     &working.id,
                     1,
                     &mut AgentMessageAssembly::default(),
-                    update,
+                    &update,
                     NOW.into()
                 )
                 .await,

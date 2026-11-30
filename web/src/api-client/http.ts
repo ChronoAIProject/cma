@@ -142,11 +142,11 @@ export async function withDeadline<T>(
   });
 }
 
-/** Execute callback and transport work under one caller-visible deadline. */
+/** Execute work under a deadline that the operation may renew after progress. */
 export async function withOperationDeadline<T>(
   config: ResolvedConfig,
   options: OperationOptions,
-  operation: (signal: AbortSignal) => Promise<T>,
+  operation: (signal: AbortSignal, renewDeadline: () => void) => Promise<T>,
 ): Promise<T> {
   const timeoutMs = options.timeoutMs ?? config.requestTimeoutMs;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
@@ -160,13 +160,20 @@ export async function withOperationDeadline<T>(
   let timedOut = false;
   const onAbort = () => controller.abort(options.signal?.reason);
   options.signal?.addEventListener('abort', onAbort, { once: true });
-  const timer = setTimeout(() => {
+  const expire = () => {
     timedOut = true;
     controller.abort();
-  }, timeoutMs);
+  };
+  let timer = setTimeout(expire, timeoutMs);
+  const renewDeadline = () => {
+    clearTimeout(timer);
+    timer = setTimeout(expire, timeoutMs);
+  };
 
   try {
-    const value = await raceWithAbortSignal(controller.signal, () => operation(controller.signal));
+    const value = await raceWithAbortSignal(controller.signal, () =>
+      operation(controller.signal, renewDeadline),
+    );
     throwIfSignalAborted(controller.signal);
     return value;
   } catch (cause) {

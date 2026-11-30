@@ -138,6 +138,7 @@ async fn view_link_cannot_route_writes_and_revocation_precedes_owner_lookup() {
     let (router, store) = router(&f).await;
     for (method, suffix) in [
         ("POST", "files"),
+        ("POST", "files/rename"),
         ("POST", "attachments"),
         ("PUT", "browser"),
         ("POST", "browser/control"),
@@ -186,6 +187,7 @@ async fn accepted_write_link_routes_files_and_upload_but_not_browser_management(
     let viewer = context("viewer");
     for (method, suffix) in [
         ("POST", "files"),
+        ("POST", "files/rename"),
         ("DELETE", "files"),
         ("POST", "attachments"),
         ("GET", "models"),

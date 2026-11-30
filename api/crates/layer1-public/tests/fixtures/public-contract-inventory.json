@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "openapi_operations": 342,
+  "openapi_operations": 343,
   "operations": {
     "POST /auth/logout": {
       "classification": "supplemental_auth",
@@ -2901,6 +2901,18 @@
         "operator_service_unavailable"
       ]
     },
+    "POST /api/v1/admin/warm-pools/{id}/reconcile": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/warm_pools.rs# Authenticated native pool handlers and typed service errors define the wire contract.",
+      "required_problems": [
+        "forbidden",
+        "invalid_admin_request",
+        "not_authenticated",
+        "operator_conflict",
+        "operator_resource_not_found",
+        "operator_service_unavailable"
+      ]
+    },
     "GET /api/v1/agents/{id}/settings": {
       "classification": "openapi",
       "source": "api/crates/layer1-public/src/rest/agent_settings.rs# Owner settings projection and durable absolute runtime configuration.",
@@ -3267,6 +3279,17 @@
         "resource_forbidden",
         "resource_not_found",
         "runtime_request_capacity_exhausted"
+      ]
+    },
+    "POST /api/v1/agents/{id}/files/rename": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/agent_filesystem.rs # Same-directory file rename, gated by the Agent file mutation policy.",
+      "required_problems": [
+        "file_name_taken",
+        "file_rename_disabled",
+        "invalid_file_request",
+        "resource_forbidden",
+        "resource_not_found"
       ]
     },
     "GET /api/v2/agents/{agent_id}/events/head": {

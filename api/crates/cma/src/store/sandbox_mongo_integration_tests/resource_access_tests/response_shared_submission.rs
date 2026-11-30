@@ -84,7 +84,7 @@ pub(super) async fn complete_turn(
             &f.agent.id,
             generation,
             &mut assembly,
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+            &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
                 ContentChunk::new(ContentBlock::from("Fixture answer"))
                     .message_id(MessageId::new("fixture-answer")),
             )),
@@ -99,7 +99,7 @@ pub(super) async fn complete_turn(
             &f.agent.id,
             generation,
             &mut assembly,
-            ConversationUpdate::RuntimeOutput {
+            &ConversationUpdate::RuntimeOutput {
                 receipt: RuntimeOutputReceipt::new(runtime_output.clone(), acks),
                 update: Some(
                     Box::new(ConversationUpdate::TurnEndedForPrompt {

@@ -219,6 +219,7 @@ impl Authority {
         let store = self.store.as_ref().ok_or_else(stale)?;
         let challenge = challenge.filter(|_| store.coalesces_challenge_renewals(&self.token));
         let started = tokio::time::Instant::now();
+        let mut lease_returned = false;
         let result = async {
             let membership = bounded(store.membership()).await.inspect_err(|error| {
                 self.receiver_error("receiver_membership", error);
@@ -260,6 +261,7 @@ impl Authority {
             .inspect_err(|error| {
                 self.receiver_error("receiver_store_renew", error);
             })?;
+            lease_returned = true;
             if challenge.is_some() && tokio::time::Instant::now() >= cutoff {
                 self.receiver_error("receiver_store_deadline", &OwnershipError::Stale);
                 return Err(OwnershipError::Stale);
@@ -280,6 +282,9 @@ impl Authority {
                 .inspect_err(|error| self.receiver_error("receiver_local_renew", error))
         }
         .await;
+        if lease_returned && store.receiver_diagnostics_enabled() {
+            super::receiver_diagnostics::challenge_lease_applied(&self.token, result.is_ok());
+        }
         if let Err(error) = &result {
             self.record_failure_and_revoke(OwnershipFailure::new(
                 OwnershipPhase::Renew,
