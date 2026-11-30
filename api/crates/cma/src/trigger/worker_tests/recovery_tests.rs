@@ -246,55 +246,61 @@ async fn reused_paused_sandbox_reblocks_until_revive_becomes_active() {
 
 #[tokio::test]
 async fn trigger_waits_for_pause_to_settle_before_reviving() {
-    let sandbox_id = SandboxId("sbx_inflight_pause".into());
-    let harness = Harness::new(
-        LaunchAuthorityClass::Visitor,
-        reused_resolution(sandbox_id.clone(), None, None),
-        Vec::new(),
-        false,
-    );
-    let mut sandbox = sandbox_resource(
-        &harness.inputs.profiles,
-        harness.launch().owner,
-        sandbox_id.clone(),
-        SandboxStatus::Active,
-        SandboxOrigin::Manual,
-    );
-    sandbox.begin_pause(stamp(0), None).unwrap();
-    harness.driver.put_sandbox(sandbox.clone());
-    for minute in [1, 2] {
-        harness.run(minute).await;
+    use layer2_core::sandbox::SandboxLifecycleOperation;
+    use layer2_core::sandbox::SandboxPausePhase::{CaptureAndPublishCheckpoint, TeardownRuntime};
+    for pause_phase in [CaptureAndPublishCheckpoint, TeardownRuntime] {
+        let sandbox_id = SandboxId("sbx_inflight_pause".into());
+        let harness = Harness::new(
+            LaunchAuthorityClass::Visitor,
+            reused_resolution(sandbox_id.clone(), None, None),
+            Vec::new(),
+            false,
+        );
+        let mut sandbox = sandbox_resource(
+            &harness.inputs.profiles,
+            harness.launch().owner,
+            sandbox_id.clone(),
+            SandboxStatus::Active,
+            SandboxOrigin::Manual,
+        );
+        sandbox.begin_pause(stamp(0), None).unwrap();
+        match sandbox.lifecycle.operation.as_mut() {
+            Some(SandboxLifecycleOperation::Pause { phase, .. }) => *phase = pause_phase,
+            _ => panic!("expected an admitted pause"),
+        }
+        assert_eq!(sandbox.can_cancel_pause(), pause_phase != TeardownRuntime);
+        harness.driver.put_sandbox(sandbox.clone());
+        harness.run(1).await;
         let waiting = harness.launch();
         assert_eq!(waiting.state, LaunchState::Resolving);
         assert_eq!(waiting.work.attempts, 0);
         assert!(waiting.work.effect.is_none());
         assert!(harness.driver.calls().is_empty());
         assert_eq!(harness.driver.sandbox_value(&sandbox_id), sandbox);
+        harness.driver.mutate_sandbox(&sandbox_id, |sandbox| {
+            sandbox.status = SandboxStatus::Paused;
+            sandbox.runtime = None;
+            sandbox.lifecycle.operation = None;
+        });
+        harness.run(2).await;
+        assert_eq!(harness.launch().state, LaunchState::SandboxPending);
+        assert_eq!(
+            harness.driver.sandbox_value(&sandbox_id).status,
+            SandboxStatus::Reviving
+        );
+        let calls = harness.driver.calls();
+        assert_eq!(calls.len(), 1);
+        let revive = &calls[0];
+        assert_eq!(revive.kind, LaunchEffectKind::ReviveSandbox);
+        assert_eq!(revive.subject, sandbox.owner);
+        assert_eq!(revive.result_id, sandbox_id.as_str());
+        harness.driver.mutate_sandbox(&sandbox_id, |sandbox| {
+            sandbox.status = SandboxStatus::Active;
+        });
+        harness.run(3).await;
+        assert_eq!(harness.launch().state, LaunchState::WorkspacePending);
+        assert_eq!(harness.driver.calls().len(), 1);
     }
-    harness.driver.mutate_sandbox(&sandbox_id, |sandbox| {
-        sandbox.status = SandboxStatus::Paused;
-        sandbox.runtime = None;
-        sandbox.lifecycle.operation = None;
-    });
-    harness.run(3).await;
-    assert_eq!(harness.launch().state, LaunchState::SandboxPending);
-    assert_eq!(
-        harness.driver.sandbox_value(&sandbox_id).status,
-        SandboxStatus::Reviving
-    );
-    let calls = harness.driver.calls();
-    let [revive] = calls.as_slice() else {
-        panic!("expected exactly one revive, got {calls:?}");
-    };
-    assert_eq!(revive.kind, LaunchEffectKind::ReviveSandbox);
-    assert_eq!(revive.subject, sandbox.owner);
-    assert_eq!(revive.result_id, sandbox_id.as_str());
-    harness.driver.mutate_sandbox(&sandbox_id, |sandbox| {
-        sandbox.status = SandboxStatus::Active;
-    });
-    harness.run(4).await;
-    assert_eq!(harness.launch().state, LaunchState::WorkspacePending);
-    assert_eq!(harness.driver.calls().len(), 1);
 }
 
 #[tokio::test]
