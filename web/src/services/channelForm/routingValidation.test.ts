@@ -6,13 +6,17 @@ import {
   activityKinds,
   consumerIdError,
   consumerIdErrorMessage,
+  defaultTargetsValidation,
   duplicateRuleIdErrorMessage,
   duplicateTargetErrorMessage,
   emptyTargetsErrorMessage,
+  hasInvalidRouting,
+  hasInvalidRoutingRules,
   maxKindsErrorMessage,
   maxRoutingRulesErrorMessage,
   maxTargetsOverflowMessage,
   nextRuleId,
+  pendingTargetErrorMessage,
   routingRulesValidation,
   ruleIdError,
   ruleIdErrorMessage,
@@ -258,10 +262,177 @@ describe('routingRulesValidation', () => {
   });
 });
 
+describe('defaultTargetsValidation', () => {
+  const baseRouting = () => ({
+    version: 1,
+    default_consumer: { name: 'lead' },
+    consumers: [
+      { id: reviewerId, name: 'reviewer', pending: false },
+      { id: nyxId, name: 'nyx', pending: true },
+    ],
+    default_targets: ['default'],
+    max_targets: 2,
+    rules: [],
+  });
+
+  it('accepts valid default and ready additional consumers up to max_targets', () => {
+    expect(defaultTargetsValidation(baseRouting())).toEqual({
+      error: undefined,
+      itemErrors: [undefined],
+      hasErrors: false,
+    });
+    expect(
+      defaultTargetsValidation({ ...baseRouting(), default_targets: ['default', reviewerId] }),
+    ).toEqual({
+      error: undefined,
+      itemErrors: [undefined, undefined],
+      hasErrors: false,
+    });
+  });
+
+  it('rejects blank, whitespace, malformed, unknown, pending, duplicate, empty, and over-limit targets', () => {
+    const readyConsumers = Array.from({ length: 7 }, (_, i) => ({
+      id: `csm_00000000000${i}`,
+      name: `c${i}`,
+      pending: false,
+    }));
+    const cases = [
+      {
+        routing: { ...baseRouting(), default_targets: [] },
+        error: emptyTargetsErrorMessage,
+        itemErrors: [],
+      },
+      {
+        routing: { ...baseRouting(), default_targets: undefined },
+        error: emptyTargetsErrorMessage,
+        itemErrors: [],
+      },
+      {
+        routing: { ...baseRouting(), default_targets: [''] },
+        error: undefined,
+        itemErrors: [consumerIdErrorMessage],
+      },
+      {
+        routing: { ...baseRouting(), default_targets: ['   '] },
+        error: undefined,
+        itemErrors: [consumerIdErrorMessage],
+      },
+      {
+        routing: { ...baseRouting(), default_targets: ['reviewer'] },
+        error: undefined,
+        itemErrors: [consumerIdErrorMessage],
+      },
+      {
+        routing: { ...baseRouting(), default_targets: ['bad id'] },
+        error: undefined,
+        itemErrors: [consumerIdErrorMessage],
+      },
+      {
+        routing: { ...baseRouting(), default_targets: [unknownId] },
+        error: undefined,
+        itemErrors: [unknownTargetErrorMessage],
+      },
+      {
+        routing: { ...baseRouting(), default_targets: [nyxId] },
+        error: undefined,
+        itemErrors: [pendingTargetErrorMessage],
+      },
+      {
+        routing: { ...baseRouting(), default_targets: ['default', 'default'] },
+        error: undefined,
+        itemErrors: [undefined, duplicateTargetErrorMessage],
+      },
+      {
+        routing: {
+          ...baseRouting(),
+          consumers: readyConsumers.slice(0, 2),
+          max_targets: 2,
+          default_targets: ['default', readyConsumers[0]!.id, readyConsumers[1]!.id],
+        },
+        error: maxTargetsOverflowMessage(2),
+        itemErrors: [undefined, undefined, undefined],
+      },
+      {
+        routing: {
+          ...baseRouting(),
+          consumers: readyConsumers,
+          max_targets: 8,
+          default_targets: ['default', ...readyConsumers.map((c) => c.id), unknownId],
+        },
+        error: maxTargetsOverflowMessage(8),
+        itemErrors: [
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          unknownTargetErrorMessage,
+        ],
+      },
+      {
+        routing: {
+          ...baseRouting(),
+          consumers: readyConsumers,
+          max_targets: 9,
+          default_targets: ['default', ...readyConsumers.map((c) => c.id), 'default'],
+        },
+        error: maxTargetsOverflowMessage(8),
+        itemErrors: [
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          duplicateTargetErrorMessage,
+        ],
+      },
+    ];
+
+    for (const testCase of cases) {
+      expect(defaultTargetsValidation(testCase.routing)).toEqual({
+        error: testCase.error,
+        itemErrors: testCase.itemErrors,
+        hasErrors: true,
+      });
+    }
+  });
+
+  it('combines default_targets and routing rules in hasInvalidRouting', () => {
+    const valid = baseRouting();
+    expect(hasInvalidRouting(valid)).toBe(false);
+    expect(hasInvalidRoutingRules(valid)).toBe(false);
+
+    const invalidDefault = { ...valid, default_targets: [unknownId] };
+    expect(hasInvalidRoutingRules(invalidDefault)).toBe(false);
+    expect(hasInvalidRouting(invalidDefault)).toBe(true);
+
+    const invalidRule = { ...valid, rules: [{ id: 'Bad', when: {}, targets: ['default'] }] };
+    expect(hasInvalidRoutingRules(invalidRule)).toBe(true);
+    expect(hasInvalidRouting(invalidRule)).toBe(true);
+  });
+});
+
 describe('fieldError routing rule pointer labels', () => {
   it.each([
     ['/routing/rules: at most 32 rules', 'Routing rules', 'at most 32 rules'],
     ['/routing/rules/1/id: must be a unique rule id', 'Rule 2 ID', 'must be a unique rule id'],
+    [
+      '/routing/default_targets: must name 1 to max_targets ready consumers',
+      'Default consumer IDs',
+      'must name 1 to max_targets ready consumers',
+    ],
+    [
+      '/routing/default_targets/0: consumer is pending setup',
+      'Default consumer IDs 1',
+      'consumer is pending setup',
+    ],
+    ['/routing/default_targets/2: invalid consumer', 'Default consumer IDs 3', 'invalid consumer'],
     [
       '/routing/rules/0/targets: must name 1 to max_targets known consumers',
       'Rule 1 target IDs',

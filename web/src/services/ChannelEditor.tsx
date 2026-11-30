@@ -32,7 +32,7 @@ import {
   routingRequest,
   selectedConsumer,
 } from './channelForm/RoutingFields';
-import { hasInvalidRoutingRules } from './channelForm/routingValidation';
+import { hasInvalidRouting } from './channelForm/routingValidation';
 import {
   channelDraft,
   channelCredentials,
@@ -164,7 +164,7 @@ export function ChannelEditor({
   const limitErrors = routingLimitErrors(routing);
   const invalidRouting =
     (section.kind === 'channel' &&
-      (Object.values(limitErrors).some(Boolean) || hasInvalidRoutingRules(routing))) ||
+      (Object.values(limitErrors).some(Boolean) || hasInvalidRouting(routing))) ||
     (section.kind === 'consumer' &&
       (!activeConsumer || Boolean(consumerNameError(activeConsumer.name))));
   async function send(request: Pending) {
