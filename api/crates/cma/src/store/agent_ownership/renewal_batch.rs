@@ -428,6 +428,7 @@ pub(super) fn lifecycle_coll(resource: LifecycleResource) -> &'static str {
 }
 
 pub(super) fn lifecycle_set_filter<'a>(
+    resource: LifecycleResource,
     claims: impl Iterator<Item = &'a LifecycleLeaseClaim>,
 ) -> Result<Document, OwnershipError> {
     let mut predicates = Vec::new();
@@ -447,10 +448,17 @@ pub(super) fn lifecycle_set_filter<'a>(
             "status": &claim.status,
         });
     }
+    let terminal = match resource {
+        LifecycleResource::Outbox => vec![
+            layer2_core::OutboxStatus::Settled.as_str(),
+            layer2_core::OutboxStatus::DeadLetter.as_str(),
+        ],
+        _ => layer2_core::sandbox::lifecycle::TERMINAL_STATUS_NAMES.to_vec(),
+    };
     let filter = doc! {
         "$and": [
             {"$or": predicates},
-            {"status": {"$nin": layer2_core::sandbox::lifecycle::TERMINAL_STATUS_NAMES}},
+            {"status": {"$nin": terminal}},
         ],
         "$expr": {"$and": [
             {"$eq": [{"$type": "$status"}, "string"]},

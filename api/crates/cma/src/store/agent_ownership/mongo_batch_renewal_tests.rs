@@ -501,12 +501,25 @@ async fn one_owner_update_many_for_1_8_9_and_full_capacity() {
 #[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn lifecycle_bulk_renewal_refreshes_only_exact_live_claims() {
+    for (resource, active, terminal) in [
+        (LifecycleResource::Agent, "stopping", "deleted"),
+        (
+            LifecycleResource::Outbox,
+            layer2_core::OutboxStatus::Pending.as_str(),
+            layer2_core::OutboxStatus::Settled.as_str(),
+        ),
+    ] {
+        assert_lifecycle_bulk_renewal(resource, active, terminal).await;
+    }
+}
+
+async fn assert_lifecycle_bulk_renewal(resource: LifecycleResource, active: &str, terminal: &str) {
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use mongodb::bson::{serialize_to_document, Bson};
 
     let (store, commands) = monitored_fixture().await;
     store.register(member(INSTANCE)).await.unwrap();
-    let collection_name = super::super::renewal_batch::lifecycle_coll(LifecycleResource::Agent);
+    let collection_name = super::super::renewal_batch::lifecycle_coll(resource);
     let collection = store.database.collection::<Document>(collection_name);
     let now = store.server_now().await.unwrap();
     let ids = ["incumbent", "successor", "malformed", "terminal", "expired"];
@@ -531,20 +544,20 @@ async fn lifecycle_bulk_renewal_refreshes_only_exact_live_claims() {
             "successor" => {
                 encoded =
                     serialize_to_document(&lease.take_over("peer".into(), now).unwrap()).unwrap();
-                "stopping"
+                active
             }
             "malformed" => {
                 encoded.insert("op_fence", Bson::Double(lease.op_fence as f64));
-                "stopping"
+                active
             }
-            "terminal" => "deleted",
-            _ => "stopping",
+            "terminal" => terminal,
+            _ => active,
         };
         let row = doc! {"_id": id, "op_lease": encoded, "status": status};
         original.push(row.clone());
         collection.insert_one(row).await.unwrap();
         claims.push(LifecycleLeaseClaim {
-            resource: LifecycleResource::Agent,
+            resource,
             resource_id: id.into(),
             status: status.into(),
             lease,

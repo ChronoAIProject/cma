@@ -337,7 +337,8 @@ impl MongoAgentOwnership {
             let collection = self
                 .database
                 .collection::<Document>(lifecycle_coll(resource));
-            let predicate = lifecycle_set_filter(candidates.iter().map(|(_, after)| after))?;
+            let predicate =
+                lifecycle_set_filter(resource, candidates.iter().map(|(_, after)| after))?;
             let rows = collection
                 .find(predicate)
                 .projection(doc! {"_id": 1})
@@ -387,7 +388,7 @@ impl MongoAgentOwnership {
             return Err(OwnershipError::Stale);
         }
         for (resource, rows) in work {
-            let filter = lifecycle_set_filter(rows.iter().map(|(before, _)| *before))?;
+            let filter = lifecycle_set_filter(*resource, rows.iter().map(|(before, _)| *before))?;
             let updates = rows
                 .iter()
                 .map(|(before, after)| {
