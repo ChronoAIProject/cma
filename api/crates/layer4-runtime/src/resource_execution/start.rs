@@ -127,16 +127,11 @@ impl Receiver {
                 // Preparation and owner admission may suspend. Revalidate the
                 // retained journal afterward, outside the short release gate.
                 let _state = receiver.state()?;
-                if permit
-                    .deadline()
-                    .is_some_and(|until| until <= tokio::time::Instant::now())
-                {
-                    return Err(ProtocolError::AudienceMismatch);
-                }
-                let now = receiver.clock.tick_ms()?;
-                let result = entry_gate.enter(now, shared, |entry| {
-                    receiver.runner.enter(&entry_cell, entry)
-                });
+                let owner_deadline = permit.deadline().ok_or(ProtocolError::AudienceMismatch)?;
+                let result =
+                    entry_gate.enter(receiver.clock.as_ref(), owner_deadline, shared, |entry| {
+                        receiver.runner.enter(&entry_cell, entry)
+                    });
                 drop(permit);
                 result
             })
@@ -147,7 +142,12 @@ impl Receiver {
         .await;
         if let Err(error) = release {
             gate.close();
-            let _ = self.runner.cancel(&cell, Termination::Force);
+            if let Err(cancel_error) = self.runner.cancel(&cell, Termination::Force) {
+                tracing::warn!(
+                    ?cancel_error,
+                    "resource execution cancellation remains unconfirmed"
+                );
+            }
             return Err(error);
         }
         let receiver = self.clone();

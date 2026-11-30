@@ -1,6 +1,9 @@
 use std::sync::Mutex;
 
 use layer3_adapter::resource_execution_protocol::{ProtocolError, ProtocolResult};
+use tokio::time::Instant;
+
+use super::Clock;
 
 struct State {
     closed: bool,
@@ -63,16 +66,33 @@ impl Gate {
 
     pub(super) fn enter(
         &self,
-        tick: u64,
+        clock: &dyn Clock,
+        owner_deadline: Instant,
         shared: bool,
         release: impl FnOnce(EnterPermit<'_>) -> ProtocolResult<()>,
     ) -> ProtocolResult<()> {
         let mut state = self.0.lock().map_err(|_| ProtocolError::Unknown)?;
-        if state.closed || tick >= state.deadline {
+        if state.closed {
             return Err(ProtocolError::Expired);
         }
         if state.preparing || state.entered {
             return Err(ProtocolError::Unknown);
+        }
+        // Both leases can expire while waiting for this lock.
+        let tick = match clock.tick_ms() {
+            Ok(tick) => tick,
+            Err(error) => {
+                state.closed = true;
+                return Err(error);
+            }
+        };
+        if tick >= state.deadline {
+            state.closed = true;
+            return Err(ProtocolError::Expired);
+        }
+        if owner_deadline <= Instant::now() {
+            state.closed = true;
+            return Err(ProtocolError::AudienceMismatch);
         }
         // A failed release may already have crossed the native boundary. It
         // cannot be retried or classified as rejected-before-start.
@@ -112,3 +132,7 @@ impl Gate {
             .is_ok_and(|state| state.closed && !state.preparing && !state.entered)
     }
 }
+
+#[cfg(test)]
+#[path = "gate_tests.rs"]
+mod tests;
