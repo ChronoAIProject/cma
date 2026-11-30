@@ -32,6 +32,9 @@ pub mod replicas;
 mod request_audit;
 pub mod runtime;
 mod runtime_policy;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use runtime_policy::fixture::RuntimePolicyFixture;
 mod serve;
 mod serve_routed;
 mod serve_storage;

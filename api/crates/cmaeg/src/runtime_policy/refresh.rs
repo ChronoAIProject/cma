@@ -24,12 +24,16 @@ pub(super) struct Refresh {
 
 impl Refresh {
     pub(super) fn new(config: &crate::Config, auth: &ServiceAuth) -> Result<Self, &'static str> {
+        Self::from_origin(&config.management.cma_base_url, auth)
+    }
+
+    pub(super) fn from_origin(origin: &str, auth: &ServiceAuth) -> Result<Self, &'static str> {
         if !matches!(auth, ServiceAuth::Account(_)) {
             return Err(
                 "platform runtime switches require renewable Gateway service authentication",
             );
         }
-        let endpoint = reqwest::Url::parse(&config.management.cma_base_url)
+        let endpoint = reqwest::Url::parse(origin)
             .and_then(|url| url.join(PATH))
             .map_err(|_| "invalid runtime switch projection origin")?;
         let client = reqwest::Client::builder()

@@ -411,3 +411,6 @@ async fn projected_detail_keeps_empty_hierarchies_and_concealment() {
     }
     client.database(&name).drop().await.unwrap();
 }
+
+#[path = "runtime_policy_propagation.rs"]
+mod propagation;
