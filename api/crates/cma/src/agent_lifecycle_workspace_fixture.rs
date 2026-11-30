@@ -210,6 +210,52 @@ pub(super) fn task_policy() -> Arc<layer2_core::sandbox::task_experience::TaskEx
     )
 }
 
+/// Make the recorded wait due without granting a claim or bypassing connection checks.
+pub(super) async fn release_connection_wait(database: &mongodb::Database, id: &str) {
+    use mongodb::bson::{doc, Bson, Document};
+
+    let update = database
+        .collection::<Document>("agent_lifecycle_operations")
+        .update_one(
+            doc! { "_id": id, "status": "waiting_for_connection" },
+            doc! { "$set": { "retry_at": Bson::Null } },
+        )
+        .await
+        .unwrap();
+    assert_eq!(update.matched_count, 1);
+}
+
+pub(super) async fn assert_forbidden_creation_replay(
+    app: axum::Router,
+    request: &AgentLifecycleCreateRequest,
+    key: &str,
+) {
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    let response = app
+        .oneshot(
+            Request::post("/api/v1/agents")
+                .header("Content-Type", "application/json")
+                .header("Idempotency-Key", key)
+                .body(Body::from(serde_json::to_vec(request).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let body = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["code"], "permission_denied");
+    assert!(body.get("id").is_none());
+    assert!(body.get("agent_id").is_none());
+}
+
 pub(super) async fn personal_account_authority_is_not_persisted_in_lifecycle_capabilities() {
     use axum::{body::Body, http::Request, routing::post, Extension, Json, Router};
     use layer1_public::AuthenticatedCaller;

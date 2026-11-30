@@ -5,15 +5,16 @@ use axum::{
     http::{Request, StatusCode},
     Router,
 };
-use layer1_public::rest::creation_outcomes::Operation;
+use layer1_public::rest::{creation_outcomes::Operation, AgentLifecycleCreateRequest};
 use layer2_core::sandbox::{
     store::{AgentStore, InMemorySandboxStore, SandboxStore, WorkspaceStore, WorktreeStore},
     FixedSandboxCredentialPrerequisite, SandboxOrigin, SandboxPolicy, SandboxStatus,
     WorkspaceStatus, WorktreeStatus,
 };
 use layer2_core::StoreError;
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{deserialize_from_document, doc, spec::BinarySubtype, Binary, Document};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use tokio::time::{sleep, timeout, Duration};
 use tower::ServiceExt;
 
@@ -54,8 +55,7 @@ async fn predecessor_opaque_key_recovers_and_replays_with_lookup_off() {
     let store = Arc::new(InMemorySandboxStore::default());
     let profiles = Arc::new(MongoProfileStore::open(&client, db.name()).await.unwrap());
 
-    // Default-off admission persists the predecessor's record shape. Stop
-    // the original facade before any worker can claim the queued operation.
+    // Capture the admitted input and stop the facade before a worker can claim it.
     let (admitting_app, slots) = fixture::creation_test_router(
         &db,
         Arc::new(MongoAgentLifecycleStore::open(&db).await.unwrap()),
@@ -67,11 +67,33 @@ async fn predecessor_opaque_key_recovers_and_replays_with_lookup_off() {
     drop(slots);
 
     let rows = db.collection::<Document>("agent_lifecycle_operations");
-    let queued = rows.find_one(doc! {"_id":id}).await.unwrap().unwrap();
+    let mut queued = rows.find_one(doc! {"_id":id}).await.unwrap().unwrap();
     assert_eq!(queued.get_str("status").unwrap(), "queued");
     assert_eq!(queued.get_str("key").unwrap(), OPAQUE_KEY);
     assert!(!queued.contains_key("creation_wire"));
     assert!(!queued.contains_key("creation_fence"));
+
+    // Recreate the pre-scope writer's stored fields before reopening the store.
+    let input = queued.get_document("input").unwrap();
+    let request: AgentLifecycleCreateRequest =
+        deserialize_from_document(input.get_document("request").unwrap().clone()).unwrap();
+    queued.insert(
+        "fingerprint",
+        Binary {
+            subtype: BinarySubtype::Generic,
+            bytes: Sha256::digest(serde_json::to_vec(&request).unwrap()).to_vec(),
+        },
+    );
+    for field in ["ingress_scope", "payload_sha256", "shard_id", "op_lease"] {
+        queued.remove(field);
+    }
+    assert_eq!(
+        rows.replace_one(doc! {"_id": id}, &queued)
+            .await
+            .unwrap()
+            .matched_count,
+        1
+    );
 
     let operations = Arc::new(MongoAgentLifecycleStore::open(&db).await.unwrap());
     let service = fixture::facade_with_limit(
