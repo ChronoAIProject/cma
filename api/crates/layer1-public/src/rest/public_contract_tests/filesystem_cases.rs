@@ -188,6 +188,7 @@ async fn scenario_with_runtime_store(
     let kind = name.strip_prefix("filesystem_")?;
     assert!([
         "owner",
+        "rename_disabled",
         "policy_off",
         "recovery_owner",
         "recovery_async",
@@ -314,7 +315,8 @@ async fn scenario_with_runtime_store(
     ));
     let service = service
         .with_background_environment(kind == "recovery_async")
-        .with_computer_recovery(kind.starts_with("recovery_"), false);
+        .with_computer_recovery(kind.starts_with("recovery_"), false)
+        .with_file_rename(matches!(kind, "owner" | "writer" | "viewer" | "foreign"));
     let mut router = super::super::agent_filesystem_router(service);
     if kind != "anonymous" {
         router = router.layer(Extension(caller.clone())).layer(Extension(

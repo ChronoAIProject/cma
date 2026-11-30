@@ -28,7 +28,6 @@ import { useFileDownload } from './useFileDownload';
 import { useInitialFileListing } from './useInitialFileListing';
 import { useFileUpload } from './useFileUpload';
 import './AgentFiles.css';
-
 export function FileExplorer({
   client,
   agentId,
@@ -337,13 +336,12 @@ export function FileExplorer({
   const rename = (file: AgentFileEntry, name: string) => {
     const renameFile = client.rename;
     if (!renameEnabled || blocked || !renameFile) return;
-    const parent = file.path.split('/').slice(0, -1).join('/');
-    const newPath = parent ? `${parent}/${name}` : name;
+    const newPath = file.path.slice(0, file.path.lastIndexOf('/') + 1) + name;
     void run(async (signal) => {
       await renameFile(agentId, { path: file.path, new_path: newPath }, { signal });
       signal.throwIfAborted();
       setNotice('File renamed.');
-      await load(parent, signal);
+      await load(file.path.split('/').slice(0, -1).join('/'), signal);
       if (!signal.aborted)
         await openFile({ ...file, path: newPath, name, hidden: name.startsWith('.') });
     });

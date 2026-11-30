@@ -168,6 +168,11 @@ impl AgentFileRenameRequest {
         !self.path.is_empty()
             && valid_path(&self.path)
             && valid_path(&self.new_path)
+            && self.path.split('/').all(|part| !matches!(part, "" | "."))
+            && self
+                .new_path
+                .split('/')
+                .all(|part| !matches!(part, "" | "."))
             && source_parent == destination_parent
             && self.path != self.new_path
             && !name.trim().is_empty()

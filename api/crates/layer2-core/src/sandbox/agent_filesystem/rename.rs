@@ -43,7 +43,7 @@ impl AgentFileService {
             path,
             true,
             |sandbox, boot_id| {
-                Ok(AgentFileRenameRequest {
+                let request = AgentFileRenameRequest {
                     owner_access: authorized
                         .decision
                         .allows(ResourceCapability::ManageSharing),
@@ -53,7 +53,11 @@ impl AgentFileService {
                     boot_id,
                     path: path.into(),
                     new_path: new_path.into(),
-                })
+                };
+                if !request.valid_paths() {
+                    return Err(AgentFileError::Invalid);
+                }
+                Ok(request)
             },
         )?;
         self.finish(&authorized, agent_id, ResourceCapability::OperateAgent)
