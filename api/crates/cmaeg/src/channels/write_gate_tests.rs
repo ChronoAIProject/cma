@@ -425,39 +425,15 @@ fn verified_relay_mode_requires_its_own_writes_and_retains_exact_existing_source
 }
 
 #[test]
-fn lark_resources_require_own_gate_and_carry_or_remove_without_reauthoring() {
+fn lark_resources_admit_valid_bindings_and_allow_changes_or_removal() {
     let base = legacy();
     let mut raw = base.to_blob_json();
     raw["sources"][0]["bot_id"] = json!("ou_receiver");
     raw["sources"][0]["lark_resources"] = json!({"user_service_id":"connection-one","catalog_service_id":"catalog-one","app_id":"cli_source"});
     let opted: ChannelDefinition = serde_json::from_value(raw).unwrap();
     opted.validate().unwrap();
-    let disabled = Err(ValidationError::new(
-        "/sources/0/lark_resources",
-        "lark_resource_writes_disabled",
-    ));
-    assert_eq!(check(None, &opted, WriteFlags::default()), disabled);
-    assert_eq!(
-        check(
-            Some(&base),
-            &opted,
-            WriteFlags {
-                dynamic_sources: true,
-                multi_consumer: true,
-                ..Default::default()
-            }
-        ),
-        disabled
-    );
-    check(
-        None,
-        &opted,
-        WriteFlags {
-            lark_resources: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    check(None, &opted, WriteFlags::default()).unwrap();
+    check(Some(&base), &opted, WriteFlags::default()).unwrap();
     let mut renamed = opted.clone();
     renamed.name = "Unrelated edit".into();
     check(Some(&opted), &renamed, WriteFlags::default()).unwrap();
@@ -470,10 +446,8 @@ fn lark_resources_require_own_gate_and_carry_or_remove_without_reauthoring() {
     {
         binding.user_service_id = "connection-two".into();
     }
-    assert_eq!(
-        check(Some(&opted), &changed, WriteFlags::default()),
-        disabled
-    );
+    changed.validate().unwrap();
+    check(Some(&opted), &changed, WriteFlags::default()).unwrap();
     assert!(!Extensions::of(&opted).legacy_compatible());
 }
 
