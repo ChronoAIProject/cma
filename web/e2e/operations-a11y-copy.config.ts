@@ -22,7 +22,11 @@ if (
 export default defineConfig({
   projects: browserProjects(),
   testDir: '.',
-  testMatch: ['operations-a11y-copy.check.ts', 'operations-refresh-a11y-copy.check.ts'],
+  testMatch: [
+    'operations-a11y-copy.check.ts',
+    'operations-refresh-a11y-copy.check.ts',
+    'operations-settings-recovery.check.ts',
+  ],
   workers: 1,
   retries: 0,
   forbidOnly: true,
