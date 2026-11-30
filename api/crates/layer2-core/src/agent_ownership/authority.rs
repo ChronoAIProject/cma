@@ -57,6 +57,9 @@ pub struct Authority {
     pub(super) store: Option<Arc<dyn OwnershipStore>>,
     pub(super) receivers: std::sync::Mutex<std::collections::BTreeMap<String, RegisteredReceiver>>,
     pub(super) confirmed_receivers: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    #[cfg(feature = "qualification-hooks")]
+    pub(super) qualification_revoke:
+        std::sync::Mutex<Option<super::transport::QualificationRevoke>>,
 }
 
 impl Authority {
@@ -81,6 +84,8 @@ impl Authority {
             store: None,
             receivers: Default::default(),
             confirmed_receivers: Default::default(),
+            #[cfg(feature = "qualification-hooks")]
+            qualification_revoke: Default::default(),
         })
     }
 
@@ -119,6 +124,8 @@ impl Authority {
             store: Some(store),
             receivers: Default::default(),
             confirmed_receivers: Default::default(),
+            #[cfg(feature = "qualification-hooks")]
+            qualification_revoke: Default::default(),
         })
     }
 
