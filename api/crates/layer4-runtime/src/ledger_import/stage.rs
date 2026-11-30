@@ -144,12 +144,11 @@ async fn fill(
         boundary(Boundary::Authority)?;
     }
     let mut processes = Vec::new();
-    for ((scope, _), group) in &analysis.journals {
-        let index = group.selected.ok_or_else(invalid)?;
+    for (scope, index) in analysis.ordered_journals(&plan.inventory)? {
         let bytes = plan.inventory.read(index, budget)?;
         let mut scoped = config.clone();
-        if *scope != 0 {
-            scoped.generation = *scope;
+        if scope != 0 {
+            scoped.generation = scope;
         }
         let operation = Record::decode(&bytes, &scoped)?.operation();
         if matches!(operation.subject, Subject::OpenAgent { .. })
@@ -158,9 +157,9 @@ async fn fill(
                 &operation.operation_id,
             )
         {
-            processes.push((*scope, index));
+            processes.push((scope, index));
         }
-        store.journal(*scope, bytes).await?;
+        store.journal(scope, bytes).await?;
         boundary(Boundary::Journal)?;
     }
     let mut expected_processes = 0;

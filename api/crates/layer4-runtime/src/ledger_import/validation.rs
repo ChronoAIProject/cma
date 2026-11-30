@@ -42,6 +42,29 @@ impl Analysis {
         summary["auxiliary_recovery"] = "unqualified".into();
         summary
     }
+
+    pub(super) fn ordered_journals(&self, inventory: &Inventory) -> Result<Vec<(u64, usize)>> {
+        let mut entries = Vec::with_capacity(self.journals.len());
+        for ((scope, operation_id), group) in &self.journals {
+            let index = group.selected.ok_or_else(invalid)?;
+            let entry = inventory.entries.get(index).ok_or_else(invalid)?;
+            entries.push((
+                entry.identity.modification_time(),
+                *scope,
+                operation_id,
+                index,
+            ));
+        }
+        // The format has no terminal sequence. The source modification time
+        // is sealed with the original inventory and survives copying. Resolve
+        // equal timestamps by stable scope and operation identity.
+        entries.sort_unstable();
+        Ok(entries
+            .into_iter()
+            .map(|(_, scope, _, index)| (scope, index))
+            .collect())
+    }
+
     fn reserve(&mut self, key: &str) -> Result<()> {
         self.metadata = self
             .metadata
