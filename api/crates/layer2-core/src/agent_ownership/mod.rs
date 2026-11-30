@@ -3,8 +3,12 @@
 //! These records are deliberately separate from the public Agent aggregate.
 //! A token identifies an authority; possession alone is never proof it is live.
 
-mod placement;
+pub mod placement;
+// Wave 2 removes this compatibility export after the remaining callers migrate.
 pub use placement::candidates;
+pub use placement::{
+    AgentPlacementTarget, DuePage, ParentPlacement, ScopedCandidate, ScopedCursor, WorkScope,
+};
 mod heartbeat_retry;
 mod lease_operation;
 mod policy;

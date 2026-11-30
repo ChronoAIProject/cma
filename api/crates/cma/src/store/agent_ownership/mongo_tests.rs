@@ -1,5 +1,8 @@
 use super::*;
-use layer2_core::agent_ownership::{candidates, DEFAULT_MAX_OWNED_AGENTS};
+use crate::agent_manager::shard_router::preferred_member;
+// The batch-renewal fixture still consumes the transitional export through this module.
+use layer2_core::agent_ownership::candidates;
+use layer2_core::{agent_ownership::DEFAULT_MAX_OWNED_AGENTS, SandboxId};
 
 #[path = "mongo_batch_renewal_tests.rs"]
 mod batch_renewal;
@@ -39,9 +42,41 @@ fn member(id: &str) -> Member {
 }
 
 async fn preferred(store: &MongoAgentOwnership, id: &AgentId) -> String {
-    candidates(id, &store.membership().await.unwrap(), None).unwrap()[0]
+    let sandbox = store
+        .database
+        .collection::<Document>("agents")
+        .find_one(doc! {"_id": id.as_str()})
+        .projection(doc! {"sandbox_id": 1})
+        .await
+        .unwrap()
+        .map_or_else(
+            || fixture_parent(id),
+            |agent| SandboxId(agent.get_str("sandbox_id").unwrap().to_owned()),
+        );
+    preferred_member(&sandbox, &store.membership().await.unwrap())
+        .unwrap()
+        .unwrap()
         .instance_id
         .clone()
+}
+
+pub(super) fn fixture_parent(id: &AgentId) -> SandboxId {
+    SandboxId(format!("sbx-ownership-{}", id.as_str()))
+}
+
+async fn seed_fixture_agent(store: &MongoAgentOwnership, id: &AgentId) {
+    let sandbox = fixture_parent(id);
+    store
+        .database
+        .collection::<Document>("agents")
+        .insert_one(doc! {
+            "_id": id.as_str(),
+            "sandbox_id": sandbox.as_str(),
+            "record": {"sandbox_id": sandbox.as_str()},
+            "shard_id": i32::from(layer2_core::sandbox_shard_id(sandbox.as_str())),
+        })
+        .await
+        .unwrap();
 }
 
 async fn expire(store: &MongoAgentOwnership, token: &OwnershipToken) {
@@ -69,6 +104,7 @@ async fn two_and_three_instances_share_one_owner_and_keep_epoch_after_release() 
             store.register(member(instance)).await.unwrap();
         }
         let agent = AgentId("agent".into());
+        seed_fixture_agent(&store, &agent).await;
         assert!(!store.has_owner_history(&agent).await.unwrap());
         let winner = preferred(&store, &agent).await;
         let mut tasks = tokio::task::JoinSet::new();
@@ -116,6 +152,7 @@ async fn expiry_and_drain_reject_stale_effects_and_allow_takeover() {
         store.register(member(instance)).await.unwrap();
     }
     let agent = AgentId("agent".into());
+    seed_fixture_agent(&store, &agent).await;
     let first = store
         .acquire(&agent, &preferred(&store, &agent).await)
         .await
@@ -180,12 +217,10 @@ async fn capacity_is_bounded_and_expired_members_cannot_resurrect() {
     store.register(one).await.unwrap();
     let mut tasks = tokio::task::JoinSet::new();
     for index in 0..12 {
+        let id = AgentId(format!("agent-{index}"));
+        seed_fixture_agent(&store, &id).await;
         let store = store.clone();
-        tasks.spawn(async move {
-            store
-                .acquire(&AgentId(format!("agent-{index}")), "one")
-                .await
-        });
+        tasks.spawn(async move { store.acquire(&id, "one").await });
     }
     let mut owned = Vec::new();
     while let Some(task) = tasks.join_next().await {
