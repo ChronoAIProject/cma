@@ -187,7 +187,16 @@ it('marks both duplicate credential IDs inline and clears them after correction'
         { key_id: 'events', secret },
       ],
     });
-    return <CredentialsFields value={value} onChange={setValue} keys={[]} create hmac />;
+    return (
+      <CredentialsFields
+        title="Producer credentials"
+        value={value}
+        onChange={setValue}
+        keys={[]}
+        create
+        hmac
+      />
+    );
   }
   render(<Harness />);
   expect(screen.getByLabelText('HMAC 1 key ID')).toBeInvalid();
