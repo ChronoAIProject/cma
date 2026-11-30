@@ -5,7 +5,7 @@ import { navigationFixture, parkedRuntimeUpdateFixture } from '../test/hierarchy
 import { ManagerNavigation } from './ManagerNavigation';
 import type { TreePermissions } from './Tree';
 import { renderTree } from './Tree.test-support';
-import { duplicateActionTargetLabels } from './treeActionLabels';
+import { actionTargetContext, duplicateActionTargetLabels } from './treeActionLabels';
 
 const FULL_PERMISSIONS: TreePermissions = {
   createWorkspace: true,
@@ -190,6 +190,14 @@ describe('duplicateActionTargetLabels', () => {
     expect(labels.get(first.id)).not.toBe(labels.get(second.id));
     expect(labels.get(first.id)).not.toContain(first.id);
     expect(labels.get(second.id)).not.toContain(second.id);
+  });
+
+  it('extracts only the disambiguation suffix via actionTargetContext', () => {
+    expect(actionTargetContext('/home/cma/workspace', undefined)).toBeUndefined();
+    expect(actionTargetContext('/home/cma/workspace', '/home/cma/workspace')).toBeUndefined();
+    expect(
+      actionTargetContext('/home/cma/workspace', '/home/cma/workspace, Alpha Sandbox, ID ce74e6'),
+    ).toBe('Alpha Sandbox, ID ce74e6');
   });
 });
 
