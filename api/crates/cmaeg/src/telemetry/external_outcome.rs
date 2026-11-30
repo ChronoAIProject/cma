@@ -22,6 +22,8 @@ pub(crate) enum AttemptResult {
     StillUnknown,
     Unavailable,
     Refused,
+    Rejected,
+    RetryRequired,
 }
 
 #[derive(Clone, Copy)]
@@ -44,6 +46,9 @@ pub(crate) enum Observation {
     ReceiptUnconfirmed,
     NoIdempotency,
     ProviderUncertain,
+    ProviderRetryRequired,
+    RecoveryStorageUnavailable,
+    RecoveryAuthorityLost,
     RecoveryRefused,
 }
 
@@ -143,6 +148,27 @@ impl Observation {
                 "provider_receipt_unconfirmed",
                 "none",
             ),
+            Self::ProviderRetryRequired => (
+                "current",
+                "retry_pending",
+                "retry_original_request",
+                "provider_not_accepted",
+                "none",
+            ),
+            Self::RecoveryStorageUnavailable => (
+                "waiting_storage",
+                "reconciling",
+                "inspect_only",
+                "storage_unavailable",
+                "none",
+            ),
+            Self::RecoveryAuthorityLost => (
+                "current",
+                "reconciling",
+                "inspect_only",
+                "recovery_authority_lost",
+                "none",
+            ),
             Self::RecoveryRefused => (
                 "current",
                 "manual_required",
@@ -179,6 +205,8 @@ impl Observer {
                 AttemptResult::StillUnknown => "still_unknown",
                 AttemptResult::Unavailable => "unavailable",
                 AttemptResult::Refused => "refused",
+                AttemptResult::Rejected => "rejected",
+                AttemptResult::RetryRequired => "retry_required",
             };
             metrics::counter!(ATTEMPTS, "stage" => stage, "action" => action, "result" => result)
                 .increment(1);
@@ -220,7 +248,9 @@ impl Observer {
             | Observation::ReceiptMissing
             | Observation::ReceiptUnconfirmed
             | Observation::NoIdempotency
-            | Observation::ProviderUncertain => report!(warn),
+            | Observation::ProviderUncertain
+            | Observation::RecoveryStorageUnavailable
+            | Observation::RecoveryAuthorityLost => report!(warn),
             _ => report!(info),
         }
     }

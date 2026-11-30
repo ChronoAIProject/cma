@@ -203,3 +203,6 @@ async fn a_target_not_in_the_committed_plan_is_never_started() {
     ));
     assert!(setup.port.starts.lock().unwrap().is_empty());
 }
+
+#[path = "provider_outcome_tests.rs"]
+mod provider_outcome;
