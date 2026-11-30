@@ -116,6 +116,7 @@ fn row() -> Row {
             display_name: None,
         },
         status: "active".into(),
+        lifecycle: None,
         runtime_version: Some("v1".into()),
         agent_count: u64::MAX,
         last_activity_at: Some(1040),

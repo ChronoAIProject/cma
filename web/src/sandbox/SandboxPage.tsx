@@ -308,6 +308,7 @@ export function SandboxPage({
           revision={sandbox.revision}
           update={sandbox.runtimeUpdate}
           sandboxStatus={sandbox.status}
+          sandboxLifecycle={sandbox.lifecycle}
           technicalDetails="disclosure"
           stale={stale}
           busy={busy}

@@ -39,11 +39,14 @@ pub(super) async fn restored_reopen_with_settings(
     )
     .await
     .unwrap();
+    // Peer reopen tests switch to wall time for their leases. Keep the initial
+    // Agent receipt and its logs at or before that clock.
+    let opened_at = now.min(SystemTime::now());
     // Native history proof requires the provider's UUID conversation format.
     let agent = lifecycle_recovery_tests::prepare_agent_with_conversation(
         &fixture.harness,
         &active,
-        now,
+        opened_at,
         1,
         Some(uuid::Uuid::new_v4().to_string()),
         settings,
@@ -52,7 +55,7 @@ pub(super) async fn restored_reopen_with_settings(
     fixture
         .harness
         .store
-        .create_workspace(lifecycle_recovery_tests::workspace_for(&agent, now))
+        .create_workspace(lifecycle_recovery_tests::workspace_for(&agent, opened_at))
         .await
         .unwrap();
     let paused = if inactivity {
