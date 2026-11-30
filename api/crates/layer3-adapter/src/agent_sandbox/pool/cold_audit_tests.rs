@@ -165,7 +165,17 @@ fn foreground_completion_holds_without_exact_absence_and_unfiltered_coherent_inv
     }
     let evidence = json!({"scope":scope(),"shared_observation_domain":true,"completions":completions,
         "attempts":[{"audit_id":request.audit_id,"named_absence":absence_id,"inventory":ids}]});
-    assert!(verify(&evidence, &binding, &request).unwrap().applied);
+    let proof = verify(&evidence, &binding, &request).unwrap();
+    let response = &evidence["completions"][0]["responseObject"];
+    let mut acknowledgement = classify_response(&binding, &request, 200, true, response).unwrap();
+    assert!(proof.agrees_with_acknowledgement(&acknowledgement, request.operation));
+    acknowledgement.body_sha256 = crate::provider_request_digest(response).unwrap();
+    assert!(proof.agrees_with_acknowledgement(&acknowledgement, request.operation));
+    acknowledgement.status = 202;
+    assert!(!proof.agrees_with_acknowledgement(&acknowledgement, request.operation));
+    acknowledgement.status = 200;
+    acknowledgement.body_sha256 = "0".repeat(64);
+    assert!(!proof.agrees_with_acknowledgement(&acknowledgement, request.operation));
     for (path, value) in [
         (
             "/completions/0/requestObject/propagationPolicy",

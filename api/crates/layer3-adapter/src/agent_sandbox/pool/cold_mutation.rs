@@ -248,12 +248,14 @@ pub(super) fn classify_response(
             !version.is_empty() && *version != "0" && *version != mutation.resource_version
         })
         .map(str::to_owned);
+    let mut canonical_body = body.clone();
+    canonical_body.sort_all_objects();
     Ok(ColdPoolResponse {
         status,
         audit_id_matched,
         confirmed_rejection,
         delete_acknowledged,
         marker_resource_version,
-        body_sha256: crate::provider_request_digest(body)?,
+        body_sha256: crate::provider_request_digest(&canonical_body)?,
     })
 }

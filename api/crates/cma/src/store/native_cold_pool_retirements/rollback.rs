@@ -162,7 +162,11 @@ impl MongoColdPoolRetirements {
                                 &entry.request,
                             )
                         })
-                        .filter(|proof| proof.applied || entry.response.is_none())
+                        .filter(|proof| {
+                            entry.response.as_ref().is_none_or(|response| {
+                                proof.agrees_with_acknowledgement(response, entry.request.operation)
+                            })
+                        })
                 };
                 let resolution = if let Some(proof) = &audit_proof {
                     if proof.applied {

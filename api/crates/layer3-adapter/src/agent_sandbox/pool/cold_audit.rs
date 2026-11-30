@@ -7,7 +7,8 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use super::{
     cold_audit_inventory::Inventory, cold_mutation::classify_response, cold_retirement::RETIRING,
-    ColdPoolMutation, ColdPoolOperation, NativePoolBinding, API_GROUP, API_VERSION,
+    ColdPoolMutation, ColdPoolOperation, ColdPoolResponse, NativePoolBinding, API_GROUP,
+    API_VERSION,
 };
 use crate::HomeVolumeScope;
 
@@ -61,9 +62,44 @@ struct Status {
 
 #[derive(Debug, Serialize)]
 pub struct ColdPoolAuditProof {
+    pub response_status: u16,
     pub response_sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    legacy_response_sha256: Option<String>,
     pub applied: bool,
     pub readback_audit_ids: Vec<String>,
+}
+
+impl ColdPoolAuditProof {
+    fn from_response(
+        receipt: ColdPoolResponse,
+        body: &Value,
+        applied: bool,
+        readback_audit_ids: Vec<String>,
+    ) -> Option<Self> {
+        // Older journals hashed the parsed response in its original object order.
+        let original_order = crate::provider_request_digest(body).ok()?;
+        Some(Self {
+            response_status: receipt.status,
+            legacy_response_sha256: (original_order != receipt.body_sha256)
+                .then_some(original_order),
+            response_sha256: receipt.body_sha256,
+            applied,
+            readback_audit_ids,
+        })
+    }
+
+    pub fn agrees_with_acknowledgement(
+        &self,
+        response: &ColdPoolResponse,
+        operation: ColdPoolOperation,
+    ) -> bool {
+        self.applied
+            && response.accepted(operation)
+            && self.response_status == response.status
+            && (self.response_sha256 == response.body_sha256
+                || self.legacy_response_sha256.as_deref() == Some(response.body_sha256.as_str()))
+    }
 }
 
 impl ColdPoolAuditEvidence {
@@ -103,11 +139,7 @@ impl ColdPoolAuditEvidence {
         }
         let (name, uid) = operation.name_uid(binding);
         if receipt.confirmed_rejection && named_status(response, operation, name, status) {
-            return Some(ColdPoolAuditProof {
-                response_sha256: receipt.body_sha256,
-                applied: false,
-                readback_audit_ids: vec![],
-            });
+            return ColdPoolAuditProof::from_response(receipt, response, false, vec![]);
         }
         if !receipt.accepted(operation) {
             return None;
@@ -139,11 +171,7 @@ impl ColdPoolAuditEvidence {
             }
             _ => self.verify_foreground(deployment, binding, request, completion, readbacks)?,
         };
-        Some(ColdPoolAuditProof {
-            response_sha256: receipt.body_sha256,
-            applied: true,
-            readback_audit_ids,
-        })
+        ColdPoolAuditProof::from_response(receipt, response, true, readback_audit_ids)
     }
 
     fn completion(&self, audit_id: &str) -> Option<&Completion> {
