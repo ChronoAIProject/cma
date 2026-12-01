@@ -379,13 +379,16 @@ pub(super) async fn claim_startup_fixture(
     let mut parent = sandbox(&format!("sbx_agent_work_{suffix}"));
     parent.name = suffix.into();
     parent.runtime = Some(RuntimeBinding {
-        boot_id: None,
+        boot_id: Some("0123456789abcdef0123456789abcdef".into()),
         runtime_id: format!("runtime-{suffix}"),
         runtime_version: "fixture-image".into(),
         provision_generation: Some(1),
         bound_at: NOW.into(),
     });
     parent.lifecycle.runtime_generation_high_water = 1;
+    parent.lifecycle.home = Some(Box::new(super::native_home_fixture::native_home(
+        &parent.id,
+    )));
     store.create_sandbox(parent.clone()).await.unwrap();
     let workspace = ready_workspace(
         &parent,
@@ -393,26 +396,34 @@ pub(super) async fn claim_startup_fixture(
         &format!("agent-work-{suffix}"),
     );
     store.create_workspace(workspace.clone()).await.unwrap();
-    let (mut worktree, mut agent) = worktree_and_agent(&parent.id);
-    agent.id = AgentId(format!("agt_agent_work_{suffix}"));
-    worktree.id = WorktreeId(format!("wkt_agent_work_{suffix}"));
-    worktree.workspace_id = workspace.id.clone();
-    worktree.agent_id = Some(agent.id.clone());
-    worktree.status = WorktreeStatus::Creating;
-    worktree.base_commit = workspace.resolved_commit.clone().unwrap();
-    agent.worktree_id = worktree.id.clone();
-    agent.workspace_id = workspace.id;
-    agent.creation_key = format!("create-agent-work-{suffix}");
-    store.create_worktree(worktree).await.unwrap();
-    store.create_agent(agent.clone()).await.unwrap();
-    let mut row = Document::new();
-    crate::store::agents::insert_startup_lease(&agent, &mut row).unwrap();
-    let stored = store
+    let id = format!("agent_work_{suffix}");
+    let key = format!("create-agent-work-{suffix}");
+    let mut admission = agent_admission(&workspace, &key, &id);
+    // Preserve the existing worker fixture's profile while recording the
+    // admitted startup identity and explicit no-prompt command witnesses.
+    admission.profile = worktree_and_agent(&parent.id).1.profile;
+    admission.profile.digest =
+        layer2_core::profiles::content_digest(&admission.profile.content).unwrap();
+    let created = created_agent(store.admit_agent(admission).await.unwrap());
+    let agent = created.agent;
+    assert_eq!(agent.id, AgentId(format!("agt_{id}")));
+    assert_eq!(agent.worktree_id, WorktreeId(format!("wkt_{id}")));
+    assert_eq!(agent.conversation.first_message, None);
+    assert_eq!(agent.conversation.last_seq, created.initial_log.seq);
+    let persisted = store
         .agents
-        .update_one(doc! {"_id": agent.id.as_str()}, doc! {"$set": row})
+        .find_one(doc! {"_id": agent.id.as_str()})
         .await
+        .unwrap()
         .unwrap();
-    assert_eq!(stored.matched_count, 1);
+    for witness in [
+        "startup_command",
+        "startup_command_hold",
+        "startup_first_input",
+        crate::store::agent_admission::ADMISSION_INPUT,
+    ] {
+        assert_eq!(persisted.get(witness), Some(&Bson::Null), "{witness}");
+    }
     let buckets = [layer2_core::sandbox_shard_id(parent.id.as_str())];
     let scope = WorkScope {
         member_instance_id: "worker",
@@ -429,12 +440,16 @@ pub(super) async fn claim_startup_fixture(
         .iter()
         .find(|candidate| candidate.id == agent.id)
         .unwrap();
-    store
+    let claim = store
         .claim_in(&scope, candidate, now, None)
         .await
         .map_err(|error| error.store_error)
         .unwrap()
-        .unwrap()
+        .unwrap();
+    assert_eq!(claim.agent.id, agent.id);
+    assert_eq!(claim.worktree.id, created.worktree.id);
+    assert_eq!(claim.sandbox.id, parent.id);
+    claim
 }
 
 pub(super) async fn replace_agent_fixture(store: &MongoSandboxStore, agent: &Agent) {
