@@ -191,7 +191,7 @@ pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_
     }
 }
 
-fn startup_hold() -> AdapterError {
+pub(super) fn startup_hold() -> AdapterError {
     AdapterError::RuntimeStartupHold(RuntimeStartupFailure::new(
         RuntimeStartupFailureClass::ExitedBeforeServing,
         3,
@@ -240,7 +240,7 @@ async fn retained_attachment_survives_startup_hold() {
     scope.database.drop().await.unwrap();
 }
 
-async fn make_retry_due(
+pub(super) async fn make_retry_due(
     fixture: &ScopedDeleteFixture,
     held: &Agent,
     lease: &ActiveOpLease,
