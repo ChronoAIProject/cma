@@ -8,13 +8,12 @@ use layer3_adapter::{
 
 use crate::sandbox::store::{
     AgentAdmissionStore, AgentConversationMutation, AgentConversationStore, AgentLogStore,
-    AgentStore, AgentWorkMutation, AgentWorkerStore, SandboxMutationGuard, VersionedWorktree,
+    AgentStore, SandboxEventStore, SandboxMutationGuard, WorktreeStore,
 };
 use crate::sandbox::{
     AgentConversationError, AgentLogEntry, AgentLogKind, AgentMessageAssembly, AgentStatus,
-    AgentStopReason, AgentUpdateRecorder, AgentWorkReceipt, AgentWorkStep,
-    DurableAgentUpdateRecorder, FirstMessageDelivery, FirstMessageRecord, SandboxEventKind,
-    WorktreeStatus,
+    AgentStopReason, AgentUpdateRecorder, AgentWorkStep, DurableAgentUpdateRecorder,
+    FirstMessageDelivery, FirstMessageRecord, SandboxEventKind, WorktreeStatus,
 };
 
 use super::agent_admission_tests::*;
@@ -119,90 +118,54 @@ async fn ready_agent(
         FirstMessageRecord::new("conversation", text, NOW).expect("valid first message")
     });
     let creation = created(store.admit_agent(request).await.unwrap());
-    let mut claimed = store
-        .claim_agent_work(
-            &creation.agent.id,
-            "worker",
-            NOW.into(),
-            "2026-09-05T00:01:00Z".into(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    claimed.work.step = AgentWorkStep::PublishReady;
-    claimed.conversation.conversation_id = Some("conversation-1".into());
-    claimed.conversation.runtime_generation = Some(1);
-    claimed.work.receipts = [
-        (
-            AgentWorkStep::AddWorktree,
-            "worktree:project:conversation:add:v1".into(),
-        ),
-        (
-            AgentWorkStep::MaterializeHome,
-            format!("agent:{}:home:create:v1", claimed.id),
-        ),
-        (
-            AgentWorkStep::OpenConversation,
-            format!("agent:{}:open:v1", claimed.id),
-        ),
-    ]
-    .into_iter()
-    .map(|(step, operation_id)| AgentWorkReceipt {
-        step,
-        operation_id,
-        request_sha256: "a".repeat(64),
-        completed_at: NOW.into(),
-    })
-    .collect();
-    store
-        .lock()
-        .agents
-        .insert(claimed.id.clone(), claimed.clone());
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
-    let mut agent = claimed.clone();
-    agent.conversation.last_seq = 3;
-    agent
-        .work
-        .advance(
-            "worker",
-            fence,
-            AgentWorkStep::PublishConnection,
-            NOW.into(),
-        )
-        .unwrap();
+    let mut agent = creation.agent;
+    let mut worktree = creation.worktree;
+
+    // Recorder tests start with an already published conversation.
+    let expected_agent_revision = agent.revision;
+    let expected_worktree_revision = worktree.revision;
+    agent.conversation.conversation_id = Some("conversation-1".into());
+    agent.conversation.runtime_generation = Some(1);
+    agent.work.schedule(AgentWorkStep::None, NOW.into());
     agent
         .transition(AgentStatus::Ready, NOW.into(), None)
         .unwrap();
-    let mut worktree = creation.worktree;
-    let expected_worktree_revision = worktree.revision;
     worktree.transition(WorktreeStatus::Ready).unwrap();
+    agent.validate_prerequisites(&worktree).unwrap();
     store
-        .commit_agent_work(AgentWorkMutation {
-            expected_agent_revision: claimed.revision,
-            holder: "worker".into(),
-            fence,
-            agent: agent.clone(),
-            worktree: Some(VersionedWorktree {
-                expected_revision: expected_worktree_revision,
-                worktree,
-            }),
-            appended_at: NOW.into(),
-            sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
+        .save_worktree(expected_worktree_revision, worktree)
+        .await
+        .unwrap();
+    for kind in [
+        AgentLogKind::ConversationOpened {
+            conversation_id: "conversation-1".into(),
+            runtime_generation: 1,
+        },
+        AgentLogKind::StatusChanged {
+            from: AgentStatus::Starting,
+            to: AgentStatus::Ready,
+        },
+    ] {
+        agent.conversation.last_seq = store
+            .append_agent_log(&agent.id, NOW.into(), kind)
+            .await
+            .unwrap()
+            .seq;
+    }
+    store
+        .save_agent(expected_agent_revision, agent.clone())
+        .await
+        .unwrap();
+    store
+        .append_sandbox_event(
+            &agent.sandbox_id,
+            NOW.into(),
+            SandboxEventKind::AgentStatusChanged {
                 agent_id: agent.id.clone(),
                 from: AgentStatus::Starting,
                 to: AgentStatus::Ready,
-            }),
-            agent_logs: vec![
-                AgentLogKind::ConversationOpened {
-                    conversation_id: "conversation-1".into(),
-                    runtime_generation: 1,
-                },
-                AgentLogKind::StatusChanged {
-                    from: AgentStatus::Starting,
-                    to: AgentStatus::Ready,
-                },
-            ],
-        })
+            },
+        )
         .await
         .unwrap();
     (store, agent)
@@ -538,25 +501,14 @@ async fn first_message_progresses_from_write_confirmation_to_completion() {
 
 #[tokio::test]
 async fn recorder_rejects_stale_generations_without_touching_live_assembly() {
-    use crate::sandbox::lifecycle_test_support::{agent, sandbox};
-    use crate::sandbox::store::SandboxStore;
-
-    let store = Arc::new(super::InMemorySandboxStore::default());
-    store.create_sandbox(sandbox()).await.unwrap();
-    let mut working = agent("agt_stale_recorder", "conversation-1", 1);
-    working
-        .transition(AgentStatus::Working, NOW.into(), None)
-        .unwrap();
-    working.conversation.active_turn = Some(1);
-    store.create_agent(working.clone()).await.unwrap();
-    let recorder = DurableAgentUpdateRecorder::new(store.clone());
+    let (store, working, recorder) = working_agent().await;
     let mut assembly = AgentMessageAssembly::default();
 
     assert_eq!(
         recorder
             .record_update(
                 &working.id,
-                3,
+                2,
                 &mut assembly,
                 &message_chunk("reply", "ignored"),
                 NOW.into(),
