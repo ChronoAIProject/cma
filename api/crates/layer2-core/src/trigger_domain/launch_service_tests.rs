@@ -11,10 +11,10 @@ use crate::profiles::{
     WorkspaceProfileSnapshot, WorkspaceProfileStore,
 };
 use crate::sandbox::{
-    Agent, AgentOrigin, AgentStatus, AgentWorkState, AgentWorkStep, ConversationState,
-    FirstMessageDelivery, FirstMessageRecord, Sandbox, SandboxCredentialState, SandboxLimits,
-    SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep,
-    TypedFailure, Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
+    Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState, FirstMessageDelivery,
+    FirstMessageRecord, Sandbox, SandboxCredentialState, SandboxLimits, SandboxOrigin,
+    SandboxSignInState, SandboxStatus, SandboxWorkState, TypedFailure, Workspace, WorkspaceOrigin,
+    WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
 };
 use crate::{
     AgentId, Authorization, Caller, Capability, LaunchId, RuntimeCapabilities, RuntimeCapability,
@@ -1321,13 +1321,11 @@ async fn start_rechecks_requirements_and_requires_the_exact_trust_digest() {
         .read(&fixture.caller, &draft.id)
         .await
         .unwrap();
-    assert!(
-        refreshed
-            .requirements
-            .services
-            .iter()
-            .all(|requirement| requirement.state == ServiceRequirementState::Satisfied)
-    );
+    assert!(refreshed
+        .requirements
+        .services
+        .iter()
+        .all(|requirement| requirement.state == ServiceRequirementState::Satisfied));
     assert_eq!(refreshed.state, LaunchState::Draft);
     let started = fixture
         .service
@@ -1905,7 +1903,7 @@ fn sandbox(profiles: &ResolvedTriggerProfiles, status: SandboxStatus) -> Sandbox
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
@@ -1968,7 +1966,7 @@ fn agent(profiles: &ResolvedTriggerProfiles, trigger_id: &TriggerId, status: Age
             operation: None,
             queued_messages: vec![],
         },
-        work: AgentWorkState::new(AgentWorkStep::None, NOW.into()),
+        work: AgentWorkState::settled(NOW.into()),
         failure: None,
         title: Some("Existing Agent".into()),
         created_at: NOW.into(),

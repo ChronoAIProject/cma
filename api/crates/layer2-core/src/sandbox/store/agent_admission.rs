@@ -6,9 +6,10 @@ use crate::profiles::{content_digest, AgentProfileSnapshot};
 use crate::RuntimeCapabilities;
 
 use super::SandboxStoreError;
+use crate::sandbox::lifecycle::ActiveOpLease;
 use crate::sandbox::{
-    Agent, AgentLogEntry, AgentOrigin, AgentStatus, AgentWorkState, AgentWorkStep,
-    ConversationState, FirstMessageRecord, Workspace, Worktree, WorktreeStatus,
+    Agent, AgentLogEntry, AgentOrigin, AgentStatus, AgentWorkState, ConversationState,
+    FirstMessageRecord, Workspace, Worktree, WorktreeStatus,
 };
 
 #[derive(Debug, Clone)]
@@ -48,7 +49,7 @@ impl AgentAdmission {
         parent: &mut crate::sandbox::Sandbox,
         workspace: &Workspace,
         cause: crate::sandbox::SandboxReviveCause,
-        managed_runtime_version: Option<&str>,
+        revive_lease: Option<ActiveOpLease>,
     ) -> Result<Option<crate::sandbox::SandboxEventKind>, SandboxStoreError> {
         if self.admits_bootstrap(workspace, parent) {
             parent.revision = parent
@@ -63,11 +64,7 @@ impl AgentAdmission {
             Ok(None)
         } else {
             parent
-                .record_creation_admission_with_managed_runtime(
-                    cause,
-                    managed_runtime_version,
-                    self.event_at.clone(),
-                )
+                .record_creation_admission(cause, self.event_at.clone(), revive_lease)
                 .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))
         }
     }
@@ -141,13 +138,8 @@ impl AgentAdmission {
         )
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         record.purpose = request.purpose;
-        if agent.status != AgentStatus::Starting {
-            if agent.work.lease.is_some() || agent.work.step != AgentWorkStep::None {
-                return Err(SandboxStoreError::Conflict);
-            }
-            agent
-                .work
-                .schedule(AgentWorkStep::DispatchFirstMessage, self.event_at.clone());
+        if agent.status != AgentStatus::Starting && !agent.work.is_settled() {
+            return Err(SandboxStoreError::Conflict);
         }
         agent.conversation.first_message = Some(record);
         agent.conversation.last_seq = agent
@@ -231,7 +223,7 @@ impl AgentAdmission {
             || (workspace.status == crate::sandbox::WorkspaceStatus::Preparing
                 && matches!(self.origin, AgentOrigin::Lifecycle { .. }));
         let base_commit = if pending {
-            // Explicit WaitForWorkspace state: this is absence of a base, never a Git revision.
+            // The StartAgent operation waits for the parent to publish its base.
             String::new()
         } else {
             workspace
@@ -277,14 +269,7 @@ impl AgentAdmission {
                 operation: None,
                 queued_messages: Vec::new(),
             },
-            work: AgentWorkState::new(
-                if pending {
-                    AgentWorkStep::WaitForWorkspace
-                } else {
-                    AgentWorkStep::AddWorktree
-                },
-                self.event_at.clone(),
-            ),
+            work: AgentWorkState::settled(self.event_at.clone()),
             failure: None,
             title: self.title.clone(),
             created_at: self.event_at.clone(),
