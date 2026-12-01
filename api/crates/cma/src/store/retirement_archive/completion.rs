@@ -204,8 +204,8 @@ pub(in crate::store) async fn retirement_allows_removal(
     if parent.status != SandboxStatus::Retired || parent.archive_pending()? {
         return Ok(false);
     }
-    let sandbox = read_sandbox(&parent.row).map_err(ApplyError::Domain)?;
-    let deadline = sandbox
+    let deadline = parent
+        .aggregate
         .purge_after
         .as_deref()
         .ok_or_else(|| corrupt("retirement deadline is missing"))?;

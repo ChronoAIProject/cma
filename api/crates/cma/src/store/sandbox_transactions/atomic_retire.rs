@@ -9,7 +9,7 @@ use cma_am_mongo_primitives::guarded::{
 use cma_am_mongo_primitives::guarded_update;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::SandboxEventKind;
+use layer2_core::sandbox::{Sandbox, SandboxEventKind};
 use layer2_core::{sandbox_shard_id, SandboxId, SubjectId};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
@@ -42,6 +42,7 @@ pub(in crate::store) struct Parent {
     revision: i64,
     pub(in crate::store) lease: Option<ActiveOpLease>,
     pub(in crate::store) row: Document,
+    pub(in crate::store) aggregate: Sandbox,
 }
 
 impl Parent {
@@ -60,15 +61,8 @@ impl Parent {
         else {
             return Ok(None);
         };
-        let record = row.get_document("record").map_err(corrupt)?;
+        let aggregate = crate::store::sandboxes::read_sandbox(&row).map_err(ApplyError::Domain)?;
         let status = row.get("status").ok_or_else(|| corrupt("missing status"))?;
-        if record.get_str("id").ok() != Some(sandbox_id.as_str())
-            || record.get_str("owner").ok() != Some(owner.as_str())
-            || record.get("status") != Some(status)
-            || row.get("revision") != record.get("revision")
-        {
-            return Err(corrupt("retirement parent projections disagree"));
-        }
         Ok(Some(Self {
             status: mongodb::bson::deserialize_from_bson(status.clone()).map_err(corrupt)?,
             revision: row.get_i64("revision").map_err(corrupt)?,
@@ -79,6 +73,7 @@ impl Parent {
                 .transpose()
                 .map_err(corrupt)?,
             row,
+            aggregate,
         }))
     }
 
@@ -182,14 +177,13 @@ pub(in crate::store) async fn seal_in_transaction(
             {
                 return Err(ApplyError::Domain(SandboxStoreError::Conflict));
             }
-            let sandbox =
-                crate::store::sandboxes::read_sandbox(&parent.row).map_err(ApplyError::Domain)?;
             let receipt =
                 Seal::read(&parent.row, request.sandbox_id, request.owner, lease)?.receipt;
             if parent.status == SandboxStatus::Retired {
                 return Ok(RetirementOutcome::Retired {
                     receipt,
-                    purge_after: sandbox
+                    purge_after: parent
+                        .aggregate
                         .purge_after
                         .ok_or_else(|| corrupt("retirement deadline is missing"))?,
                 });
@@ -323,8 +317,7 @@ pub(in crate::store) async fn seal_in_transaction(
         request.sandbox_id,
         now,
         SandboxEventKind::StatusChanged {
-            from: mongodb::bson::deserialize_from_bson(Bson::String(parent.status.as_str().into()))
-                .map_err(corrupt)?,
+            from: parent.aggregate.status,
             to: layer2_core::sandbox::SandboxStatus::Retiring,
         },
     )
@@ -373,10 +366,9 @@ pub(in crate::store) async fn publish_in_transaction(
     }
     let seal = Seal::read(&parent.row, target.sandbox_id, target.owner, lease)?;
     if parent.status == SandboxStatus::Retired {
-        let sandbox =
-            crate::store::sandboxes::read_sandbox(&parent.row).map_err(ApplyError::Domain)?;
         return Ok(Retired {
-            purge_after: sandbox
+            purge_after: parent
+                .aggregate
                 .purge_after
                 .ok_or_else(|| corrupt("retirement deadline is missing"))?,
         });
