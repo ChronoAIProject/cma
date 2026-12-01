@@ -228,22 +228,12 @@ pub(super) async fn exercise_distinct_home_finality() {
     use crate::store::outbox_debts::{
         AttemptResult, ClaimOutcome, DebtPayload, HomeReleaseFinality, HomeReleaseTarget,
     };
-    use crate::store::MongoSandboxStore;
     use layer2_core::sandbox::{SandboxHome, SandboxNativePool, SandboxSupersededHome};
     use layer2_core::sandbox_shard_id;
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
 
-    use mongodb::bson::doc;
-    let client = mongodb::Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
-        .await
-        .unwrap();
-    let database = client.database(&format!(
-        "b5_distinct_homes_{}",
-        uuid::Uuid::new_v4().simple()
-    ));
-    let store = MongoSandboxStore::open(&client, database.name())
-        .await
-        .unwrap();
+    use mongodb::bson::{doc, Document};
+    let (database, store) = mongo().await;
     let mut sandbox = Fixture::new().await.harness.create().await;
     let make_home = |reference: &str| {
         let mut home = SandboxHome::reserve(
@@ -414,6 +404,20 @@ pub(super) async fn exercise_distinct_home_finality() {
             .unwrap(),
         RetirementPublication::Retired { .. }
     ));
+    assert!(store.check_retirement_removal(&target, None).await.unwrap());
+    let debts = database.collection::<Document>("outbox_debts");
+    let filter = doc! { "_id": &candidate.debt_key };
+    let original = debts.find_one(filter.clone()).await.unwrap().unwrap();
+    debts
+        .update_one(
+            filter.clone(),
+            doc! { "$unset": { "settlement.home_group_finality": "" } },
+        )
+        .await
+        .unwrap();
+    assert!(!store.check_retirement_removal(&target, None).await.unwrap());
+    debts.replace_one(filter, original).await.unwrap();
+    assert!(store.check_retirement_removal(&target, None).await.unwrap());
     database.drop().await.unwrap();
 }
 
