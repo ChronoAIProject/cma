@@ -1,5 +1,6 @@
 //! A retained browser observation never grants runtime input authority (#1801).
 use super::*;
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::store::{
     SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore, SandboxLifecycleMutation,
 };
@@ -16,7 +17,20 @@ async fn change_parent(store: &InMemorySandboxStore, agent: &Agent, state: &str)
     let mut next = parent.clone();
     match state {
         "checkpoint" => next.begin_checkpoint_capture(at.clone()).unwrap(),
-        "lifecycle" => next.begin_pause(at.clone(), None).unwrap(),
+        "lifecycle" => {
+            let now_ms = i64::try_from(crate::seconds_from_rfc3339(&at).unwrap()).unwrap() * 1_000;
+            let lease = ActiveOpLease::successor(
+                next.operation_lease(),
+                format!("pause:{}", next.id),
+                MajorOpKind::PauseSandbox,
+                "fixture-member".into(),
+                now_ms,
+            )
+            .unwrap();
+            next.transition(SandboxStatus::Pausing, at.clone(), None)
+                .unwrap();
+            next.hydrate_operation_lease(Some(lease));
+        }
         "failed" => {
             next.status = SandboxStatus::Failed;
             next.failure = Some(TypedFailure {

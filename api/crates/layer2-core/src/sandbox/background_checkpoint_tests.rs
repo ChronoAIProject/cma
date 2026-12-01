@@ -1,5 +1,7 @@
 use super::*;
+use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::lifecycle_test_support::{agent, checkpoint, sandbox, NOW};
+use crate::sandbox::lifecycle_tests::lease;
 use crate::sandbox::store::{
     validate_checkpoint_mutation, validate_lifecycle_mutation, SandboxCheckpointMutation,
     SandboxLifecycleAgentScope, SandboxLifecycleMutation, SandboxMutationGuard,
@@ -275,7 +277,13 @@ fn background_checkpoint_abandoned_epoch_is_never_reused_and_pause_supersedes_ex
     let mut value = uploaded();
     let fence = claim(&mut value);
     let old_checkpoint = sealed(&value);
-    value.begin_pause(NOW.into(), None).unwrap();
+    let pause = lease(
+        value.operation_lease(),
+        "pause",
+        MajorOpKind::PauseSandbox,
+        NOW,
+    );
+    value.begin_pause(NOW.into(), None, pause).unwrap();
     assert!(value
         .publish_background_checkpoint(old_checkpoint, HOLDER, fence, NOW.into())
         .is_err());
