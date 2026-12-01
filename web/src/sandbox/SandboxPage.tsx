@@ -27,7 +27,7 @@ import { SandboxRetainedRecovery } from './SandboxRetainedRecovery';
 import { SandboxAdvanced } from './SandboxAdvanced';
 import { SandboxAlerts } from './SandboxAlerts';
 import { SandboxSections } from './SandboxSections';
-import { readSandboxTab, rememberSandboxTab, type SandboxTab } from './sandboxTabRoute';
+import { useSandboxTabSelection } from './sandboxTabRoute';
 import './SandboxPage.css';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
 import { SharingDialog, useSharingAllowed } from '../resources/SharingDialog';
@@ -121,10 +121,10 @@ export function SandboxPage({
   const sharingAllowed = useSharingAllowed(sharingClient, { kind: 'sandbox', id: sandboxId });
   // Opened for one client, so a changed or withdrawn client closes the dialog.
   const [sharingFor, setSharingFor] = useState<ResourceViewsClient>();
-  // Read once: the URL names the tab a refresh or a link asked for.
-  const [chosenTab, setChosenTab] = useState(() => readSandboxTab(window.location.search));
-  // Without one, a Sandbox still being prepared opens where its progress is.
-  const [firstTab, setFirstTab] = useState<SandboxTab>();
+  const { tab, selectTab, progressTab, viewProgress } = useSandboxTabSelection(
+    sandboxId,
+    state.status === 'ready' ? state.sandbox.status : undefined,
+  );
   const [connectionScope, setConnectionScope] = useState<{
     client: CmaWebClient;
     sandboxId: string;
@@ -291,13 +291,6 @@ export function SandboxPage({
   const actionContext = { busy: submitting, lifecycleBusy, stale, needsConnections };
   const childReason = sandboxCreateReason(sandbox, actionContext);
   const createReason = permissions.createAgent ? childReason : undefined;
-  if (firstTab === undefined)
-    setFirstTab(['provisioning', 'installing'].includes(sandbox.status) ? 'activity' : 'overview');
-  const tab = chosenTab ?? firstTab ?? 'overview';
-  const selectTab = (next: SandboxTab) => {
-    setChosenTab(next);
-    rememberSandboxTab(sandboxId, next);
-  };
   const runtime =
     sandbox.runtimeUpdate !== undefined && viewerId !== undefined && sandbox.owner === viewerId ? (
       <div ref={runtimePanel} tabIndex={-1}>
@@ -430,7 +423,7 @@ export function SandboxPage({
         sandbox={sandbox}
         pollError={pollError}
         stale={stale}
-        onViewProgress={tab === 'activity' ? undefined : () => selectTab('activity')}
+        onViewProgress={tab === 'activity' ? undefined : viewProgress}
       />
       {viewerId !== undefined && sandbox.owner === viewerId && client.inspectSandboxRecovery ? (
         <SandboxRetainedRecovery
@@ -459,6 +452,7 @@ export function SandboxPage({
         createReason={childReason}
         runtime={runtime}
         selected={tab}
+        progressTab={progressTab}
         onSelect={selectTab}
         onAction={onAction}
         onNavigate={onNavigate}

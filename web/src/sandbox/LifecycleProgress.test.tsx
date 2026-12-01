@@ -69,6 +69,33 @@ it('does not leak unknown phases or infer completed stages from an unknown phase
   await act(async () => {});
 });
 
+it.each([
+  ['pausing', 'pause', 'pause_agents', 'Pausing your agents'],
+  ['provisioning', undefined, undefined, 'Provisioning'],
+  ['reviving', 'revive', 'home_restore', 'Reconnecting your saved home'],
+] as const)('describes background progress accurately when %s', (status, purpose, phase, label) => {
+  const sandbox = sandboxFixture(status);
+  render(
+    <LifecycleProgress
+      sandbox={{
+        ...sandbox,
+        lifecycle: {
+          pause: { allowed: false },
+          revive: { allowed: false },
+          operation: purpose && phase ? { purpose, phase, startedAt: start } : undefined,
+        },
+      }}
+    />,
+  );
+  expect(screen.getAllByText(label)[0]).toBeVisible();
+  const background = screen.queryByText('This operation continues if you close this page.');
+  if (purpose) expect(background).toBeVisible();
+  else expect(background).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('Preparation continues if you close this page.'),
+  ).not.toBeInTheDocument();
+});
+
 it('shows cancellation without falsely completing the normal pause stages', async () => {
   const sandbox = restoring();
   render(

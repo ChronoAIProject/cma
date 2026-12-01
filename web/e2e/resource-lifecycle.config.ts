@@ -23,6 +23,7 @@ export default defineConfig({
   testMatch: [
     'resource-lifecycle-creation.check.ts',
     'resource-lifecycle-progress.check.ts',
+    'files-batch-status.check.ts',
     'resource-lifecycle-shell.check.ts',
     'resource-lifecycle-overview.check.ts',
     'resource-lifecycle-history.check.ts',
