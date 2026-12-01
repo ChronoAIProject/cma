@@ -5,15 +5,16 @@ use crate::profiles::{
     content_digest, AgentProvider, ModelAccess, SandboxProfileContent, SandboxProfileSnapshot,
     WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot,
 };
+use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::store::{
     InMemorySandboxStore, SandboxStore, WorkspaceAdmission, WorkspaceAdmissionKind,
-    WorkspaceAdmissionStore, WorkspaceStore,
+    WorkspaceAdmissionStore, WorkspaceStore, WorkspaceWorkerStore,
 };
 use crate::sandbox::{
     RuntimeBinding, Sandbox, SandboxCredentialAuthority, SandboxCredentialState, SandboxLimits,
-    SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState, SandboxWorkStep,
-    TypedFailure, Workspace, WorkspaceOrigin, WorkspaceService, WorkspaceServiceError,
-    WorkspaceSource, WorkspaceStatus, WorkspaceWorkState, WorkspaceWorkStep,
+    SandboxOrigin, SandboxSignInState, SandboxStatus, SandboxWorkState, TypedFailure, Workspace,
+    WorkspaceOrigin, WorkspaceService, WorkspaceServiceError, WorkspaceSource, WorkspaceStatus,
+    WorkspaceWorkState,
 };
 use crate::{
     Authorization, Caller, Capability, SandboxId, SandboxProfileId, SubjectId, WorkspaceId,
@@ -69,7 +70,7 @@ fn sandbox(id: &str, status: SandboxStatus) -> Sandbox {
             revoke_debt: vec![],
             sign_in: SandboxSignInState::NotRequired,
         },
-        work: SandboxWorkState::new(SandboxWorkStep::None, NOW.into()),
+        work: SandboxWorkState::settled(NOW.into()),
         limits: SandboxLimits {
             max_workspaces: 4,
             max_agents_per_workspace: 4,
@@ -161,8 +162,7 @@ async fn remove_refuses_paused_and_pausing_parent_without_mutating_sandbox_or_wo
 
 #[tokio::test]
 async fn workspace_work_cutover_preserves_removed_lineage_and_final_fence() {
-    use crate::sandbox::lifecycle::MajorOpKind;
-    use crate::sandbox::store::{SandboxEventStore, WorkspaceWorkerStore};
+    use crate::sandbox::store::SandboxEventStore;
     use crate::sandbox::{SandboxEventKind, SandboxHome};
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 
@@ -332,10 +332,14 @@ async fn failed_removal_keeps_name_reserved_rejects_prepare_recovery_and_retries
     store.create_sandbox(parent.clone()).await.unwrap();
     store.create_workspace(failed.clone()).await.unwrap();
 
-    // Still paused: deletion retry is refused with the recovery guidance, and name stays reserved.
+    // Offline removal needs a retained Home receipt. Refusal leaves the removal failure intact.
     assert_eq!(
         service.remove(&owner_caller(), &failed.id).await,
-        Err(WorkspaceServiceError::RemovalSandboxPaused)
+        Err(WorkspaceServiceError::SandboxNotReady)
+    );
+    assert_eq!(
+        store.get_workspace(&failed.id).await.unwrap(),
+        Some(failed.clone())
     );
     let duplicate = workspace(&parent, "wks_dup", "reserved", WorkspaceStatus::Preparing);
     assert_eq!(
@@ -383,7 +387,22 @@ async fn failed_removal_keeps_name_reserved_rejects_prepare_recovery_and_retries
     // Retrying Delete workspace re-admits Removing cleanly.
     let removing = service.remove(&owner_caller(), &failed.id).await.unwrap();
     assert_eq!(removing.status, WorkspaceStatus::Removing);
-    assert_eq!(removing.work.step, WorkspaceWorkStep::Remove);
     assert!(removing.failed.is_none());
     assert!(removing.removed_at.is_none());
+    let claimed = store
+        .claim_workspace_work(
+            &removing.id,
+            "worker",
+            removing.work.ready_at.clone(),
+            "9999-01-01T00:00:00Z".into(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let (lease, _) = store.workspace_operation(&claimed).await.unwrap();
+    assert_eq!(lease.op_kind, MajorOpKind::RemoveWorkspace);
+    assert_eq!(
+        lease.op_id,
+        format!("workspace:{}:remove:{}", removing.id, removing.revision)
+    );
 }
