@@ -434,6 +434,15 @@ impl MongoSandboxStore {
         parent: &Sandbox,
         agent: &layer2_core::sandbox::Agent,
     ) -> layer2_core::sandbox::agent_io::AdmittedAgentCommand {
+        self.seed_b5_command(parent, agent, true).await
+    }
+
+    pub(crate) async fn seed_b5_command(
+        &self,
+        parent: &Sandbox,
+        agent: &layer2_core::sandbox::Agent,
+        startup: bool,
+    ) -> layer2_core::sandbox::agent_io::AdmittedAgentCommand {
         use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{
             record, request,
         };
@@ -445,6 +454,9 @@ impl MongoSandboxStore {
         reservation.queue_deadline =
             layer2_core::rfc3339_at(now + std::time::Duration::from_secs(60));
         let command = record(self.reserve_command(reservation).await.unwrap());
+        if !startup {
+            return command;
+        }
         let changed = self.agent_commands
             .update_one(
                 doc! { "_id": command.receipt.envelope.command_id.as_str() },
@@ -503,6 +515,93 @@ impl MongoSandboxStore {
 }
 
 impl MongoSandboxStore {
+    pub(crate) async fn open_routed_retirement_fixture(database: &mongodb::Database) -> Self {
+        crate::store::migrations::prepare_bindings_for_test(database).await;
+        Self::open(database.client(), database.name())
+            .await
+            .unwrap()
+    }
+
+    pub(crate) async fn seed_b5_owned_route(
+        &self,
+        database: &mongodb::Database,
+        parent: &Sandbox,
+        label: &str,
+        creation_key: &str,
+    ) -> (String, UnbindTarget) {
+        use crate::store::bots::MongoBotStore;
+        use layer2_core::bots::{BotChannel, BotState, BotStore};
+        use layer2_core::profiles::{content_digest, AgentProvider, ProfileCapacityBounds};
+        use layer2_core::sandbox::binding::{
+            map_profile, BindingState, BindingWork, ProviderBinding, ProviderBindingStore,
+        };
+
+        let profile = serde_json::json!({
+            "schema_version": 1,
+            "metadata": {"name": "fixture-route", "owner": {"kind": "human", "subject": parent.owner.as_str()}, "provider": "registered"},
+            "model": {"access": "managed", "service": AgentProvider::default().connection_services().managed,
+                      "api_type": "supported", "model": "test", "thinking_effort": "medium"},
+            "permission": {"action_mode": "guarded"}, "context": {},
+            "environment": {"size": {"cpu_cores": 1, "memory_gib": 2}, "workspace": {"type": "directory", "name": "project"}}
+        });
+        let digest = format!("sha256:{}", content_digest(&profile).unwrap());
+        let plan = map_profile(
+            profile,
+            &digest,
+            AgentProvider::default(),
+            "supported",
+            ProfileCapacityBounds {
+                min_cpu_millis: 250,
+                max_cpu_millis: 8_000,
+                min_memory_mib: 512,
+                max_memory_mib: 16_384,
+            },
+        )
+        .unwrap();
+        let binding_id = format!("fixture-binding-{label}");
+        let mut binding = ProviderBinding::new(
+            binding_id.clone(),
+            SubjectId::new("fixture-manager"),
+            plan,
+            creation_key.repeat(64),
+            parent.created_at.clone(),
+        )
+        .unwrap();
+        binding.sandbox_id = parent.id.clone();
+        self.save_binding(None, binding.clone()).await.unwrap();
+        binding.state = BindingState::Ready;
+        binding.work = BindingWork::Idle;
+        binding.advance_revision(parent.created_at.clone()).unwrap();
+        self.save_binding(Some(1), binding).await.unwrap();
+
+        let target = UnbindTarget {
+            channel_id: format!("fixture-channel-{label}"),
+            connection_ref: "fixture-shared-connection".into(),
+            binding_id,
+            version: 8,
+        };
+        let mut bot =
+            crate::store::bots_mongo_integration_tests::bot(parent.owner.as_str(), creation_key);
+        bot.request.external_bot_id.clear();
+        bot.request.connection_ref = Some(target.connection_ref.clone());
+        bot.state = BotState::Active;
+        bot.work = None;
+        bot.resources.channel = Some(BotChannel {
+            channel_id: target.channel_id.clone(),
+            record_id: bot.record_id.clone(),
+            version: target.version,
+            binding_id: target.binding_id.clone(),
+            level: "l1".into(),
+            callback_url: "https://fixture.invalid/callback".into(),
+            event_url: "https://fixture.invalid/events".into(),
+        });
+        let bots = MongoBotStore::open(database.client(), database.name())
+            .await
+            .unwrap();
+        bots.insert(&bot).await.unwrap();
+        (bot.bot_id, target)
+    }
+
     pub(crate) async fn seed_native_retirement_fixture(
         &self,
         sandbox_id: &str,

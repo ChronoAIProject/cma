@@ -109,7 +109,10 @@ pub(in crate::store) async fn seal_children_and_inventory(
         &origin.owner_id,
     )
     .await
-    .map_err(transaction::child_error)?;
+    .map_err(|error| match error.get_custom::<SandboxStoreError>() {
+        Some(domain) => ApplyError::Domain(domain.clone()),
+        None => ApplyError::Driver(error),
+    })?;
     Ok(inventory)
 }
 
