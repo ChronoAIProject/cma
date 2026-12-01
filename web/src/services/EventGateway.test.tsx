@@ -87,7 +87,12 @@ it.each([undefined, { type: 'existing_agent' as const, agent_id: 'agt_borrowed' 
       },
       endpoints: { custom_event_url: '', nyxid_callback_url: '' },
     };
-    const fetcher = vi.fn().mockResolvedValue(new Response('{}'));
+    const saved = {
+      ...channel,
+      version: channel.version + 1,
+      definition: { ...channel.definition, name: 'Renamed channel' },
+    };
+    const fetcher = vi.fn().mockResolvedValue(Response.json(saved));
     vi.stubGlobal('fetch', fetcher);
     const done = vi.fn();
     render(<ChannelEditor channel={channel} denied={vi.fn()} onDone={done} />);

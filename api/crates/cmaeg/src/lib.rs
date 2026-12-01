@@ -12,6 +12,9 @@ pub mod connections;
 pub mod console;
 pub mod delivery;
 pub mod discord;
+#[doc(hidden)]
+pub mod effective_config;
+pub use effective_config::StartupConfiguration;
 pub mod github;
 pub mod hardening;
 pub mod http;
@@ -159,6 +162,16 @@ async fn openapi() -> Json<utoipa::openapi::OpenApi> {
 
 /// Run CMAEG until a process termination signal arrives.
 pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    run_configured(StartupConfiguration::new()).await
+}
+
+pub async fn run_configured(
+    capture: StartupConfiguration,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    capture.run(run_gateway()).await
+}
+
+async fn run_gateway() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let commonmark_relay = config::CommonmarkRelay::from_env()?;
     let complete_replies = config::nyxid_complete_replies_from_env()?;
     let native_media = config::nyxid_native_media_from_env()?;
@@ -201,7 +214,11 @@ pub fn install_panic_hook() {
 }
 
 /// Initialize the container logger with the service's stable default filter.
-pub fn init_logging() {
+pub fn init_logging() -> StartupConfiguration {
+    StartupConfiguration::during_logging(init_service_logging)
+}
+
+fn init_service_logging() {
     use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, Layer};
     let writer = telemetry::turn_trace::log_writer();
     tracing_subscriber::registry()
@@ -209,7 +226,7 @@ pub fn init_logging() {
             fmt::layer()
                 .with_ansi(false)
                 .with_writer(writer)
-                .with_filter(log_layer_filter(std::env::var("RUST_LOG").ok().as_deref())),
+                .with_filter(configured_log_filter()),
         )
         .with(telemetry::turn_trace::scope::layer())
         .init();
@@ -231,11 +248,26 @@ pub fn init_logging_to_stderr() {
             fmt::layer()
                 .with_ansi(false)
                 .with_writer(std::io::stderr)
-                .with_filter(
-                    log_layer_filter(std::env::var("RUST_LOG").ok().as_deref()).or(migrations),
-                ),
+                .with_filter(configured_log_filter().or(migrations)),
         )
         .init();
+}
+
+fn configured_log_filter(
+) -> impl tracing_subscriber::layer::Filter<tracing_subscriber::Registry> + Send + Sync + 'static {
+    use cma_effective_config::Origin;
+    let setting = &effective_config::registry::RUST_LOG;
+    let input = effective_config::unicode(setting).ok();
+    let (filter, supplied) = parse_log_filter(input.as_deref());
+    effective_config::masked(
+        setting,
+        if supplied {
+            Origin::Env
+        } else {
+            Origin::Default
+        },
+    );
+    cap_log_filter(filter)
 }
 
 /// The gateway's log filter: the operator's `RUST_LOG` directives, or
@@ -251,13 +283,22 @@ pub fn init_logging_to_stderr() {
 pub fn log_layer_filter(
     env: Option<&str>,
 ) -> impl tracing_subscriber::layer::Filter<tracing_subscriber::Registry> + Send + Sync + 'static {
-    use tracing_subscriber::{
-        filter::{FilterExt, LevelFilter, Targets},
-        EnvFilter,
-    };
-    let env_filter = env
-        .and_then(|directives| EnvFilter::try_new(directives).ok())
-        .unwrap_or_else(|| EnvFilter::new(DEFAULT_LOG_FILTER));
+    cap_log_filter(parse_log_filter(env).0)
+}
+
+fn parse_log_filter(input: Option<&str>) -> (tracing_subscriber::EnvFilter, bool) {
+    use tracing_subscriber::EnvFilter;
+    if let Some(filter) = input.and_then(|directives| EnvFilter::try_new(directives).ok()) {
+        (filter, true)
+    } else {
+        (EnvFilter::new(DEFAULT_LOG_FILTER), false)
+    }
+}
+
+fn cap_log_filter(
+    env_filter: tracing_subscriber::EnvFilter,
+) -> impl tracing_subscriber::layer::Filter<tracing_subscriber::Registry> + Send + Sync + 'static {
+    use tracing_subscriber::filter::{FilterExt, LevelFilter, Targets};
     let http_cap = Targets::new()
         .with_default(LevelFilter::TRACE)
         .with_target("reqwest", LevelFilter::WARN)

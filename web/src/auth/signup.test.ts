@@ -82,3 +82,24 @@ it.each([
 ])('refuses noncanonical sign-in target %s', (target) => {
   expect(() => signInPath(target)).toThrow();
 });
+
+it('retains a rate-limited account options read and its Retry-After delay', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({ code: 'rate_limited', detail: 'Boundary refused the requests.' }),
+          {
+            status: 429,
+            headers: { 'Retry-After': '47' },
+          },
+        ),
+    ),
+  );
+  await expect(readSignupOptions()).rejects.toMatchObject({
+    status: 429,
+    code: 'rate_limited',
+    retryAfterMs: 47_000,
+  });
+});

@@ -698,6 +698,9 @@ string itself for signing as described in §6.
 Every top-level field above is required. `credentials.agent_key` is required;
 `channel_key` is optional for custom sources and required for relay sources.
 `hmac_secrets` defaults to `[]`; entries are `{key_id,secret}` with unique IDs.
+New HMAC credential IDs and references contain 1–512 UTF-8 bytes without
+leading or trailing Unicode whitespace. The gateway compares the exact IDs.
+Provider slugs use 1–32 lowercase ASCII letters, digits or underscores.
 Agent/channel credentials contain 1–16384 printable non-space ASCII bytes;
 HMAC IDs contain 1–512 bytes and secrets 1–4096 bytes. Public replies never echo
 these credentials. A provider slug MUST be in the operator's allowlist and match
@@ -2732,13 +2735,13 @@ Native Telegram, interactive/edit and legacy relay chunking preserves UTF-16
 boundaries and complete escape atoms. Complete ordinary relay rendering applies
 the same escaping and block degradation without chunking.
 
-Lark, Feishu and Discord text, native or through `nyxid_relay`, keeps Markdown
-punctuation and backslashes literal instead of escaping them: Lark and Feishu
-show plain text, and Discord parses its own Markdown, so link labels and URL
-destinations arrive intact. Mention neutralization (`@` followed by a zero-width
-space, `<` and `>` replaced by `‹` and `›`) and control/bidi filtering still
-apply; inside an `http(s)://` destination an `@` stays literal unless it starts
-`@everyone` or `@here`. Chunking and block degradation are unchanged.
+Native Lark and Feishu replies use rich text for HTTP(S) links, with the label
+and destination in separate fields. An existing native text or rich-text
+message keeps its type when edited. Discord and the opt-in CommonMark relay
+explicitly delimit bare URLs next to punctuation. A link that fits within a
+Gateway text part stays together when the Gateway splits that message.
+Mention neutralization and control/bidi filtering still apply. Legacy Lark and
+Feishu relay replies carry literal Markdown punctuation in plain text.
 
 A reply/update receipt is `{message_ref?,rendering,delivery}`. Rendering is
 `{outcome:"rendered|degraded|unsupported",blocks:[{index,outcome}]}`, where each
@@ -3963,6 +3966,8 @@ Generated from the reviewed OpenAPI snapshot; effective paths include its server
 <!-- openapi-operations:start -->
 | Operation | operationId |
 | --- | --- |
+| `GET /v1/admin/effective-config` | `read` |
+| `HEAD /v1/admin/effective-config` | `head` |
 | `POST /v1/callbacks/{channel_id}` | `receiveRelayCallback` |
 | `GET /v1/channels` | `listChannels` |
 | `POST /v1/channels` | `createChannel` |
