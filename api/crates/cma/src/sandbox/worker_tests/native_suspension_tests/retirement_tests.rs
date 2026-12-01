@@ -99,6 +99,8 @@ mod b5_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn retirement_rolls_back_payable_debt_slot_release_and_fence_on_seal_error() {
+        use crate::sandbox::worker_tests::base_retirement::retirement_snapshot;
+
         let (database, store) = mongo().await;
         let parent = Fixture::new().await.harness.create().await;
         store.create_sandbox(parent.clone()).await.unwrap();
@@ -118,15 +120,8 @@ mod b5_mongo_contracts {
             .await
             .unwrap();
 
-        let parents = database.collection::<Document>("sandboxes");
-        let admissions = database.collection::<Document>("sandbox_admissions");
-        let debts = database.collection::<Document>("outbox_debts");
-        let parent_filter = doc! { "_id": parent.id.as_str() };
-        let owner_filter = doc! { "_id": parent.owner.as_str() };
-        let debt_filter = doc! { "sandbox_id": parent.id.as_str() };
-        let before = parents.find_one(parent_filter.clone()).await.unwrap();
-        let quota_before = admissions.find_one(owner_filter.clone()).await.unwrap();
-        assert_eq!(debts.count_documents(debt_filter.clone()).await.unwrap(), 0);
+        let before = retirement_snapshot(&database, &parent).await;
+        assert!(before.debts.is_empty());
         // The production seal writes this field after the guarded parent write and debt inserts.
         database
             .run_command(doc! {
@@ -150,21 +145,33 @@ mod b5_mongo_contracts {
             error.to_string().contains("Document failed validation"),
             "{error}"
         );
-        assert_eq!(parents.find_one(parent_filter).await.unwrap(), before);
-        assert_eq!(
-            admissions.find_one(owner_filter).await.unwrap(),
-            quota_before
-        );
-        assert_eq!(debts.count_documents(debt_filter.clone()).await.unwrap(), 0);
+        assert_eq!(retirement_snapshot(&database, &parent).await, before);
         database
             .run_command(doc! { "collMod": "sandboxes", "validator": {} })
             .await
             .unwrap();
-        assert!(matches!(
+        let RetirementOutcome::Sealed(receipt) = store.seal_retirement(&request).await.unwrap()
+        else {
+            panic!("expected a fresh retirement seal");
+        };
+        let committed = retirement_snapshot(&database, &parent).await;
+        assert!(committed.parent.get_bool("owner_slot_released").unwrap());
+        assert_eq!(
+            committed.quota.as_ref().unwrap().get_i64("fence").unwrap(),
+            1
+        );
+        assert_eq!(committed.debts.len(), 1);
+        let debt = &committed.debts[0];
+        assert_eq!(debt.get_str("op_id").unwrap(), receipt.op_id);
+        assert_eq!(
+            debt.get_i64("op_fence").unwrap(),
+            i64::try_from(receipt.op_fence).unwrap()
+        );
+        assert_eq!(
             store.seal_retirement(&request).await.unwrap(),
-            RetirementOutcome::Sealed(_)
-        ));
-        assert_eq!(debts.count_documents(debt_filter).await.unwrap(), 1);
+            RetirementOutcome::Replayed(receipt)
+        );
+        assert_eq!(retirement_snapshot(&database, &parent).await, committed);
         database.drop().await.unwrap();
     }
 

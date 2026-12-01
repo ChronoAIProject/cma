@@ -1,5 +1,58 @@
 use super::*;
 
+#[derive(Debug, PartialEq)]
+pub(super) struct RetirementSnapshot {
+    pub parent: mongodb::bson::Document,
+    pub quota: Option<mongodb::bson::Document>,
+    pub debts: Vec<mongodb::bson::Document>,
+}
+
+pub(super) async fn retirement_snapshot(
+    database: &mongodb::Database,
+    sandbox: &Sandbox,
+) -> RetirementSnapshot {
+    use mongodb::bson::{doc, Document};
+    use mongodb::options::ReadConcern;
+
+    let mut session = database.client().start_session().await.unwrap();
+    session
+        .start_transaction()
+        .read_concern(ReadConcern::snapshot())
+        .await
+        .unwrap();
+
+    let parent = database
+        .collection::<Document>("sandboxes")
+        .find_one(doc! { "_id": sandbox.id.as_str() })
+        .session(&mut session)
+        .await
+        .unwrap()
+        .unwrap();
+    let quota = database
+        .collection::<Document>("sandbox_admissions")
+        .find_one(doc! { "_id": sandbox.owner.as_str() })
+        .session(&mut session)
+        .await
+        .unwrap();
+    let mut cursor = database
+        .collection::<Document>("outbox_debts")
+        .find(doc! { "sandbox_id": sandbox.id.as_str() })
+        .sort(doc! { "_id": 1 })
+        .session(&mut session)
+        .await
+        .unwrap();
+    let mut debts = Vec::new();
+    while cursor.advance(&mut session).await.unwrap() {
+        debts.push(cursor.deserialize_current().unwrap());
+    }
+    session.abort_transaction().await.unwrap();
+    RetirementSnapshot {
+        parent,
+        quota,
+        debts,
+    }
+}
+
 pub(super) async fn exercise_retirement_mint_reservation() {
     use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
     use crate::store::outbox_debts::{DebtResource, DebtWriter, Origin, PreparedMintIdentity};
