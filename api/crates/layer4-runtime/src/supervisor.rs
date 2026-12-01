@@ -29,6 +29,8 @@ mod agent_resources;
 mod agent_validation;
 #[path = "supervisor_attachment.rs"]
 mod attachment;
+#[path = "supervisor_bootstrap_v4.rs"]
+mod bootstrap_v4;
 #[path = "supervisor_browser.rs"]
 mod browser;
 #[path = "supervisor_execute.rs"]
