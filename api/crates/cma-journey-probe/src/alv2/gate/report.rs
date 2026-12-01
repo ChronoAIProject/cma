@@ -1,5 +1,6 @@
 use super::{case_report, coverage, timing};
 use crate::alv2::{
+    create::{self, CreationVariant},
     evidence::{self, Error, EvidenceBundle, Result},
     reconcile::combine,
     types::{
@@ -191,6 +192,24 @@ fn assess_row(
         if trials < super::catalog::MIN_TRIALS {
             checks.push(missing(&name));
         }
+    }
+    if matches!(row, Row::Row811A | Row::Row811B) {
+        let replay = if row == Row::Row811A {
+            CreationVariant::ReplayWarmCreate
+        } else {
+            CreationVariant::ReplayColdCreate
+        };
+        let results = plan
+            .iter()
+            .filter(|case| case.variant.as_str() == replay.label())
+            .filter_map(|case| bundle.case_result(&case.case_id))
+            .collect::<Vec<_>>();
+        let replay_checks = create::validate_creation_replays(root, &results);
+        checks.extend(
+            replay_checks
+                .into_iter()
+                .filter(|check| check.check_id.as_str() == replay.label()),
+        );
     }
     checks.sort_by(|a, b| a.check_id.cmp(&b.check_id));
     populations.sort_by(|a, b| (&a.population, &a.metric).cmp(&(&b.population, &b.metric)));

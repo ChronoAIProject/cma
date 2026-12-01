@@ -6,6 +6,7 @@ pub(crate) mod create;
 pub(crate) mod evidence;
 mod gate;
 pub(crate) mod idempotency;
+pub(crate) mod multireplica;
 pub(crate) mod operator;
 pub(crate) mod reconcile;
 pub(crate) mod sandbox;

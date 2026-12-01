@@ -4,13 +4,13 @@ use crate::alv2::{
     config::FiniteConfig,
     create,
     evidence::{Error, Result},
-    idempotency, sandbox,
+    idempotency, multireplica, sandbox,
     types::{CaseClass, CaseContext, CaseSpec, Row},
     workspace_agent,
 };
 use std::{path::Path, sync::Arc};
 
-pub(super) async fn execute(lane: &Path, scope: Scope, evidence: &Path) -> Result<()> {
+pub(in crate::alv2) async fn execute(lane: &Path, scope: Scope, evidence: &Path) -> Result<()> {
     let config = Arc::new(FiniteConfig::read(lane)?);
     if std::path::absolute(evidence)? != config.evidence_directory {
         return Err(Error::Invalid("evidence directory differs from the lane"));
@@ -19,6 +19,7 @@ pub(super) async fn execute(lane: &Path, scope: Scope, evidence: &Path) -> Resul
     registered.extend(sandbox::cases());
     registered.extend(workspace_agent::cases());
     registered.extend(idempotency::cases());
+    registered.extend(multireplica::cases());
     coverage::validate(&config.manifest, &scope, &registered)
         .map_err(|issue| Error::Invalid(issue.reason()))?;
     let client = LifecycleClient::new(Arc::clone(&config))?;
@@ -42,6 +43,10 @@ pub(super) async fn execute(lane: &Path, scope: Scope, evidence: &Path) -> Resul
             | Row::Row817
             | Row::Row818
             | Row::Row819
+            | Row::Row821
+            | Row::Row822
+            | Row::Row823
+            | Row::Row824
             | Row::Row831
             | Row::Row832
             | Row::Row833
@@ -54,6 +59,9 @@ pub(super) async fn execute(lane: &Path, scope: Scope, evidence: &Path) -> Resul
                 match case.row_id {
                     Row::Row816 | Row::Row817 | Row::Row818 | Row::Row819 => {
                         sandbox::run(spec, &context)
+                    }
+                    Row::Row821 | Row::Row822 | Row::Row823 | Row::Row824 => {
+                        multireplica::run(spec, &context)
                     }
                     _ => idempotency::run(spec, &context),
                 }

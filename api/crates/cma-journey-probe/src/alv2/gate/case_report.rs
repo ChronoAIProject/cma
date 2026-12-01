@@ -1,6 +1,6 @@
 use super::{report::missing, timing};
 use crate::alv2::{
-    create, idempotency,
+    create, idempotency, multireplica,
     reconcile::{combine, scope_complete},
     sandbox,
     types::{CaseClass, Check, Manifest, OperationResult, PlanCase, Row, Verdict},
@@ -40,6 +40,26 @@ pub(super) fn assess(
         }
         Row::Row816 | Row::Row817 | Row::Row818 | Row::Row819 => {
             sandbox_findings(root, manifest, case, result)
+        }
+        Row::Row821 | Row::Row822 | Row::Row823 | Row::Row824 => {
+            let registered = multireplica::cases();
+            let spec = registered.iter().find(|spec| {
+                spec.row == case.row_id
+                    && spec.variant == case.variant.as_str()
+                    && spec.class == case.class
+            });
+            match spec
+                .map(|spec| multireplica::validate_imported(root, manifest, spec, result, None))
+            {
+                Some(Ok(())) => Vec::new(),
+                Some(Err(multireplica::CheckError::Blocked(reason))) => {
+                    vec![(Verdict::Blocked, reason)]
+                }
+                Some(Err(multireplica::CheckError::Failed(reason))) => {
+                    vec![(Verdict::Fail, reason)]
+                }
+                None => vec![(Verdict::Fail, "unregistered_multireplica_case")],
+            }
         }
         Row::Row831 | Row::Row832 | Row::Row833 | Row::Row834 | Row::Row835 => {
             idempotency_findings(root, manifest, case, result)
