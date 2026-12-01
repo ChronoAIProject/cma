@@ -1,18 +1,17 @@
 use super::*;
-use crate::sandbox::{
-    SandboxCustomRuntimeMigration, SandboxCustomRuntimeOrigin, SandboxRotationIdentity,
-};
+use crate::sandbox::custom_runtime::test_support::{admit, finish, provision, queue, suspend};
 
-const HOLDER: &str = "custom-recovery-test";
-
-fn step(sandbox: &mut Sandbox, action: impl FnOnce(&mut Sandbox, u64)) {
-    let fence = sandbox
-        .work
-        .claim(HOLDER.into(), NOW, "2026-09-05T01:00:00Z".into())
-        .unwrap();
-    action(sandbox, fence);
-    sandbox.validate().unwrap();
-    *sandbox = serde_json::from_slice(&serde_json::to_vec(sandbox).unwrap()).unwrap();
+fn readback(sandbox: &mut Sandbox) {
+    let mut decoded: Sandbox =
+        serde_json::from_slice(&serde_json::to_vec(sandbox).unwrap()).unwrap();
+    decoded.hydrate_operation_lease(sandbox.operation_lease().cloned());
+    decoded
+        .lifecycle
+        .rollback_image
+        .clone_from(&sandbox.lifecycle.rollback_image);
+    decoded.validate().unwrap();
+    assert_eq!(&decoded, sandbox);
+    *sandbox = decoded;
 }
 
 fn migrated() -> RetainedRecoverySnapshot {
@@ -20,86 +19,53 @@ fn migrated() -> RetainedRecoverySnapshot {
     let sandbox = &mut snapshot.sandbox;
     sandbox.status = SandboxStatus::Active;
     sandbox.failure = None;
-    let original = sandbox.runtime.as_ref().unwrap().runtime_version.clone();
-    sandbox.profile.content.runtime_image = Some(original.clone());
+    let original = sandbox.runtime.as_ref().unwrap().clone();
+    let home = sandbox.lifecycle.home.clone();
+    sandbox.profile.content.runtime_image = Some(original.runtime_version.clone());
     sandbox.profile.digest = crate::profiles::content_digest(&sandbox.profile.content).unwrap();
-    let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
-    let request = SandboxCustomRuntimeMigration {
-        request_key: "custom-recovery".into(),
-        expected_revision: sandbox.revision,
-        expected_image: original,
-        target_image: target.clone(),
-        origin: SandboxCustomRuntimeOrigin::capture(sandbox).unwrap(),
-    };
+    let profile = sandbox.profile.clone();
+
+    queue(sandbox, 'b', "custom-recovery");
+    admit(sandbox, 'b');
+    let update = sandbox.in_flight_operation().unwrap().clone();
+    assert_eq!(update.op_kind, MajorOpKind::UpdateSandboxImage);
+    readback(sandbox);
+    suspend(sandbox);
+    readback(sandbox);
+    provision(sandbox, 'b');
+    readback(sandbox);
+    let replacement = sandbox.runtime.as_ref().unwrap().clone();
+    assert_eq!(replacement.runtime_id, original.runtime_id);
+    assert_ne!(replacement.boot_id, original.boot_id);
+    assert_eq!(replacement.provision_generation, Some(2));
+    assert_eq!(sandbox.lifecycle.home, home);
+    assert_eq!(sandbox.in_flight_operation(), Some(&update));
+    assert_eq!(
+        sandbox.effective_custom_runtime_image(),
+        Some(original.runtime_version.as_str())
+    );
+    finish(sandbox);
+    readback(sandbox);
+    assert_eq!(sandbox.profile, profile);
+    assert_eq!(
+        sandbox.effective_custom_runtime_image(),
+        Some(replacement.runtime_version.as_str())
+    );
+    assert_eq!(sandbox.operation_lease(), Some(&update));
+    assert!(sandbox.in_flight_operation().is_none());
+
     sandbox
-        .request_custom_runtime_migration(request, &target, NOW.into())
+        .transition(
+            SandboxStatus::Failed,
+            NOW.into(),
+            Some(TypedFailure {
+                class: "restore_failed".into(),
+                detail: "runtime process stopped".into(),
+            }),
+        )
         .unwrap();
-    let identity = SandboxRotationIdentity::capture(sandbox, &[]).unwrap();
-    sandbox
-        .begin_image_rotation(target.clone(), identity, NOW.into())
-        .unwrap();
-    step(sandbox, |s, f| {
-        s.complete_lifecycle_persistent_pause(HOLDER, f, NOW.into())
-            .unwrap();
-    });
-    step(sandbox, |s, f| {
-        s.complete_lifecycle_agent_pause(HOLDER, f, NOW.into())
-            .unwrap();
-    });
-    step(sandbox, |s, f| {
-        s.complete_lifecycle_runtime_suspension(HOLDER, f, NOW.into())
-            .unwrap();
-    });
-    let source = sandbox.retained_home_recovery().unwrap().clone();
-    step(sandbox, |s, f| {
-        s.complete_lifecycle_home_verification(&source, HOLDER, f, NOW.into())
-            .unwrap();
-    });
-    step(sandbox, |s, f| {
-        s.reserve_lifecycle_runtime_generation(2, HOLDER, f, NOW.into())
-            .unwrap();
-    });
-    let mut binding = sandbox
-        .lifecycle
-        .suspended_runtime
-        .as_deref()
-        .unwrap()
-        .clone();
-    binding.runtime_version = target;
-    binding.provision_generation = Some(2);
-    binding.boot_id = Some("c".repeat(32));
-    binding.bound_at = NOW.into();
-    step(sandbox, |s, f| {
-        s.bind_lifecycle_runtime(binding, HOLDER, f, NOW.into())
-            .unwrap();
-    });
-    step(sandbox, |s, f| {
-        s.complete_lifecycle_credential_delivery(HOLDER, f, NOW.into())
-            .unwrap();
-    });
-    step(sandbox, |s, f| {
-        s.complete_lifecycle_home_restore(HOLDER, f, NOW.into())
-            .unwrap();
-    });
-    step(sandbox, |s, f| {
-        s.complete_lifecycle_conversation_reopen(HOLDER, f, NOW.into())
-            .unwrap();
-    });
-    step(sandbox, |s, f| {
-        s.complete_lifecycle_queued_message_delivery(HOLDER, f, NOW.into())
-            .unwrap();
-    });
-    step(sandbox, |s, f| {
-        s.publish_lifecycle_active("2026-09-05T01:00:00Z".into(), HOLDER, f, NOW.into())
-            .unwrap();
-    });
-    sandbox.status = SandboxStatus::Failed;
-    sandbox.failure = Some(TypedFailure {
-        class: "restore_failed".into(),
-        detail: "runtime process stopped".into(),
-    });
     sandbox.work = SandboxWorkState::settled(NOW.into());
-    snapshot.agents[0].conversation.runtime_generation = Some(2);
+    snapshot.agents[0].conversation.runtime_generation = replacement.provision_generation;
     snapshot
 }
 

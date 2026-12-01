@@ -100,7 +100,7 @@ async fn fence_eligibility(
             || agent.sandbox_id != sandbox.id
             || !older(&agent.updated_at)
             || (!agent.status.is_live()
-                && (agent.work.step.is_pending()
+                && (!agent.work.is_settled()
                     || agent.work.lease.is_some()
                     || agent.conversation.active_turn.is_some()
                     || !agent.conversation.queued_messages.is_empty()

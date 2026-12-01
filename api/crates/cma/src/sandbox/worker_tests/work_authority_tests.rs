@@ -1117,6 +1117,273 @@ mod b1_mongo_contracts {
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn operator_retirement_preserves_failed_create_slot_release_in_fresh_readback() {
+        use crate::sandbox::credential::tests::sandbox;
+        use crate::store::MongoSandboxStore;
+        use layer2_core::sandbox::store::{
+            SandboxEventStore, SandboxStore, SandboxTransactionStore,
+        };
+        use layer2_core::sandbox::{SandboxEventKind, SandboxStatus, TypedFailure};
+
+        let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ActiveBudget).await;
+        let store = fixture
+            .store
+            .clone()
+            .enable_agent_ownership("retire-member".into())
+            .await
+            .unwrap();
+        let fresh = MongoSandboxStore::open(&fixture.client, &fixture.rows.namespace().db)
+            .await
+            .unwrap();
+        let requested_at = "2026-09-05T00:01:00Z";
+        for (numbered, taken_over) in [(true, false), (false, false), (true, true)] {
+            let mut parent = sandbox();
+            parent.id.0 = format!("sbx_operator_retire_{numbered}_{taken_over}");
+            parent.name = format!("operator-retire-{numbered}-{taken_over}");
+            store.create_sandbox(parent.clone()).await.unwrap();
+            let previous_revision = parent.revision;
+            parent
+                .transition(
+                    SandboxStatus::Failed,
+                    requested_at.into(),
+                    Some(TypedFailure {
+                        class: "fixture_failure".into(),
+                        detail: "synthetic create failure".into(),
+                    }),
+                )
+                .unwrap();
+            parent.work.next_fence = 4;
+            store
+                .save_sandbox(previous_revision, parent.clone())
+                .await
+                .unwrap();
+            let predecessor = ActiveOpLease::successor(
+                None,
+                "failed-create".into(),
+                MajorOpKind::ProvisionSandbox,
+                "creator".into(),
+                fixture.now_ms - 60_000,
+            )
+            .unwrap();
+            let predecessor = if taken_over {
+                predecessor
+                    .take_over("replacement".into(), fixture.now_ms - 50_000)
+                    .unwrap()
+            } else {
+                predecessor
+            };
+            let encoded = bson::serialize_to_document(&predecessor).unwrap();
+            let key = doc! { "_id": parent.id.as_str() };
+            let mut fields = doc! { "owner_slot_released": true };
+            if numbered {
+                fields.insert("op_lease", encoded.clone());
+            }
+            fixture
+                .rows
+                .update_one(key.clone(), doc! { "$set": fields })
+                .await
+                .unwrap();
+
+            let expected = fresh.get_sandbox(&parent.id).await.unwrap().unwrap();
+            let admitted = store
+                .admit_operator_retirement(&expected, requested_at)
+                .await
+                .unwrap();
+            let row = fixture.rows.find_one(key).await.unwrap().unwrap();
+            let marker = row.get_document("operator_retirement_admission").unwrap();
+            let observed = marker.get_document("predecessor").unwrap();
+            assert_eq!(observed.get_str("status").unwrap(), "failed");
+            assert_eq!(
+                observed.get("op_lease"),
+                Some(&if numbered {
+                    bson::Bson::Document(encoded)
+                } else {
+                    bson::Bson::Null
+                })
+            );
+            let origin = if numbered {
+                doc! { "op_id": "failed-create", "op_fence": 1_i64 }
+            } else {
+                doc! { "op_id": bson::Bson::Null, "op_fence": 3_i64 }
+            };
+            assert_eq!(
+                row.get_document("owner_slot_release_origin").unwrap(),
+                &origin
+            );
+            assert_eq!(
+                fresh.get_sandbox(&parent.id).await.unwrap().as_ref(),
+                Some(&admitted)
+            );
+            let events = fresh.sandbox_events(&parent.id, 0, 10).await.unwrap();
+            let event = events.last().unwrap();
+            assert_eq!(event.appended_at, requested_at);
+            assert_eq!(
+                event.kind,
+                SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Failed,
+                    to: SandboxStatus::Retiring,
+                }
+            );
+        }
+        fixture.drop_database().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn operator_retirement_accepts_unreserved_managed_create_and_refuses_dispatch() {
+        use crate::sandbox::credential::tests::sandbox;
+        use crate::store::outbox_debts::{DebtResource, DebtWriter, Origin, PreparedMintIdentity};
+        use crate::store::{DefaultProfileSpec, MongoProfileStore, MongoSandboxStore};
+        use layer2_core::profiles::{ProfileCapacityBounds, ThinkingEffort};
+        use layer2_core::sandbox::store::{
+            SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore, SandboxEventStore,
+            SandboxStore, SandboxTransactionStore,
+        };
+        use layer2_core::sandbox::SandboxStatus;
+        use layer2_core::CompensationDebtKind::CredentialRevoke;
+
+        let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ActiveBudget).await;
+        let name = fixture.rows.namespace().db;
+        MongoProfileStore::open(&fixture.client, &name)
+            .await
+            .unwrap()
+            .seed_default_profiles(
+                &DefaultProfileSpec {
+                    cpu_millis: 1_000,
+                    memory_mib: 1_024,
+                    agent_model: "fixture-model".into(),
+                    agent_effort: ThinkingEffort::High,
+                },
+                ProfileCapacityBounds {
+                    min_cpu_millis: 100,
+                    max_cpu_millis: 8_000,
+                    min_memory_mib: 128,
+                    max_memory_mib: 16_384,
+                },
+                &[],
+            )
+            .await
+            .unwrap();
+        let store = fixture
+            .store
+            .clone()
+            .enable_agent_ownership("retire-member".into())
+            .await
+            .unwrap();
+        store.install_sandbox_admission_routing_fixture().unwrap();
+        let fresh = MongoSandboxStore::open(&fixture.client, &name)
+            .await
+            .unwrap();
+        let debts = fixture
+            .client
+            .database(&name)
+            .collection::<bson::Document>("outbox_debts");
+
+        for case in [
+            "unreserved",
+            "prepared",
+            "missing-guard",
+            "allocation-dispatch",
+        ] {
+            let mut parent = sandbox();
+            parent.id.0 = format!("sbx_operator_retire_{case}");
+            parent.name = format!("operator-retire-{case}");
+            parent.profile.digest =
+                layer2_core::profiles::content_digest(&parent.profile.content).unwrap();
+            assert!(parent.credential.source.is_managed());
+            let at = layer2_core::now_rfc3339();
+            let input = SandboxAdmission::new(
+                parent.clone(),
+                SandboxAdmissionName::Allocate(parent.name.clone()),
+                16,
+                at.clone(),
+            )
+            .unwrap();
+            store.admit_sandbox(input).await.unwrap();
+            let expected = fresh.get_sandbox(&parent.id).await.unwrap().unwrap();
+            let create = expected.in_flight_operation().unwrap();
+            assert_eq!(create.op_kind, MajorOpKind::ProvisionSandbox);
+            let origin = Origin {
+                resource: DebtResource::Sandbox(parent.id.clone()),
+                sandbox_id: parent.id.clone(),
+                owner_id: parent.owner.clone(),
+                op_id: create.op_id.clone(),
+                op_fence: create.originating_fence(),
+                write_fence: create.op_fence,
+            };
+            let guard = crate::store::outbox_debts::GuardRef {
+                debt_key: origin.debt_key(CredentialRevoke),
+                mint_key: origin.key_tree().credential_issuance_key(),
+                origin,
+            };
+            let debt_key = doc! { "_id": &guard.debt_key };
+            let original = debts.find_one(debt_key.clone()).await.unwrap().unwrap();
+            assert_eq!(original.get_str("status").unwrap(), "guard_pending");
+            assert!(!original.contains_key("prepared"));
+            let key = doc! { "_id": parent.id.as_str() };
+            if matches!(case, "prepared" | "missing-guard") {
+                let mut tx = fixture.client.start_session().await.unwrap();
+                tx.start_transaction().await.unwrap();
+                store
+                    .outbox_debts()
+                    .record_mint_dispatch_intent(
+                        &mut tx,
+                        &guard,
+                        &PreparedMintIdentity {
+                            provider_identity: "fixture-provider".into(),
+                            request_digest: "a".repeat(64),
+                        },
+                    )
+                    .await
+                    .unwrap();
+                tx.commit_guarded().await.unwrap();
+                let reserved = debts.find_one(debt_key.clone()).await.unwrap().unwrap();
+                assert!(reserved.contains_key("prepared"));
+                if case == "missing-guard" {
+                    assert_eq!(
+                        debts
+                            .delete_one(debt_key.clone())
+                            .await
+                            .unwrap()
+                            .deleted_count,
+                        1
+                    );
+                }
+            }
+            if case == "allocation-dispatch" {
+                fixture.rows.update_one(key.clone(), doc! { "$set": {
+                    "op_create_allocation_dispatch": { "op_id": &create.op_id, "origin_fence": 1_i64 },
+                } }).await.unwrap();
+            }
+            let before = fixture.rows.find_one(key.clone()).await.unwrap().unwrap();
+            let before_events = fresh.sandbox_events(&parent.id, 0, 10).await.unwrap();
+            assert_eq!(before_events.len(), 1);
+            let admission = store.admit_operator_retirement(&expected, &at).await;
+            let events = fresh.sandbox_events(&parent.id, 0, 10).await.unwrap();
+            if case == "unreserved" {
+                let retired = admission.unwrap();
+                assert_eq!(retired.status, SandboxStatus::Retiring);
+                assert_eq!(
+                    retired.in_flight_operation().unwrap().op_fence,
+                    create.op_fence + 1
+                );
+                assert_eq!(fresh.get_sandbox(&parent.id).await.unwrap(), Some(retired));
+                assert_eq!(events.len(), before_events.len() + 1);
+                assert_eq!(debts.find_one(debt_key).await.unwrap(), Some(original));
+            } else {
+                assert!(
+                    matches!(admission, Err(SandboxStoreError::Conflict)),
+                    "{case}: {admission:?}"
+                );
+                assert_eq!(fixture.rows.find_one(key).await.unwrap().unwrap(), before);
+                assert_eq!(events, before_events);
+            }
+        }
+        fixture.drop_database().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn routed_sweep_settles_a_sealed_retirement_without_receiver_custody() {
         use crate::agent_manager::shard_router::DispatchRouting;
         use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};

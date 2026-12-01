@@ -1,4 +1,5 @@
 use super::*;
+use cma_service_migrations::atomic_lifecycle::debt_key;
 use mongodb::bson::Bson;
 
 pub(super) async fn assert_migrated_home_requires_original_allocation_evidence() {
@@ -26,7 +27,7 @@ pub(super) async fn assert_migrated_home_requires_original_allocation_evidence()
         )
         .await
         .unwrap();
-    let key = migration::debt_key(retire.sandbox_id.as_str(), HOME.as_str(), 7);
+    let key = debt_key(retire.sandbox_id.as_str(), HOME.as_str(), 7);
     fixture
         .rows()
         .insert_one(doc! {
@@ -355,7 +356,7 @@ async fn historical_row(
     fence: u64,
     payload: Document,
 ) -> String {
-    let key = migration::debt_key(origin.sandbox_id.as_str(), kind.as_str(), fence);
+    let key = debt_key(origin.sandbox_id.as_str(), kind.as_str(), fence);
     fixture
         .rows()
         .insert_one(doc! {

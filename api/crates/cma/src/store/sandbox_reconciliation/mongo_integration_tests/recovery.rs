@@ -167,7 +167,7 @@ async fn runtime_loss_without_checkpoint_fails_bound_and_unbound_active_sandboxe
         );
         let failed = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
         assert_eq!(failed.status, SandboxStatus::Failed);
-        assert_eq!(failed.failure.unwrap().class, "runtime_lost");
+        assert_eq!(failed.failure.as_ref().unwrap().class, "runtime_lost");
         assert_eq!(failed.runtime, None);
         assert!(failed.in_flight_operation().is_none());
         assert!(failed.work.lease.is_none());
@@ -186,31 +186,43 @@ async fn runtime_loss_without_checkpoint_fails_bound_and_unbound_active_sandboxe
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn runtime_loss_resumes_mid_pause_revive_and_rotation_without_replaying_old_authority() {
+async fn runtime_loss_preserves_pause_revive_and_manual_update_intent_under_new_authority() {
     let (client, name, store) = database().await;
-    for mode in ["pause", "revive", "rotation"] {
+    let target_image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
+    for mode in ["pause", "revive", "manual_update"] {
         let (mut sandbox, _agent) = checkpoint_fixture(&store, &format!("sbx_mid_{mode}")).await;
-        let revision = sandbox.revision;
-        retain_home(&mut sandbox);
+        let mut revision = sandbox.revision;
+        if mode == "manual_update" {
+            use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
+
+            let home = native_home(&sandbox.id);
+            let runtime = sandbox.runtime.as_mut().unwrap();
+            runtime.boot_id = Some("a".repeat(32));
+            runtime.runtime_id = "agent-sandbox:member:controller-fixture".into();
+            runtime.runtime_version = home
+                .native_pool
+                .as_ref()
+                .unwrap()
+                .request
+                .pool
+                .spec
+                .image
+                .uri
+                .clone();
+            sandbox.lifecycle.home = Some(Box::new(home));
+            sandbox
+                .request_runtime_update(target_image.clone(), false, BEFORE.into())
+                .unwrap();
+            store.save_sandbox(revision, sandbox.clone()).await.unwrap();
+            revision = sandbox.revision;
+        } else {
+            retain_home(&mut sandbox);
+        }
         match mode {
             "pause" => {
                 let lease =
                     sandbox_operation(&sandbox, MajorOpKind::PauseSandbox, "loss-pause", BEFORE);
                 sandbox.begin_pause(BEFORE.into(), None, lease).unwrap();
-            }
-            "rotation" => {
-                sandbox
-                    .request_runtime_update("image-v2".into(), false, BEFORE.into())
-                    .unwrap();
-                let lease = sandbox_operation(
-                    &sandbox,
-                    MajorOpKind::UpdateSandboxImage,
-                    "loss-update",
-                    BEFORE,
-                );
-                sandbox
-                    .begin_image_rotation("image-v2".into(), BEFORE.into(), lease)
-                    .unwrap();
             }
             "revive" => {
                 sandbox.status = SandboxStatus::Paused;
@@ -230,40 +242,58 @@ async fn runtime_loss_resumes_mid_pause_revive_and_rotation_without_replaying_ol
                 });
                 sandbox.lifecycle.runtime_generation_high_water = 2;
             }
+            "manual_update" => {
+                let lease = sandbox_operation(
+                    &sandbox,
+                    MajorOpKind::UpdateSandboxImage,
+                    "explicit-update",
+                    BEFORE,
+                );
+                sandbox
+                    .begin_image_rotation(target_image.clone(), BEFORE.into(), lease)
+                    .unwrap();
+            }
             _ => unreachable!(),
         }
         store.save_sandbox(revision, sandbox.clone()).await.unwrap();
-        let old_authority = sandbox.lifecycle.next_authority;
+        let old = sandbox.in_flight_operation().unwrap();
+        let home = sandbox.retained_home_recovery().unwrap();
         assert_eq!(
             store.recover_runtime_loss(loss(&sandbox)).await.unwrap(),
             SandboxRuntimeLossOutcome::RecoveryScheduled
         );
         let next = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+        let (expected_status, expected_kind) = if mode == "manual_update" {
+            (SandboxStatus::Rotating, MajorOpKind::UpdateSandboxImage)
+        } else {
+            (SandboxStatus::Reviving, MajorOpKind::ReviveSandbox)
+        };
+        assert_eq!(next.status, expected_status);
         assert_eq!(next.runtime, None);
-        assert!(next.lifecycle.next_authority > old_authority);
-        match next.lifecycle.operation.unwrap() {
-            SandboxLifecycleOperation::Pause {
-                phase,
-                checkpoint_epoch,
-                ..
-            } => {
-                assert_eq!(phase, SandboxPausePhase::PublishPaused);
-                assert_eq!(checkpoint_epoch, Some(1));
-            }
-            SandboxLifecycleOperation::ImageRotation {
-                phase,
-                checkpoint_epoch,
-                target_runtime_version,
-                ..
-            } => {
-                assert_eq!(phase, SandboxImageRotationPhase::CheckpointVerification);
-                assert_eq!(checkpoint_epoch, Some(1));
-                assert_eq!(target_runtime_version, "image-v2");
-            }
-            SandboxLifecycleOperation::Revive { cause, .. } => {
-                assert_eq!(cause, SandboxReviveCause::RuntimeLost)
-            }
+        let lease = next.in_flight_operation().unwrap();
+        assert_eq!(lease.op_kind, expected_kind);
+        assert_eq!(lease.phase, OpExecPhase::Executing);
+        assert!(lease.op_fence > old.op_fence);
+        assert_ne!(lease.op_id, old.op_id);
+        let retained = next.retained_home_recovery().unwrap();
+        assert_eq!(retained.home_identity, home.home_identity);
+        assert_eq!(retained.resume_pause.is_some(), mode == "pause");
+        if mode == "manual_update" {
+            assert_eq!(
+                next.admitted_runtime_update_target(),
+                Some(target_image.as_str())
+            );
+            assert_eq!(
+                next.lifecycle.rollback_image,
+                sandbox.lifecycle.rollback_image
+            );
+            assert!(!next.runtime_update_request().unwrap().automatic);
         }
+        assert_eq!(next.lifecycle.checkpoints, sandbox.lifecycle.checkpoints);
+        assert_eq!(
+            store.recover_runtime_loss(loss(&sandbox)).await.unwrap(),
+            SandboxRuntimeLossOutcome::Superseded
+        );
     }
     client.database(&name).drop().await.unwrap();
 }

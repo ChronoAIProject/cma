@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    Sandbox, SandboxImageRotationPhase, SandboxLifecycleOperation, SandboxModelError,
-    SandboxRecoveryConversationProof, SandboxUnpublishedRecoveryProof,
+    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    Sandbox, SandboxModelError, SandboxRecoveryConversationProof, SandboxRotationIdentity,
+    SandboxStatus, SandboxUnpublishedRecoveryProof,
 };
 
 const MAX_PROVIDER_PLAN_BYTES: usize = 64 * 1024;
@@ -16,6 +17,10 @@ const MAX_PROVIDER_PLAN_BYTES: usize = 64 * 1024;
 #[serde(deny_unknown_fields)]
 pub struct SandboxUnpublishedRecoveryState {
     pub operation_id: String,
+    pub admitted_at: String,
+    pub identity: SandboxRotationIdentity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserved_predecessor: Option<ActiveOpLease>,
     pub proof: Box<SandboxUnpublishedRecoveryProof>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quiescence: Option<SandboxUnpublishedRecoveryQuiescence>,
@@ -64,28 +69,37 @@ impl SandboxUnpublishedRecoveryState {
     pub fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         self.proof.validate_provider_plan()?;
         self.validate_reserved_provision_for(sandbox)?;
-        let operation = sandbox.lifecycle.operation.as_ref().ok_or_else(invalid)?;
-        let SandboxLifecycleOperation::ImageRotation { identity, .. } = operation else {
+        let operation = sandbox
+            .in_flight_operation()
+            .filter(|lease| lease.op_kind == MajorOpKind::UpdateSandboxImage)
+            .ok_or_else(invalid)?;
+        self.identity.validate()?;
+        let identity = &self.identity;
+        if identity.sandbox_id != sandbox.id
+            || identity.owner != sandbox.owner
+            || identity.profile_id != sandbox.profile.id
+            || identity.profile_revision != sandbox.profile.revision
+            || identity.profile_digest != sandbox.profile.digest
+        {
             return Err(invalid());
-        };
+        }
         let source = sandbox.retained_home_recovery().ok_or_else(invalid)?;
-        if self.operation_id != operation.authority().operation_id
+        let conversations = self
+            .proof
+            .conversations
+            .iter()
+            .map(|proof| (&proof.agent_id, proof.conversation_id.as_str()))
+            .collect::<BTreeSet<_>>();
+        if self.operation_id != operation.op_id
             || self.proof.sandbox_id != sandbox.id
             || self.proof.runtime_generation != source.source_generation
             || self.proof.home_identity != source.home_identity
             || (self.proof.boot_id.is_none()
                 && (!self.proof.runtime_process_absent || !self.proof.conversations.is_empty()))
-            || self.proof.conversations.len() != identity.agents.len()
-            || self.proof.conversations.iter().any(|proof| {
-                identity
-                    .agents
-                    .iter()
-                    .filter(|agent| {
-                        agent.agent_id == proof.agent_id
-                            && agent.conversation_id == proof.conversation_id
-                    })
-                    .count()
-                    != 1
+            || conversations.len() != self.proof.conversations.len()
+            || conversations.len() != identity.agents.len()
+            || identity.agents.iter().any(|agent| {
+                !conversations.contains(&(&agent.agent_id, agent.conversation_id.as_str()))
             })
         {
             return Err(invalid());
@@ -102,20 +116,15 @@ impl SandboxUnpublishedRecoveryState {
                 return Err(invalid());
             }
         }
+        let admitted_at = crate::seconds_from_rfc3339(&self.admitted_at).ok_or_else(invalid)?;
         if let Some(receipt) = &self.quiescence {
             self.validate_receipt(receipt)?;
             if crate::seconds_from_rfc3339(&receipt.completed_at)
-                < crate::seconds_from_rfc3339(&operation.authority().requested_at)
+                .is_none_or(|completed| completed < admitted_at)
             {
                 return Err(invalid());
             }
-        } else if !matches!(
-            operation,
-            SandboxLifecycleOperation::ImageRotation {
-                phase: SandboxImageRotationPhase::CheckpointVerification,
-                ..
-            }
-        ) || sandbox.runtime.is_some()
+        } else if sandbox.runtime.is_some()
             || sandbox.lifecycle.suspended_runtime.is_none()
             || sandbox.lifecycle.runtime_provision.is_some()
             || (sandbox.lifecycle.runtime_generation_high_water != self.proof.runtime_generation
@@ -191,19 +200,31 @@ impl Sandbox {
         next: &Self,
     ) -> Result<(), SandboxModelError> {
         self.validate_failed_provision_successor(next)?;
-        let finishes_incident = matches!(
+        let retiring = matches!(
             next.status,
-            super::SandboxStatus::Retiring | super::SandboxStatus::Retired
-        ) || (matches!(
-            self.lifecycle.operation,
-            Some(SandboxLifecycleOperation::ImageRotation {
-                phase: SandboxImageRotationPhase::PublishActive,
-                ..
-            })
-        ) && matches!(
-            next.status,
-            super::SandboxStatus::Active | super::SandboxStatus::Pausing
-        ));
+            SandboxStatus::Retiring | SandboxStatus::Retired
+        );
+        let published_update = self.in_flight_operation().is_some_and(|lease| {
+            lease.op_kind == MajorOpKind::UpdateSandboxImage
+                && lease.phase == OpExecPhase::Executing
+                && match next.status {
+                    SandboxStatus::Active => next.operation_lease() == Some(lease),
+                    SandboxStatus::Pausing => next.in_flight_operation().is_some_and(|pause| {
+                        self.validate_operation_successor(pause, MajorOpKind::PauseSandbox)
+                            .is_ok()
+                    }),
+                    _ => false,
+                }
+        }) && next.runtime.as_ref().is_some_and(|runtime| {
+            runtime.provision_generation == Some(next.lifecycle.runtime_generation_high_water)
+                && self.admitted_runtime_update_target() == Some(runtime.runtime_version.as_str())
+                && next.runtime_update_request().is_some_and(|request| {
+                    request.target_version == runtime.runtime_version
+                        && request.completed_at.is_some()
+                        && request.failure.is_none()
+                })
+        });
+        let finishes_incident = retiring || published_update;
         if self.lifecycle.unpublished_recovery_attempted
             && !next.lifecycle.unpublished_recovery_attempted
             && !finishes_incident
@@ -216,6 +237,9 @@ impl Sandbox {
         match &next.lifecycle.unpublished_recovery {
             Some(after)
                 if after.operation_id == current.operation_id
+                    && after.admitted_at == current.admitted_at
+                    && after.identity == current.identity
+                    && after.reserved_predecessor == current.reserved_predecessor
                     && after.proof == current.proof
                     && current
                         .quiescence
@@ -224,9 +248,9 @@ impl Sandbox {
             {
                 Ok(())
             }
-            None if finishes_incident
+            None if retiring
                 || (current.quiescence.is_some()
-                    && next.lifecycle.unpublished_recovery_attempted
+                    && (published_update || next.lifecycle.unpublished_recovery_attempted)
                     && next
                         .runtime
                         .as_ref()
@@ -260,34 +284,49 @@ impl Sandbox {
         fence: u64,
         at: String,
     ) -> Result<(), SandboxModelError> {
-        self.apply_claimed(holder, fence, at.clone(), at.clone(), |next| {
-            if !matches!(
-                next.lifecycle.operation,
-                Some(SandboxLifecycleOperation::ImageRotation {
-                    phase: SandboxImageRotationPhase::CheckpointVerification,
-                    ..
-                })
-            ) || crate::seconds_from_rfc3339(&receipt.completed_at)
-                > crate::seconds_from_rfc3339(&at)
-            {
-                return Err(invalid());
-            }
-            let recovery = next
-                .lifecycle
-                .unpublished_recovery
-                .as_mut()
-                .ok_or_else(invalid)?;
-            recovery.validate_receipt(&receipt)?;
-            if recovery
-                .quiescence
-                .as_ref()
-                .is_some_and(|held| held != &receipt)
-            {
-                return Err(invalid());
-            }
-            recovery.quiescence = Some(receipt);
-            Ok(())
-        })
+        self.validate()?;
+        let now = crate::seconds_from_rfc3339(&at).ok_or_else(invalid)?;
+        let now_ms = i64::try_from(now)
+            .ok()
+            .and_then(|seconds| seconds.checked_mul(1000))
+            .ok_or_else(invalid)?;
+        let lease = self.in_flight_operation().ok_or_else(invalid)?;
+        if lease.op_kind != MajorOpKind::UpdateSandboxImage
+            || lease.phase != OpExecPhase::Executing
+            || lease.owner_member != holder
+            || lease.op_fence != fence
+            || lease.op_id != receipt.operation_id
+            || now_ms >= lease.lease_until_ms
+            || now_ms >= lease.deadline_at_ms
+            || self.runtime.is_some()
+            || self.lifecycle.suspended_runtime.is_none()
+            || self.lifecycle.runtime_provision.is_some()
+            || crate::seconds_from_rfc3339(&self.updated_at).is_none_or(|updated| now < updated)
+            || crate::seconds_from_rfc3339(&receipt.completed_at)
+                .is_none_or(|completed| completed > now)
+        {
+            return Err(invalid());
+        }
+        let mut next = self.clone();
+        let recovery = next
+            .lifecycle
+            .unpublished_recovery
+            .as_mut()
+            .ok_or_else(invalid)?;
+        recovery.validate_receipt(&receipt)?;
+        if recovery
+            .quiescence
+            .as_ref()
+            .is_some_and(|held| held != &receipt)
+        {
+            return Err(invalid());
+        }
+        recovery.quiescence = Some(receipt);
+        next.revision = self.revision.checked_add(1).ok_or_else(invalid)?;
+        next.updated_at = at;
+        next.validate()?;
+        *self = next;
+        Ok(())
     }
 }
 

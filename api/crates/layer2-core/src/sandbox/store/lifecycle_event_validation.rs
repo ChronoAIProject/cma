@@ -1,33 +1,35 @@
 use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::{AgentLogKind, AgentStatus, Sandbox, SandboxEventKind, SandboxStatus};
 
-use super::lifecycle_agent_validation::AgentPhase;
 use super::{SandboxLifecycleMutation, SandboxStoreError};
 
 pub(super) fn validate_lifecycle_events(
     current: &Sandbox,
     mutation: &SandboxLifecycleMutation,
-    phase: AgentPhase,
+    operation: Option<MajorOpKind>,
 ) -> Result<(), SandboxStoreError> {
-    let expected = match phase {
-        AgentPhase::Pause | AgentPhase::Reopen | AgentPhase::QueueProgress => mutation
-            .agents
-            .iter()
-            .filter(|change| !matches!(phase, AgentPhase::Pause) || !change.logs.is_empty())
-            .map(|change| SandboxEventKind::AgentStatusChanged {
+    let mut expected = sandbox_events(current, mutation)?;
+    if matches!(
+        operation,
+        Some(
+            MajorOpKind::PauseSandbox
+                | MajorOpKind::ReviveSandbox
+                | MajorOpKind::UpdateSandboxImage
+        )
+    ) {
+        expected.extend(mutation.agents.iter().filter_map(|change| {
+            let from = if operation == Some(MajorOpKind::PauseSandbox) {
+                previous_status(&change.logs)?
+            } else {
+                AgentStatus::Paused
+            };
+            Some(SandboxEventKind::AgentStatusChanged {
                 agent_id: change.agent.id.clone(),
-                from: match phase {
-                    AgentPhase::Pause => previous_status(&change.logs),
-                    AgentPhase::Reopen => AgentStatus::Paused,
-                    AgentPhase::QueueProgress => AgentStatus::Ready,
-                    _ => unreachable!(),
-                },
+                from,
                 to: change.agent.status,
             })
-            .collect(),
-        AgentPhase::QueueRecovery | AgentPhase::QueueCompletion => Vec::new(),
-        AgentPhase::SandboxOnly => sandbox_only_events(current, mutation)?,
-    };
+        }));
+    }
     if mutation.events != expected {
         return Err(invalid(
             "lifecycle events do not exactly describe the transition",
@@ -36,7 +38,7 @@ pub(super) fn validate_lifecycle_events(
     Ok(())
 }
 
-fn sandbox_only_events(
+fn sandbox_events(
     current: &Sandbox,
     mutation: &SandboxLifecycleMutation,
 ) -> Result<Vec<SandboxEventKind>, SandboxStoreError> {
@@ -108,11 +110,11 @@ fn sandbox_only_events(
     Ok(Vec::new())
 }
 
-fn previous_status(logs: &[AgentLogKind]) -> AgentStatus {
-    match logs.first() {
-        Some(AgentLogKind::StatusChanged { from, .. }) => *from,
-        _ => AgentStatus::Paused,
-    }
+fn previous_status(logs: &[AgentLogKind]) -> Option<AgentStatus> {
+    logs.iter().find_map(|log| match log {
+        AgentLogKind::StatusChanged { from, .. } => Some(*from),
+        _ => None,
+    })
 }
 
 const fn invalid(detail: &'static str) -> SandboxStoreError {

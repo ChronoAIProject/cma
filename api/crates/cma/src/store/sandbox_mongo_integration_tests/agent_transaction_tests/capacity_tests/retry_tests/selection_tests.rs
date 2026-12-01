@@ -1,6 +1,7 @@
 use super::*;
 use layer2_core::sandbox::store::{
-    agent_cleanup_capacity_retry_hint, plan_agent_marked_cleanup_capacity_retry,
+    agent_cleanup_capacity_retry_hint, plan_agent_cleanup_capacity_retry,
+    plan_agent_marked_cleanup_capacity_retry, validate_agent_cleanup_capacity_log,
     AGENT_LOG_CAPACITY_FAILURE, NORMAL_AGENT_LOG_ENTRIES,
 };
 use layer2_core::sandbox::{
@@ -71,15 +72,9 @@ fn retained_capacity_marker(agent: &mut Agent) -> AgentLogEntry {
 fn selected(
     agent: &Agent,
     tail: Option<&AgentLogEntry>,
+    fence: u64,
 ) -> Result<Option<AgentWorkMutation>, SandboxStoreError> {
-    plan_agent_marked_cleanup_capacity_retry(
-        agent,
-        tail,
-        "worker",
-        agent.operation_lease().unwrap().op_fence,
-        MINUTE,
-        TWO_MINUTES,
-    )
+    plan_agent_marked_cleanup_capacity_retry(agent, tail, "worker", fence, MINUTE, TWO_MINUTES)
 }
 
 #[test]
@@ -97,11 +92,12 @@ fn marked_selection_matches_known_abort_settlement_with_cleanup_effect_evidence(
         ),
     ] {
         let mut current = cleanup_candidate(kind, completed);
+        let fence = current.operation_fence();
         assert!(!agent_cleanup_capacity_retry_hint(&current));
-        assert!(selected(&current, None).unwrap().is_none());
+        assert!(selected(&current, None, fence).unwrap().is_none());
         let tail = retained_capacity_marker(&mut current);
         assert!(agent_cleanup_capacity_retry_hint(&current));
-        let direct = selected(&current, Some(&tail)).unwrap().unwrap();
+        let direct = selected(&current, Some(&tail), fence).unwrap().unwrap();
         let control = plan_agent_cleanup_capacity_retry(
             &current,
             Some(&tail),
@@ -136,7 +132,8 @@ fn marked_selection_matches_known_abort_settlement_with_cleanup_effect_evidence(
 fn selection_requires_the_exact_marker_and_an_exhausted_entry_head() {
     let mut current = cleanup_candidate(MajorOpKind::StopAgent, &[]);
     let tail = retained_capacity_marker(&mut current);
-    assert!(selected(&current, None).unwrap().is_none());
+    let fence = current.operation_fence();
+    assert!(selected(&current, None, fence).unwrap().is_none());
     for variant in 0..8 {
         let mut agent = current.clone();
         let mut last = tail.clone();
@@ -185,11 +182,10 @@ fn selection_requires_the_exact_marker_and_an_exhausted_entry_head() {
             }
         }
         assert!(
-            selected(&agent, Some(&last)).unwrap().is_none(),
+            selected(&agent, Some(&last), fence).unwrap().is_none(),
             "variant {variant}"
         );
     }
-    let fence = current.operation_lease().unwrap().op_fence;
     for (holder, fence, at, due) in [
         ("other", fence, MINUTE, TWO_MINUTES),
         ("worker", fence + 1, MINUTE, TWO_MINUTES),

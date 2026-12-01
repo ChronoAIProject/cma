@@ -1,150 +1,79 @@
 use super::*;
 use crate::agent_manager::relay::tests::{acquire, cluster, Instance};
 use crate::sandbox::worker_tests::owned_reopen_tests::workers_with_renewal;
-use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore, SandboxWorkerStore};
+use layer2_core::sandbox::store::SandboxStore;
 
 mod dispatch;
 
-#[tokio::test]
-async fn issue_1164_old_revive_admission_does_not_expire_a_fresh_reopen_phase() {
-    for with_conversation in [true, false] {
-        let (fixture, mut reopening, mut now) = if with_conversation {
-            let (fixture, reopening, _, now) = retained_reopen_tests::restored_reopen().await;
-            (fixture, reopening, now)
-        } else {
-            let fixture = Fixture::native().await;
-            let created = fixture.harness.create().await;
-            let mut now = start_time(&created);
-            let active = fixture
-                .drive(
-                    &created.id,
-                    &mut now,
-                    SandboxStatus::Active,
-                    &runtime_image(),
-                )
-                .await;
-            let paused = fixture.pause(&active, &mut now).await;
-            fixture
-                .harness
-                .store
-                .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
-                    paused.id.clone(),
-                    paused.owner,
-                    rfc3339_at(now),
-                    SandboxReviveCause::ExplicitRequest,
-                ))
-                .await
-                .unwrap();
-            let mut reopening = fixture.harness.stored(&active.id).await;
-            for _ in 0..10 {
-                if matches!(
-                    reopening.lifecycle.operation,
-                    Some(SandboxLifecycleOperation::Revive {
-                        phase: SandboxRevivePhase::ConversationReopen,
-                        ..
-                    })
-                ) {
-                    break;
-                }
-                now += Duration::from_secs(6);
-                fixture.step(&active.id, now, &runtime_image()).await;
-                reopening = fixture.harness.stored(&active.id).await;
-            }
-            (fixture, reopening, now)
-        };
-        let Some(SandboxLifecycleOperation::Revive {
-            authority,
-            phase: SandboxRevivePhase::ConversationReopen,
-            ..
-        }) = reopening.lifecycle.operation.as_mut()
-        else {
-            panic!("fixture did not enter ConversationReopen")
-        };
-        authority.requested_at = rfc3339_at(SystemTime::now() - Duration::from_secs(1801));
-        let previous = reopening.revision;
-        reopening.revision += 1;
-        fixture
-            .harness
-            .store
-            .save_sandbox(previous, reopening.clone())
-            .await
-            .unwrap();
-        let active = fixture
-            .drive(
-                &reopening.id,
-                &mut now,
-                SandboxStatus::Active,
-                &runtime_image(),
-            )
-            .await;
-        assert_eq!(active.lifecycle.home, reopening.lifecycle.home);
-    }
-}
+#[test]
+fn issue_1164_revive_reopen_cannot_renew_the_original_deadline() {
+    let admitted = ActiveOpLease::successor(
+        None,
+        "fixture-revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "first-member".into(),
+        1_000,
+    )
+    .unwrap();
+    let start = admitted.lease_until_ms - 1;
+    let renewed = admitted.renew(start).unwrap();
+    assert!(renewed.lease_until_ms > admitted.lease_until_ms);
+    assert_eq!(renewed.op_id, admitted.op_id);
+    assert_eq!(renewed.op_fence, admitted.op_fence);
+    assert_eq!(renewed.deadline_at_ms, admitted.deadline_at_ms);
 
-#[tokio::test]
-async fn issue_1164_reopen_retries_keep_the_first_attempts_deadline() {
-    let (fixture, mut reopening, _, mut now) = retained_reopen_tests::restored_reopen().await;
-    let wall = SystemTime::now();
-    let Some(SandboxLifecycleOperation::Revive { authority, .. }) =
-        reopening.lifecycle.operation.as_mut()
-    else {
-        panic!("fixture is missing its revive operation");
-    };
-    authority.requested_at = rfc3339_at(wall - Duration::from_secs(1900));
-    let previous = reopening.revision;
-    reopening.revision += 1;
-    reopening.work.attempts = 2;
-    let store = &fixture.harness.store;
-    store
-        .save_sandbox(previous, reopening.clone())
-        .await
+    let peer = renewed
+        .take_over("peer-member".into(), renewed.lease_until_ms)
         .unwrap();
-    let failed = || {
-        SandboxEventKind::Historical(serde_json::json!({
-            "type": "work_step_failed", "step": {"kind": "run_lifecycle_operation"},
-            "failure": {"class": "retryable_transient", "detail": "synthetic reopen interruption"},
-        }))
+    assert!(peer.op_fence > renewed.op_fence);
+    assert_eq!(peer.originating_fence(), admitted.op_fence);
+    assert_eq!(peer.deadline_at_ms, admitted.deadline_at_ms);
+    assert_eq!(
+        peer.effect_keys("fixture-sandbox"),
+        admitted.effect_keys("fixture-sandbox")
+    );
+
+    // The replacement member can acquire cleanup custody after expiry, but it
+    // cannot dispatch the original reopen batch past the immutable deadline.
+    let expired = peer
+        .take_over("rollback-member".into(), admitted.deadline_at_ms)
+        .unwrap();
+    assert_eq!(expired.op_id, admitted.op_id);
+    assert_eq!(expired.deadline_at_ms, admitted.deadline_at_ms);
+    assert_eq!(expired.originating_fence(), admitted.op_fence);
+    use crate::sandbox::worker::lifecycle::reopen_owned::{
+        ReopenAttempt, ReopenAuthority, RetainedReopenBatch,
     };
-    for (seconds_ago, event) in [
-        (1850, failed()),
-        (
-            1820,
-            SandboxEventKind::Historical(serde_json::json!({
-                "type": "work_step_completed", "step": {"kind": "run_lifecycle_operation"},
-            })),
-        ),
-        (1801, failed()),
-        (1, failed()),
-    ] {
-        store
-            .append_sandbox_event(
-                &reopening.id,
-                rfc3339_at(wall - Duration::from_secs(seconds_ago)),
-                event,
-            )
-            .await
-            .unwrap();
-    }
-    assert_eq!(
-        store
-            .lifecycle_retry_started_at(
-                &reopening.id,
-                &rfc3339_at(wall - Duration::from_secs(1900)),
-            )
-            .await
-            .unwrap(),
-        Some(rfc3339_at(wall - Duration::from_secs(1801))),
-    );
-    fixture.backend.reject_reopen.store(true, Ordering::SeqCst);
-    now += Duration::from_secs(6);
-    fixture.step(&reopening.id, now, &runtime_image()).await;
-    let expired = fixture.harness.stored(&reopening.id).await;
-    assert_eq!(expired.status, SandboxStatus::Failed);
-    assert_eq!(expired.lifecycle.home, reopening.lifecycle.home);
-    assert_eq!(
-        expired.failure.unwrap().detail,
-        "retained conversation reopen deadline elapsed",
-    );
+    use layer3_adapter::wire::v4::{CredentialPlan, RuntimeIdentity};
+    let build = |lease: &ActiveOpLease, at| {
+        RetainedReopenBatch::new(
+            ReopenAuthority {
+                lease,
+                originating_fence: lease.originating_fence(),
+                owner_epoch: 1,
+                runtime: RuntimeIdentity {
+                    sandbox_id: "fixture-sandbox".into(),
+                    generation: 2,
+                    home_identity: "a".repeat(43),
+                    boot_id: "b".repeat(32),
+                },
+                attempt: ReopenAttempt::Revive,
+                now_ms: at,
+            },
+            CredentialPlan {
+                value: layer3_adapter::RuntimeCredential::new(""),
+                custody_generation: None,
+                github_route: None,
+            },
+            Vec::new(),
+            Vec::new(),
+        )
+    };
+    assert!(build(&peer, renewed.lease_until_ms).is_ok());
+    assert!(build(&expired, admitted.deadline_at_ms).is_err());
+    let mut rollback = expired.clone();
+    rollback.phase = OpExecPhase::FencingRollback;
+    assert!(build(&rollback, admitted.deadline_at_ms).is_err());
 }
 
 async fn ready_on_wall_clock(fixture: &Fixture, mut reopening: Sandbox) -> (Sandbox, SystemTime) {

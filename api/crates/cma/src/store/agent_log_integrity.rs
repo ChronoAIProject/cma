@@ -7,7 +7,10 @@ use layer2_core::sandbox::{Agent, AgentLogEntry};
 use mongodb::bson::{doc, Binary, Bson, Document, RawDocumentBuf};
 use sha2::{Digest, Sha256};
 
-use super::agent_log::{log_document, log_id, read_entry};
+#[cfg(test)]
+use super::agent_log::log_document;
+use super::agent_log::{log_id, read_entry};
+use super::agent_log_codec::turn_log_document;
 use super::sandbox_mongo::{signed, unsigned, MongoSandboxStore};
 
 pub(super) use layer2_core::sandbox::store::NORMAL_AGENT_LOG_ENTRIES;
@@ -165,6 +168,7 @@ pub(super) fn prepare_append(
 ) -> Result<PreparedAppend, SandboxStoreError> {
     ensure_append_batch_size(appended.len())?;
     let mut documents = Vec::with_capacity(appended.len());
+    let mut active_turn = agent.conversation.active_turn;
     for (offset, entry) in appended.iter().enumerate() {
         let expected = summary
             .entry_count
@@ -174,7 +178,7 @@ pub(super) fn prepare_append(
         if entry.agent_id != agent.id || entry.seq != expected {
             return Err(SandboxStoreError::SequenceConflict);
         }
-        let raw = RawDocumentBuf::try_from(&log_document(entry)?)
+        let raw = RawDocumentBuf::try_from(&turn_log_document(entry, &mut active_turn)?)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         documents.push(raw);
     }

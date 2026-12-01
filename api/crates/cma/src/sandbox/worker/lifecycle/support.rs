@@ -1,12 +1,13 @@
 use std::time::{Duration, SystemTime};
 
 use layer2_core::rfc3339_at;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     PageRequest, SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope,
     SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore, SandboxStoreError,
     MAX_SANDBOX_LIFECYCLE_AGENTS,
 };
-use layer2_core::sandbox::{Agent, Sandbox, SandboxEventKind, SandboxStatus};
+use layer2_core::sandbox::{Agent, Sandbox, SandboxEventKind};
 
 use super::super::support::WorkerFailure;
 use super::super::SandboxWorker;
@@ -86,10 +87,10 @@ impl SandboxWorker {
             && mutation.sandbox.status == current.status
             && mutation.agents.is_empty()
             && mutation.events.is_empty();
-        if matches!(
-            current.lifecycle.operation,
-            Some(layer2_core::sandbox::SandboxLifecycleOperation::Revive { .. })
-        ) && !retry
+        if !retry
+            && current
+                .in_flight_operation()
+                .is_some_and(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
         {
             match self
                 .dependencies
@@ -151,7 +152,12 @@ impl SandboxWorker {
             return Err(SandboxStoreError::Conflict);
         }
         let stamp = rfc3339_at(now);
-        let lease = lifecycle_lease(&sandbox, &self.config.holder)?;
+        let lease = sandbox
+            .in_flight_operation()
+            .filter(|lease| {
+                lease.owner_member == self.config.holder && lease.phase == OpExecPhase::Executing
+            })
+            .ok_or(SandboxStoreError::Conflict)?;
         let mut next = sandbox.clone();
         let decision = self.retry_decision(&sandbox, &failure, retry_delay);
         let telemetry = if failure.is_retryable() {
@@ -159,59 +165,31 @@ impl SandboxWorker {
         } else {
             None
         };
-        let park_rotation = self.should_park_rotation(&sandbox, decision);
-        let retrying = failure.is_retryable() && !park_rotation;
-        let recorded_failure = if retrying {
+        if failure.is_retryable() && !self.should_park_rotation(&sandbox, decision) {
             next.retry_lifecycle(
                 rfc3339_at(now + decision.delay),
-                &lease.holder,
-                lease.fence,
+                &lease.owner_member,
+                lease.op_fence,
                 stamp.clone(),
             )
             .map_err(model_error)?;
-            failure.typed()
-        } else if sandbox
-            .runtime_update_request()
-            .is_some_and(|request| request.completed_at.is_none())
+        } else if lease.op_kind == MajorOpKind::UpdateSandboxImage
             && sandbox.admitted_runtime_update_target().is_some()
         {
-            let typed = failure.typed();
-            next.park_failed_runtime_update(
-                typed.clone(),
-                &lease.holder,
-                lease.fence,
-                stamp.clone(),
-            )
-            .map_err(model_error)?;
-            typed
+            next.park_failed_runtime_update(failure.typed(), lease, stamp.clone())
+                .map_err(model_error)?;
         } else {
-            next.fail_lifecycle(
-                failure.detail().into(),
-                &lease.holder,
-                lease.fence,
-                stamp.clone(),
-            )
-            .map_err(model_error)?
-        };
-        let events = if next.status == SandboxStatus::Failed {
-            vec![SandboxEventKind::Failed {
-                failure: next.failure.clone().unwrap_or(recorded_failure),
-            }]
-        } else if sandbox.status != next.status {
-            vec![SandboxEventKind::StatusChanged {
-                from: sandbox.status,
-                to: next.status,
-            }]
-        } else {
-            Vec::new()
-        };
+            // Pause and Revive terminal settlement requires the fenced rollback
+            // driver to prove the runtime outcome before publishing.
+            return Err(SandboxStoreError::Unavailable(failure.detail().into()));
+        }
         self.commit_lifecycle_phase(
             &sandbox,
             next,
             Vec::new(),
             SandboxLifecycleAgentScope::Touched,
             stamp,
-            events,
+            Vec::new(),
         )
         .await?;
         if let Some(telemetry) = telemetry {
@@ -262,16 +240,6 @@ pub(super) fn lifecycle_lease<'a>(
 
 pub(super) fn model_error(error: layer2_core::sandbox::SandboxModelError) -> SandboxStoreError {
     SandboxStoreError::Corrupt(error.to_string())
-}
-
-pub(super) fn operation_id(sandbox: &Sandbox, action: &str) -> Result<String, SandboxStoreError> {
-    let authority = sandbox
-        .lifecycle
-        .operation
-        .as_ref()
-        .map(|operation| operation.authority())
-        .ok_or_else(|| SandboxStoreError::Corrupt("lifecycle authority is absent".into()))?;
-    Ok(format!("{}:{action}", authority.operation_id))
 }
 
 /// Prepare every slot outcome before the parent, Agent logs, command

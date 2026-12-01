@@ -59,6 +59,7 @@ delegate_port!(SandboxAdmissionStore {
 });
 delegate_port!(SandboxTransactionStore {
     fn commit(transaction: SandboxTransaction) -> ();
+    fn commit_sandbox_lifecycle_command(current: &Sandbox, command: &SandboxLifecycleCommand) -> SandboxLifecycleCommandResult;
 });
 
 pub(super) fn scenario(name: &str) -> Option<Scenario> {

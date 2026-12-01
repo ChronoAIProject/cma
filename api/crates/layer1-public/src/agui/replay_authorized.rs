@@ -14,6 +14,27 @@ pub(super) async fn open(
     if !state.bounded_replay {
         return legacy::authorized::open(state, resource, id, after, follow, run, watching).await;
     }
+    open_bounded(
+        state,
+        resource,
+        id,
+        after,
+        follow,
+        run.map(ReplayRun::submitted),
+        watching,
+    )
+    .await
+}
+
+pub(super) async fn open_bounded(
+    state: AgentConversationState,
+    resource: AuthenticatedResourceCaller,
+    id: AgentId,
+    after: u64,
+    follow: bool,
+    run: Option<ReplayRun>,
+    watching: Option<AgentLiveSubscription>,
+) -> Response {
     let authorization = match state
         .reads
         .authorize_event_stream(

@@ -135,7 +135,8 @@ impl Sandbox {
         at: String,
     ) -> Result<bool, SandboxModelError> {
         self.validate()?;
-        if !self.has_managed_runtime_image()
+        if automatic
+            || !self.has_managed_runtime_image()
             || self.requires_retained_runtime_transition()
             || !valid_version(&target)
             || seconds_from_rfc3339(&at).is_none()
@@ -187,78 +188,6 @@ impl Sandbox {
             retained_transition: None,
         });
         self.touch_runtime_update(at)?;
-        Ok(true)
-    }
-
-    /// The runtime prerequisites for a daily check, before considering the release,
-    /// clock or existing request. Agent idleness is verified at rotation admission.
-    pub(super) fn daily_runtime_update_blocked_reason(&self) -> Option<&'static str> {
-        if let Some(reason) = self.status.runtime_update_blocked_reason() {
-            Some(reason)
-        } else if !self.supports_retained_runtime_update() {
-            Some("Automatic updates require a retained managed home.")
-        } else if self.requires_retained_runtime_transition() {
-            Some("Runtime updates for this retained startup policy require a deployment operator grant.")
-        } else if !self.managed_desktop_runtime_confirmed() {
-            Some("The current Desktop runtime could not be confirmed.")
-        } else {
-            None
-        }
-    }
-
-    /// Persist a daily watermark so restarts and new deployments cannot repeat a
-    /// check or turn ordinary image drift into an immediate replacement.
-    pub fn check_daily_runtime_update(
-        &mut self,
-        target: &str,
-        at: &str,
-    ) -> Result<bool, SandboxModelError> {
-        if self.daily_runtime_update_blocked_reason().is_some() {
-            return Ok(false);
-        }
-        if !valid_version(target) {
-            return Err(invalid());
-        }
-        let now = seconds_from_rfc3339(at).ok_or_else(invalid)?;
-        if self
-            .lifecycle
-            .runtime_update
-            .as_ref()
-            .is_some_and(|state| state.observed_version != target)
-        {
-            let state = self.lifecycle.runtime_update.as_mut().ok_or_else(invalid)?;
-            state.observed_version = target.into();
-            state.checked_at = at.into();
-            self.touch_runtime_update(at.into())?;
-            return Ok(true);
-        }
-        let boundary = now.saturating_add(6 * 3600) / 86400 * 86400;
-        let boundary = boundary.saturating_sub(6 * 3600);
-        if self.lifecycle.runtime_update.as_ref().is_some_and(|state| {
-            seconds_from_rfc3339(&state.checked_at).is_some_and(|checked| checked >= boundary)
-        }) {
-            return Ok(false);
-        }
-        let initialized = self.lifecycle.runtime_update.is_some();
-        let before = self.revision;
-        if initialized
-            && self
-                .runtime_update_request()
-                .is_none_or(|r| r.completed_at.is_some())
-        {
-            self.request_runtime_update(target.into(), true, at.into())?;
-        }
-        self.lifecycle
-            .runtime_update
-            .get_or_insert_with(|| SandboxRuntimeUpdateState {
-                checked_at: at.into(),
-                observed_version: target.into(),
-                request: None,
-            })
-            .checked_at = at.into();
-        if self.revision == before {
-            self.touch_runtime_update(at.into())?;
-        }
         Ok(true)
     }
 

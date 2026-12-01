@@ -97,7 +97,6 @@ impl Fixture {
             parent.retired_at = Some(rfc3339_at(self.now));
             parent.runtime = None;
             parent.lifecycle.checkpoint_capture = None;
-            parent.lifecycle.operation = None;
             parent.lifecycle.runtime_provision = None;
             parent.work.settle(rfc3339_at(self.now));
         })

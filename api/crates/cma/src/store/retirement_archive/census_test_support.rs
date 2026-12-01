@@ -1,3 +1,4 @@
+use super::super::begin_fixture_retirement;
 use super::*;
 use futures_util::TryStreamExt;
 use std::collections::BTreeMap;
@@ -16,7 +17,8 @@ pub(in crate::store) async fn prepare_source(
         .unwrap()
         .unwrap();
     let mut parent = read_sandbox(&source).unwrap();
-    parent.begin_retirement(layer2_core::now_rfc3339()).unwrap();
+    let previous_status = parent.status;
+    let lease = begin_fixture_retirement(&mut parent, &request.operation_id);
     let mut home = SandboxHome::reserve(
         &parent.id,
         HomeVolumePolicy {
@@ -41,12 +43,17 @@ pub(in crate::store) async fn prepare_source(
     parent.validate().unwrap();
     let seq = source.get_i64("last_seq").unwrap() as u64 + 1;
     source.extend(crate::store::sandboxes::sandbox_document(&parent, seq).unwrap());
+    source.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_document(&lease).unwrap(),
+    );
+    source.insert("owner_slot_released", true);
     let intent = crate::store::sandbox_events::event_document(&SandboxEvent {
         sandbox_id: parent.id.clone(),
         seq,
-        appended_at: layer2_core::now_rfc3339(),
+        appended_at: parent.updated_at.clone(),
         kind: SandboxEventKind::StatusChanged {
-            from: SandboxStatus::Active,
+            from: previous_status,
             to: SandboxStatus::Retiring,
         },
     })

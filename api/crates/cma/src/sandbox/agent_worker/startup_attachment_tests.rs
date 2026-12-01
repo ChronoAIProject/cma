@@ -9,6 +9,7 @@ use crate::sandbox::agent_worker::{AgentWorkerConfig, AgentWorkerDependencies};
 use crate::sandbox::live_agents::LiveAgentRegistry;
 use layer2_core::profiles::{PermissionLevel, ThinkingEffort};
 use layer2_core::rfc3339_at;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     AgentConversationMutation, AgentConversationStore, AgentLogStore, AgentMessageCheckpoint,
     AgentMessageSnapshot, AgentStore, Page, PageRequest, SandboxCheckpointMutation,
@@ -268,15 +269,22 @@ async fn fixture(
         None,
     );
     agent.status = AgentStatus::Starting;
-    let fence = agent
-        .work
-        .claim(
-            HOLDER.into(),
-            &stamp,
-            rfc3339_at(now + Duration::from_secs(60)),
-        )
-        .unwrap();
-    assert_eq!(fence, 1);
+    let admitted_ms = i64::try_from(
+        now.duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let lease = ActiveOpLease::successor(
+        None,
+        format!("start:{}", agent.id),
+        MajorOpKind::StartAgent,
+        HOLDER.into(),
+        admitted_ms,
+    )
+    .unwrap();
+    assert_eq!(lease.op_fence, 1);
+    agent.hydrate_operation_lease(Some(lease));
     agent.work.original_open = Some(
         layer2_core::sandbox::agent_capacity_recovery::state::OriginalOpenReceipt::new(
             open.operation_id,

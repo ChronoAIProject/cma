@@ -1,4 +1,6 @@
 use super::*;
+use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::runtime_update_lifecycle_tests::successor;
 
 #[tokio::test]
 async fn terminal_only_recovery_preserves_deleted_rows_and_delivery_history() {
@@ -41,12 +43,18 @@ async fn terminal_only_recovery_preserves_deleted_rows_and_delivery_history() {
         })
         .await
         .unwrap();
-    let Some(crate::sandbox::SandboxLifecycleOperation::ImageRotation { identity, .. }) =
-        admitted.lifecycle.operation
-    else {
-        panic!()
-    };
-    assert!(identity.agents.is_empty());
+    let lease = admitted
+        .in_flight_operation()
+        .expect("numbered update custody");
+    assert_eq!(lease.op_kind, MajorOpKind::UpdateSandboxImage);
+    assert_eq!(lease.phase, OpExecPhase::Executing);
+    assert_eq!(
+        admitted.admitted_runtime_update_target(),
+        Some("image-latest")
+    );
+    let recovery = admitted.lifecycle.unpublished_recovery.as_ref().unwrap();
+    assert_eq!(recovery.operation_id, lease.op_id);
+    assert!(recovery.proof.conversations.is_empty());
     for original in &before.agents {
         assert_eq!(
             store.get_agent(&original.id).await.unwrap().as_ref(),
@@ -159,7 +167,8 @@ async fn generic_saves_cannot_bypass_recovery_admission_or_quiescence_audit() {
         automatic: false,
         requested_at: NOW.into(),
     };
-    let admitted = crate::sandbox::apply_unpublished_runtime_recovery(&snapshot, &request)
+    let lease = successor(&snapshot.sandbox, MajorOpKind::UpdateSandboxImage);
+    let admitted = crate::sandbox::apply_unpublished_runtime_recovery(&snapshot, &request, lease)
         .unwrap()
         .sandbox;
     assert!(matches!(
@@ -239,6 +248,7 @@ async fn generic_saves_cannot_bypass_recovery_admission_or_quiescence_audit() {
         .unwrap();
     assert_eq!(store.get_sandbox(&id).await.unwrap().unwrap(), next);
     let revision = next.revision;
-    next.begin_retirement(NOW.into()).unwrap();
+    let retirement = successor(&next, MajorOpKind::RetireSandbox);
+    next.begin_retirement(NOW.into(), retirement).unwrap();
     store.save_sandbox(revision, next).await.unwrap();
 }

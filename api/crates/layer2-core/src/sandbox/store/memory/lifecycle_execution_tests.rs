@@ -7,7 +7,7 @@ use layer3_adapter::{
 };
 
 use super::*;
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::lifecycle_test_support::{agent, sandbox, NOW};
 use crate::sandbox::store::{
     validate_lifecycle_mutation, SandboxCheckpointAgentGuard, SandboxCheckpointMutation,
@@ -28,8 +28,8 @@ async fn pause_fences_inflight_checkpoint_publication_and_preserves_export_clean
     let (store, claimed, _) = export_fixture().await;
     let mutation = checkpoint_mutation(&claimed);
     let mut pausing = claimed.clone();
-    pausing.begin_pause(NOW.into(), None).unwrap();
-    pausing.hydrate_operation_lease(Some(operation(&claimed, MajorOpKind::PauseSandbox)));
+    let lease = operation(&claimed, MajorOpKind::PauseSandbox);
+    pausing.begin_pause(NOW.into(), None, lease).unwrap();
     store
         .lock()
         .sandboxes
@@ -249,7 +249,10 @@ async fn all_live_agent_transition_and_logs_commit_atomically() {
 
     let stored = store.get_sandbox(&claimed.id).await.unwrap().unwrap();
     assert_eq!(stored.status, SandboxStatus::Pausing);
-    assert_eq!(stored.in_flight_operation(), claimed.in_flight_operation());
+    assert_eq!(
+        stored.in_flight_operation(),
+        Some(&operation(&claimed, MajorOpKind::PauseSandbox))
+    );
     assert_eq!(stored.lifecycle.home, claimed.lifecycle.home);
     for original in agents {
         let parked = store.get_agent(&original.id).await.unwrap().unwrap();
@@ -416,9 +419,7 @@ fn operation(value: &Sandbox, kind: MajorOpKind) -> ActiveOpLease {
 
 async fn pause_fixture() -> (InMemorySandboxStore, Sandbox, Vec<Agent>) {
     let store = InMemorySandboxStore::default();
-    let mut value = active();
-    value.begin_pause(NOW.into(), None).unwrap();
-    value.hydrate_operation_lease(Some(operation(&value, MajorOpKind::PauseSandbox)));
+    let value = active();
     let agents = seed_agents(&store).await;
     store
         .lock()
@@ -618,13 +619,12 @@ fn sealed(value: &Sandbox) -> SandboxCheckpointRef {
 
 fn pause_agents_mutation(claimed: &Sandbox, agents: &[Agent]) -> SandboxLifecycleMutation {
     let mut next_sandbox = claimed.clone();
-    let lease = claimed.in_flight_operation().unwrap();
-    assert_eq!(lease.phase, OpExecPhase::Executing);
-    next_sandbox
-        .complete_lifecycle_agent_pause(&lease.owner_member, lease.op_fence, NOW.into())
-        .unwrap();
-
-    let mut events = Vec::new();
+    let lease = operation(claimed, MajorOpKind::PauseSandbox);
+    next_sandbox.begin_pause(NOW.into(), None, lease).unwrap();
+    let mut events = vec![SandboxEventKind::StatusChanged {
+        from: SandboxStatus::Active,
+        to: SandboxStatus::Pausing,
+    }];
     let changes = agents
         .iter()
         .map(|current| {

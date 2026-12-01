@@ -25,6 +25,7 @@ pub(in crate::store) mod atomic_update;
 mod channel_reuse;
 mod command_revival;
 mod commit;
+mod launch_repair_receipt;
 mod readback;
 mod repository_failure;
 use readback::reconcile;
@@ -41,11 +42,11 @@ impl MongoSandboxStore {
         &self,
         session: &mut mongodb::ClientSession,
         sandbox: &layer2_core::sandbox::Sandbox,
-    ) -> Result<(), ApplyError> {
+    ) -> Result<Option<crate::store::outbox_debts::GuardRef>, ApplyError> {
         use crate::store::outbox_debts::{DebtResource, DebtWriter, Origin, WriterError};
         use layer2_core::sandbox::lifecycle::ActiveOpLease;
         if !sandbox.credential.source.is_managed() {
-            return Ok(());
+            return Ok(None);
         }
         let conflict = || ApplyError::Domain(SandboxStoreError::Conflict);
         let lease = sandbox.operation_lease().ok_or_else(conflict)?;
@@ -68,7 +69,7 @@ impl MongoSandboxStore {
             .put_guard(session, &origin, &mint, admitted_at)
             .await
         {
-            Ok(_) => Ok(()),
+            Ok(guard) => Ok(Some(guard)),
             Err(WriterError::Mongo(error)) => Err(ApplyError::Driver(error)),
             Err(error) => Err(ApplyError::Domain(SandboxStoreError::Corrupt(
                 error.to_string(),
@@ -285,7 +286,7 @@ pub(super) async fn save_reviewed_retirement(
     )
     .await?
     {
-        Receipt::SaveSandbox(event, None) => Ok(event),
+        Receipt::SaveSandbox(event, None, None) => Ok(event),
         _ => Err(ApplyError::Domain(SandboxStoreError::InvalidTransaction(
             "reviewed retirement did not produce a Sandbox event",
         ))),
@@ -293,7 +294,11 @@ pub(super) async fn save_reviewed_retirement(
 }
 enum Receipt {
     Create(SandboxEvent),
-    SaveSandbox(SandboxEvent, Option<command_revival::Receipt>),
+    SaveSandbox(
+        SandboxEvent,
+        Option<command_revival::Receipt>,
+        Option<launch_repair_receipt::LaunchRepairReceipt>,
+    ),
     SaveWorkspace(SandboxEvent, Option<RetirementOutcome>),
 }
 

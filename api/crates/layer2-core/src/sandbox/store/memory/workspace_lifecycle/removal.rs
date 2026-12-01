@@ -86,7 +86,7 @@ pub(super) fn victims_are_terminal(
 
 pub(super) fn offline_parent(parent: &Sandbox) -> bool {
     if parent.runtime.is_some()
-        || parent.lifecycle.operation.is_some()
+        || parent.in_flight_operation().is_some()
         || parent.lifecycle.runtime_provision.is_some()
         || parent.lifecycle.checkpoint_capture.is_some()
         || parent.retirement_archive_pending()

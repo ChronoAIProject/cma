@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::{
     profiles::{AgentProvider, ModelAccess, SandboxProfileContent, SandboxProfileSnapshot},
     sandbox::{store::*, *},
@@ -21,6 +22,7 @@ pub(super) struct Store {
     pub(super) pauses: Mutex<Vec<SandboxInactivityPauseRequest>>,
     pub(super) failure: Mutex<Option<(&'static str, String, Failure)>>,
     pub(super) loss_race: Mutex<Option<Sandbox>>,
+    pub(super) rotation_race: Mutex<Option<Sandbox>>,
     pub(super) restored_recovery_row: Mutex<Option<Sandbox>>,
     pub(super) delay: Duration,
     /// When set, pause requests are decided by this store instead of being
@@ -36,6 +38,7 @@ impl Store {
             pauses: Mutex::default(),
             failure: Mutex::default(),
             loss_race: Mutex::default(),
+            rotation_race: Mutex::default(),
             restored_recovery_row: Mutex::default(),
             delay,
             pause_decisions: std::sync::OnceLock::new(),
@@ -133,8 +136,23 @@ impl SandboxStore for Store {
                 .as_mut()
                 .filter(|row| row.id == request.snapshot.sandbox.id)
             {
+                let admitted_at_ms = layer2_core::seconds_from_rfc3339(&request.requested_at)
+                    .and_then(|seconds| i64::try_from(seconds).ok())
+                    .and_then(|seconds| seconds.checked_mul(1_000))
+                    .ok_or(SandboxStoreError::InvalidTransaction(
+                        "invalid operation time",
+                    ))?;
+                let lease = ActiveOpLease::successor(
+                    row.operation_lease(),
+                    format!("{}:revision:{}", row.id, row.revision),
+                    MajorOpKind::UpdateSandboxImage,
+                    "in-memory".into(),
+                    admitted_at_ms,
+                )
+                .ok_or(SandboxStoreError::Conflict)?;
                 *row =
-                    apply_unpublished_runtime_recovery(&restored_snapshot(row), &request)?.sandbox;
+                    apply_unpublished_runtime_recovery(&restored_snapshot(row), &request, lease)?
+                        .sandbox;
                 return Ok(row.clone());
             }
         }
@@ -238,7 +256,19 @@ impl SandboxMaintenanceStore for Store {
         &self,
         request: SandboxImageRotationRequest,
     ) -> Result<SandboxMaintenanceOutcome, SandboxStoreError> {
-        self.inner.schedule_image_rotation(request).await
+        let race = self.rotation_race.lock().unwrap().take();
+        if let Some(incumbent) = race {
+            assert_eq!(incumbent.id, request.sandbox_id);
+            self.inner
+                .save_sandbox(incumbent.revision - 1, incumbent)
+                .await?;
+        }
+        let id = request.sandbox_id.clone();
+        let outcome = self.inner.schedule_image_rotation(request).await?;
+        if outcome == SandboxMaintenanceOutcome::Scheduled {
+            self.observe("rotation_scheduled", id.as_str()).await?;
+        }
+        Ok(outcome)
     }
     async fn preview_inactivity_pause(
         &self,

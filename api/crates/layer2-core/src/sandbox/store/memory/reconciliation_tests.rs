@@ -44,33 +44,44 @@ async fn authority_scan_includes_every_state_owner_and_bound_runtime_in_stable_o
         value.owner = SubjectId(format!("owner-{index}"));
         value.name = value.id.to_string();
         value.lifecycle.checkpoints.latest = Some(checkpoint(1, IDLE_AT));
+        if matches!(
+            status,
+            SandboxStatus::Pausing | SandboxStatus::Reviving | SandboxStatus::Rotating
+        ) {
+            value.lifecycle.home = Some(Box::new(retained_launch_home(&value.id)));
+            value.lifecycle.runtime_generation_high_water = 1;
+            value.runtime.as_mut().unwrap().provision_generation = Some(1);
+        }
         match status {
-            SandboxStatus::Pausing => value.begin_pause(NOW.into(), None).unwrap(),
+            SandboxStatus::Pausing => {
+                let lease = operation(&value, MajorOpKind::PauseSandbox);
+                value.begin_pause(NOW.into(), None, lease).unwrap();
+            }
             SandboxStatus::Reviving => {
                 value.status = SandboxStatus::Paused;
                 value.runtime = None;
+                let lease = operation(&value, MajorOpKind::ReviveSandbox);
                 value
-                    .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into())
+                    .begin_revive(SandboxReviveCause::ExplicitRequest, NOW.into(), lease)
                     .unwrap();
             }
             SandboxStatus::Rotating => {
-                let identity = SandboxRotationIdentity::capture(&value, &[]).unwrap();
+                queue_fixture_image_update(&mut value);
+                let lease = operation(&value, MajorOpKind::UpdateSandboxImage);
                 value
-                    .begin_image_rotation("image-v2".into(), identity, NOW.into())
+                    .begin_image_rotation("image-v2".into(), NOW.into(), lease)
                     .unwrap();
             }
+            SandboxStatus::Provisioning | SandboxStatus::Retiring => {
+                value.status = status;
+                let kind = if status == SandboxStatus::Provisioning {
+                    MajorOpKind::ProvisionSandbox
+                } else {
+                    MajorOpKind::RetireSandbox
+                };
+                value.hydrate_operation_lease(Some(operation(&value, kind)));
+            }
             _ => value.status = status,
-        }
-        let kind = match status {
-            SandboxStatus::Provisioning => Some(MajorOpKind::ProvisionSandbox),
-            SandboxStatus::Pausing => Some(MajorOpKind::PauseSandbox),
-            SandboxStatus::Reviving => Some(MajorOpKind::ReviveSandbox),
-            SandboxStatus::Rotating => Some(MajorOpKind::UpdateSandboxImage),
-            SandboxStatus::Retiring => Some(MajorOpKind::RetireSandbox),
-            _ => None,
-        };
-        if let Some(kind) = kind {
-            value.hydrate_operation_lease(Some(operation(&value, kind)));
         }
         if status == SandboxStatus::Paused {
             value.runtime = None;
@@ -318,10 +329,16 @@ async fn covered_queued_first_message_reopen_preserves_exact_durable_owner_input
         .await
         .unwrap();
     let mut current = store.get_sandbox(&original.id).await.unwrap().unwrap();
-    current.runtime = original.runtime;
-    current.runtime.as_mut().unwrap().provision_generation = Some(6);
-    current.lifecycle.runtime_generation_high_water = 6;
     let lease = current.in_flight_operation().unwrap().clone();
+    let generation = current
+        .reserve_lifecycle_runtime_generation(6, &lease.owner_member, lease.op_fence, NOW.into())
+        .unwrap();
+    let binding = crate::sandbox::RuntimeBinding {
+        provision_generation: Some(generation),
+        boot_id: Some("b".repeat(32)),
+        bound_at: NOW.into(),
+        ..original.runtime.unwrap()
+    };
     store
         .lock()
         .sandboxes
@@ -334,7 +351,7 @@ async fn covered_queued_first_message_reopen_preserves_exact_durable_owner_input
         .unwrap();
     reopened.conversation.last_seq += 2;
     let mut next = current.clone();
-    next.complete_lifecycle_conversation_reopen(&lease.owner_member, lease.op_fence, NOW.into())
+    next.publish_same_image_revival(&lease, binding, NOW.into())
         .unwrap();
     let mutation = SandboxLifecycleMutation {
         guard: SandboxMutationGuard::capture(&current),
@@ -355,11 +372,18 @@ async fn covered_queued_first_message_reopen_preserves_exact_durable_owner_input
         }],
         agent_scope: SandboxLifecycleAgentScope::AllLive,
         appended_at: NOW.into(),
-        events: vec![SandboxEventKind::AgentStatusChanged {
-            agent_id: live.id.clone(),
-            from: AgentStatus::Paused,
-            to: AgentStatus::Ready,
-        }],
+        events: vec![
+            SandboxEventKind::StatusChanged {
+                from: SandboxStatus::Reviving,
+                to: SandboxStatus::Active,
+            },
+            SandboxEventKind::Revived,
+            SandboxEventKind::AgentStatusChanged {
+                agent_id: live.id.clone(),
+                from: AgentStatus::Paused,
+                to: AgentStatus::Ready,
+            },
+        ],
     };
     let mut forged = mutation.clone();
     forged.agents[0].agent.conversation.first_message = None;
@@ -500,25 +524,29 @@ async fn replacement_loss_allocates_new_lifecycle_authority_and_preserves_rotati
     for kind in [MajorOpKind::ReviveSandbox, MajorOpKind::UpdateSandboxImage] {
         for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
             let live = agent("agt_a", "conversation-a", 1);
-            let (store, mut original) = fixture(vec![live.clone()], true);
+            let (store, mut original) = fixture(vec![live], true);
             original.lifecycle.home_recovery = original.lifecycle.select_home_recovery().unwrap();
-            if kind == MajorOpKind::UpdateSandboxImage {
+            let mut lease = if kind == MajorOpKind::UpdateSandboxImage {
+                queue_fixture_image_update(&mut original);
+                let lease = operation(&original, kind);
                 original
-                    .request_runtime_update("image-v2".into(), true, IDLE_AT.into())
+                    .begin_image_rotation("image-v2".into(), IDLE_AT.into(), lease.clone())
                     .unwrap();
-                let identity = SandboxRotationIdentity::capture(&original, &[live]).unwrap();
-                original
-                    .begin_image_rotation("image-v2".into(), identity, IDLE_AT.into())
-                    .unwrap();
+                lease
             } else {
+                let lease = operation(&original, kind);
                 let runtime = original.runtime.take();
                 original.status = SandboxStatus::Paused;
                 original
-                    .begin_revive(SandboxReviveCause::ExplicitRequest, IDLE_AT.into())
+                    .begin_revive(
+                        SandboxReviveCause::ExplicitRequest,
+                        IDLE_AT.into(),
+                        lease.clone(),
+                    )
                     .unwrap();
                 original.runtime = runtime;
-            }
-            let mut lease = operation(&original, kind);
+                lease
+            };
             lease.phase = phase;
             original.hydrate_operation_lease(Some(lease.clone()));
             store
@@ -547,7 +575,11 @@ async fn replacement_loss_allocates_new_lifecycle_authority_and_preserves_rotati
                     next.runtime_update_request().unwrap().target_version,
                     "image-v2"
                 );
-                assert_eq!(next.lifecycle.rotation, original.lifecycle.rotation);
+                assert_eq!(next.lifecycle.rollback_image.as_deref(), Some("image-v1"));
+                assert_eq!(
+                    next.lifecycle.rollback_image,
+                    original.lifecycle.rollback_image
+                );
             }
         }
     }
@@ -558,10 +590,10 @@ async fn runtime_loss_mid_pause_preserves_the_durable_pause_intent() {
     for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
         let live = agent("agt_a", "conversation-a", 1);
         let (store, mut original) = fixture(vec![live.clone()], true);
-        original
-            .begin_pause(IDLE_AT.into(), Some("idle notice".into()))
-            .unwrap();
         let mut lease = operation(&original, MajorOpKind::PauseSandbox);
+        original
+            .begin_pause(IDLE_AT.into(), Some("idle notice".into()), lease.clone())
+            .unwrap();
         lease.phase = phase;
         original.hydrate_operation_lease(Some(lease.clone()));
         store
@@ -654,8 +686,8 @@ async fn delayed_pending_boundary_supersedes_newer_agent_progress_for_retained_h
     })
     .unwrap();
     original.lifecycle.home = Some(Box::new(home));
-    original.begin_pause(NOW.into(), None).unwrap();
-    original.hydrate_operation_lease(Some(operation(&original, MajorOpKind::PauseSandbox)));
+    let lease = operation(&original, MajorOpKind::PauseSandbox);
+    original.begin_pause(NOW.into(), None, lease).unwrap();
     original.validate().unwrap();
     store
         .lock()
@@ -712,8 +744,8 @@ async fn fresh_retained_home_loss_still_schedules_recovery_after_old_boundary() 
     })
     .unwrap();
     original.lifecycle.home = Some(Box::new(home));
-    original.begin_pause(NOW.into(), None).unwrap();
-    original.hydrate_operation_lease(Some(operation(&original, MajorOpKind::PauseSandbox)));
+    let lease = operation(&original, MajorOpKind::PauseSandbox);
+    original.begin_pause(NOW.into(), None, lease).unwrap();
     original.validate().unwrap();
     store
         .lock()
@@ -738,11 +770,10 @@ async fn unbound_recovery_steps_are_intentional_but_active_without_binding_is_lo
         original.runtime = None;
         if !active {
             original.status = SandboxStatus::Paused;
+            let lease = operation(&original, MajorOpKind::ReviveSandbox);
             original
-                .begin_revive(SandboxReviveCause::ExplicitRequest, IDLE_AT.into())
+                .begin_revive(SandboxReviveCause::ExplicitRequest, IDLE_AT.into(), lease)
                 .unwrap();
-            original
-                .hydrate_operation_lease(Some(operation(&original, MajorOpKind::ReviveSandbox)));
         }
         store
             .lock()
@@ -1032,6 +1063,22 @@ fn fixture(agents: Vec<Agent>, with_checkpoint: bool) -> (InMemorySandboxStore, 
         }
     }
     (store, value)
+}
+
+fn queue_fixture_image_update(value: &mut Sandbox) {
+    value.lifecycle.runtime_update = Some(SandboxRuntimeUpdateState {
+        checked_at: IDLE_AT.into(),
+        observed_version: "image-v2".into(),
+        request: Some(SandboxRuntimeUpdateRequest {
+            target_version: "image-v2".into(),
+            requested_at: IDLE_AT.into(),
+            automatic: false,
+            started_at: None,
+            completed_at: None,
+            failure: None,
+            retained_transition: None,
+        }),
+    });
 }
 
 fn operation(value: &Sandbox, kind: MajorOpKind) -> ActiveOpLease {

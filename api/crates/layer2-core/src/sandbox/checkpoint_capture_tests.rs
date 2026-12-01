@@ -1,5 +1,6 @@
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::lifecycle_test_support::{agent, checkpoint, sandbox, NOW};
+use crate::sandbox::lifecycle_tests::lease;
 use crate::sandbox::store::{
     checkpoint_capture::validate_checkpoint_capture_work, AgentLogStore, AgentStore,
     AgentWorkerStore, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
@@ -18,13 +19,12 @@ fn capture_publication_preserves_credential_work_and_debt_until_exact_resume() {
     value.work = SandboxWorkState::settled(EXPIRES.into());
     let work = value.work.clone();
     value.begin_checkpoint_capture(NOW.into()).unwrap();
-    let token = value
+    let capture_id = value
         .lifecycle
         .checkpoint_capture
         .as_ref()
         .unwrap()
-        .authority
-        .writer_resume_token
+        .capture_id
         .clone();
     claim(&mut value);
     let claimed = value.clone();
@@ -46,9 +46,8 @@ fn capture_publication_preserves_credential_work_and_debt_until_exact_resume() {
             .checkpoint_capture
             .as_ref()
             .unwrap()
-            .authority
-            .writer_resume_token,
-        token
+            .capture_id,
+        capture_id
     );
     assert_eq!(
         value.lifecycle.checkpoints.latest.as_ref().unwrap().epoch,
@@ -70,65 +69,51 @@ fn capture_publication_preserves_credential_work_and_debt_until_exact_resume() {
 }
 
 #[test]
-fn retirement_preserves_periodic_and_lifecycle_resume_authority() {
+fn retirement_preserves_independently_acquired_checkpoint_debt() {
     let mut periodic = active();
     periodic.begin_checkpoint_capture(NOW.into()).unwrap();
-    let held = periodic.lifecycle.checkpoint_capture.clone();
-    periodic.begin_retirement(LATER.into()).unwrap();
-    periodic.validate().unwrap();
-    assert_eq!(periodic.lifecycle.checkpoint_capture, held);
-    let mut lifecycle = active();
-    lifecycle.begin_pause(NOW.into(), None).unwrap();
-    let before = lifecycle.clone();
-    let authority = lifecycle
-        .lifecycle
-        .operation
-        .as_ref()
-        .unwrap()
-        .authority()
-        .clone();
-    lifecycle.begin_retirement(LATER.into()).unwrap();
-    lifecycle.validate().unwrap();
-    assert!(lifecycle.lifecycle.operation.is_none());
-    let capture = lifecycle.lifecycle.checkpoint_capture.as_ref().unwrap();
-    assert_eq!(capture.authority, authority);
-    assert_eq!(capture.phase, SandboxCheckpointCapturePhase::ResumeWriters);
-    before
-        .validate_checkpoint_capture_successor(&lifecycle)
+    let before = periodic.clone();
+    let retirement = lease(
+        periodic.operation_lease(),
+        "retire",
+        MajorOpKind::RetireSandbox,
+        LATER,
+    );
+    periodic
+        .begin_retirement(LATER.into(), retirement.clone())
         .unwrap();
-    let mut erased = lifecycle.clone();
+    periodic.validate().unwrap();
+    assert_eq!(periodic.in_flight_operation(), Some(&retirement));
+    assert_eq!(
+        periodic.lifecycle.checkpoint_capture,
+        before.lifecycle.checkpoint_capture
+    );
+    before
+        .validate_checkpoint_capture_successor(&periodic)
+        .unwrap();
+    let mut erased = periodic.clone();
     erased.lifecycle.checkpoint_capture = None;
-    assert!(lifecycle
+    assert!(periodic
         .validate_checkpoint_capture_successor(&erased)
         .is_err());
-}
 
-#[test]
-fn lifecycle_retry_renews_only_confirmed_resumed_tokens_and_preserves_operation_identity() {
-    let mut value = active();
-    value.begin_pause(NOW.into(), None).unwrap();
-    value
-        .work
-        .claim(HOLDER.into(), LATER, EXPIRES.into())
+    let mut pausing = crate::sandbox::runtime_update_test_support::native();
+    let pause = lease(
+        pausing.operation_lease(),
+        "pause",
+        MajorOpKind::PauseSandbox,
+        NOW,
+    );
+    pausing
+        .begin_pause(NOW.into(), None, pause.clone())
         .unwrap();
-    let authority = value
-        .lifecycle
-        .operation
-        .as_ref()
-        .unwrap()
-        .authority()
-        .clone();
-    let fence = value.work.lease.as_ref().unwrap().fence;
-    let current = value.clone();
-    value
-        .retry_lifecycle_after_writer_resume(LATER.into(), HOLDER, fence, LATER.into())
+    let retire = lease(Some(&pause), "retire", MajorOpKind::RetireSandbox, LATER);
+    pausing
+        .begin_retirement(LATER.into(), retire.clone())
         .unwrap();
-    let renewed = value.lifecycle.operation.as_ref().unwrap().authority();
-    assert_eq!(renewed.operation_id, authority.operation_id);
-    assert_eq!(renewed.writer_resume_generation, 1);
-    assert_ne!(renewed.writer_resume_token, authority.writer_resume_token);
-    let mutation = mutation(&current, value);
-    crate::sandbox::store::validate_lifecycle_mutation(&current, &[], &mutation).unwrap();
+    assert_eq!(pausing.in_flight_operation(), Some(&retire));
+    assert!(pausing.lifecycle.checkpoint_capture.is_none());
+    pausing.validate().unwrap();
 }
 
 #[test]
@@ -141,7 +126,7 @@ fn only_exact_runtime_loss_discards_capture_debt_without_resume() {
         .recover_runtime_loss(&[], false, LATER.into())
         .unwrap();
     assert_eq!(value.status, SandboxStatus::Failed);
-    assert!(value.lifecycle.operation.is_none());
+    assert!(value.in_flight_operation().is_none());
     assert!(value.lifecycle.checkpoint_capture.is_none());
     assert_eq!(value.lifecycle.checkpoints.latest, Some(archived));
     assert!(value.runtime.is_none());

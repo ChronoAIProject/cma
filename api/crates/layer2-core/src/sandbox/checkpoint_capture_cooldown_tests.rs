@@ -1,13 +1,13 @@
 use super::*;
+use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::lifecycle_test_support::{checkpoint, sandbox, NOW};
+use crate::sandbox::lifecycle_tests::lease;
 use crate::sandbox::store::{
     validate_lifecycle_mutation, SandboxEventStore, SandboxLifecycleAgentScope,
     SandboxLifecycleExecutionStore, SandboxLifecycleMutation, SandboxMutationGuard, SandboxStore,
     SandboxStoreError, SandboxTransaction, SandboxTransactionStore,
 };
-use crate::sandbox::{
-    sandbox_checkpoint_due, InMemorySandboxStore, SandboxEventKind, SandboxRotationIdentity,
-};
+use crate::sandbox::{sandbox_checkpoint_due, InMemorySandboxStore, SandboxEventKind};
 
 const RELEASED: &str = "2026-09-05T00:31:00Z";
 const BEFORE: &str = "2026-09-05T00:32:59Z";
@@ -23,7 +23,10 @@ fn active() -> Sandbox {
 }
 
 fn failed_capture() -> Sandbox {
-    let mut current = active();
+    failed_capture_from(active())
+}
+
+fn failed_capture_from(mut current: Sandbox) -> Sandbox {
     current.begin_checkpoint_capture(NOW.into()).unwrap();
     current
         .claim_checkpoint_capture("capture".into(), NOW.into(), EXPIRES.into())
@@ -130,17 +133,42 @@ fn legacy_without_a_completed_capture_does_not_invent_a_cooldown() {
 
 #[test]
 fn cooldown_does_not_delay_manual_pause_rotation_retirement_or_runtime_loss_recovery() {
-    let current = completed_capture();
+    let mut current = failed_capture_from(crate::sandbox::runtime_update_test_support::native());
+    current
+        .complete_checkpoint_writer_resume("resume", 2, RELEASED.into())
+        .unwrap();
     assert!(!current.checkpoint_capture_cooldown_elapsed(RELEASED));
     let mut paused = current.clone();
-    paused.begin_pause(RELEASED.into(), None).unwrap();
+    let pause = lease(
+        paused.operation_lease(),
+        "pause",
+        MajorOpKind::PauseSandbox,
+        RELEASED,
+    );
+    paused.begin_pause(RELEASED.into(), None, pause).unwrap();
     let mut rotated = current.clone();
-    let identity = SandboxRotationIdentity::capture(&rotated, &[]).unwrap();
+    let update = lease(
+        rotated.operation_lease(),
+        "update",
+        MajorOpKind::UpdateSandboxImage,
+        RELEASED,
+    );
     rotated
-        .begin_image_rotation("image-v2".into(), identity, RELEASED.into())
+        .request_runtime_update("image-v2".into(), false, RELEASED.into())
+        .unwrap();
+    rotated
+        .begin_image_rotation("image-v2".into(), RELEASED.into(), update)
         .unwrap();
     let mut retired = current.clone();
-    retired.begin_retirement(RELEASED.into()).unwrap();
+    let retirement = lease(
+        retired.operation_lease(),
+        "retire",
+        MajorOpKind::RetireSandbox,
+        RELEASED,
+    );
+    retired
+        .begin_retirement(RELEASED.into(), retirement)
+        .unwrap();
     let mut recovered = current.clone();
     recovered
         .recover_runtime_loss(&[], false, RELEASED.into())
@@ -267,105 +295,66 @@ async fn memory_cooldown_rejects_forged_begin_and_generic_timestamp_changes_atom
 
 mod lease_and_retry {
     use super::super::tests::{active, claim, fence, mutation, EXPIRES, HOLDER, LATER};
+    use crate::sandbox::lifecycle::MajorOpKind;
     use crate::sandbox::lifecycle_test_support::{checkpoint, NOW};
+    use crate::sandbox::lifecycle_tests::lease;
     use crate::sandbox::store::{SandboxLifecycleExecutionStore, SandboxStore, SandboxStoreError};
     use crate::sandbox::*;
 
     #[test]
-    fn late_lifecycle_retry_requires_fresh_capture_for_pause_and_image_rotation() {
-        for rotation in [false, true] {
-            for parked in [false, true] {
-                let mut value = active();
-                if rotation {
-                    let identity = SandboxRotationIdentity::capture(&value, &[]).unwrap();
-                    value
-                        .begin_image_rotation("image-v2".into(), identity, NOW.into())
-                        .unwrap();
-                } else {
-                    value.begin_pause(NOW.into(), None).unwrap();
-                }
-                let claim_work = |value: &mut Sandbox| {
-                    value
-                        .work
-                        .claim(HOLDER.into(), LATER, EXPIRES.into())
-                        .unwrap();
-                    value.work.lease.as_ref().unwrap().fence
-                };
-                let fence = claim_work(&mut value);
-                value
-                    .publish_lifecycle_checkpoint(checkpoint(1, NOW), HOLDER, fence, LATER.into())
-                    .unwrap();
-                if parked {
-                    let fence = claim_work(&mut value);
-                    value
-                        .complete_lifecycle_agent_pause(HOLDER, fence, LATER.into())
-                        .unwrap();
-                }
-                let fence = claim_work(&mut value);
-                let current = value.clone();
-                let authority = current.lifecycle.operation.as_ref().unwrap().authority();
-                assert!(value
-                    .retry_lifecycle_after_writer_resume(
-                        LATER.into(),
-                        HOLDER,
-                        fence + 1,
-                        LATER.into()
-                    )
-                    .is_err());
-                assert_eq!(value, current);
-                value
-                    .retry_lifecycle_after_writer_resume(LATER.into(), HOLDER, fence, LATER.into())
-                    .unwrap();
-                let renewed = value.lifecycle.operation.as_ref().unwrap();
-                assert_eq!(renewed.authority().operation_id, authority.operation_id);
-                assert_ne!(
-                    renewed.authority().writer_resume_token,
-                    authority.writer_resume_token
-                );
-                assert_eq!(renewed.authority().writer_resume_generation, 1);
-                assert!(renewed.checkpoint_epoch().is_none());
-                assert_eq!(value.lifecycle.checkpoints, current.lifecycle.checkpoints);
-                let retry = mutation(&current, value.clone());
-                crate::sandbox::store::validate_lifecycle_mutation(&current, &[], &retry).unwrap();
-                let mut forged = retry.clone();
-                match forged.sandbox.lifecycle.operation.as_mut().unwrap() {
-                    SandboxLifecycleOperation::Pause {
-                        checkpoint_epoch, ..
-                    }
-                    | SandboxLifecycleOperation::ImageRotation {
-                        checkpoint_epoch, ..
-                    } => {
-                        *checkpoint_epoch = Some(1);
-                    }
-                    _ => unreachable!(),
-                }
-                assert!(
-                    crate::sandbox::store::validate_lifecycle_mutation(&current, &[], &forged)
-                        .is_err()
-                );
-                let mut forged = retry;
-                forged.sandbox.lifecycle.checkpoints.latest = None;
-                assert!(
-                    crate::sandbox::store::validate_lifecycle_mutation(&current, &[], &forged)
-                        .is_err()
-                );
-                let fence = claim_work(&mut value);
-                assert_eq!(value.next_lifecycle_checkpoint_epoch().unwrap(), 2);
-                value
-                    .publish_lifecycle_checkpoint(checkpoint(2, LATER), HOLDER, fence, LATER.into())
-                    .unwrap();
-                assert_eq!(
-                    value
-                        .lifecycle
-                        .operation
-                        .as_ref()
-                        .unwrap()
-                        .checkpoint_epoch(),
-                    Some(2)
-                );
-                assert!(value.lifecycle.checkpoints.previous.is_none());
-            }
-        }
+    fn numbered_pause_retry_preserves_checkpoint_history_and_exact_custody() {
+        let mut value = crate::sandbox::runtime_update_test_support::native();
+        value.lifecycle.checkpoints.latest = Some(checkpoint(1, NOW));
+        let pause = lease(
+            value.operation_lease(),
+            "pause",
+            MajorOpKind::PauseSandbox,
+            LATER,
+        );
+        value
+            .begin_pause(LATER.into(), None, pause.clone())
+            .unwrap();
+        let current = value.clone();
+
+        assert!(value
+            .retry_lifecycle(
+                LATER.into(),
+                &pause.owner_member,
+                pause.op_fence + 1,
+                LATER.into()
+            )
+            .is_err());
+        assert_eq!(value, current);
+        value
+            .retry_lifecycle(
+                LATER.into(),
+                &pause.owner_member,
+                pause.op_fence,
+                LATER.into(),
+            )
+            .unwrap();
+
+        assert_eq!(value.in_flight_operation(), Some(&pause));
+        assert_eq!(value.lifecycle.checkpoints, current.lifecycle.checkpoints);
+        assert!(value.lifecycle.checkpoint_capture.is_none());
+        assert_eq!(value.next_checkpoint_epoch().unwrap(), 2);
+        assert!(value.lifecycle.checkpoints.previous.is_none());
+        let retry = mutation(&current, value);
+        crate::sandbox::store::validate_lifecycle_mutation(&current, &[], &retry).unwrap();
+
+        let mut forged = retry.clone();
+        let mut displaced = pause.clone();
+        displaced.op_fence += 1;
+        forged.sandbox.hydrate_operation_lease(Some(displaced));
+        assert!(
+            crate::sandbox::store::validate_lifecycle_mutation(&current, &[], &forged).is_err()
+        );
+
+        let mut forged = retry;
+        forged.sandbox.lifecycle.checkpoints.latest = None;
+        assert!(
+            crate::sandbox::store::validate_lifecycle_mutation(&current, &[], &forged).is_err()
+        );
     }
 
     #[tokio::test]
@@ -404,7 +393,7 @@ mod lease_and_retry {
                 .unwrap();
             match change {
                 0 => capture.phase = SandboxCheckpointCapturePhase::ResumeWriters,
-                1 => capture.authority.writer_resume_token = Some("a".repeat(64)),
+                1 => capture.capture_id = "a".repeat(64),
                 _ => capture.work.attempts += 1,
             }
             assert!(store.commit_sandbox_lifecycle(invalid).await.is_err());
@@ -425,13 +414,13 @@ mod lease_and_retry {
                 .checkpoint_capture
                 .as_ref()
                 .unwrap()
-                .authority,
+                .capture_id,
             claimed
                 .lifecycle
                 .checkpoint_capture
                 .as_ref()
                 .unwrap()
-                .authority
+                .capture_id
         );
         assert_eq!(
             renewed

@@ -9,6 +9,8 @@ use layer2_core::{released_runtime::ReleasedLane, sandbox::Sandbox};
 use mongodb::bson::{doc, Bson, Document};
 use serde::de::DeserializeOwned;
 
+mod checkpoint_capture;
+
 pub(super) mod floor;
 
 fn projected_runtime_generation(sandbox: &Sandbox) -> Result<Option<Bson>, SandboxStoreError> {
@@ -276,7 +278,9 @@ pub(super) fn read<T: DeserializeOwned>(document: &Document) -> Result<T, String
     if !valid_version || (protocol.is_some() && !renewed) {
         return Err("ordinary-work writer floor disagrees with envelope".into());
     }
-    mongodb::bson::deserialize_from_document(record.clone()).map_err(|error| error.to_string())
+    let mut record = record.clone();
+    checkpoint_capture::normalize_checkpoint_capture(&mut record)?;
+    mongodb::bson::deserialize_from_document(record).map_err(|error| error.to_string())
 }
 
 /// Only Sandbox/Workspace queries call this helper. Other aggregate schemas,

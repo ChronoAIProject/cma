@@ -10,10 +10,8 @@ use crate::profiles::store::{
 use crate::profiles::SandboxProfileRef;
 use crate::{now_rfc3339, Caller, Capability, StoreError};
 
-use super::store::{Page, PageRequest, SandboxServiceStore, SandboxStoreError, SandboxTransaction};
-use super::{
-    Sandbox, SandboxCredentialPrerequisite, SandboxEvent, SandboxEventKind, SandboxStatus,
-};
+use super::store::{Page, PageRequest, SandboxServiceStore, SandboxStoreError};
+use super::{Sandbox, SandboxCredentialPrerequisite, SandboxEvent, SandboxStatus};
 
 pub const DEFAULT_OWNER_SANDBOX_LIMIT: u16 = 10;
 pub const DEFAULT_VISITOR_SANDBOX_LIMIT: u16 = 1;
@@ -358,35 +356,19 @@ impl SandboxService {
         id: &SandboxId,
     ) -> Result<Sandbox, SandboxServiceError> {
         require(caller, Capability::DeleteOwnSandbox)?;
-        let mut sandbox = self.owned(caller, id).await?;
+        let sandbox = self.owned(caller, id).await?;
         if matches!(
             sandbox.status,
             SandboxStatus::Retiring | SandboxStatus::Retired
         ) {
             return Ok(sandbox);
         }
-        let previous = sandbox.status;
-        let expected = sandbox.revision;
-        let now = now_rfc3339();
-        sandbox
-            .begin_retirement(now.clone())
-            .map_err(|_| SandboxServiceError::InvalidState)?;
-        let committed = self
+        match self
             .store
-            .commit(SandboxTransaction::SaveSandboxAndAppend {
-                command_revival: None,
-                released_runtime: None,
-                expected_revision: expected,
-                sandbox: Box::new(sandbox.clone()),
-                event_at: now,
-                event: SandboxEventKind::StatusChanged {
-                    from: previous,
-                    to: SandboxStatus::Retiring,
-                },
-            })
-            .await;
-        match committed {
-            Ok(()) => Ok(sandbox),
+            .retire_owned_sandbox(&sandbox, &now_rfc3339())
+            .await
+        {
+            Ok(retiring) => Ok(retiring),
             Err(SandboxStoreError::Conflict) => {
                 let current = self.owned(caller, id).await?;
                 if matches!(

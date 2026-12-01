@@ -1,8 +1,11 @@
 use super::*;
 use crate::store::agent_failure_pacing::{ConnectionRetryAdmission, ConnectionRetryRefusal};
+use layer2_core::profiles::{SkillRef, SkillSource};
 use layer2_core::sandbox::{
-    lifecycle::ActiveOpLease, store::AgentConnectionRecoveryCandidate, AgentEffect,
+    agent_live_skills::AgentSkillAdmissionOrigin, lifecycle::ActiveOpLease,
+    store::AgentConnectionRecoveryCandidate, AgentSkillInstallation,
 };
+use layer2_core::SkillId;
 use std::time::{Duration, UNIX_EPOCH};
 
 mod empty_discovery_tests;
@@ -30,6 +33,33 @@ async fn idle_connection_fixture(
 
 fn recovery_time() -> std::time::SystemTime {
     UNIX_EPOCH + Duration::from_secs(layer2_core::seconds_from_rfc3339(MINUTE).unwrap())
+}
+
+async fn seed_agent_with_due_skill(store: &MongoSandboxStore, id: &str, ready_at: &str) -> Agent {
+    let mut agent = agent_for_worker(id, ready_at);
+    agent.status = AgentStatus::Ready;
+    agent.ready_at = Some(NOW.into());
+    agent.conversation.conversation_id = Some(format!("conversation-{id}"));
+    agent.conversation.runtime_generation = Some(1);
+    let mut skill = AgentSkillInstallation::new(SkillRef {
+        source: SkillSource::Ornn,
+        id: SkillId::new("fixture-skill"),
+        version: Some("1.0".into()),
+    });
+    skill.origin = Some(AgentSkillAdmissionOrigin {
+        operation_id: "install-skill:1".into(),
+        originating_fence: agent.work.next_fence,
+    });
+    agent.work.live_skills.push(skill);
+    agent.validate_conversation().unwrap();
+    // Seed the persisted result of owner skill admission. Agent creation
+    // refuses records that already have installation history.
+    store
+        .agents
+        .insert_one(super::super::agents::agent_document(&agent).unwrap())
+        .await
+        .unwrap();
+    agent
 }
 
 #[tokio::test]
@@ -178,21 +208,23 @@ async fn agent_work_due_query_is_bounded_sorted_and_supports_lease_takeover() {
         .create_sandbox(sandbox("sbx_agent_worker"))
         .await
         .unwrap();
-    let first = agent_for_worker("agt_a_due", NOW);
-    let mut held = agent_for_worker("agt_b_held", BEFORE);
-    held.work
-        .claim("worker-a".into(), BEFORE, MINUTE.into())
+    let last = seed_agent_with_due_skill(&store, "agt_z_due", BEFORE).await;
+    let expired = seed_agent_with_due_skill(&store, "agt_m_expired", BEFORE).await;
+    let future = seed_agent_with_due_skill(&store, "agt_c_future", MINUTE).await;
+    let held = seed_agent_with_due_skill(&store, "agt_b_held", BEFORE).await;
+    let first = seed_agent_with_due_skill(&store, "agt_a_due", NOW).await;
+    let held_claim = store
+        .claim_agent_work(&held.id, "worker-a", BEFORE.into(), MINUTE.into())
+        .await
+        .unwrap()
         .unwrap();
-    let future = agent_for_worker("agt_c_future", MINUTE);
-    let mut expired = agent_for_worker("agt_m_expired", BEFORE);
-    expired
-        .work
-        .claim("worker-a".into(), BEFORE, NOW.into())
+    let expired_claim = store
+        .claim_agent_work(&expired.id, "worker-a", BEFORE.into(), NOW.into())
+        .await
+        .unwrap()
         .unwrap();
-    let last = agent_for_worker("agt_z_due", BEFORE);
-    for agent in [&last, &expired, &future, &held, &first] {
-        store.create_agent(agent.clone()).await.unwrap();
-    }
+    assert!(held_claim.work.owns("worker-a", 1));
+    assert!(expired_claim.work.owns("worker-a", 1));
 
     assert_eq!(
         store.due_agent_work(NOW, 0).await,
@@ -229,7 +261,9 @@ async fn agent_work_due_query_is_bounded_sorted_and_supports_lease_takeover() {
         .unwrap();
     assert!(takeover.work.owns("worker-b", 2));
     assert_eq!(takeover.work.next_fence, 3);
-    assert_eq!(takeover.revision, expired.revision + 1);
+    assert_eq!(takeover.revision, expired_claim.revision + 1);
+    assert_eq!(takeover.work.pending_skill(), expired.work.pending_skill());
+    assert_eq!(store.get_agent(&takeover.id).await.unwrap(), Some(takeover));
     assert_eq!(
         store.due_agent_work(NOW, 5).await.unwrap(),
         vec![first.id, last.id]
@@ -259,12 +293,11 @@ async fn agent_work_stale_holder_is_rejected_after_lease_takeover() {
         .create_sandbox(sandbox("sbx_agent_worker"))
         .await
         .unwrap();
-    let agent = agent_for_worker("agt_stale_holder", NOW);
+    let agent = seed_agent_with_due_skill(&store, "agt_stale_holder", NOW).await;
     let (mut worktree, _) = worktree_and_agent(&agent.sandbox_id);
     worktree.id = agent.worktree_id.clone();
     worktree.agent_id = Some(agent.id.clone());
     store.create_worktree(worktree).await.unwrap();
-    store.create_agent(agent.clone()).await.unwrap();
     let stale = store
         .claim_agent_work(&agent.id, "worker-a", NOW.into(), MINUTE.into())
         .await
@@ -276,34 +309,42 @@ async fn agent_work_stale_holder_is_rejected_after_lease_takeover() {
         .unwrap()
         .unwrap();
     let stale_fence = stale.work.lease.as_ref().unwrap().fence;
-    let mut next = stale.clone();
-    next.work.receipts.push(AgentWorkReceipt {
-        effect: AgentEffect::AddWorktree,
-        operation_id: format!("agent:{}:worktree:v1", stale.id),
-        request_sha256: "a".repeat(64),
-        completed_at: MINUTE.into(),
-    });
-    next.work.lease = None;
-    next.work.ready_at = MINUTE.into();
+    let current_fence = current.work.lease.as_ref().unwrap().fence;
+    assert_eq!(current_fence, stale_fence + 1);
+    assert_eq!(current.revision, stale.revision + 1);
+    assert!(current.work.owns("worker-b", current_fence));
+    assert_eq!(current.work.pending_skill(), stale.work.pending_skill());
+
+    let mut next = current.clone();
+    next.work
+        .retry("worker-b", current_fence, TWO_MINUTES.into())
+        .unwrap();
     next.updated_at = MINUTE.into();
     next.revision += 1;
 
+    let publication = AgentWorkMutation {
+        expected_agent_revision: current.revision,
+        holder: "worker-b".into(),
+        fence: current_fence,
+        agent: next.clone(),
+        worktree: None,
+        appended_at: MINUTE.into(),
+        sandbox_event: None,
+        agent_logs: vec![],
+    };
     assert_eq!(
         store
             .commit_agent_work(AgentWorkMutation {
-                expected_agent_revision: stale.revision,
                 holder: "worker-a".into(),
                 fence: stale_fence,
-                agent: next,
-                worktree: None,
-                appended_at: MINUTE.into(),
-                sandbox_event: None,
-                agent_logs: vec![],
+                ..publication.clone()
             })
             .await,
         Err(SandboxStoreError::Conflict)
     );
     assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(current));
+    store.commit_agent_work(publication).await.unwrap();
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(next));
 
     client.database(&name).drop().await.unwrap();
 }

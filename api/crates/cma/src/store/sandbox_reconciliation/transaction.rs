@@ -1,10 +1,14 @@
+use cma_am_mongo_primitives::guarded::{
+    check_fence, lifecycle_admission_filter, FenceCheck, GuardedWriteError,
+};
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{
     apply_sandbox_runtime_loss, precheck_runtime_loss_agents, precheck_sandbox_runtime_loss,
     SandboxRuntimeLossApplication, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
     SandboxStoreError,
 };
 use layer2_core::sandbox::{Agent, AgentLogEntry, Sandbox, SandboxEvent};
-use mongodb::bson::doc;
+use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 
 use super::super::agent_log_integrity::TransactionLogError;
@@ -28,6 +32,17 @@ pub(super) enum ApplyError {
     EventSequenceConflict,
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
+}
+
+impl From<GuardedWriteError> for ApplyError {
+    fn from(error: GuardedWriteError) -> Self {
+        match error {
+            GuardedWriteError::Invalid(message) => {
+                Self::Domain(SandboxStoreError::Corrupt(message))
+            }
+            GuardedWriteError::Mongo(error) => Self::Driver(error),
+        }
+    }
 }
 
 impl From<LifecycleLoadError> for ApplyError {
@@ -137,7 +152,16 @@ pub(super) async fn apply(
     )
     .await?;
     persist_sandbox(
-        store, request, retirement, &current, last_seq, *mutation, agents, logs, session,
+        store,
+        request,
+        retirement,
+        &current,
+        document.get("op_lease"),
+        last_seq,
+        *mutation,
+        agents,
+        logs,
+        session,
     )
     .await
 }
@@ -148,6 +172,7 @@ async fn persist_sandbox(
     request: &SandboxRuntimeLossRequest,
     retirement: Option<&RetirementAction>,
     current: &Sandbox,
+    observed_lease: Option<&Bson>,
     last_seq: u64,
     mutation: layer2_core::sandbox::store::SandboxRuntimeLossMutation,
     agents: Vec<Agent>,
@@ -171,13 +196,25 @@ async fn persist_sandbox(
                 .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
             None => mongodb::bson::Bson::Document(doc! {"$exists": false}),
         };
+        let predecessor_lease = match observed_lease {
+            Some(Bson::Null) => Bson::Document(doc! { "$type": "null" }),
+            Some(lease) => lease.clone(),
+            None => Bson::Document(doc! { "$exists": false }),
+        };
         let mut fields = sandbox_replacement_fields(&mutation.sandbox).map_err(ApplyError::Domain)?;
+        let next_lease = mutation.sandbox.operation_lease();
+        if next_lease != current.operation_lease() {
+            fields.insert("op_lease", record_bson(&next_lease)
+                .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?);
+        }
         if let Some(image) = &mutation.recovery_image {
-            let operation = mutation.sandbox.lifecycle.operation.as_ref().ok_or_else(|| {
-                ApplyError::Domain(SandboxStoreError::Corrupt("recovery operation is absent".into()))
-            })?;
-            fields.insert("runtime_loss_image", doc! {
-                "operation_id": &operation.authority().operation_id,
+            let operation = mutation.sandbox.in_flight_operation()
+                .filter(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
+                .ok_or_else(|| {
+                    ApplyError::Domain(SandboxStoreError::Corrupt("recovery operation is absent".into()))
+                })?;
+            fields.insert(super::RUNTIME_LOSS_IMAGE, doc! {
+                "operation_id": &operation.op_id,
                 "image": image,
             });
         }
@@ -188,28 +225,37 @@ async fn persist_sandbox(
         if retirement.is_some() {
             change.push(doc! {"$unset": [native_retirement_action::FIELD, native_retirement_action::OBSERVATION]});
         }
-        let advanced = store
-            .sandboxes
-            .update_one(
-                crate::store::work_schema::query(doc! {
-                    "_id": current.id.as_str(),
-                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                    "channel_reuse_cleanup_execution": { "$exists": false },
-                    native_retirement_action::FIELD: retirement_filter,
-                    "revision": signed(mutation.expected_revision, "runtime-loss Sandbox revision")
-                        .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
-                    "record.runtime": record_bson(&request.expected_runtime)
-                        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
-                    "last_seq": signed(last_seq, "runtime-loss Sandbox event sequence")
-                        .map_err(|_| ApplyError::Domain(SandboxStoreError::SequenceConflict))?,
-                }),
+        match store
+            .guarded_recovery_replacement(
+                session,
+                current,
+                doc! {
+                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                "channel_reuse_cleanup_execution": { "$exists": false },
+                native_retirement_action::FIELD: retirement_filter,
+                "revision": signed(mutation.expected_revision, "runtime-loss Sandbox revision")
+                    .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?,
+                "op_lease": predecessor_lease,
+                "record.runtime": record_bson(&request.expected_runtime)
+                    .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
+                "last_seq": signed(last_seq, "runtime-loss Sandbox event sequence")
+                    .map_err(|_| ApplyError::Domain(SandboxStoreError::SequenceConflict))?,
+                },
                 change,
             )
-            .session(&mut *session)
-            .await
-            .map_err(ApplyError::Driver)?;
-        if advanced.matched_count != 1 {
-            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            .await?
+        {
+            FenceCheck::Current => {}
+            FenceCheck::StaleFence => {
+                tracing::debug!(
+                    sandbox_id = %current.id,
+                    "Runtime loss publication lost its lifecycle fence"
+                );
+                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            }
+            FenceCheck::Superseded => {
+                return Ok(RecoveryApplication::Complete(SandboxRuntimeLossOutcome::Superseded));
+            }
         }
         crate::store::sandbox_usage::save::record_saved(
             store,
@@ -241,6 +287,45 @@ async fn persist_sandbox(
         })))
     })
     .await
+}
+
+impl MongoSandboxStore {
+    pub(crate) async fn guarded_recovery_replacement(
+        &self,
+        session: &mut ClientSession,
+        current: &Sandbox,
+        predicate: Document,
+        change: Vec<Document>,
+    ) -> Result<FenceCheck, GuardedWriteError> {
+        let predecessor = current.operation_lease().map(|lease| lease.op_fence);
+        let filter = lifecycle_admission_filter(
+            current.id.as_str(),
+            predecessor,
+            current.status.as_str(),
+            predicate,
+        )?;
+        let advanced = self
+            .sandboxes
+            .update_one(crate::store::work_schema::query(filter), change)
+            .session(&mut *session)
+            .await?;
+        if advanced.matched_count == 1 {
+            return Ok(FenceCheck::Current);
+        }
+        // A numbered lease always has a positive fence. An intervening
+        // admission is stale even when the original observation had no lease.
+        match check_fence(
+            &self.sandboxes,
+            session,
+            current.id.as_str(),
+            predecessor.unwrap_or(0),
+        )
+        .await?
+        {
+            FenceCheck::StaleFence => Ok(FenceCheck::StaleFence),
+            FenceCheck::Current | FenceCheck::Superseded => Ok(FenceCheck::Superseded),
+        }
+    }
 }
 
 fn validate_retirement(
