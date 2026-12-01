@@ -52,10 +52,12 @@ async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_across_work
                 .await
                 .unwrap()
                 .unwrap();
-            assert!(
-                matches!(marker.kind, AgentLogKind::WorkStepFailed { failure, .. }
-                if failure.class == AGENT_RUNTIME_STARTUP_HOLD)
-            );
+            assert!(matches!(
+                marker.kind,
+                AgentLogKind::LifecycleCapacityExhausted { failure }
+                    if failure.class == AGENT_RUNTIME_STARTUP_HOLD
+                        && failure.detail == AGENT_RUNTIME_STARTUP_HOLD_DETAIL
+            ));
             at = due(&held);
         }
     }
