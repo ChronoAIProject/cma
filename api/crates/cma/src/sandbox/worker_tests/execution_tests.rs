@@ -276,3 +276,54 @@ fn execution_policy_is_bounded_and_cannot_be_replaced_or_erased() {
         assert!(ProvisioningExecution::validate_successor(None, Some(invalid)).is_err());
     }
 }
+
+#[test]
+fn cold_workspace_seed_uses_the_reserved_binding_workspace() {
+    use crate::sandbox::worker::fenced_timeout::PhaseBError;
+    use crate::sandbox::worker::native_create::ColdWorkspaceSeed;
+    use layer2_core::profiles::{
+        content_digest, WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot,
+    };
+    use layer2_core::WorkspaceId;
+    use layer3_adapter::WorkspaceSource;
+    let workspace_id = WorkspaceId("wks_binding_reserved".into());
+    let repository = "https://github.com/fixture-owner/fixture-repository";
+    let reference = "a".repeat(40);
+    let content = WorkspaceProfileContent {
+        location: WorkspaceLocation::RepositorySnapshot {
+            url: repository.into(),
+            reference: Some(reference.clone()),
+            connection_id: Some("fixture-connection".into()),
+        },
+        name: "bound-workspace".into(),
+        setup_commands: vec![],
+        agent_profiles: vec![],
+    };
+    let seed = ColdWorkspaceSeed {
+        id: workspace_id.clone(),
+        profile: WorkspaceProfileSnapshot {
+            id: layer2_core::WorkspaceProfileId("wkp_fixture".into()),
+            revision: 1,
+            digest: content_digest(&content).unwrap(),
+            content,
+        },
+    };
+    let plan = seed.plan(12).unwrap();
+    assert_eq!(plan.workspace_id, workspace_id.as_str());
+    assert_eq!(plan.name, "bound-workspace");
+    assert_eq!(plan.clone_depth, 12);
+    assert_eq!(
+        plan.repository_connection_id.as_deref(),
+        Some("fixture-connection")
+    );
+    assert_eq!(
+        plan.source,
+        WorkspaceSource::RepositorySnapshot {
+            url: repository.into(),
+            reference: Some(reference),
+        }
+    );
+    let mut invalid = seed;
+    invalid.profile.content.name.clear();
+    assert!(matches!(invalid.plan(12), Err(PhaseBError::Fatal)));
+}
