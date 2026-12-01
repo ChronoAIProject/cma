@@ -1,7 +1,13 @@
+import { modelLimitMessage } from '../vocabulary/limits';
+
 type FailureCategory =
   | 'upstream_unavailable'
   | 'upstream_timeout'
   | 'insufficient_credits'
+  | 'owner_budget_exhausted'
+  | 'turn_budget_exhausted'
+  | 'platform_budget_exhausted'
+  | 'budget_unavailable'
   | 'permission_denied'
   | 'agent_log_capacity_exceeded'
   | 'agent_turn_timeout'
@@ -69,6 +75,15 @@ export function failureMessage(category: unknown): FailureMessage {
           'The Agent run failed because the upstream request timed out (524). Task effects may be incomplete. Review the conversation before sending another message.',
         nextStep,
         technicalDetails: { category, httpStatus: 524 },
+      };
+    case 'owner_budget_exhausted':
+    case 'turn_budget_exhausted':
+    case 'platform_budget_exhausted':
+    case 'budget_unavailable':
+      return {
+        detail: `This turn has ended. ${modelLimitMessage(category)}`,
+        nextStep,
+        technicalDetails: { category, httpStatus: 402 },
       };
     case 'insufficient_credits':
       return {

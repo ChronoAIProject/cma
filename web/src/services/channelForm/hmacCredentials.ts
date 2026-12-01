@@ -13,8 +13,12 @@ export function hmacSecretMessage(value: unknown): string | undefined {
 }
 
 export function hmacKeyIdMessage(value: unknown): string | undefined {
-  const size = new TextEncoder().encode(text(value)).length;
-  return size === 0 || size > 512 ? 'Use a key ID containing 1–512 UTF-8 bytes.' : undefined;
+  const id = text(value);
+  const size = new TextEncoder().encode(id).length;
+  if (size === 0 || size > 512) return 'Use a key ID containing 1–512 UTF-8 bytes.';
+  if (/^\p{White_Space}|\p{White_Space}$/u.test(id))
+    return 'Remove leading or trailing whitespace from the key ID.';
+  return undefined;
 }
 
 export function hmacCredentialIdMessage(
@@ -34,7 +38,9 @@ export function hmacReferenceMessage(
   value: unknown,
   credentials: Fields,
   create: boolean,
+  retained = false,
 ): string | undefined {
+  if (retained && !create && credentials.replace_hmac !== true) return undefined;
   const invalid = hmacKeyIdMessage(value);
   if (invalid) return invalid;
   if (!create && credentials.replace_hmac !== true) return undefined;
@@ -43,10 +49,45 @@ export function hmacReferenceMessage(
     : 'Add an HMAC credential with this exact key ID, or choose an ID from the supplied credentials.';
 }
 
-export function validateHmacCredentials(draft: Fields, values: Fields, create: boolean): void {
-  // An omitted edit retains the server's secret list; its contents are not returned to the UI.
-  if (!create && values.replace_hmac !== true) return;
-  const rows = records(values.hmac_secrets);
+export function hmacReferenceErrors(
+  draft: Fields,
+  values: Fields,
+  create: boolean,
+  saved?: Fields,
+) {
+  const errors = new Map<string, string>();
+  const savedSources = records(saved?.sources).filter(customUsesHmac);
+  const savedSinks = records(object(saved?.reply).sinks).filter(
+    (sink) => sink.type === 'result_webhook',
+  );
+  for (const [index, source] of records(draft.sources).entries()) {
+    if (draft.connection_ref || !customUsesHmac(source)) continue;
+    const key = object(source.auth).key_id;
+    const match = savedSources.findIndex((old) => object(old.auth).key_id === key);
+    if (match !== -1) savedSources.splice(match, 1);
+    const message = hmacReferenceMessage(key, values, create, match !== -1);
+    if (message) errors.set(`/sources/${index}/auth/key_id`, message);
+  }
+  for (const [index, sink] of records(object(draft.reply).sinks).entries()) {
+    if (sink.type !== 'result_webhook') continue;
+    const match = savedSinks.findIndex(
+      (old) => old.url === sink.url && old.hmac_key_id === sink.hmac_key_id,
+    );
+    // Each saved destination can preserve just one occurrence of the exact URL and ID.
+    if (match !== -1) savedSinks.splice(match, 1);
+    const message = hmacReferenceMessage(sink.hmac_key_id, values, create, match !== -1);
+    if (message) errors.set(`/reply/sinks/${index}/hmac_key_id`, message);
+  }
+  return errors;
+}
+
+export function validateHmacCredentials(
+  draft: Fields,
+  values: Fields,
+  create: boolean,
+  saved?: Fields,
+): void {
+  const rows = create || values.replace_hmac === true ? records(values.hmac_secrets) : [];
   for (const [index, row] of rows.entries()) {
     const keyMessage = hmacCredentialIdMessage(row.key_id, rows, index);
     if (keyMessage) throw new Error(`/credentials/hmac_secrets/${index}/key_id: ${keyMessage}`);
@@ -54,14 +95,6 @@ export function validateHmacCredentials(draft: Fields, values: Fields, create: b
     if (secretMessage)
       throw new Error(`/credentials/hmac_secrets/${index}/secret: ${secretMessage}`);
   }
-  for (const [index, source] of records(draft.sources).entries()) {
-    if (draft.connection_ref || !customUsesHmac(source)) continue;
-    const message = hmacReferenceMessage(object(source.auth).key_id, values, create);
-    if (message) throw new Error(`/sources/${index}/auth/key_id: ${message}`);
-  }
-  for (const [index, sink] of records(object(draft.reply).sinks).entries()) {
-    if (sink.type !== 'result_webhook') continue;
-    const message = hmacReferenceMessage(sink.hmac_key_id, values, create);
-    if (message) throw new Error(`/reply/sinks/${index}/hmac_key_id: ${message}`);
-  }
+  const error = hmacReferenceErrors(draft, values, create, saved).entries().next().value;
+  if (error) throw new Error(`${error[0]}: ${error[1]}`);
 }
