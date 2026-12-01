@@ -9,7 +9,7 @@ use mongodb::{
     bson::{self, doc, Bson, Document},
     ClientSession,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::store::outbox_debts::{
     CredentialTarget, DebtRef, DebtWriter, ExpectedDebtGroup, ExpectedDebtGroups, GuardRef,
@@ -352,20 +352,20 @@ pub(super) async fn retirement_inventory(
             }
         }
     }
-    let generation_keys: BTreeSet<_> = keys
-        .iter()
-        .filter_map(|(key, generation)| generation.map(|_| key.as_str()))
-        .collect();
-    let mut unresolved = BTreeSet::new();
+    let mut generations_by_key = BTreeMap::new();
+    for (key, _) in keys.iter().filter(|(_, generation)| generation.is_some()) {
+        *generations_by_key.entry(key.as_str()).or_insert(0) += 1;
+    }
     for (key, generation) in &keys {
-        if generation.is_none() && generation_keys.contains(key.as_str()) {
+        let generation_count = generations_by_key.get(key.as_str()).copied().unwrap_or(0);
+        if generation.is_none() && generation_count == 1 {
             continue;
         }
         let Some((_, issuer)) = issuance_authority
             .as_ref()
             .filter(|(issued, _)| *generation == Some(*issued))
         else {
-            if unresolved.insert(key) && historical.covers_credential_key(key, *generation) {
+            if historical.covers_credential_key(key, *generation, generation_count) {
                 continue;
             }
             return Err(invalid(

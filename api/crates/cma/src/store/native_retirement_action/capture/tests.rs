@@ -212,13 +212,14 @@ fn historical_key_coverage_preserves_issuer_ambiguity() {
         provider_identity: issuer.into(),
         provider_key_id: "historical-key".into(),
     };
-    assert!(historical.covers_credential_key("historical-key", Some(1)));
+    assert!(historical.covers_credential_key("historical-key", Some(1), 1));
+    assert!(!historical.covers_credential_key("historical-key", Some(2), 2));
     historical.credential.push(key("first-issuer"));
-    assert!(historical.covers_credential_key("historical-key", None));
-    assert!(!historical.covers_credential_key("historical-key", Some(2)));
+    assert!(historical.covers_credential_key("historical-key", None, 0));
+    assert!(!historical.covers_credential_key("historical-key", Some(2), 1));
     historical.credential.push(key("second-issuer"));
-    assert!(!historical.covers_credential_key("historical-key", None));
-    assert!(!historical.covers_credential_key("unrelated-key", None));
+    assert!(!historical.covers_credential_key("historical-key", None, 0));
+    assert!(!historical.covers_credential_key("unrelated-key", None, 0));
 }
 
 #[tokio::test]

@@ -347,7 +347,12 @@ pub(super) struct HistoricalObligations {
 }
 
 impl HistoricalObligations {
-    pub(super) fn covers_credential_key(&self, key: &str, generation: Option<u64>) -> bool {
+    pub(super) fn covers_credential_key(
+        &self,
+        key: &str,
+        generation: Option<u64>,
+        generation_count: usize,
+    ) -> bool {
         let targets: BTreeSet<_> = self
             .credential
             .iter()
@@ -355,8 +360,9 @@ impl HistoricalObligations {
                 matches!(target, CredentialTarget::Key { provider_key_id, .. } if provider_key_id == key)
             })
             .collect();
-        (generation.is_none() && targets.len() == 1)
-            || (targets.is_empty() && self.keys.contains(key))
+        generation_count <= 1
+            && ((generation.is_none() && targets.len() == 1)
+                || (targets.is_empty() && self.keys.contains(key)))
     }
 
     pub(super) fn record(
