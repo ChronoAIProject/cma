@@ -15,9 +15,13 @@ impl ProviderHostedControlTransport {
     }
 
     /// Address retained provider runtimes through contract-4 control.
-    pub fn for_retained_opensandbox(client: SandboxClient) -> crate::Result<Self> {
+    pub fn for_retained_provider(client: SandboxClient) -> crate::Result<Self> {
         RuntimeEndpoint::parse(client.base_url(), "runtime.invalid")?;
         Self::with_discovery(RuntimeDiscovery::Provider(Arc::new(client)), None)
+    }
+
+    pub fn for_retained_opensandbox(client: SandboxClient) -> crate::Result<Self> {
+        Self::for_retained_provider(client)
     }
 
     pub fn for_agent_sandbox(
