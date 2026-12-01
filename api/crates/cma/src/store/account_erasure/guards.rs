@@ -8,7 +8,7 @@ use crate::store::{
     sandbox_transactions::{atomic_retire::retirement_allows_removal, ApplyError},
     transaction_terminal::GuardedTerminal as _,
 };
-use cma_service_migrations::lifecycle_convergence::OUTBOX_DEBTS;
+use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind},
     SandboxStatus,

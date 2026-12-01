@@ -40,15 +40,19 @@ async fn claim_fixture(f: &mut Fixture) {
         admitted_ms,
     )
     .unwrap();
-    f.agent.hydrate_operation_lease(Some(lease));
-    f.store
+    f.agent.hydrate_operation_lease(Some(lease.clone()));
+    let mut fields = agent_replacement_fields(&f.agent).unwrap();
+    fields.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_bson(&lease).unwrap(),
+    );
+    let updated = f
+        .store
         .agents
-        .update_one(
-            doc! {"_id":f.agent.id.as_str()},
-            doc! {"$set":agent_replacement_fields(&f.agent).unwrap()},
-        )
+        .update_one(doc! {"_id":f.agent.id.as_str()}, doc! {"$set":fields})
         .await
         .unwrap();
+    assert_eq!(updated.matched_count, 1);
 }
 
 async fn retry(f: &Fixture) -> AgentWorkMutation {

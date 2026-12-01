@@ -59,8 +59,12 @@ async fn claimed() -> (
         expires_at: layer2_core::rfc3339_at(now + Duration::from_secs(600)),
     });
     agent.work.next_fence = operation.op_fence + 1;
-    agent.hydrate_operation_lease(Some(operation));
+    agent.hydrate_operation_lease(Some(operation.clone()));
     let mut fields = crate::store::agents::agent_replacement_fields(&agent).unwrap();
+    fields.insert(
+        "op_lease",
+        mongodb::bson::serialize_to_bson(&operation).unwrap(),
+    );
     fields.insert(
         "agent_manager_work_epoch",
         i64::try_from(authority.token.epoch).unwrap(),
