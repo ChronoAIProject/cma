@@ -8,6 +8,7 @@ use crate::{SandboxId, SubjectId};
 fn retirement_requires_native_finality_for_pending_restart_custody() {
     let mut parent = sandbox();
     parent.status = SandboxStatus::Retiring;
+    attach_retirement_lease(&mut parent);
     let mut request = loss_request(&parent);
     for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
         let mut pending = agent("agt_restart", "conversation", 1);
@@ -62,6 +63,7 @@ fn non_native_retirement_allows_pending_restart_only_with_local_debt_and_pinned_
     parent.runtime.as_mut().unwrap().provision_generation = Some(1);
     parent.lifecycle.runtime_generation_high_water = 1;
     parent.begin_retirement(NOW.into()).unwrap();
+    attach_retirement_lease(&mut parent);
     let request = loss_request(&parent);
 
     for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
@@ -145,6 +147,18 @@ fn non_native_retirement_allows_pending_restart_only_with_local_debt_and_pinned_
             "retain_runtime refused for {phase:?}"
         );
     }
+}
+
+fn attach_retirement_lease(parent: &mut Sandbox) {
+    let lease = ActiveOpLease::successor(
+        parent.operation_lease(),
+        "fixture-retirement".into(),
+        MajorOpKind::RetireSandbox,
+        "fixture-worker".into(),
+        i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
+    )
+    .unwrap();
+    parent.hydrate_operation_lease(Some(lease));
 }
 
 fn loss_request(value: &Sandbox) -> SandboxRuntimeLossRequest {
