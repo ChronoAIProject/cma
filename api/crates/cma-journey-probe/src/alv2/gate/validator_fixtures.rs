@@ -1,3 +1,5 @@
+mod clocks;
+
 use super::{coverage, timing};
 use crate::alv2::{
     evidence::{self, tests as fixture},
