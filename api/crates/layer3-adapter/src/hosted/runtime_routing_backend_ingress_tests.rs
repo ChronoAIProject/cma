@@ -230,8 +230,8 @@ impl HostedBackend for Recovery {
     async fn exchange_mutation(
         &self,
         _: &RuntimeHandle,
-        _: &super::super::HostedMutation,
-    ) -> Result<super::super::HostedMutationReceipt> {
+        _: &crate::hosted::HostedMutation,
+    ) -> Result<crate::hosted::HostedMutationReceipt> {
         panic!("no runtime mutation")
     }
     async fn teardown(&self, _: &RuntimeHandle) -> Result<()> {
