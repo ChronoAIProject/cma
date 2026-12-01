@@ -77,7 +77,10 @@ async fn exercise_worker(single_marker: bool) {
         .await
         .unwrap();
     assert_eq!(logs.len(), if single_marker { 1 } else { 2 });
-    assert!(logs.iter().all(|entry| matches!(&entry.kind, AgentLogKind::WorkStepFailed { failure, .. } if failure.class == CLASS)));
+    assert!(logs.iter().all(|entry| entry
+        .kind
+        .capacity_recovery_failure()
+        .is_some_and(|failure| failure.class == CLASS)));
     assert!(!worker
         .run_one(&agent.id, as_time(&saved.work.ready_at))
         .await
