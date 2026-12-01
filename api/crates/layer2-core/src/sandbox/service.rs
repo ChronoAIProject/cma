@@ -307,34 +307,11 @@ impl SandboxService {
     ) -> Result<Vec<SandboxEvent>, SandboxServiceError> {
         require(caller, Capability::UseOwnSandboxes)?;
         self.owned(caller, id).await?;
-        PageRequest::new(limit, None).map_err(store_error)?;
-        let mut after = after;
-        let limit = usize::from(limit);
-        let mut visible = Vec::new();
-        while visible.len() < limit {
-            let page = self
-                .store
-                .sandbox_events(id, after, MAX_PAGE_SIZE)
-                .await
-                .map_err(store_error)?;
-            let Some(last) = page.last() else {
-                break;
-            };
-            if last.seq <= after {
-                return Err(store_error(SandboxStoreError::SequenceConflict));
-            }
-            after = last.seq;
-            let exhausted = page.len() < usize::from(MAX_PAGE_SIZE);
-            visible.extend(
-                page.into_iter()
-                    .filter(|event| event.kind.is_public_replay_event())
-                    .take(limit - visible.len()),
-            );
-            if exhausted {
-                break;
-            }
-        }
-        Ok(visible)
+        read_public_sandbox_events(after, limit, |after, limit| {
+            self.store.sandbox_events(id, after, limit)
+        })
+        .await
+        .map_err(store_error)
     }
 
     /// Give up an existing Always on exception. Only administrators may approve
@@ -487,6 +464,42 @@ pub(super) fn store_error(error: SandboxStoreError) -> SandboxServiceError {
     }
 }
 
+/// Scan stored pages using their sequence numbers until the public page is full.
+pub(super) async fn read_public_sandbox_events<Read, PageFuture>(
+    after: u64,
+    limit: u16,
+    mut read: Read,
+) -> Result<Vec<SandboxEvent>, SandboxStoreError>
+where
+    Read: FnMut(u64, u16) -> PageFuture,
+    PageFuture: std::future::Future<Output = Result<Vec<SandboxEvent>, SandboxStoreError>>,
+{
+    PageRequest::new(limit, None)?;
+    let mut after = after;
+    let limit = usize::from(limit);
+    let mut visible = Vec::new();
+    while visible.len() < limit {
+        let page = read(after, MAX_PAGE_SIZE).await?;
+        let Some(last) = page.last() else {
+            break;
+        };
+        if last.seq <= after {
+            return Err(SandboxStoreError::SequenceConflict);
+        }
+        after = last.seq;
+        let exhausted = page.len() < usize::from(MAX_PAGE_SIZE);
+        visible.extend(
+            page.into_iter()
+                .filter(|event| event.kind.is_public_replay_event())
+                .take(limit - visible.len()),
+        );
+        if exhausted {
+            break;
+        }
+    }
+    Ok(visible)
+}
+
 #[cfg(test)]
 mod public_replay_tests {
     use super::*;
@@ -540,7 +553,7 @@ mod public_replay_tests {
             .await
             .unwrap();
         let visible = service.events(&caller, &id, start.seq, 1).await.unwrap();
-        assert_eq!(visible, [expected.clone()]);
+        assert_eq!(visible.as_slice(), std::slice::from_ref(&expected));
         assert!(service
             .events(&caller, &id, expected.seq, 1)
             .await
