@@ -4,11 +4,11 @@ use std::{
 };
 
 use super::super::{
-    evidence::{sample_latency, Error},
+    evidence::{sample_latency, verify_artifact, Error},
     reconcile::scope_complete,
     types::{
-        AttemptOutcome, CaseClass, CaseSpec, Clock, Execution, FaultStatus, Manifest, Measure,
-        ModelMode, OperationResult, Sample, Stamp, Verdict,
+        Artifact, AttemptOutcome, CaseClass, CaseSpec, Clock, Execution, FaultStatus, ImageRole,
+        Manifest, Measure, ModelMode, OperationResult, Sample, Stamp, Verdict,
     },
 };
 use super::{
@@ -16,7 +16,7 @@ use super::{
     metric_artifact::{read_metric_series, MetricSeries, Unit},
     metrics::{Series, Window},
     mixed::ReplicaMetrics,
-    present, require, validate, CheckError, Checked, Observations, SECOND, WORKLOADS,
+    present, require, validate, CheckError, Checked, Observations, Process, SECOND, WORKLOADS,
 };
 
 /// Source observations normalized from verified artifacts for this primary sample.
@@ -91,7 +91,8 @@ pub(crate) fn validate_imported(
         projection.sample_id == sample.sample_id.as_str(),
         "multi_replica_projection_scope",
     )?;
-    let clocks = clocks(manifest, sample)?;
+    check_candidate(directory, manifest, &projection.observations)?;
+    let clocks = clocks(&manifest.clocks, &sample.observed_clocks)?;
     check_projected_measurements(
         directory,
         sample,
@@ -100,6 +101,79 @@ pub(crate) fn validate_imported(
         &projection.observations,
     )?;
     validate(workload, projection.observations)
+}
+
+fn check_candidate(
+    directory: &Path,
+    manifest: &Manifest,
+    projection: &Observations<'_>,
+) -> Checked<()> {
+    let am = present(
+        manifest
+            .images
+            .iter()
+            .find(|image| image.role == ImageRole::Am),
+        "workload_candidate_am_image",
+    )?;
+    match projection {
+        Observations::Readiness(input) => require(
+            input.candidate_am_image == am.digest.as_str(),
+            "readiness_candidate_image_mismatch",
+        ),
+        Observations::Mixed(input) => {
+            check_policy(directory, &manifest.policy.cpu_basis_approval)?;
+            check_policy(directory, &manifest.policy.cas_conflict_policy_ref)?;
+            for replica in input.replicas {
+                check_capacity(
+                    manifest,
+                    replica.cpu_time.process,
+                    replica.approved_cpu_millicores,
+                )?;
+            }
+            Ok(())
+        }
+        Observations::Idle(input) => {
+            check_policy(directory, &manifest.policy.cpu_basis_approval)?;
+            check_policy(directory, &manifest.policy.memory_policy_approval)?;
+            let memory = present(input.memory_policy, "missing_memory_policy_approval")?;
+            require(
+                memory.growth_limit_bps == manifest.policy.memory_growth_limit_bps.get()
+                    && memory.slope_limit_bytes_per_hour
+                        == manifest.policy.memory_slope_limit_bytes_per_hour.get(),
+                "projected_memory_policy_disagrees_with_plan",
+            )?;
+            for replica in input.replicas {
+                check_capacity(
+                    manifest,
+                    replica.cpu_time.process,
+                    replica.approved_cpu_millicores,
+                )?;
+            }
+            Ok(())
+        }
+        Observations::Takeover(_) => Ok(()),
+    }
+}
+
+fn check_capacity(manifest: &Manifest, process: Process<'_>, millicores: u32) -> Checked<()> {
+    let replica = present(
+        manifest.replicas.iter().find(|replica| {
+            replica.r#ref.as_str() == process.replica
+                && replica.process_ref.as_str() == process.incarnation
+        }),
+        "workload_replica_capacity",
+    )?;
+    require(
+        replica.cpu_capacity_millicores.get() == u64::from(millicores),
+        "projected_cpu_capacity_disagrees_with_plan",
+    )
+}
+
+fn check_policy(directory: &Path, artifact: &Artifact) -> Checked<()> {
+    verify_artifact(directory, artifact).map_err(|error| match error {
+        Error::Io(std::io::ErrorKind::NotFound) => CheckError::Blocked("missing_workload_policy"),
+        _ => CheckError::Failed("invalid_workload_policy_artifact"),
+    })
 }
 
 fn validate_realism(manifest: &Manifest, sample: &Sample) -> Checked<()> {
@@ -127,9 +201,9 @@ fn validate_realism(manifest: &Manifest, sample: &Sample) -> Checked<()> {
     Ok(())
 }
 
-fn clocks(manifest: &Manifest, sample: &Sample) -> Checked<Vec<Clock>> {
+pub(super) fn clocks(declared: &[Clock], observed: &[Clock]) -> Checked<Vec<Clock>> {
     let mut clocks = BTreeMap::new();
-    for clock in manifest.clocks.iter().chain(&sample.observed_clocks) {
+    for clock in declared.iter().chain(observed) {
         if let Some(previous) = clocks.insert(&clock.id, clock) {
             require(previous == clock, "conflicting_workload_clock")?;
         }

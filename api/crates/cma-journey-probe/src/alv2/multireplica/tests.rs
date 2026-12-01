@@ -149,6 +149,61 @@ fn readiness_uses_conservative_cross_clock_bounds() {
 }
 
 #[test]
+fn imported_clock_registry_requires_a_consistent_process_identity() {
+    use super::super::types::{Artifact, Clock, Id, Ns, Sha, Source, Stamp, Utc};
+    use super::imported::{clocks, elapsed_between};
+
+    let clock = Clock {
+        id: Id::new("c1").unwrap(),
+        source: Source::K8sOperator,
+        incarnation_ref: Id::new("process1").unwrap(),
+        resolution_ns: Ns::new(1).unwrap(),
+        alignment_error_ns: Ns::new(1_000_000).unwrap(),
+        calibration_ref: Artifact {
+            path: "calibration.json".to_owned(),
+            sha256: Sha::new("0".repeat(64)).unwrap(),
+            locator: None,
+        },
+    };
+    let other = Clock {
+        id: Id::new("c2").unwrap(),
+        incarnation_ref: Id::new("process2").unwrap(),
+        ..clock.clone()
+    };
+    let start = Stamp {
+        clock_id: clock.id.clone(),
+        utc: Utc::new("2025-01-01T00:00:00Z").unwrap(),
+        mono_ns: None,
+        uncertainty_ns: Ns::new(1_000_000).unwrap(),
+    };
+    let mut end = Stamp {
+        clock_id: other.id.clone(),
+        utc: Utc::new("2025-01-01T00:00:01.998Z").unwrap(),
+        ..start.clone()
+    };
+    assert_eq!(
+        elapsed_between(&start, &end, std::slice::from_ref(&clock)),
+        Err(CheckError::Blocked("missing_workload_clock"))
+    );
+    let mut contradictory = other.clone();
+    contradictory.id = clock.id.clone();
+    assert_eq!(
+        clocks(std::slice::from_ref(&clock), &[contradictory]),
+        Err(CheckError::Failed("conflicting_workload_clock"))
+    );
+    let registry = clocks(&[clock], &[other]).unwrap();
+    assert_eq!(
+        elapsed_between(&start, &end, &registry).unwrap().upper_ns,
+        2 * SECOND
+    );
+    end.uncertainty_ns = Ns::new(1_000_001).unwrap();
+    assert_eq!(
+        elapsed_between(&start, &end, &registry).unwrap().upper_ns,
+        2 * SECOND + 1
+    );
+}
+
+#[test]
 fn cas_and_cpu_strict_boundaries_use_exact_ratios() {
     let counts = |failures| AttemptCounts {
         attempts: 1_000,
@@ -250,6 +305,118 @@ fn mixed_window_covers_required_operation_populations() {
         mixed_populations(&samples),
         Err(CheckError::Failed("failed_mixed_sla_attempt"))
     );
+}
+
+#[test]
+fn mixed_gate_requires_complete_client_worker_and_replica_evidence() {
+    use super::mixed::{self, Client, ClientAttempt, ReplicaMetrics, Worker, WorkerQuery};
+
+    let ids: Vec<_> = (0..mixed::CLIENTS)
+        .map(|count| format!("client-{count}"))
+        .collect();
+    let attempts: Vec<_> = ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| {
+            [ClientAttempt {
+                id,
+                started_ns: 0,
+                finished_ns: mixed::DURATION_NS,
+                serving_process: PROCESSES[index % PROCESSES.len()],
+                request: OK_HTTP,
+                synchronously_forwarded: index < 5,
+            }]
+        })
+        .collect();
+    let clients: Vec<_> = ids
+        .iter()
+        .zip(&attempts)
+        .map(|(id, attempts)| Client { id, attempts })
+        .collect();
+
+    fn points(value: u64) -> [Point; 2] {
+        [
+            Point {
+                time_ns: 0,
+                value: 0,
+            },
+            Point {
+                time_ns: mixed::DURATION_NS,
+                value,
+            },
+        ]
+    }
+
+    fn metrics<'a>(process: Process<'a>, values: &'a [[Point; 2]; 5]) -> ReplicaMetrics<'a> {
+        let series = |index: usize| Series {
+            process,
+            points: &values[index],
+        };
+        ReplicaMetrics {
+            cpu_time: series(0),
+            approved_cpu_millicores: 1_000,
+            cas_attempts: series(1),
+            cas_conflicts: series(2),
+            relay_attempts: series(3),
+            relay_failures: series(4),
+        }
+    }
+
+    let a = [points(90), points(400), points(3), points(34), points(0)];
+    let b = [points(100), points(300), points(3), points(33), points(0)];
+    let mut c = [points(110), points(300), points(3), points(33), points(0)];
+    let workers = [
+        Worker::Sandbox,
+        Worker::Workspace,
+        Worker::Agent,
+        Worker::Command,
+    ];
+    let queries = workers.map(|worker| WorkerQuery {
+        worker,
+        process: PROCESSES[0],
+        owned_shards: &[1],
+        predicate_shards: &[1],
+        result_shards: &[1],
+        predicate_before_pagination: true,
+    });
+    let ids: Vec<_> = (0..100).map(|index| format!("subject-{index}")).collect();
+    let samples: Vec<_> = P95_LIMITS_MS
+        .into_iter()
+        .flat_map(|(population, limit)| {
+            ids.iter().map(move |subject| SlaSample {
+                population,
+                subject,
+                upper_elapsed_ns: Some(limit * 1_000_000),
+                failed: false,
+            })
+        })
+        .collect();
+    let check = |c: &[[Point; 2]; 5]| {
+        let replicas = [
+            metrics(PROCESSES[0], &a),
+            metrics(PROCESSES[1], &b),
+            metrics(PROCESSES[2], c),
+        ];
+        validate(
+            Workload::Mixed50,
+            Observations::Mixed(mixed::Evidence {
+                window: exact(mixed::DURATION_NS),
+                metric_duration_ns: mixed::DURATION_NS,
+                max_gap_ns: mixed::DURATION_NS,
+                ready: &PROCESSES,
+                clients: &clients,
+                replicas: &replicas,
+                cpu_basis_approved: true,
+                cas_numerator_approved: true,
+                commit_to_work_start_ns: &[4_999_999],
+                worker_queries: &queries,
+                samples: &samples,
+            }),
+        )
+    };
+    assert_eq!(check(&c), Ok(()));
+    c[2] = points(4);
+    assert_eq!(check(&c), Err(CheckError::Failed("cas_conflict_rate")));
 }
 
 #[test]
