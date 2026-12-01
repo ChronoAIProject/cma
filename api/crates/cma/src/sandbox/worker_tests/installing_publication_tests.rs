@@ -49,9 +49,6 @@ async fn installing_publication_recovers_under_both_worker_modes() {
                     workspaces: Arc::new(WorkspaceRecorder {
                         actions: h.actions.clone(),
                     }),
-                    agents: Arc::new(AgentStopRecorder {
-                        actions: h.actions.clone(),
-                    }),
                     registry: h.registry.clone(),
                     updates: DurableAgentUpdateRecorder::new(store.clone()),
                     operations: AgentOperationService::new(store.clone(), h.registry.clone()),
@@ -130,7 +127,7 @@ async fn installing_publication_recovers_under_both_worker_modes() {
             } else {
                 Some(
                     worker("initial")
-                        .run_renewable_claim_for_test(claim.clone(), now)
+                        .publish_provisioned_fixture(store.as_ref(), &claim, now)
                         .await,
                 )
             };
@@ -182,8 +179,19 @@ async fn installing_publication_recovers_under_both_worker_modes() {
                 let due = SystemTime::UNIX_EPOCH
                     + Duration::from_secs(seconds_from_rfc3339(due).unwrap());
                 tokio::time::sleep(due.duration_since(SystemTime::now()).unwrap_or_default()).await;
+                let now = SystemTime::now();
+                let successor = store
+                    .claim_sandbox_work(
+                        &id,
+                        "successor",
+                        rfc3339_at(now),
+                        rfc3339_at(now + Duration::from_secs(WORK_LEASE_SECONDS)),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
                 assert!(worker("successor")
-                    .run_one(&id, SystemTime::now())
+                    .publish_provisioned_fixture(store.as_ref(), &successor, now)
                     .await
                     .unwrap());
             } else {
