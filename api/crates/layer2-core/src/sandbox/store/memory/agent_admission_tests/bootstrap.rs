@@ -386,7 +386,7 @@ async fn bootstrap_ready_workspace_still_waits_for_parent_activation_without_bin
         let workspace = state.workspaces.get_mut(&workspace().id).unwrap();
         workspace.status = WorkspaceStatus::Ready;
         workspace.resolved_commit = Some("a".repeat(40));
-        state.sandboxes.get_mut(&sandbox(2).id).unwrap().status = SandboxStatus::Installing;
+        state.sandboxes.get_mut(&sandbox(2).id).unwrap().status = SandboxStatus::Provisioning;
     }
     let creation = created(store.admit_agent(request).await.unwrap());
     assert_eq!(creation.agent.work.step, AgentWorkStep::WaitForWorkspace);
@@ -413,7 +413,7 @@ async fn bootstrap_workspace_claim_waits_without_mutation_until_installation_can
     let (store, _) = pending().await;
     let id = workspace().id;
     let original = store.get_workspace(&id).await.unwrap().unwrap();
-    for status in [SandboxStatus::Provisioning, SandboxStatus::Installing] {
+    for status in [SandboxStatus::Provisioning] {
         store
             .lock()
             .sandboxes
