@@ -6,10 +6,11 @@ use native_pool::NativeHttpLane::{CloseAgent, Ownership};
 
 const CLOSE_ID: &str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
 
-pub(super) fn close_request(epoch: u64) -> HostedMutation {
+pub(super) fn close_request(epoch: u64, sandbox_id: &str) -> HostedMutation {
     let (open, _) = super::super::super::open::open_fixture();
     let mut provenance = open.provenance.unwrap();
     provenance.originating_fence = epoch;
+    provenance.runtime.sandbox_id = sandbox_id.into();
     HostedMutation::Stop(FencedRequest::new_v4(
         epoch,
         StopAgentPayload {
@@ -54,7 +55,7 @@ async fn close_lane_refuses_stale_authority_and_replaced_binding_after_checkout_
             .await
             .unwrap();
         let incumbent = TestAuthority::new(7);
-        let request = close_request(7);
+        let request = close_request(7, "logical-sandbox");
         let mut close = Box::pin(scope(
             incumbent.clone(),
             transport.exchange_mutation(&runtime, &request),
@@ -87,7 +88,7 @@ async fn close_lane_refuses_stale_authority_and_replaced_binding_after_checkout_
         let successor = TestAuthority::new(8);
         let response = scope(
             successor,
-            transport.exchange_mutation(&runtime, &close_request(8)),
+            transport.exchange_mutation(&runtime, &close_request(8, "logical-sandbox")),
         )
         .await
         .unwrap();
@@ -117,7 +118,7 @@ async fn close_lane_cancellation_or_timeout_releases_permits_without_resend() {
             .bind_runtime(&runtime, "logical-sandbox")
             .await
             .unwrap();
-        let request = close_request(7);
+        let request = close_request(7, "logical-sandbox");
         let mut close = Box::pin(scope(
             TestAuthority::new(7),
             transport.exchange_mutation(&runtime, &request),
@@ -154,11 +155,10 @@ async fn close_lane_shares_the_physical_session_cap() {
     let transport = (*fixture.transport)
         .clone()
         .with_native_close_agent_lane(true);
-    let endpoint = transport.endpoint(&handles[0]).await.unwrap();
-    transport
-        .bind_runtime(&handles[0], "logical-sandbox")
-        .await
-        .unwrap();
+    let runtime = &handles[0];
+    let endpoint = transport.endpoint(runtime).await.unwrap();
+    let binding = transport.binding(runtime).await.unwrap();
+    let request = close_request(7, &binding.sandbox_id);
     let authority = TestAuthority::new(7);
     // Retain the last slot with the existing ownership lane. Negotiation may
     // use it, but the close must still acquire its own slot within the cap.
@@ -166,11 +166,7 @@ async fn close_lane_shares_the_physical_session_cap() {
         .native_slot_for_class(&endpoint, Ownership, RuntimeWorkloadClass::Control)
         .await
         .unwrap();
-    let result = scope(
-        authority,
-        transport.exchange_mutation(&handles[0], &close_request(7)),
-    )
-    .await;
+    let result = scope(authority, transport.exchange_mutation(runtime, &request)).await;
     let Err(AdapterError::RuntimeCapacity(failure)) = result else {
         panic!("expected typed native session refusal, got {result:?}");
     };
