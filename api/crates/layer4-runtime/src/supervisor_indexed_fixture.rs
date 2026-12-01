@@ -236,7 +236,7 @@ while IFS= read -r request; do
         *session/load*) result='{}' ;;
         *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;
     esac
-    id=$(printf '%s\n' "$request" | sed -n 's/.*"id":[[:space:]]*\("[^"]*"\|[0-9][0-9]*\).*/\1/p')
+    id=$(printf '%s\n' "$request" | sed -nE 's/.*"id":[[:space:]]*("[^"]*"|[0-9]+).*/\1/p')
     printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$result"
 done
 "#
