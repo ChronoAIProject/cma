@@ -238,12 +238,7 @@ pub(super) async fn c3e_parked_observation_cannot_publish_over_successor() {
     let ready = fixture.harness.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
     let original_command = fixture.command(&agent).await.unwrap();
-    let authority = fixture
-        .coordinator
-        .acquire(&agent.id)
-        .await
-        .unwrap()
-        .unwrap();
+    let authority = fixture.authority(&agent).await;
     let store = crate::store::MongoSandboxStore::open(&client, fixture.database.name())
         .await
         .unwrap()
