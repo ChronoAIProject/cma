@@ -304,6 +304,7 @@ export function TriggerWizard({
       ) : null}
       {step === 2 ? (
         <PresentationStep
+          key={profileReload}
           value={content}
           errors={fieldErrors}
           disabled={locked || unavailable}

@@ -46,6 +46,7 @@ pub struct Memory {
     pub flow_reads: Mutex<BTreeMap<String, usize>>,
     pub writes: AtomicUsize,
     pub delay_ms: AtomicUsize,
+    write_barrier: Mutex<Option<(Arc<tokio::sync::Barrier>, usize)>>,
 }
 impl Memory {
     fn now(&self) -> i64 {
@@ -89,6 +90,7 @@ impl Server {
             flow_reads: Mutex::new(BTreeMap::new()),
             writes: AtomicUsize::new(0),
             delay_ms: AtomicUsize::new(0),
+            write_barrier: Mutex::new(None),
         });
         let app = Router::new()
             .route("/api/v1/gateway/channel-records/{id}", get(read_channel))
@@ -129,6 +131,10 @@ impl Server {
     }
     pub fn fault(&self, id: String, store: bool, lose_read: bool) {
         self.fault_after(id, store, lose_read, 0);
+    }
+    pub fn synchronize_next_two_writes(&self) {
+        *self.memory.write_barrier.lock().unwrap() =
+            Some((Arc::new(tokio::sync::Barrier::new(2)), 2));
     }
     pub fn fault_after(&self, id: String, store: bool, lose_read: bool, skip: usize) {
         *self.memory.fault.lock().unwrap() = Some(Fault {
@@ -174,6 +180,22 @@ async fn write(
     Json(input): Json<Put>,
 ) -> Response {
     delay(&state).await;
+    let barrier = {
+        let mut gate = state.write_barrier.lock().unwrap();
+        if let Some((barrier, remaining)) = gate.as_mut() {
+            let barrier = barrier.clone();
+            *remaining -= 1;
+            if *remaining == 0 {
+                gate.take();
+            }
+            Some(barrier)
+        } else {
+            None
+        }
+    };
+    if let Some(barrier) = barrier {
+        barrier.wait().await;
+    }
     let now = state.now();
     let Ok(blob) = STANDARD.decode(input.blob) else {
         return StatusCode::BAD_REQUEST.into_response();
