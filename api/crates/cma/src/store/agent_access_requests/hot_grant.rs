@@ -1,5 +1,5 @@
 //! Commit exact owner scope and same-runtime credential renewal with its lease.
-use super::grant::retained_lifecycle_lease;
+use super::grant::sandbox_operation_fence;
 use super::*;
 use crate::store::sandbox_events::{
     append_in_transaction, validate_in_transaction, TransactionEventError,
@@ -50,12 +50,8 @@ async fn apply_at(
         .session(&mut *session)
         .await?
         .ok_or(AgentAccessError::NotFound)?;
+    let operation_fence = sandbox_operation_fence(&value)?;
     let current = read_sandbox(&value).map_err(|_| AgentAccessError::Unavailable)?;
-    let operation_fence = match retained_lifecycle_lease(&value)? {
-        None => 0,
-        Some(lease) if lease.op_fence > 0 => lease.op_fence,
-        Some(_) => return Err(AgentAccessError::Unavailable.into()),
-    };
     if record.phase == AgentAccessPhase::Updating {
         validate_replay(&record, &current, operation_fence)?;
         fence(store, &snapshot, session).await?;
