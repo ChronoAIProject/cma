@@ -176,6 +176,7 @@ pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
     assert_eq!(snapshot.worktrees.len(), 1);
     let command_id = layer2_core::ids::AgentCommandId(retained.get_str("_id").unwrap().to_owned());
     let authority = fixture.authority(&agent).await;
+    startup_witness_rejects_changed_origin(&fixture, &agent, &lease, &authority).await;
     if recover_attachment {
         super::first_message_cases::recover_startup_attachment(
             &mut fixture,
@@ -255,4 +256,104 @@ pub(super) async fn ready_commit_reply_loss(recover_attachment: bool) {
         [layer3_adapter::ContentBlock::Text(text)] if text.text == "Run once"
     ));
     fixture.database.drop().await.unwrap();
+}
+
+async fn startup_witness_rejects_changed_origin(
+    fixture: &super::first_message_contention_tests::scoped_startup::Fixture,
+    admitted: &Agent,
+    lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
+    authority: &layer2_core::agent_ownership::Authority,
+) {
+    use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady};
+    use mongodb::bson::{self, doc, Document};
+
+    let agents = fixture.database.collection::<Document>("agents");
+    let filter = doc! {"_id": admitted.id.as_str()};
+    let row = agents.find_one(filter.clone()).await.unwrap().unwrap();
+    let witness = row.get_document("startup_ready_receipt").unwrap();
+    let proof: AgentStartupReady =
+        bson::deserialize_from_document(witness.get_document("proof").unwrap().clone()).unwrap();
+    let mut lease = lease.clone();
+    lease.owner_member.clone_from(&authority.token.instance_id);
+    let store = &fixture.harness.store;
+    let claim = AgentStartupClaim {
+        lease,
+        receiver_epoch: Some(authority.token.epoch),
+        agent: admitted.clone(),
+        sandbox: store
+            .get_sandbox(&admitted.sandbox_id)
+            .await
+            .unwrap()
+            .unwrap(),
+        sandbox_fence: None,
+        workspace: store
+            .get_workspace(&admitted.workspace_id)
+            .await
+            .unwrap()
+            .unwrap(),
+        workspace_fence: None,
+        worktree: bson::deserialize_from_document(
+            witness.get_document("worktree_source").unwrap().clone(),
+        )
+        .unwrap(),
+        first_command: bson::deserialize_from_bson(witness.get("first_command").unwrap().clone())
+            .unwrap(),
+        first_command_hold: bson::deserialize_from_bson(
+            witness.get("first_command_hold").unwrap().clone(),
+        )
+        .unwrap(),
+    };
+    assert!(store
+        .read_runtime_attachment(&authority.token, Some((&claim, &proof)))
+        .await
+        .unwrap()
+        .is_some());
+    let origin = witness.get_document("open_provenance").unwrap();
+    let wrong_boot = if origin
+        .get_document("runtime")
+        .unwrap()
+        .get_str("boot_id")
+        .unwrap()
+        == "a".repeat(32)
+    {
+        "b".repeat(32)
+    } else {
+        "a".repeat(32)
+    };
+    for (field, changed) in [
+        (
+            "startup_ready_receipt.open_provenance.runtime.boot_id",
+            bson::Bson::String(wrong_boot),
+        ),
+        (
+            "startup_ready_receipt.open_request_sha256",
+            bson::Bson::String("0".repeat(64)),
+        ),
+        (
+            "startup_ready_receipt.originating_fence",
+            bson::Bson::Int64(0),
+        ),
+    ] {
+        agents
+            .update_one(filter.clone(), doc! {"$set": {field: changed}})
+            .await
+            .unwrap();
+        assert!(
+            store
+                .read_runtime_attachment(&authority.token, Some((&claim, &proof)))
+                .await
+                .unwrap()
+                .is_none(),
+            "accepted changed {field}"
+        );
+        agents
+            .update_one(
+                filter.clone(),
+                doc! {"$set": {"startup_ready_receipt": witness.clone()}},
+            )
+            .await
+            .unwrap();
+    }
+    assert!(fixture.wake.is_empty());
+    assert!(fixture.harness.backend.prompt_acceptances().is_empty());
 }

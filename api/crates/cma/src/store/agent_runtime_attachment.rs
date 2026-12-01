@@ -246,6 +246,30 @@ fn matches_startup(
     let Ok(witness) = row.get_document("startup_ready_receipt") else {
         return Ok(false);
     };
+    let Some(home_identity) = claim
+        .sandbox
+        .lifecycle
+        .home
+        .as_ref()
+        .and_then(|home| home.attachment())
+        .and_then(|home| home.identity().ok())
+    else {
+        return Ok(false);
+    };
+    let provenance: layer3_adapter::wire::v4::MutationProvenance = bson::deserialize_from_document(
+        witness
+            .get_document("open_provenance")
+            .map_err(|_| invalid())?
+            .clone(),
+    )
+    .map_err(|_| invalid())?;
+    let source_tree: Worktree = bson::deserialize_from_document(
+        witness
+            .get_document("worktree_source")
+            .map_err(|_| invalid())?
+            .clone(),
+    )
+    .map_err(|_| invalid())?;
     let stored_proof: AgentStartupReady = bson::deserialize_from_document(
         witness
             .get_document("proof")
@@ -267,6 +291,17 @@ fn matches_startup(
         witness.get_str("operation_id").ok() == Some(claim.lease.op_id.as_str())
             && witness.get_str("owner_member").ok() == Some(owner.instance_id.as_str())
             && generation(witness, "receiver_epoch") == Some(owner.epoch)
+            && generation(witness, "originating_fence") == Some(claim.lease.originating_fence())
+            && witness.get_str("agent_created_at").ok() == Some(agent.created_at.as_str())
+            && witness.get_str("open_request_sha256").ok()
+                == Some(proof.open_request_sha256.as_str())
+            && provenance.originating_fence == claim.lease.originating_fence()
+            && provenance.runtime.sandbox_id == claim.sandbox.id.as_str()
+            && provenance.runtime.generation == attachment.provision_generation
+            && provenance.runtime.boot_id == attachment.boot_id
+            && provenance.runtime.home_identity == home_identity
+            && provenance.workspace_id.as_deref() == Some(claim.workspace.id.as_str())
+            && source_tree == claim.worktree
             && first_command == claim.first_command
             && first_command_hold == claim.first_command_hold
             && stored_proof == *proof,
