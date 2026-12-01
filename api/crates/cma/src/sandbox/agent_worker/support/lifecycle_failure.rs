@@ -22,6 +22,8 @@ use mongodb::{Client, ClientSession, Collection};
 
 #[cfg(test)]
 mod fixture;
+#[cfg(test)]
+mod fixture_pin;
 mod persistence;
 
 /// Store-owned publication of an Agent startup failure proved by the receiver.
