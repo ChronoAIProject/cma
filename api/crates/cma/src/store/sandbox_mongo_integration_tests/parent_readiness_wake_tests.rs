@@ -19,8 +19,10 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
         ready_b.as_mut().enable();
         let mut parent = sandbox("sbx_parent_ready");
         if !workspace_ready {
-            parent.status = SandboxStatus::Installing;
-            parent.work = SandboxWorkState::new(SandboxWorkStep::Activate, NOW.into());
+            parent.origin = SandboxOrigin::Lifecycle {
+                operation_id: "fixture-parent-provision".into(),
+            };
+            parent.status = SandboxStatus::Provisioning;
         }
         store.create_sandbox(parent.clone()).await.unwrap();
         let child = workspace(&parent, "wks_parent_ready", "project");
@@ -46,10 +48,7 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
         } else {
             let mut next = parent.clone();
             next.status = SandboxStatus::Active;
-            next.work = SandboxWorkState::new(
-                SandboxWorkStep::WaitForCredentialRotation,
-                TWO_MINUTES.into(),
-            );
+            next.work = SandboxWorkState::new(SandboxWorkStep::None, MINUTE.into());
             next.updated_at = MINUTE.into();
             next.revision += 1;
             SandboxTransaction::SaveSandboxAndAppend {
@@ -59,7 +58,7 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
                 sandbox: Box::new(next),
                 event_at: MINUTE.into(),
                 event: SandboxEventKind::StatusChanged {
-                    from: SandboxStatus::Installing,
+                    from: SandboxStatus::Provisioning,
                     to: SandboxStatus::Active,
                 },
             }
@@ -117,7 +116,8 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
         } else {
             let active = store.get_sandbox(&parent.id).await.unwrap().unwrap();
             assert_eq!(active.status, SandboxStatus::Active);
-            assert_eq!(active.work.ready_at, TWO_MINUTES);
+            assert_eq!(active.updated_at, MINUTE);
+            assert!(!active.work.step.is_pending());
         }
         // A stale retry must not emit another readiness hint.
         assert!(store.commit(transaction).await.is_err());
