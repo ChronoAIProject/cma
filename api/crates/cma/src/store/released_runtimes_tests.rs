@@ -295,6 +295,85 @@ async fn compatible_first_claim_preserves_its_legacy_dispatch_pin_after_worker_l
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn release_gate_blocks_unpinned_retained_and_numbered_dispatches() {
+    use mongodb::bson::{Bson, Document};
+
+    let (client, name, lanes) = lanes().await;
+    let database = client.database(&name);
+    let sandboxes = database.collection::<Document>("sandboxes");
+    let legacy = doc! {
+        "_id": "dispatch-fixture",
+        "status": "provisioning",
+        "record": {"work": {"step": {"kind": "provision_runtime"}, "next_fence": 2_i64, "attempts": 0}},
+    };
+    let mut prior_attempt = legacy.clone();
+    prior_attempt.insert("op_lease", Bson::Null);
+    prior_attempt.insert(
+        "record",
+        doc! {
+            "work": {"step": {"kind": "provision_runtime"}, "next_fence": 1_i64, "attempts": 1}
+        },
+    );
+    let mut untouched = legacy.clone();
+    untouched.insert(
+        "record",
+        doc! {
+            "work": {"step": {"kind": "provision_runtime"}, "next_fence": 1_i64, "attempts": 0}
+        },
+    );
+    let mut numbered = legacy.clone();
+    numbered.insert(
+        "record",
+        doc! {"work": {"next_fence": 1_i64, "attempts": 0}},
+    );
+    numbered.insert("op_lease", doc! {"op_kind": "provision_sandbox"});
+    let mut unrelated_lease = legacy.clone();
+    unrelated_lease.insert("op_lease", doc! {"op_kind": "claim_prepared_sandbox"});
+
+    for (label, row, blocks) in [
+        ("retained fence", legacy.clone(), true),
+        ("retained attempt", prior_attempt, true),
+        ("numbered", numbered.clone(), true),
+        ("untouched", untouched, false),
+        ("unrelated numbered operation", unrelated_lease, false),
+    ]
+    .into_iter()
+    .chain(
+        [("retained", legacy), ("numbered", numbered)]
+            .into_iter()
+            .flat_map(|(label, row)| {
+                let mut pinned = row.clone();
+                pinned.insert(
+                    "initial_runtime_dispatch",
+                    doc! {"generation": 1_i64, "image": image('a')},
+                );
+                let mut terminal = row;
+                terminal.insert("status", "failed");
+                [(label, pinned, false), (label, terminal, false)]
+            }),
+    ) {
+        sandboxes
+            .replace_one(doc! {"_id": "dispatch-fixture"}, row)
+            .upsert(true)
+            .await
+            .unwrap();
+        // Both controller paths use this read inside the release transaction.
+        let mut session = lanes.session().await.unwrap();
+        assert_eq!(
+            lanes
+                .unresolved_legacy_dispatches(&mut session)
+                .await
+                .unwrap(),
+            blocks,
+            "{label}"
+        );
+        session.abort_transaction().await.unwrap();
+    }
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn lost_legacy_warm_runtime_binds_the_reserved_replacement_generation() {
     use layer2_core::sandbox::store::SandboxStore;
     use layer2_core::sandbox::RuntimeBinding;
