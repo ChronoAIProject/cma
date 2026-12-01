@@ -76,3 +76,82 @@ pub(super) fn initial_open_request(agent: &Agent, context: &AgentContext) -> Age
         None,
     )
 }
+
+impl super::AgentWorker {
+    pub(super) async fn reconnect_startup(
+        &self,
+        authority: &layer2_core::agent_ownership::Authority,
+        observed: &layer2_core::sandbox::store::AgentStartupAttachment,
+        receipt: &layer2_core::sandbox::store::AgentStartupReady,
+        updates: tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>,
+    ) -> Result<layer3_adapter::ConversationChannel, layer2_core::sandbox::store::SandboxStoreError>
+    {
+        use layer2_core::sandbox::store::SandboxStoreError;
+        use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
+
+        let boot_id = observed
+            .sandbox
+            .runtime
+            .as_ref()
+            .and_then(|binding| binding.boot_id.clone())
+            .ok_or(SandboxStoreError::Conflict)?;
+        let offered =
+            super::support::runtime_capabilities(self.dependencies.adapter.capabilities());
+        offered
+            .require(observed.agent.capabilities.iter())
+            .map_err(|_| {
+                SandboxStoreError::InvalidTransaction(
+                    "startup receiver does not provide admitted capabilities",
+                )
+            })?;
+        let (runtime, _) = crate::sandbox::runtime_attachment::inspect_bound_runtime(
+            self.dependencies.adapter.as_ref(),
+            &observed.sandbox,
+            &self.config.deployment_id,
+        )
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        let options = runtime_options(&observed.agent, &observed.sandbox, &observed.worktree);
+        let identity = HostedAttachmentIdentity {
+            runtime: runtime.clone(),
+            slot: options.slot.clone(),
+            authority_fence: receipt.authority_fence,
+            boot_id,
+            rt_op_id: receipt.effect_key.clone(),
+            conversation_id: layer3_adapter::ConversationId(receipt.conversation_id.clone().into()),
+            stream_id: observed.stream_id,
+        };
+        let request = AgentOpenRequest::new(
+            &receipt.effect_key,
+            options,
+            Some(receipt.conversation_id.clone()),
+        );
+        let prompt = observed.agent.conversation.active_turn.map(|turn| {
+            layer3_adapter::PromptIdentity::new(
+                &receipt.conversation_id,
+                receipt.runtime_generation,
+                turn,
+            )
+        });
+        if !authority.is_current() {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let attach = with_hosted_attachment_identity(
+            identity,
+            self.dependencies.adapter.reconnect_agent_with_prompt(
+                &runtime,
+                receipt.authority_fence,
+                &request,
+                &receipt.conversation_id,
+                prompt,
+                updates,
+            ),
+        );
+        tokio::time::timeout(self.config.open_timeout, attach)
+            .await
+            .map_err(|_| {
+                SandboxStoreError::Unavailable("Startup conversation reattachment timed out".into())
+            })?
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
+    }
+}

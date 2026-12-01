@@ -1,19 +1,146 @@
+#[cfg(test)]
 use std::future::Future;
-use std::time::{Duration, SystemTime};
+use std::sync::{Arc, Weak};
+#[cfg(test)]
+use std::time::Duration;
+use std::time::SystemTime;
 
+use layer2_core::agent_ownership::{execution_authority, WorkScope};
+#[cfg(test)]
 use layer2_core::profiles::ModelAccess;
+#[cfg(test)]
 use layer2_core::sandbox::store::AgentWorkMutation;
+use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
+#[cfg(test)]
 use layer2_core::sandbox::{Agent, AgentLogKind, Sandbox};
+use layer3_adapter::owner_protocol::TransportAuthority;
+#[cfg(test)]
 use layer3_adapter::{AgentOpenRequest, ConversationChannel, ConversationUpdate};
 use tokio::sync::mpsc;
 
+use super::support::effects::{AgentOperationClaim, ScopedAgentConnections};
+#[cfg(test)]
 use super::support::{
     adapter_failure, bump_log_sequence, claimed_fence, AgentContext, WorkerFailure,
 };
-use super::AgentWorker;
+use super::{AgentWorker, ConnectionSweep};
+use crate::sandbox::live_agents::LiveAgentTarget;
 
 const UPDATE_BUFFER: usize = 256;
 
+struct ScopedConnections(Weak<AgentWorker>);
+
+impl AgentWorker {
+    pub(crate) fn scoped_connections(self: &Arc<Self>) -> Arc<dyn ScopedAgentConnections> {
+        Arc::new(ScopedConnections(Arc::downgrade(self)))
+    }
+}
+
+#[async_trait::async_trait]
+impl ScopedAgentConnections for ScopedConnections {
+    async fn reconcile_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+    ) -> Result<usize, SandboxStoreError> {
+        let worker = self.0.upgrade().ok_or(SandboxStoreError::Conflict)?;
+        worker.reconcile_scoped_connections(scope, now).await
+    }
+
+    async fn reconcile_slice_in(
+        &self,
+        scope: &WorkScope<'_>,
+        now: SystemTime,
+        sweep: &mut ConnectionSweep,
+    ) -> Result<bool, SandboxStoreError> {
+        let worker = self.0.upgrade().ok_or(SandboxStoreError::Conflict)?;
+        worker
+            .reconcile_scoped_connection_slice(scope, now, sweep)
+            .await
+    }
+
+    async fn attach_ready(
+        &self,
+        claim: &AgentOperationClaim,
+        receipt: &AgentStartupReady,
+    ) -> Result<(), SandboxStoreError> {
+        let worker = self.0.upgrade().ok_or(SandboxStoreError::Conflict)?;
+        let startup = claim
+            .startup
+            .as_deref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let authority = execution_authority()
+            .filter(|authority| {
+                authority.token.agent_id == receipt.agent_id
+                    && Some(authority.token.epoch) == startup.receiver_epoch
+                    && authority.is_current()
+            })
+            .ok_or(SandboxStoreError::Conflict)?;
+        let store = worker.dependencies.store.as_ref();
+        authority
+            .check()
+            .await
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        let observed = store
+            .startup_attachment(startup, receipt)
+            .await?
+            .ok_or(SandboxStoreError::Conflict)?;
+        let target = LiveAgentTarget {
+            agent_id: receipt.agent_id.clone(),
+            conversation_id: receipt.conversation_id.clone(),
+            runtime_generation: receipt.runtime_generation,
+        };
+        if !authority.is_current() {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let registry = &worker.dependencies.registry;
+        if !registry.owned_target_is_recording(&target, &authority.token) {
+            let (updates, receive) = mpsc::channel(UPDATE_BUFFER);
+            let channel = worker
+                .reconnect_startup(&authority, &observed, receipt, updates)
+                .await?;
+            if channel.conversation_id.as_deref() != Some(target.conversation_id.as_str()) {
+                return Err(SandboxStoreError::Conflict);
+            }
+            let current = store
+                .startup_attachment(startup, receipt)
+                .await?
+                .ok_or(SandboxStoreError::Conflict)?;
+            if !authority.is_current()
+                || current.stream_id != observed.stream_id
+                || current.agent.conversation.active_turn != observed.agent.conversation.active_turn
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
+            let attachment = registry
+                .attach(
+                    target.agent_id.clone(),
+                    target.conversation_id.clone(),
+                    target.runtime_generation,
+                    receipt.authority_fence,
+                    current.agent.capabilities,
+                    channel.input,
+                    receive,
+                    worker.dependencies.updates.clone(),
+                )
+                .map_err(|_| SandboxStoreError::Conflict)?;
+            if registry.publish_and_activate(&attachment).is_err() {
+                registry.rollback(&attachment);
+                return Err(SandboxStoreError::Conflict);
+            }
+        }
+        if !authority.is_current() || !registry.owned_target_is_recording(&target, &authority.token)
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        if startup.first_command.is_some() {
+            worker.wake_command_scheduler(&receipt.agent_id);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 impl AgentWorker {
     pub(super) async fn open_starting(
         &self,
@@ -168,6 +295,7 @@ impl AgentWorker {
     }
 }
 
+#[cfg(test)]
 fn classify_startup_update(
     update: &ConversationUpdate,
     received: &mut usize,
@@ -197,6 +325,7 @@ fn classify_startup_update(
     })
 }
 
+#[cfg(test)]
 fn prepend_updates(
     buffered: Vec<ConversationUpdate>,
     mut receiver: mpsc::Receiver<ConversationUpdate>,
@@ -226,7 +355,8 @@ fn prepend_updates(
     output
 }
 
-fn publication_failure(error: layer2_core::sandbox::store::SandboxStoreError) -> WorkerFailure {
+#[cfg(test)]
+fn publication_failure(error: SandboxStoreError) -> WorkerFailure {
     WorkerFailure::retryable("agent_startup_notice_unavailable", error.to_string())
 }
 
