@@ -298,7 +298,7 @@ impl Relay {
                     )
                     .with_state(self.clone()),
             )
-            .layer(axum::middleware::from_fn_with_state(
+            .route_layer(axum::middleware::from_fn_with_state(
                 self.clone(),
                 http::route,
             ))
