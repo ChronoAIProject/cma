@@ -5,7 +5,7 @@ mod probe;
 mod races;
 use probe::{Fixture, Pause};
 
-fn ready(original: &Workspace) -> Workspace {
+pub(super) fn ready(original: &Workspace) -> Workspace {
     let mut next = original.clone();
     next.record_resolved_commit("a".repeat(40)).unwrap();
     next.work.schedule(WorkspaceWorkStep::None, MINUTE.into());

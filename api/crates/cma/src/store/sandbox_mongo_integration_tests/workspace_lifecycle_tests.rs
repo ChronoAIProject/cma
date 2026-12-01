@@ -100,10 +100,8 @@ async fn workspace_claims_survive_reopen_and_fence_out_an_expired_worker() {
     let (first, second) = tokio::join!(first, second);
     let claims = [first.unwrap(), second.unwrap()];
     assert_eq!(claims.iter().filter(|claim| claim.is_some()).count(), 1);
-    let mut stale = claims.into_iter().flatten().next().unwrap();
-    let stale_holder = stale.work.lease.as_ref().unwrap().holder.clone();
-    let stale_fence = stale.work.lease.as_ref().unwrap().fence;
-    assert_eq!(stale_fence, 1);
+    let stale = claims.into_iter().flatten().next().unwrap();
+    assert_eq!(stale.work.lease.as_ref().unwrap().fence, 1);
 
     // Expire both mirrors; a fabricated caller clock is no longer authority.
     store
@@ -124,34 +122,23 @@ async fn workspace_claims_survive_reopen_and_fence_out_an_expired_worker() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(takeover.work.lease.as_ref().unwrap().fence, 2);
-    let expected = stale.revision;
-    stale
-        .work
-        .advance(
-            &stale_holder,
-            stale_fence,
-            WorkspaceWorkStep::Setup,
-            NOW.into(),
-        )
-        .unwrap();
-    stale.revision += 1;
+    let successor_lease = takeover.work.lease.as_ref().unwrap();
+    assert_eq!(successor_lease.fence, 2);
+    assert_eq!(successor_lease.holder, "worker-c");
+    let stale_completion = ready_publication_tests::ready(&stale);
     assert_eq!(
-        store.save_workspace(expected, stale).await,
+        store.save_workspace(stale.revision, stale_completion).await,
         Err(SandboxStoreError::Conflict)
     );
     assert_eq!(
-        store
-            .get_workspace(&candidate.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .work
-            .lease
-            .unwrap()
-            .holder,
-        "worker-c"
+        store.get_workspace(&candidate.id).await.unwrap(),
+        Some(takeover)
     );
+    assert!(store
+        .sandbox_events(&parent.id, 0, 10)
+        .await
+        .unwrap()
+        .is_empty());
     client.database(&name).drop().await.unwrap();
 }
 
