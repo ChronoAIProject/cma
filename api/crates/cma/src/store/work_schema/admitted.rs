@@ -1,10 +1,25 @@
 use super::*;
-use crate::sandbox::worker::{CREDENTIAL_EXPIRY_MARGIN, CREDENTIAL_ROTATION_AGE};
+use crate::sandbox::worker::{
+    credential_rotation::HISTORICAL_CREDENTIAL_WIRE_FENCE, CREDENTIAL_EXPIRY_MARGIN,
+    CREDENTIAL_ROTATION_AGE,
+};
 use crate::store::MongoSandboxStore;
 use futures_util::TryStreamExt as _;
-use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
+use layer2_core::agent_ownership::{
+    DuePage, ScopedCandidate, ScopedCursor, WorkScope, PROTOCOL_VERSION,
+};
 use layer2_core::sandbox::store::{SandboxStoreError, MAX_PAGE_SIZE};
 use layer2_core::{sandbox_shard_id, SandboxId, SubjectId};
+
+const ACTIVE_RECEIVER_GRANT_MS: i64 = 3_000;
+
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct ActiveCredentialReceiverGrant {
+    pub(crate) owner_epoch: u64,
+    pub(crate) write_fence: u64,
+    pub(crate) server_now_ms: i64,
+    pub(crate) expires_at_ms: i64,
+}
 
 pub(crate) type DueKey = (i64, SandboxId);
 
@@ -148,45 +163,17 @@ impl MongoSandboxStore {
         if scope.buckets.is_empty() {
             return Ok(Vec::new());
         }
-        let rotation_age =
-            i64::try_from(CREDENTIAL_ROTATION_AGE.as_millis()).map_err(discovery_unavailable)?;
-        let expiry_margin =
-            i64::try_from(CREDENTIAL_EXPIRY_MARGIN.as_millis()).map_err(discovery_unavailable)?;
         let mut filter = doc! {
             "status": "active",
             "shard_id": { "$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>() },
             "$expr": { "$and": [
-                { "$or": [
-                    { "$eq": [{ "$type": "$record.credential.pending" }, "object"] },
-                    { "$and": [
-                        { "$in": [{ "$ifNull": ["$record.credential.source.kind", "managed"] }, ["managed", "managed_connection"]] },
-                        { "$or": [
-                            { "$gt": [{ "$size": { "$ifNull": ["$record.credential.revoke_debt", []] } }, 0_i64] },
-                            { "$lte": [
-                                { "$convert": { "input": "$record.credential.current.issued_at", "to": "date", "onError": "$$NOW", "onNull": "$$NOW" } },
-                                { "$subtract": ["$$NOW", rotation_age] },
-                            ] },
-                            { "$lte": [
-                                { "$convert": { "input": "$record.credential.current.expires_at", "to": "date", "onError": "$$NOW", "onNull": "$$NOW" } },
-                                { "$add": ["$$NOW", expiry_margin] },
-                            ] },
-                            { "$gte": [
-                                { "$ifNull": ["$record.credential.service_scope.credential_generation_floor", { "$ifNull": [{ "$arrayElemAt": ["$record.credential.service_grants.credential_generation_floor", -1_i64] }, 0_i64] }] },
-                                { "$ifNull": ["$record.credential.current.generation", 1_i64] },
-                            ] },
-                        ] },
-                    ] },
-                ] },
+                credential_delivery_due()?,
                 { "$or": [
                     { "$in": [{ "$type": "$owner_epoch" }, ["missing", "null"]] },
                     { "$and": [
                         { "$in": [{ "$type": "$owner_epoch" }, ["int", "long"]] },
                         { "$gt": ["$owner_epoch", 0_i64] },
                     ] },
-                ] },
-                { "$lte": [
-                    { "$ifNull": ["$credential_maintenance.lease_until_ms", 0_i64] },
-                    { "$toLong": "$$NOW" },
                 ] },
             ] },
         };
@@ -219,6 +206,211 @@ impl MongoSandboxStore {
             })
             .collect()
     }
+
+    /// Reserve receiver authority against the exact Active credential snapshot.
+    /// A lost acknowledgement can be recovered only by a matching majority read.
+    pub(crate) async fn reserve_active_credential_receiver(
+        &self,
+        scope: &WorkScope<'_>,
+        sandbox: &Sandbox,
+        observed_epoch: u64,
+    ) -> Result<Option<ActiveCredentialReceiverGrant>, SandboxStoreError> {
+        let Some((mut filter, generation, fence)) = active_receiver_snapshot(scope, sandbox)?
+        else {
+            return Ok(None);
+        };
+        if observed_epoch > 0 {
+            if let Some(grant) = self
+                .read_active_credential_receiver(scope, sandbox, observed_epoch)
+                .await?
+            {
+                return Ok(Some(grant));
+            }
+        }
+        let epoch = observed_epoch
+            .checked_add(1)
+            .ok_or(SandboxStoreError::Conflict)?;
+        let epoch_bson =
+            signed(epoch, "Active receiver epoch").map_err(SandboxStoreError::Corrupt)?;
+        let observed = if observed_epoch == 0 {
+            doc! { "$in": [{ "$type": "$owner_epoch" }, ["missing", "null"]] }
+        } else {
+            doc! { "$eq": ["$owner_epoch",
+                signed(observed_epoch, "observed receiver epoch").map_err(SandboxStoreError::Corrupt)?,
+            ] }
+        };
+        filter.insert("$and", [doc! { "$expr": { "$and": [
+            observed,
+            { "$in": [{ "$type": "$active_credential_receiver" }, ["missing", "null", "object"]] },
+            { "$lte": [
+                { "$ifNull": ["$active_credential_receiver.expires_at_ms", 0_i64] },
+                { "$toLong": "$$NOW" },
+            ] },
+        ] } }]);
+        let write = self.sandboxes.update_one(filter, vec![doc! { "$set": {
+            "owner_epoch": epoch_bson,
+            "runtime_generation": generation,
+            "active_credential_receiver": {
+                "member": { "$literal": scope.member_instance_id },
+                "epoch": epoch_bson,
+                "revision": "$revision",
+                "write_fence": fence,
+                "expires_at_ms": { "$add": [{ "$toLong": "$$NOW" }, ACTIVE_RECEIVER_GRANT_MS] },
+            },
+        } }]).await;
+
+        match self
+            .read_active_credential_receiver(scope, sandbox, epoch)
+            .await?
+        {
+            Some(grant) => Ok(Some(grant)),
+            None => write.map(|_| None).map_err(discovery_unavailable),
+        }
+    }
+
+    /// Prove the exact committed member, epoch, runtime and parent fence with a
+    /// fresh majority read. This never extends or reserves a grant.
+    pub(crate) async fn read_active_credential_receiver(
+        &self,
+        scope: &WorkScope<'_>,
+        sandbox: &Sandbox,
+        epoch: u64,
+    ) -> Result<Option<ActiveCredentialReceiverGrant>, SandboxStoreError> {
+        let Some((mut filter, generation, fence)) = active_receiver_snapshot(scope, sandbox)?
+        else {
+            return Ok(None);
+        };
+        if epoch == 0 {
+            return Ok(None);
+        }
+        let epoch = signed(epoch, "Active receiver epoch").map_err(SandboxStoreError::Corrupt)?;
+        filter.insert("runtime_generation", generation);
+        filter.insert("owner_epoch", epoch);
+        filter.insert("active_credential_receiver.epoch", epoch);
+        filter.insert(
+            "active_credential_receiver.member",
+            scope.member_instance_id,
+        );
+        filter.insert("active_credential_receiver.write_fence", fence);
+        filter.insert(
+            "$and",
+            [doc! { "$expr": { "$and": [
+                { "$eq": ["$active_credential_receiver.revision", "$revision"] },
+                { "$gt": ["$active_credential_receiver.expires_at_ms", { "$toLong": "$$NOW" }] },
+            ] } }],
+        );
+        self.sandboxes
+            .aggregate([
+                doc! { "$match": filter },
+                doc! { "$project": {
+                    "_id": 0,
+                    "owner_epoch": 1,
+                    "write_fence": "$active_credential_receiver.write_fence",
+                    "server_now_ms": { "$toLong": "$$NOW" },
+                    "expires_at_ms": "$active_credential_receiver.expires_at_ms",
+                } },
+            ])
+            .with_type::<ActiveCredentialReceiverGrant>()
+            .await
+            .map_err(discovery_unavailable)?
+            .try_next()
+            .await
+            .map_err(discovery_unavailable)
+    }
+}
+
+fn active_receiver_snapshot(
+    scope: &WorkScope<'_>,
+    sandbox: &Sandbox,
+) -> Result<Option<(Document, i64, i64)>, SandboxStoreError> {
+    let shard = sandbox_shard_id(sandbox.id.as_str());
+    if sandbox.status != SandboxStatus::Active
+        || scope.protocol != PROTOCOL_VERSION
+        || scope.member_instance_id.is_empty()
+        || scope.buckets.binary_search(&shard).is_err()
+    {
+        return Ok(None);
+    }
+    let Some(runtime) = sandbox.runtime.as_ref() else {
+        return Ok(None);
+    };
+    let Some(generation) = runtime
+        .provision_generation
+        .filter(|generation| *generation > 0)
+    else {
+        return Ok(None);
+    };
+    if runtime.runtime_id.is_empty() || runtime.boot_id.as_deref().is_none_or(str::is_empty) {
+        return Ok(None);
+    }
+    let generation =
+        signed(generation, "Active receiver generation").map_err(SandboxStoreError::Corrupt)?;
+    let lease = sandbox.operation_lease();
+    let fence = signed(
+        lease.map_or(HISTORICAL_CREDENTIAL_WIRE_FENCE, |lease| lease.op_fence),
+        "Active receiver write fence",
+    )
+    .map_err(SandboxStoreError::Corrupt)?;
+    let lease_match = if let Some(lease) = lease {
+        mongodb::bson::serialize_to_bson(lease)
+            .map(|lease| doc! { "$eq": ["$op_lease", { "$literal": lease }] })
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
+    } else {
+        doc! { "$in": [{ "$type": "$op_lease" }, ["missing", "null"]] }
+    };
+    let runtime = mongodb::bson::serialize_to_document(runtime)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let credential = mongodb::bson::serialize_to_document(&sandbox.credential)
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let filter = super::super::sandbox_quarantine::exclude(doc! {
+        "_id": sandbox.id.as_str(),
+        "owner": sandbox.owner.as_str(),
+        "status": "active",
+        "revision": signed(sandbox.revision, "Active receiver revision").map_err(SandboxStoreError::Corrupt)?,
+        "shard_id": i32::from(shard),
+        "$expr": { "$and": [
+            lease_match,
+            { "$eq": [{ "$ifNull": ["$runtime_generation", generation] }, generation] },
+            { "$eq": ["$record.runtime", { "$literal": runtime }] },
+            { "$eq": ["$record.credential", { "$literal": credential }] },
+            credential_delivery_due()?,
+        ] },
+    });
+    Ok(Some((filter, generation, fence)))
+}
+
+fn credential_delivery_due() -> Result<Document, SandboxStoreError> {
+    let rotation_age =
+        i64::try_from(CREDENTIAL_ROTATION_AGE.as_millis()).map_err(discovery_unavailable)?;
+    let expiry_margin =
+        i64::try_from(CREDENTIAL_EXPIRY_MARGIN.as_millis()).map_err(discovery_unavailable)?;
+    Ok(doc! { "$and": [
+        { "$or": [
+            { "$eq": [{ "$type": "$record.credential.pending" }, "object"] },
+            { "$and": [
+                { "$in": [{ "$ifNull": ["$record.credential.source.kind", "managed"] }, ["managed", "managed_connection"]] },
+                { "$or": [
+                    { "$gt": [{ "$size": { "$ifNull": ["$record.credential.revoke_debt", []] } }, 0_i64] },
+                    { "$lte": [
+                        { "$convert": { "input": "$record.credential.current.issued_at", "to": "date", "onError": "$$NOW", "onNull": "$$NOW" } },
+                        { "$subtract": ["$$NOW", rotation_age] },
+                    ] },
+                    { "$lte": [
+                        { "$convert": { "input": "$record.credential.current.expires_at", "to": "date", "onError": "$$NOW", "onNull": "$$NOW" } },
+                        { "$add": ["$$NOW", expiry_margin] },
+                    ] },
+                    { "$gte": [
+                        { "$ifNull": ["$record.credential.service_scope.credential_generation_floor", { "$ifNull": [{ "$arrayElemAt": ["$record.credential.service_grants.credential_generation_floor", -1_i64] }, 0_i64] }] },
+                        { "$ifNull": ["$record.credential.current.generation", 1_i64] },
+                    ] },
+                ] },
+            ] },
+        ] },
+        { "$lte": [
+            { "$ifNull": ["$credential_maintenance.lease_until_ms", 0_i64] },
+            { "$toLong": "$$NOW" },
+        ] },
+    ] })
 }
 
 fn discovery_unavailable(error: impl std::fmt::Display) -> SandboxStoreError {

@@ -296,16 +296,12 @@ mod b1_mongo_contracts {
                     .unwrap()
                     .unwrap();
                 assert_eq!(still_pending, sandbox);
-                // The receiver's positive epoch must already be durable before
-                // an independent grant can authorize delivery.
-                fixture
-                    .rows
-                    .update_one(
-                        doc! { "_id": sandbox.id.as_str(), "owner_epoch": { "$exists": false } },
-                        doc! { "$set": { "owner_epoch": 2_i64 } },
-                    )
-                    .await
-                    .unwrap();
+                super::super::base_credential_rotation::assert_historical_receiver_reservation(
+                    &fixture,
+                    &work_scope,
+                    &sandbox,
+                )
+                .await;
             } else {
                 fixture.rows.update_one(
                     id.clone(),
