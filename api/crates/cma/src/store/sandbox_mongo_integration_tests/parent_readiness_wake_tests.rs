@@ -62,7 +62,7 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
             let mut next = parent.clone();
             next.status = SandboxStatus::Active;
             next.credential = sandbox(parent.id.as_str()).credential;
-            next.work = SandboxWorkState::settled(MINUTE.into());
+            next.work.settle(MINUTE.into());
             next.updated_at = MINUTE.into();
             next.revision += 1;
             SandboxTransaction::SaveSandboxAndAppend {
@@ -132,7 +132,9 @@ async fn parent_readiness_wake_follows_durable_commit_and_never_failed_publicati
             assert_eq!(active.status, SandboxStatus::Active);
             assert!(active.credential.delivered);
             assert_eq!(active.updated_at, MINUTE);
-            assert_eq!(active.work, SandboxWorkState::settled(MINUTE.into()));
+            assert_eq!(active.work.ready_at, MINUTE);
+            assert_eq!(active.work.attempts, 0);
+            assert!(active.work.lease.is_none());
             assert!(active.in_flight_operation().is_none());
         }
         // A stale retry must not emit another readiness hint.

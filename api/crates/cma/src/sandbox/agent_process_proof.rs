@@ -34,6 +34,7 @@ pub(super) fn parents_permit_close_proof(
     sandbox.id == agent.sandbox_id
         && sandbox.owner == agent.owner
         && sandbox.status == SandboxStatus::Active
+        && sandbox.lifecycle.operation.is_none()
         && sandbox.runtime.is_some()
         && workspace_allowed
         && workspace.id == agent.workspace_id

@@ -1,5 +1,4 @@
 use super::*;
-use layer2_core::sandbox::AgentEffect;
 
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore, WorktreeStore};
 use layer2_core::sandbox::{
