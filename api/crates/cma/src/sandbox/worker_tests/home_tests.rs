@@ -213,15 +213,13 @@ async fn lost_allocation_response_restarts_with_the_same_disk_before_install_or_
         .unwrap();
     let interrupted = harness.stored(&created.id).await;
     assert_eq!(interrupted.status, SandboxStatus::Provisioning);
-    assert!(
-        interrupted
-            .lifecycle
-            .home
-            .as_ref()
-            .unwrap()
-            .receipt
-            .is_none()
-    );
+    assert!(interrupted
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .receipt
+        .is_none());
     assert!(harness.actions.snapshot().is_empty());
     let disk = homes.inventory().await.unwrap().pop().unwrap();
     let restarted = worker(&harness, homes.clone(), "restarted");
@@ -299,18 +297,16 @@ async fn deletion_wins_a_delayed_allocation_and_reconciliation_releases_its_late
     .unwrap();
     assert!(homes.inventory().await.unwrap().is_empty());
     assert_eq!(harness.stored(&created.id).await, retired);
-    assert!(
-        harness
-            .actions
-            .snapshot()
-            .iter()
-            .all(|action| !action.starts_with("mint:"))
-    );
+    assert!(harness
+        .actions
+        .snapshot()
+        .iter()
+        .all(|action| !action.starts_with("mint:")));
 }
 
 #[tokio::test]
-async fn process_identity_is_recorded_before_install_and_changed_process_cannot_receive_credentials()
- {
+async fn process_identity_is_recorded_before_install_and_changed_process_cannot_receive_credentials(
+) {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     let created = harness.create().await;
     let now = start_time(&created);
@@ -341,11 +337,9 @@ async fn process_identity_is_recorded_before_install_and_changed_process_cannot_
         .restart_persistent_process(&handle)
         .await
         .unwrap();
-    assert!(
-        adopter.runtime_inventory().await.unwrap()[0]
-            .lifecycle
-            .is_running()
-    );
+    assert!(adopter.runtime_inventory().await.unwrap()[0]
+        .lifecycle
+        .is_running());
     assert!(matches!(
         crate::sandbox::runtime_attachment::adopt_bound_runtime(adopter.as_ref(), &stored, "test")
             .await,
@@ -367,8 +361,8 @@ async fn process_identity_is_recorded_before_install_and_changed_process_cannot_
 }
 
 #[tokio::test]
-async fn control_plane_restart_adopts_exact_persistent_process_and_status_failure_preserves_authority()
- {
+async fn control_plane_restart_adopts_exact_persistent_process_and_status_failure_preserves_authority(
+) {
     let harness = Harness::new(vec![], 0, Duration::from_secs(60)).await;
     let created = harness.create().await;
     let now = start_time(&created);

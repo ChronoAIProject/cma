@@ -7,8 +7,8 @@ use layer2_core::sandbox::store::{AgentStore, SandboxWorkerStore};
 use layer2_core::sandbox::{
     Agent, AgentMessageAssembly, AgentMessageOutcome, AgentOperationDelivery, AgentOrigin,
     AgentStatus, AgentUpdateRecorder, AgentWorkState, AgentWorkStep, ConversationState,
-    QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS, QueuedMessageState, SandboxCheckpointRef,
-    SandboxLifecycleOperation, SandboxRevivePhase,
+    QueuedMessageState, SandboxCheckpointRef, SandboxLifecycleOperation, SandboxRevivePhase,
+    QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS,
 };
 use layer2_core::{AgentId, AgentProfileId, RuntimeCapability};
 use layer3_adapter::{

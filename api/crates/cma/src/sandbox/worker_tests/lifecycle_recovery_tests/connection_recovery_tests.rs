@@ -162,13 +162,11 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
             .unwrap();
         reconciler.initialize(recovery_at).await.unwrap();
         let retired = harness.store.get_agent(&agent.id).await.unwrap().unwrap();
-        assert!(
-            !retired
-                .work
-                .receipts
-                .iter()
-                .any(|receipt| receipt.step == AgentWorkStep::OpenConversation)
-        );
+        assert!(!retired
+            .work
+            .receipts
+            .iter()
+            .any(|receipt| receipt.step == AgentWorkStep::OpenConversation));
     } else {
         harness
             .store
@@ -251,11 +249,9 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
             1
         );
     }
-    assert!(
-        Box::pin(agent_worker.run_one(&agent.id, settle_at))
-            .await
-            .unwrap()
-    );
+    assert!(Box::pin(agent_worker.run_one(&agent.id, settle_at))
+        .await
+        .unwrap());
     let reconnected = harness.store.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(
         reconnected.work.step,

@@ -30,10 +30,10 @@ async fn command_revival_recheck_uses_the_captured_runtime() {
 impl MongoSandboxStore {
     pub(crate) async fn verify_all_revive_causes_use_the_retained_image() {
         use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
-        use crate::store::sandbox_mongo::{CommitOutcome, commit_transaction, start_transaction};
-        use layer2_core::sandbox::SandboxReviveCause;
+        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
         use layer2_core::sandbox::lifecycle::MajorOpKind;
         use layer2_core::sandbox::store::SandboxStore;
+        use layer2_core::sandbox::SandboxReviveCause;
         use layer3_adapter::ReleasedRuntimeSource;
         use mongodb::bson::doc;
 
@@ -152,11 +152,11 @@ impl MongoSandboxStore {
 
 async fn verify_op6_admission_keeps_the_running_generation_and_home() {
     use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
-    use crate::store::sandbox_mongo::{CommitOutcome, commit_transaction, start_transaction};
+    use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
     use crate::store::sandbox_transactions::ApplyError;
-    use layer2_core::sandbox::SandboxStatus;
     use layer2_core::sandbox::lifecycle::MajorOpKind;
     use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
+    use layer2_core::sandbox::SandboxStatus;
     use mongodb::bson::doc;
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable Mongo URI is required");
@@ -247,7 +247,7 @@ async fn verify_op7_admission_pins_retained_image_and_followup() {
     use crate::store::sandbox_controls::atomic_pause_revive::{
         ReviveBatchDispatch, SameImageRevive,
     };
-    use crate::store::sandbox_mongo::{CommitOutcome, commit_transaction, start_transaction};
+    use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
     use crate::store::sandbox_transactions::ApplyError;
     use cma_am_mongo_primitives::guarded::TransitionOutcome;
     use layer2_core::sandbox::lifecycle::MajorOpKind;
@@ -426,8 +426,8 @@ fn retained_sandbox(id: &str) -> layer2_core::sandbox::Sandbox {
         RUNTIME_BOOTSTRAP_VERSION_LABEL, RUNTIME_HOME_LAYOUT_VERSION,
     };
     use layer3_adapter::{
-        HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope,
-        RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION, RuntimeImage,
+        HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
+        RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION,
     };
 
     let mut sandbox = active_sandbox(id);
