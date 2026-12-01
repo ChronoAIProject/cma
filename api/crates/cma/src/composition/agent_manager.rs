@@ -189,7 +189,6 @@ pub(super) async fn register(
 pub(super) fn owner_restart(
     config: &Config,
     stores: &MongoStores,
-    adapter: &Arc<dyn layer3_adapter::SandboxAdapter>,
     projections: AgentProjectionServices,
 ) -> AgentProjectionServices {
     if !config.features.owner_agent_restart_enabled
@@ -200,8 +199,7 @@ pub(super) fn owner_restart(
     projections.with_owner_agent_restart(layer2_core::sandbox::AgentRestartService::new(
         stores.sandbox_model.clone(),
         Arc::new(crate::sandbox::agent_process_proof::RestartObservation {
-            adapter: adapter.clone(),
-            deployment_id: config.deployment_id.clone(),
+            store: stores.sandbox_model.clone(),
         }),
     ))
 }
