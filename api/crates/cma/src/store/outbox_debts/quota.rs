@@ -102,12 +102,24 @@ fn original_release(
     lease: Option<&Document>,
 ) -> Result<OwnerSlotReleaseOrigin, WriterError> {
     if let Some(stored) = optional_document(row, "owner_slot_release_origin")? {
-        let release: OwnerSlotReleaseOrigin = decode(stored)?;
-        if release.op_fence == 0 {
+        if stored.len() != 2 {
+            return Err(WriterError::Invalid("slot release origin fields"));
+        }
+        // The historical marker is an explicit BSON null. Serde's Option
+        // decoding also permits a missing marker and can coerce binary IDs.
+        let op_id = match stored.get("op_id") {
+            Some(Bson::Null) => None,
+            Some(Bson::String(op_id)) => {
+                nonempty(op_id)?;
+                Some(op_id.clone())
+            }
+            _ => return Err(WriterError::Invalid("slot release operation")),
+        };
+        let op_fence = fence(stored)?;
+        if op_fence == 0 {
             return Err(WriterError::Invalid("slot release fence"));
         }
-        if let Some(op_id) = &release.op_id {
-            nonempty(op_id)?;
+        if let Some(op_id) = &op_id {
             let lease = lease.ok_or(WriterError::Invalid("native slot release without lease"))?;
             let current_op = string(lease, "op_id")?;
             let current_fence = fence(lease)?;
@@ -117,16 +129,16 @@ fn original_release(
             } else {
                 current_fence
             };
-            if (current_op == op_id && admitted != release.op_fence)
-                || (current_op != op_id && release.op_fence >= admitted)
+            if (current_op == op_id && admitted != op_fence)
+                || (current_op != op_id && op_fence >= admitted)
                 || admitted > current_fence
             {
                 return Err(WriterError::Invalid("slot release lineage"));
             }
-        } else if release.op_fence != historical_release_fence(row)? {
+        } else if op_fence != historical_release_fence(row)? {
             return Err(WriterError::Invalid("historical slot release lineage"));
         }
-        return Ok(release);
+        return Ok(OwnerSlotReleaseOrigin { op_id, op_fence });
     }
     // U4 advances a separate work fence on a lease-less historical Failed row.
     if lease.is_some() || string(row, "status")? != "failed" {
@@ -193,6 +205,35 @@ mod tests {
             let mut row = released_row(op_id, fence);
             row.insert("op_lease", winning_lease.clone());
             assert!(verify(&row).is_err());
+        }
+    }
+
+    #[test]
+    fn quota_release_acknowledgement_rejects_malformed_stored_origins() {
+        let lease = doc! {"op_id": "retire", "op_fence": 9_i64, "admitted_fence": 7_i64};
+        let binary_id = mongodb::bson::Binary {
+            subtype: mongodb::bson::spec::BinarySubtype::Generic,
+            bytes: b"retire".to_vec(),
+        };
+        for (stored, op_id) in [
+            (doc! {"op_fence": 7_i64}, None),
+            (doc! {"op_fence": 7_i64, "unexpected": null}, None),
+            (doc! {"op_fence": 7_i64, "op_id": binary_id}, Some("retire")),
+            (doc! {"op_fence": 7_i64, "op_id": " "}, None),
+            (
+                doc! {"op_fence": 7_i64, "op_id": "retire", "unexpected": null},
+                Some("retire"),
+            ),
+            (doc! {"op_fence": 7.0, "op_id": null}, None),
+            (doc! {"op_fence": 0, "op_id": null}, None),
+        ] {
+            let mut row = released_row(op_id, 7);
+            if op_id.is_some() {
+                row.insert("op_lease", lease.clone());
+            }
+            row.insert("owner_slot_release_origin", stored);
+            assert!(original_release(&row, row.get_document("op_lease").ok()).is_err());
+            assert!(OutboxDebtStore::verify_quota_release_acknowledgement(&row).is_err());
         }
     }
 
