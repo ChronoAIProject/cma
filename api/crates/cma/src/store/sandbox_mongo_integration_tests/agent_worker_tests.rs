@@ -175,6 +175,8 @@ async fn live_connection_scan_and_recovery_cas_are_complete_and_idempotent() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
 async fn connection_recovery_retries_one_retryable_mongo_update_without_double_mutation() {
+    use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
+
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
         .expect("CHRONO_TEST_MONGODB_FAILPOINT_URI must name a failpoint-enabled replica set");
     let sequence = DATABASE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
@@ -190,6 +192,21 @@ async fn connection_recovery_retries_one_retryable_mongo_update_without_double_m
     let client = Client::with_options(options).unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let agent = idle_connection_fixture(&store, "retryable_update", AgentStatus::Ready).await;
+    let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
+    let scope = WorkScope {
+        member_instance_id: "fixture-recovery-retry",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let page = store
+        .live_agent_connections_in(&scope, None, 2)
+        .await
+        .unwrap();
+    let [candidate] = page.candidates.as_slice() else {
+        panic!("the scope must contain one recoverable Agent");
+    };
+    assert!(candidate.id.recovery_eligible);
 
     admin
         .database("admin")
@@ -206,7 +223,11 @@ async fn connection_recovery_retries_one_retryable_mongo_update_without_double_m
         .await
         .unwrap();
     let result = store
-        .schedule_agent_connection_recovery(connection_recovery_request(&agent))
+        .schedule_agent_connection_recovery_in(
+            &scope,
+            candidate,
+            connection_recovery_request(&agent),
+        )
         .await;
     admin
         .database("admin")
@@ -215,9 +236,20 @@ async fn connection_recovery_retries_one_retryable_mongo_update_without_double_m
         .expect("update failpoint must be disabled before assertions");
 
     assert_eq!(result.unwrap(), AgentConnectionRecoveryOutcome::Scheduled);
-    let scheduled = store.get_agent(&agent.id).await.unwrap().unwrap();
+    let peer = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let scheduled = peer.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(scheduled.revision, agent.revision + 1);
-    assert_eq!(scheduled.work.step, AgentWorkStep::PublishConnection);
+    assert_eq!(scheduled.conversation, agent.conversation);
+    let persisted = peer
+        .live_agent_connections_in(&scope, None, 2)
+        .await
+        .unwrap();
+    let [pending] = persisted.candidates.as_slice() else {
+        panic!("the original Agent must still be discovered");
+    };
+    assert_eq!(pending.id.agent_id, agent.id);
+    assert_eq!(pending.id.revision, scheduled.revision);
+    assert!(!pending.id.recovery_eligible);
 
     client.database(&name).drop().await.unwrap();
 }

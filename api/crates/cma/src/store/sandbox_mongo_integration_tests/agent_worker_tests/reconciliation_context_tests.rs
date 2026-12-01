@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
+use layer2_core::agent_ownership::{WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::{AgentOperationService, DurableAgentUpdateRecorder};
 use layer2_core::{RuntimeCapabilities, RuntimeCapability};
 use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
@@ -147,6 +148,27 @@ async fn context_discovery_contract(reuse: bool) {
         },
         AgentWorkerConfig::new("reconcile-test", "reconcile-test").with_managed_documents(true),
     );
+    let connections = worker.scoped_connections(store.clone());
+    let mut buckets = [
+        &applied,
+        &pending,
+        &unconfigured,
+        &busy,
+        &detached,
+        &detached_busy,
+        &local_blocked,
+        &unsupported,
+    ]
+    .map(|agent| layer2_core::sandbox_shard_id(agent.sandbox_id.as_str()))
+    .to_vec();
+    buckets.sort_unstable();
+    buckets.dedup();
+    let scope = WorkScope {
+        member_instance_id: "reconcile-test",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
     let mut senders = Vec::new();
     let local_ready = Arc::new(AtomicBool::new(false));
     for agent in [
@@ -185,8 +207,8 @@ async fn context_discovery_contract(reuse: bool) {
 
     reads.lock().unwrap().clear();
     assert_eq!(
-        worker
-            .reconcile_connections(SystemTime::now())
+        connections
+            .reconcile_in(&scope, SystemTime::now())
             .await
             .unwrap(),
         2
@@ -235,8 +257,8 @@ async fn context_discovery_contract(reuse: bool) {
     replace_agent_fixture(&store, &settled).await;
     local_ready.store(true, Ordering::Release);
     reads.lock().unwrap().clear();
-    worker
-        .reconcile_connections(SystemTime::now())
+    connections
+        .reconcile_in(&scope, SystemTime::now())
         .await
         .unwrap();
     let observed = reads.lock().unwrap().clone();
@@ -259,8 +281,8 @@ async fn context_discovery_contract(reuse: bool) {
     // recovers through the ordinary durable path after it disappears.
     local_ready.store(false, Ordering::Release);
     reads.lock().unwrap().clear();
-    worker
-        .reconcile_connections(SystemTime::now())
+    connections
+        .reconcile_in(&scope, SystemTime::now())
         .await
         .unwrap();
     assert_eq!(reads.lock().unwrap().get(local_blocked.id.as_str()), None);
@@ -270,8 +292,8 @@ async fn context_discovery_contract(reuse: bool) {
         local_blocked.work.next_fence - 1,
     );
     assert_eq!(
-        worker
-            .reconcile_connections(SystemTime::now())
+        connections
+            .reconcile_in(&scope, SystemTime::now())
             .await
             .unwrap(),
         1
@@ -290,7 +312,7 @@ async fn context_discovery_contract(reuse: bool) {
         .await
         .unwrap();
     assert!(matches!(
-        worker.reconcile_connections(SystemTime::now()).await,
+        connections.reconcile_in(&scope, SystemTime::now()).await,
         Err(SandboxStoreError::Corrupt(_))
     ));
     client.database(&name).drop().await.unwrap();
