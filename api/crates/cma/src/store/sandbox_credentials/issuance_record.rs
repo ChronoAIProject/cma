@@ -24,10 +24,12 @@ pub(super) fn validate(intent: &CredentialIssuance) -> Result<(), CredentialCust
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     };
-    if intent
+    let operation_id_valid = intent
         .operation_id
         .strip_prefix("mint_")
-        .is_none_or(|id| uuid::Uuid::parse_str(id).is_err())
+        .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+        || digest(&intent.operation_id);
+    if !operation_id_valid
         || intent.generation == 0
         || intent.original_holder.is_empty()
         || intent.original_fence == 0

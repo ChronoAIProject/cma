@@ -1,19 +1,66 @@
 //! Retained ordinary-work envelope: old version-one readers and CAS writers fail closed.
 
-use layer2_core::sandbox::store::WorkAuthorityProtocol;
+use layer2_core::sandbox::SandboxStatus;
+use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthorityProtocol};
 use layer2_core::{released_runtime::ReleasedLane, sandbox::Sandbox};
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::{Bson, Document, doc};
 use serde::de::DeserializeOwned;
 
 pub(super) mod floor;
+
+fn projected_runtime_generation(sandbox: &Sandbox) -> Result<Option<Bson>, SandboxStoreError> {
+    let generation = match sandbox.status {
+        SandboxStatus::Active => sandbox
+            .runtime
+            .as_ref()
+            .and_then(|runtime| runtime.provision_generation),
+        SandboxStatus::Paused => Some(sandbox.lifecycle.runtime_generation_high_water),
+        _ => return Ok(None),
+    };
+    generation
+        .map(|value| super::sandbox_mongo::signed(value, "runtime_generation").map(Bson::Int64))
+        .transpose()
+        .map(|value| Some(value.unwrap_or(Bson::Null)))
+        .map_err(SandboxStoreError::Corrupt)
+}
+
+pub(super) fn add_runtime_generation(
+    sandbox: &Sandbox,
+    document: &mut Document,
+) -> Result<(), SandboxStoreError> {
+    if let Some(generation) = projected_runtime_generation(sandbox)? {
+        document.insert("runtime_generation", generation);
+    }
+    Ok(())
+}
+
+pub(super) fn runtime_generation_matches(
+    sandbox: &Sandbox,
+    document: &Document,
+) -> Result<bool, SandboxStoreError> {
+    Ok(
+        match (
+            projected_runtime_generation(sandbox)?,
+            document.get("runtime_generation"),
+        ) {
+            // Older records remain readable during backfill. Generation-fenced
+            // mutations require the scalar itself.
+            (None, _) | (_, None) => true,
+            (Some(Bson::Int64(expected)), Some(Bson::Int32(actual))) => {
+                expected == i64::from(*actual)
+            }
+            (Some(expected), Some(actual)) => expected == *actual,
+        },
+    )
+}
 
 pub(super) mod admitted {
     use super::*;
     use crate::store::MongoSandboxStore;
     use futures_util::TryStreamExt as _;
     use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
-    use layer2_core::sandbox::store::{SandboxStoreError, MAX_PAGE_SIZE};
-    use layer2_core::{sandbox_shard_id, SandboxId};
+    use layer2_core::sandbox::store::{MAX_PAGE_SIZE, SandboxStoreError};
+    use layer2_core::{SandboxId, sandbox_shard_id};
 
     pub(crate) type DueKey = (i64, SandboxId);
 

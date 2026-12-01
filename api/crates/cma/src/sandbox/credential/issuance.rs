@@ -1,6 +1,7 @@
 //! Durable no-resend custody for a managed credential obligation.
 use super::*;
 use layer2_core::ServiceId;
+use layer2_core::operation_keys::DeterministicKeyTree;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,7 +106,10 @@ impl ManagedSandboxCredentials {
                 "provided credential is absent from custody".into(),
             ));
         }
-        let operation_id = format!("mint_{}", uuid::Uuid::new_v4().simple());
+        let issuance = format!("legacy-credential-generation:{generation}");
+        let operation_id = DeterministicKeyTree::new(sandbox.id.as_str(), issuance, original.fence)
+            .credential_issuance_key()
+            .to_string();
         let token = self.owner_token(sandbox).await?;
         // All safe preparation failures occur before any durable intent. A
         // successor may repeat preparation, but cannot repeat a possible POST.

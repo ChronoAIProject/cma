@@ -1,16 +1,175 @@
 use super::*;
 use crate::sandbox::workspace_worker::WorkspaceWorkerConfig;
-use layer2_core::sandbox::store::{WorkAuthorityProtocol, WORK_LEASE_SECONDS, WORK_RENEW_SECONDS};
+use layer2_core::sandbox::store::{WORK_LEASE_SECONDS, WORK_RENEW_SECONDS, WorkAuthorityProtocol};
 
 mod workspace;
 
 mod b1_mongo_contracts {
-    use super::super::harness::fenced_mongo::{allocation_proof, Fixture, LeaseTiming::*};
+    use super::super::harness::fenced_mongo::{Fixture, LeaseTiming::*, allocation_proof};
     use super::super::runtime_attachment_tests::fenced_rollback;
     use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
     use crate::store::transaction_terminal::GuardedTerminal as _;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
     use mongodb::bson::{self, doc};
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn terminal_receipt_binds_generation_change_and_same_session_companions() {
+        let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ActiveBudget).await;
+        let phases = fixture.store.sandbox_phases("reviving");
+        let companion = fixture
+            .client
+            .database(&fixture.rows.namespace().db)
+            .collection("terminal_fixture_companions");
+        let mutation = |generation| {
+            doc! { "$set": { "status": "active", "runtime_generation": generation } }
+        };
+        let prepare = |generation, payload| {
+            phases
+                .prepare_phase_c(
+                    &fixture.ctx,
+                    mutation(generation),
+                    doc! { "companion_id": "fixture-companion", "payload": payload },
+                )
+                .unwrap()
+        };
+        let intended = prepare(6_i64, "first");
+        let mut session = fixture.client.start_session().await.unwrap();
+        for commit in [false, true] {
+            session.start_transaction().await.unwrap();
+            assert_eq!(
+                phases
+                    .publish_terminal_in_session(&intended, &mut session)
+                    .await
+                    .unwrap(),
+                Confirmed::Applied(()),
+            );
+            companion
+                .insert_one(doc! { "_id": "fixture-companion", "payload": "first" })
+                .session(&mut session)
+                .await
+                .unwrap();
+            if commit {
+                session.commit_transaction().await.unwrap();
+            } else {
+                session.abort_guarded().await.unwrap();
+                assert_eq!(companion.count_documents(doc! {}).await.unwrap(), 0);
+                let row = fixture
+                    .rows
+                    .find_one(doc! { "_id": fixture.ctx.resource_id() })
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(row.get_str("status").unwrap(), "reviving");
+                assert!(row.get("op_terminal_result").is_none());
+            }
+        }
+        session.start_transaction().await.unwrap();
+        for (write, outcome) in [
+            (prepare(6, "first"), Confirmed::Replayed(())),
+            (prepare(6, "changed"), Confirmed::Superseded),
+            (prepare(7, "first"), Confirmed::Superseded),
+        ] {
+            assert_eq!(
+                phases
+                    .publish_terminal_in_session(&write, &mut session)
+                    .await
+                    .unwrap(),
+                outcome,
+            );
+        }
+        session.abort_guarded().await.unwrap();
+        assert_eq!(companion.count_documents(doc! {}).await.unwrap(), 1);
+        let row = fixture
+            .rows
+            .find_one(doc! { "_id": fixture.ctx.resource_id() })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.get_i64("runtime_generation").unwrap(), 6);
+        fixture.drop_database().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn terminal_write_rechecks_server_time_after_transaction_reads() {
+        for (rollback, expire_lease) in [(false, false), (false, true), (true, true)] {
+            let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ActiveBudget).await;
+            let phases = fixture.store.sandbox_phases("reviving");
+            let mut ctx = fixture.ctx.clone();
+            let now = phases.server_time_ms().await.unwrap();
+            let expires = now + 1_000;
+            if expire_lease {
+                ctx.lease.lease_until_ms = expires;
+            } else {
+                ctx.lease.deadline_at_ms = expires;
+            }
+            if rollback {
+                ctx.lease.phase = OpExecPhase::FencingRollback;
+            }
+            fixture
+                .rows
+                .update_one(
+                    doc! { "_id": ctx.resource_id() },
+                    doc! { "$set": {
+                        "op_lease": bson::serialize_to_document(&ctx.lease).unwrap(),
+                        "op_rollback_cause": "effect_refused",
+                    }},
+                )
+                .await
+                .unwrap();
+            let mut session = fixture.client.start_session().await.unwrap();
+            session.start_transaction().await.unwrap();
+            assert!(
+                fixture
+                    .rows
+                    .find_one(doc! {
+                        "_id": ctx.resource_id(),
+                        "$expr": { "$gt": [expires, { "$toLong": "$$NOW" }] },
+                    })
+                    .session(&mut session)
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+            let status = if rollback { "paused" } else { "active" };
+            let mutation = doc! { "$set": { "status": status } };
+            let write = if rollback {
+                phases
+                    .prepare_phase_r(
+                        &ctx,
+                        allocation_proof(&ctx, 0).unwrap(),
+                        RollbackCause::EffectRefused,
+                        mutation,
+                        doc! {},
+                    )
+                    .unwrap()
+            } else {
+                phases.prepare_phase_c(&ctx, mutation, doc! {}).unwrap()
+            };
+            while phases.server_time_ms().await.unwrap() < expires {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            assert_eq!(
+                phases
+                    .publish_terminal_in_session(&write, &mut session)
+                    .await
+                    .unwrap(),
+                Confirmed::Superseded,
+            );
+            session.abort_guarded().await.unwrap();
+            assert_eq!(fixture.read_lease().await, ctx.lease);
+            let row = fixture
+                .rows
+                .find_one(doc! { "_id": ctx.resource_id() })
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(row.get_str("status").unwrap(), "reviving");
+            assert!(row.get("op_terminal_result").is_none());
+            fixture.drop_database().await;
+        }
+    }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -168,7 +327,7 @@ mod b1_mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn superseding_retire_invalidates_old_proof() {
-        use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+        use cma_am_mongo_primitives::guarded::{PreemptionOutcome, preempt_with_fence};
 
         let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ElapsedBudget).await;
         let phases = fixture.store.sandbox_phases("reviving");
@@ -298,17 +457,18 @@ async fn composed_sandbox_worker_renews_while_credential_future_is_pending() {
     assert_eq!(extended.holder, initial.holder);
     assert_eq!(extended.fence, initial.fence);
     assert!(extended.expires_at > rfc3339_at(now + Duration::from_secs(21)));
-    assert!(h
-        .store
-        .claim_sandbox_work(
-            &created.id,
-            "survivor",
-            rfc3339_at(now + Duration::from_secs(21)),
-            rfc3339_at(now + Duration::from_secs(36))
-        )
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        h.store
+            .claim_sandbox_work(
+                &created.id,
+                "survivor",
+                rfc3339_at(now + Duration::from_secs(21)),
+                rfc3339_at(now + Duration::from_secs(36))
+            )
+            .await
+            .unwrap()
+            .is_none()
+    );
     blocked.release.notify_one();
     assert_eq!(running.await.unwrap(), Ok(true));
     let finished = h.stored(&created.id).await;
