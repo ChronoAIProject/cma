@@ -1,4 +1,117 @@
 use super::*;
+use layer3_adapter::hosted::{
+    HostedAgentOpenSettings, HostedBackend, HostedMutation, HostedMutationReceipt,
+};
+use layer3_adapter::provider::ProviderSandboxRequest;
+use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+use layer3_adapter::{
+    AgentSlot, ConversationChannel, ConversationInput, PromptIdentity, RuntimeObservation,
+};
+
+#[derive(Clone, Debug)]
+pub(super) struct ReceivedPrompt {
+    pub(super) slot: AgentSlot,
+    pub(super) conversation_id: String,
+    pub(super) identity: PromptIdentity,
+    pub(super) content: Vec<layer3_adapter::ContentBlock>,
+}
+
+#[derive(Clone)]
+pub(super) struct StartupPromptReceiver {
+    memory: InMemoryHostedBackend,
+    prompts: Arc<Mutex<Vec<ReceivedPrompt>>>,
+}
+
+impl StartupPromptReceiver {
+    pub(super) fn new(memory: InMemoryHostedBackend) -> Self {
+        Self {
+            memory,
+            prompts: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    pub(super) fn prompts(&self) -> Vec<ReceivedPrompt> {
+        self.prompts.lock().unwrap().clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl HostedBackend for StartupPromptReceiver {
+    async fn provision(
+        &self,
+        request: ProviderSandboxRequest,
+    ) -> layer3_adapter::Result<RuntimeHandle> {
+        self.memory.provision(request).await
+    }
+
+    async fn adopt(
+        &self,
+        runtime: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+    ) -> layer3_adapter::Result<Option<RuntimeObservation>> {
+        self.memory.adopt(runtime, request).await
+    }
+
+    async fn exchange(
+        &self,
+        runtime: &RuntimeHandle,
+        request: RequestFrame,
+    ) -> layer3_adapter::Result<ResponseFrame> {
+        self.memory.exchange(runtime, request).await
+    }
+
+    async fn exchange_mutation(
+        &self,
+        runtime: &RuntimeHandle,
+        request: &HostedMutation,
+    ) -> layer3_adapter::Result<HostedMutationReceipt> {
+        self.memory.exchange_mutation(runtime, request).await
+    }
+
+    async fn attach_agent(
+        &self,
+        runtime: &RuntimeHandle,
+        slot: &AgentSlot,
+        fence: u64,
+        conversation: &str,
+        cwd: &str,
+        settings: HostedAgentOpenSettings,
+        updates: mpsc::Sender<ConversationUpdate>,
+    ) -> layer3_adapter::Result<ConversationChannel> {
+        let mut channel = self
+            .memory
+            .attach_agent(runtime, slot, fence, conversation, cwd, settings, updates)
+            .await?;
+        let input = channel.input;
+        let prompts = self.prompts.clone();
+        let slot = slot.clone();
+        let conversation = conversation.to_owned();
+        channel.input = ConversationInputSender::spawn(1, move |message| {
+            let input = input.clone();
+            let prompts = prompts.clone();
+            let slot = slot.clone();
+            let conversation_id = conversation.clone();
+            async move {
+                if let ConversationInput::RecoverablePrompt { prompt_id, content } = &message {
+                    input.send(message.clone()).await?;
+                    prompts.lock().unwrap().push(ReceivedPrompt {
+                        slot,
+                        conversation_id,
+                        identity: prompt_id.clone(),
+                        content: content.clone(),
+                    });
+                    return Ok(());
+                }
+                input.send(message).await
+            }
+        });
+        Ok(channel)
+    }
+
+    async fn teardown(&self, runtime: &RuntimeHandle) -> layer3_adapter::Result<()> {
+        self.memory.teardown(runtime).await
+    }
+}
 
 #[tokio::test(start_paused = true)]
 async fn worker_dispatches_a_configured_first_message_and_retires_lifecycle_work() {

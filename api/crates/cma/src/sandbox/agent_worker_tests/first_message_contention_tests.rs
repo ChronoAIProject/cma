@@ -147,6 +147,7 @@ async fn first_message_write_conflicts_retry_without_retaining_eighteen_minute_l
 }
 
 pub(super) mod scoped_startup {
+    use super::super::first_message_cases::StartupPromptReceiver;
     use super::*;
     use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
     use crate::sandbox::agent_worker::support::effects::{
@@ -236,6 +237,7 @@ pub(super) mod scoped_startup {
         pub wake: tokio::sync::broadcast::Receiver<AgentId>,
         routing: DispatchRouting,
         pub coordinator: Arc<OwnershipCoordinator>,
+        pub(in crate::sandbox::agent_worker_tests) receiver: StartupPromptReceiver,
     }
 
     impl Fixture {
@@ -269,6 +271,16 @@ pub(super) mod scoped_startup {
             let mut harness =
                 Harness::with_store_services_home(store.clone(), skills.clone(), 2, None, true)
                     .await;
+            let sandbox = store
+                .get_sandbox(&harness.workspace.sandbox_id)
+                .await
+                .unwrap()
+                .unwrap();
+            let receiver = StartupPromptReceiver::new(harness.backend.clone());
+            harness.adapter = Arc::new(super::super::skill_home::with_bound_home(
+                CodexAdapter::with_backend(receiver.clone(), CodexSandboxSpec::default()),
+                sandbox.lifecycle.home.as_ref().unwrap(),
+            ));
             harness.now = SystemTime::now();
             let (notify, wake) = tokio::sync::broadcast::channel(8);
             harness.worker = AgentWorker::new(
@@ -306,6 +318,7 @@ pub(super) mod scoped_startup {
                 wake,
                 routing: DispatchRouting::fixture(),
                 coordinator,
+                receiver,
             }
         }
 

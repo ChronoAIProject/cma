@@ -310,6 +310,7 @@ async fn completed_dispatch_retries_unavailable_and_wakes_command_scheduler() {
 
 pub(super) async fn ready_commit_reply_loss() {
     use super::first_message_contention_tests::scoped_startup::Fixture;
+    use layer2_core::sandbox::agent_io::AgentCommandWorkerStore;
     use mongodb::bson::{doc, Document};
     use mongodb::{
         event::command::CommandEvent, event::EventHandler, options::ClientOptions, Client,
@@ -360,6 +361,7 @@ pub(super) async fn ready_commit_reply_loss() {
         );
         assert_eq!(fixture.command(&agent).await.as_ref(), Some(&original));
         assert!(fixture.wake.is_empty());
+        assert!(fixture.receiver.prompts().is_empty());
         commits.lock().unwrap().clear();
         let armed = admin
             .run_command(doc! {
@@ -424,6 +426,56 @@ pub(super) async fn ready_commit_reply_loss() {
             .unwrap(),
         1
     );
+    let command_id = layer2_core::AgentCommandId(retained.get_str("_id").unwrap().to_owned());
+    let authority = fixture
+        .coordinator
+        .acquire(&agent.id)
+        .await
+        .unwrap()
+        .unwrap();
+    for holder in [
+        "original-first-command-worker",
+        "replacement-first-command-worker",
+    ] {
+        let worker =
+            super::sdk_conformance_tests::command_worker_for_startup(&fixture.harness, holder)
+                .await;
+        authority
+            .run(worker.run_one(&command_id))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    let prompts = fixture.receiver.prompts();
+    let [prompt] = prompts.as_slice() else {
+        panic!("expected exactly one native prompt, received {prompts:?}");
+    };
+    let current = fixture.harness.stored(&agent.id).await;
+    let turn = current.conversation.active_turn.unwrap();
+    let generation = ready.conversation.runtime_generation.unwrap();
+    let command = fixture
+        .harness
+        .store
+        .get_command(&command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(command.receipt.envelope.command_id, command_id);
+    let dispatch = command.work.dispatch.unwrap();
+    assert_eq!(dispatch.turn_sequence, turn);
+    assert_eq!(dispatch.runtime_generation, generation);
+    let slot = layer3_adapter::AgentSlot::new(agent.id.as_str());
+    let conversation = snapshot.agents[&slot].to_string();
+    assert_eq!(prompt.slot, slot);
+    assert_eq!(prompt.conversation_id, conversation);
+    assert_eq!(
+        prompt.identity,
+        layer3_adapter::PromptIdentity::new(&conversation, generation, turn)
+    );
+    assert!(matches!(
+        prompt.content.as_slice(),
+        [layer3_adapter::ContentBlock::Text(text)] if text.text == "Run once"
+    ));
     fixture.database.drop().await.unwrap();
 }
 
