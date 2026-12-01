@@ -57,6 +57,7 @@ fn shared_kind(kind: AgentLogKind) -> Option<AgentLogKind> {
         | SkillInstallationChanged { .. }
         | WorkStepCompleted { .. }
         | WorkStepFailed { .. }
+        | InitialPreparationFailed { .. }
         | TurnMetadataSet { .. }
         | SignInRequired { .. }
         | FirstMessageChanged { .. }

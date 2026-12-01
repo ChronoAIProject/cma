@@ -250,6 +250,7 @@ impl AgentLogCheckpoint {
             | AgentLogKind::AgentMessageDelta { .. }
             | AgentLogKind::WorkStepCompleted { .. }
             | AgentLogKind::WorkStepFailed { .. }
+            | AgentLogKind::InitialPreparationFailed { .. }
             | AgentLogKind::ToolCallStarted { .. }
             | AgentLogKind::ToolCallUpdated { .. }
             | AgentLogKind::ToolOutputReported { .. }
