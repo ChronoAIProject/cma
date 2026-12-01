@@ -146,6 +146,13 @@ async fn capacity_settlement_unknown_commit_keeps_complete_receipt_reconciliatio
     let mut f = seeded(AgentWorkStep::CloseProcess).await;
     warm(&mut f).await;
     let mutation = proposal(&f, THIRD, FOURTH).await;
+    let sequence = f.agent.conversation.last_seq;
+    let retained_tail = f
+        .store
+        .agent_log_entry(&f.agent.id, sequence)
+        .await
+        .unwrap()
+        .unwrap();
     let admin = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap())
         .await
         .unwrap();
@@ -165,6 +172,13 @@ async fn capacity_settlement_unknown_commit_keeps_complete_receipt_reconciliatio
     assert_eq!(
         f.store.get_agent(&f.agent.id).await.unwrap(),
         Some(mutation.agent)
+    );
+    assert_eq!(
+        f.store
+            .agent_log_entry(&f.agent.id, sequence)
+            .await
+            .unwrap(),
+        Some(retained_tail)
     );
     assert_eq!(
         f.store
