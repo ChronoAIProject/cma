@@ -16,6 +16,10 @@ pub(crate) use assessment::{assess, assess_manifest, assess_population};
 pub(crate) use catalog::cases;
 pub(crate) use predicates::Rejection;
 pub(crate) use replay::assess_replays;
+#[cfg(test)]
+pub(crate) use tests::authority_cases::agent_gateway::{
+    agent_authority_fixture, AuthorityMutation,
+};
 
 /// Import a single independently observed case under its frozen manifest identity.
 pub(crate) async fn run(case: &PlanCase, context: &CaseContext<'_>) -> Result<OperationResult> {
