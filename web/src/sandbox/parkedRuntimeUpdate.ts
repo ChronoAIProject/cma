@@ -20,15 +20,19 @@ export function sandboxCurrentOperationResult(lifecycle: SandboxRuntimeObservati
 /** Presentation evidence from one authorized observation; never an action permission. */
 export function sandboxHasParkedRuntimeUpdate(sandbox: SandboxRuntimeObservation): boolean {
   const { status, lifecycle, runtimeUpdate } = sandbox;
-  const operation = lifecycle?.operation;
-  const result = sandboxCurrentOperationResult(lifecycle);
+  const result = lifecycle?.result;
+  // The server ties the settled result to the retained image-update lease.
   return (
-    ((status === 'rotating' && operation?.opKind === 'update_sandbox_image') ||
-      (status === 'reviving' && operation?.opKind === 'revive_sandbox')) &&
+    (status === 'active' || status === 'paused') &&
+    lifecycle?.operation === undefined &&
     result?.code === 'runtime_update_parked' &&
     result.state === 'failed' &&
     !result.continuing &&
+    Boolean(result.operationId) &&
     (runtimeUpdate === undefined ||
-      (runtimeUpdate.state === 'failed' && runtimeUpdate.completedAt === undefined))
+      (runtimeUpdate.state === 'failed' &&
+        runtimeUpdate.completedAt === undefined &&
+        result.startedAt !== undefined &&
+        runtimeUpdate.startedAt === result.startedAt))
   );
 }

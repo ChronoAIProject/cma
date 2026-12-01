@@ -12,7 +12,9 @@ import {
 
 const eligibility = object({
   allowed: boolean,
-  reason: optional(enumeration('not_active', 'not_paused', 'work_in_progress')),
+  reason: optional(
+    enumeration('not_active', 'not_paused', 'checkpoint_in_progress', 'work_in_progress'),
+  ),
 });
 export type SandboxLifecycleEligibility = Output<typeof eligibility>;
 const operation = object({

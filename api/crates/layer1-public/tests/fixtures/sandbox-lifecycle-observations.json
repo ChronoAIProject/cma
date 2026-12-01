@@ -1,0 +1,78 @@
+[
+  {
+    "status": "provisioning",
+    "operation": {
+      "op_id": "claim-prepared",
+      "op_kind": "claim_prepared_sandbox",
+      "phase": "executing"
+    }
+  },
+  {
+    "status": "provisioning",
+    "operation": {
+      "op_id": "cold-create",
+      "op_kind": "provision_sandbox",
+      "phase": "executing"
+    }
+  },
+  {
+    "status": "pausing",
+    "operation": {
+      "op_id": "pause",
+      "op_kind": "pause_sandbox",
+      "phase": "executing"
+    }
+  },
+  {
+    "status": "reviving",
+    "operation": {
+      "op_id": "revive",
+      "op_kind": "revive_sandbox",
+      "phase": "fencing_rollback"
+    }
+  },
+  {
+    "status": "rotating",
+    "operation": {
+      "op_id": "new-update",
+      "op_kind": "update_sandbox_image",
+      "phase": "fencing_rollback"
+    }
+  },
+  {
+    "status": "retiring",
+    "operation": {
+      "op_id": "retirement",
+      "op_kind": "retire_sandbox",
+      "phase": "executing"
+    }
+  },
+  {
+    "status": "active",
+    "pause": { "allowed": false, "reason": "checkpoint_in_progress" }
+  },
+  {
+    "status": "active",
+    "result": {
+      "state": "failed",
+      "code": "runtime_update_parked",
+      "operation_id": "sbx_active-runtime-update",
+      "started_at": "2026-09-05T00:00:00Z",
+      "result_due_at": "2026-09-05T00:01:30Z",
+      "continuing": false,
+      "actions": ["observe", "retire"]
+    }
+  },
+  {
+    "status": "paused",
+    "result": {
+      "state": "failed",
+      "code": "runtime_update_parked",
+      "operation_id": "sbx_paused-runtime-update",
+      "started_at": "2026-09-05T00:00:00Z",
+      "result_due_at": "2026-09-05T00:01:30Z",
+      "continuing": false,
+      "actions": ["observe", "retire"]
+    }
+  }
+]
