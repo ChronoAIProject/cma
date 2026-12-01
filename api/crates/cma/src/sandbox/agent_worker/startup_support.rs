@@ -185,22 +185,14 @@ impl super::AgentWorker {
             {
                 return Err(SandboxStoreError::Conflict.into());
             }
-            let attachment = registry
-                .attach(
-                    target.agent_id.clone(),
-                    target.conversation_id.clone(),
-                    target.runtime_generation,
-                    current.attachment.authority_fence,
-                    current.agent.capabilities,
+            registry
+                .attach_verified_runtime(
+                    &current,
                     channel.input,
                     receive,
                     self.dependencies.updates.clone(),
                 )
                 .map_err(|_| SandboxStoreError::Conflict)?;
-            if registry.publish_and_activate(&attachment).is_err() {
-                registry.rollback(&attachment);
-                return Err(SandboxStoreError::Conflict.into());
-            }
         }
         if !authority.is_current() || !records_attachment(registry, target, &authority.token, fence)
         {
