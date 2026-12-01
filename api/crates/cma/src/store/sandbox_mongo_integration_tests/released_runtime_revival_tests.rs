@@ -260,7 +260,7 @@ impl MongoSandboxStore {
         use crate::store::sandbox_maintenance::mongo_integration_tests::ready_agent;
         use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
         use layer2_core::sandbox::store::AgentStore;
-        use layer2_core::sandbox::{AgentStatus, AgentWorkState, AgentWorkStep};
+        use layer2_core::sandbox::{AgentStatus, AgentWorkState};
         use mongodb::bson::{self, doc};
 
         let mut starting = ready_agent(sandbox, "agt_fixture_retained_starting");
@@ -269,7 +269,7 @@ impl MongoSandboxStore {
         starting.conversation.runtime_generation = None;
         starting.conversation.last_seq = 0;
         starting.ready_at = None;
-        starting.work = AgentWorkState::new(AgentWorkStep::AddWorktree, at.to_owned());
+        starting.work = AgentWorkState::settled(at.to_owned());
         self.create_agent(starting.clone()).await.unwrap();
         let startup = ActiveOpLease::successor(
             None,
@@ -842,7 +842,7 @@ fn release(revision: u64, digest: char) -> ReleasedRuntime {
 
 pub(super) fn retained_sandbox(id: &str) -> layer2_core::sandbox::Sandbox {
     use crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox;
-    use layer2_core::sandbox::{SandboxHome, SandboxNativePool, SandboxWorkState, SandboxWorkStep};
+    use layer2_core::sandbox::{SandboxHome, SandboxNativePool, SandboxWorkState};
     use layer3_adapter::agent_sandbox::{
         NativePoolBinding, NativePoolClaim, NativePoolClaimRequest, NativePoolHomeOrigin,
         NativePoolPodPolicy, NativePoolSpec,
@@ -863,7 +863,7 @@ pub(super) fn retained_sandbox(id: &str) -> layer2_core::sandbox::Sandbox {
     binding.runtime_id = "agent-sandbox:member:controller-fixture".into();
     binding.runtime_version.clone_from(&image);
     binding.boot_id = Some("a".repeat(32));
-    sandbox.work = SandboxWorkState::new(SandboxWorkStep::None, sandbox.updated_at.clone());
+    sandbox.work = SandboxWorkState::settled(sandbox.updated_at.clone());
     let policy = HomeVolumePolicy {
         mode: HomeVolumeMode::NativeVctFullHomeV2,
         storage_class: "fixture-storage".into(),

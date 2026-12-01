@@ -17,7 +17,7 @@ async fn queued_pause_and_retirement_deadlines_survive_application_and_store_res
             let mut paused = f.parent.clone();
             paused.status = SandboxStatus::Paused;
             paused.runtime = None;
-            paused.work.step = layer2_core::sandbox::SandboxWorkStep::None;
+            paused.hydrate_operation_lease(None);
             paused.lifecycle.checkpoints.latest = Some(crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::checkpoint_for_agents(&[], 1));
             paused.revision += 1;
             f.store
@@ -55,8 +55,9 @@ async fn queued_pause_and_retirement_deadlines_survive_application_and_store_res
             .append_sandbox_event(
                 &f.parent.id,
                 layer2_core::rfc3339_at(now - Duration::from_secs(50)),
-                layer2_core::sandbox::SandboxEventKind::WorkStepCompleted {
-                    step: layer2_core::sandbox::SandboxWorkStep::RunLifecycleOperation,
+                layer2_core::sandbox::SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Reviving,
+                    to: SandboxStatus::Active,
                 },
             )
             .await
