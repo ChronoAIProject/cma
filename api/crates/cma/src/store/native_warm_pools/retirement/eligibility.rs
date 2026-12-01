@@ -25,12 +25,9 @@ pub(super) fn owned_home(
     // An incomplete initial allocation can have selected this pool without yet
     // recording its Claim. Until its home records the selected pool, its durable
     // Sandbox blocks every retirement. Once recorded, it blocks only that pool
-    // (below): a single stuck installation must not keep every obsolete pool's
+    // (below): a single stuck provisioning operation must not keep every obsolete pool's
     // spare capacity running.
-    if matches!(
-        sandbox.status,
-        SandboxStatus::Provisioning | SandboxStatus::Installing
-    ) && home.is_none_or(|h| h.native_pool.is_none())
+    if sandbox.status == SandboxStatus::Provisioning && home.is_none_or(|h| h.native_pool.is_none())
     {
         return Ok(Owned::Blocked);
     }
@@ -116,7 +113,7 @@ pub(super) fn owned_home(
         sandbox.status,
         SandboxStatus::Active | SandboxStatus::Paused
     ) || sandbox.failure.is_some()
-        || sandbox.lifecycle.operation.is_some()
+        || sandbox.in_flight_operation().is_some()
         || sandbox
             .runtime_update_request()
             .is_some_and(|r| r.completed_at.is_none())
@@ -151,9 +148,19 @@ fn is_settled_status(status: SandboxStatus) -> bool {
     matches!(status, SandboxStatus::Active | SandboxStatus::Paused) || is_terminal_status(status)
 }
 
+pub(super) fn runtime_transition_pending(status: SandboxStatus) -> bool {
+    matches!(
+        status,
+        SandboxStatus::Provisioning
+            | SandboxStatus::Pausing
+            | SandboxStatus::Reviving
+            | SandboxStatus::Rotating
+    )
+}
+
 fn is_settled_non_native(sandbox: &Sandbox, target: &PoolTarget) -> bool {
     if !is_settled_status(sandbox.status)
-        || sandbox.lifecycle.operation.is_some()
+        || sandbox.in_flight_operation().is_some()
         || !sandbox.lifecycle.superseded_homes.is_empty()
         || sandbox.lifecycle.home_restore.is_some()
         || runtime_update_blocks_target(sandbox, &target.plan.spec.image.uri)
@@ -182,7 +189,7 @@ fn cleaned_or_unclaimed_terminal_native(
     sandbox: &Sandbox,
     target: &PoolTarget,
 ) -> Result<bool, WarmPoolError> {
-    if sandbox.lifecycle.operation.is_some()
+    if sandbox.in_flight_operation().is_some()
         || !sandbox.lifecycle.superseded_homes.is_empty()
         || sandbox.lifecycle.home_restore.is_some()
     {
@@ -250,7 +257,7 @@ fn is_cleaned_terminal_sandbox(sandbox: &Sandbox) -> bool {
         SandboxStatus::Retiring | SandboxStatus::Retired
     ) && sandbox.runtime.is_none()
         && sandbox.lifecycle.suspended_runtime.is_none()
-        && sandbox.lifecycle.operation.is_none()
+        && sandbox.in_flight_operation().is_none()
         && sandbox.lifecycle.superseded_homes.is_empty()
         && sandbox.lifecycle.home_restore.is_none()
         && sandbox
@@ -268,16 +275,11 @@ fn is_parked_failed_runtime_update(
     if request.completed_at.is_some()
         || request.failure.is_none()
         || sandbox.lifecycle.home_restore.is_some()
-        || sandbox.work.step != layer2_core::sandbox::SandboxWorkStep::None
-        || sandbox.work.lease.is_some()
-        || matches!(
-            sandbox.status,
-            SandboxStatus::Provisioning | SandboxStatus::Installing
-        )
+        || runtime_transition_pending(sandbox.status)
     {
         return false;
     }
-    if sandbox.lifecycle.operation.is_none()
+    if sandbox.in_flight_operation().is_none()
         && sandbox.lifecycle.superseded_homes.is_empty()
         && is_settled_status(sandbox.status)
         && is_non_native_home(sandbox)
@@ -288,7 +290,7 @@ fn is_parked_failed_runtime_update(
         !home.released
             && home.native_pool.as_deref().is_some_and(|native| {
                 (native.cleaned
-                    && sandbox.lifecycle.operation.is_none()
+                    && sandbox.in_flight_operation().is_none()
                     && is_terminal_status(sandbox.status))
                     || (home.receipt.is_some()
                         && !native.cleaned
@@ -439,7 +441,7 @@ fn settled_attachment(
     if !matches!(
         sandbox.status,
         SandboxStatus::Active | SandboxStatus::Paused | SandboxStatus::Failed
-    ) || sandbox.lifecycle.operation.is_some()
+    ) || sandbox.in_flight_operation().is_some()
         || sandbox
             .runtime_update_request()
             .is_some_and(|request| request.completed_at.is_none())
