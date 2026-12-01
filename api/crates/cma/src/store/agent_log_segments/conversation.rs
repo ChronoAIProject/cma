@@ -19,7 +19,7 @@ use layer2_core::sandbox::{
         AgentConversationCapacitySettlement, AgentConversationMutation, AgentMessageCheckpoint,
         SandboxStoreError,
     },
-    Agent, AgentLogEntry,
+    Agent, AgentLogEntry, AgentStatus,
 };
 use mongodb::bson::doc;
 
@@ -31,6 +31,151 @@ pub(in crate::store) enum PublicationSource {
     Checkpoint,
     StaleTurn,
     TurnPolicy,
+}
+
+pub(in crate::store) async fn fence_checkpoint_writer(
+    store: &MongoSandboxStore,
+    id: &layer2_core::AgentId,
+    owner: Option<&layer2_core::agent_ownership::OwnershipToken>,
+    scope: &mut TransactionScope<'_>,
+) -> Result<(), crate::store::agent_ownership::FenceError> {
+    let Some(ownership) = &store.agent_ownership else {
+        return Ok(());
+    };
+    let owner = owner.filter(|owner| &owner.agent_id == id).ok_or(
+        crate::store::agent_ownership::FenceError::Domain(SandboxStoreError::Conflict),
+    )?;
+    ownership
+        .fence_transaction_typed(owner, scope.session())
+        .await
+}
+
+pub(in crate::store) async fn fence_checkpoint_replay(
+    store: &MongoSandboxStore,
+    authority: domain::publication::ReplayAuthority<'_>,
+    next: &AgentMessageCheckpoint,
+    scope: &mut TransactionScope<'_>,
+) -> Result<(), ApplyError> {
+    let row = scope
+        .find_one(&store.agents, doc! {"_id": authority.expected.id.as_str()})
+        .await
+        .map_err(ApplyError::Driver)?
+        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
+    let saved = domain::checkpoint::read(&row).map_err(ApplyError::Domain)?;
+    let Some(saved) = saved.filter(|receipt| receipt.update_id == next.update_id) else {
+        return Ok(());
+    };
+    let actual = read_agent(&row).map_err(ApplyError::Domain)?;
+    domain::publication::require_checkpoint_replay(authority, &actual, &row, &saved, next)
+        .map_err(ApplyError::Domain)?;
+    // Write the observed Agent row so preemption and replay cannot both win.
+    domain::checkpoint::write_metadata(
+        store,
+        &actual,
+        &row,
+        doc! {"$inc": {"agent_message_replay_fence": 1_i64}},
+        scope.session(),
+    )
+    .await
+}
+
+pub(in crate::store) struct RetirementPublication<'a> {
+    pub current: &'a Agent,
+    pub next: &'a Agent,
+    pub logs: &'a [AgentLogEntry],
+    pub lease: mongodb::bson::Document,
+}
+
+/// Preempt a segmented child and append its terminal batch inside the
+/// caller's retirement transaction. The returned fence and cursor authorize
+/// downstream settlement in that same scope.
+#[allow(dead_code, reason = "Published before the B5 retirement caller")]
+pub(in crate::store) async fn publish_retirement(
+    store: &MongoSandboxStore,
+    scope: &mut TransactionScope<'_>,
+    retirement: RetirementPublication<'_>,
+) -> Result<(u64, u64), crate::store::agent_log_integrity::TransactionLogError> {
+    use crate::store::agent_log_integrity::TransactionLogError;
+    use cma_am_mongo_primitives::guarded::{
+        preempt_with_fence, GuardedWriteError, PreemptionOutcome,
+    };
+    use layer2_core::{sandbox::AgentLogKind, DeterministicKeyTree};
+
+    let RetirementPublication {
+        current,
+        next,
+        logs,
+        lease,
+    } = retirement;
+    let terminal = logs
+        .last()
+        .filter(|entry| {
+            entry.agent_id == current.id
+                && entry.seq == next.conversation.last_seq
+                && matches!(entry.kind, AgentLogKind::Deleted)
+        })
+        .ok_or(SandboxStoreError::Conflict)?;
+    if next.status != AgentStatus::Deleted || next.conversation.active_turn.is_some() {
+        return Err(SandboxStoreError::Conflict.into());
+    }
+    let op_id = lease
+        .get_str("op_id")
+        .ok()
+        .filter(|id| !id.is_empty())
+        .ok_or(SandboxStoreError::Conflict)?
+        .to_owned();
+    let captured = capture::capture_transaction(store, current, scope).await?;
+    if captured.format() != super::capture::CapturedFormat::Segmented {
+        return Err(SandboxStoreError::Conflict.into());
+    }
+    let outcome = preempt_with_fence(
+        &store.agents,
+        scope.session(),
+        current.id.as_str(),
+        lease,
+        doc! {},
+    )
+    .await
+    .map_err(|error| match error {
+        GuardedWriteError::Mongo(error) => TransactionLogError::Driver(error),
+        GuardedWriteError::Invalid(detail) => SandboxStoreError::Corrupt(detail).into(),
+    })?;
+    let PreemptionOutcome::Applied { fence } = outcome else {
+        return Err(SandboxStoreError::Conflict.into());
+    };
+    let operation = publication::PublicationIdentity {
+        key: DeterministicKeyTree::new(current.id.as_str(), &op_id, fence)
+            .supervisor_operation_key("agent_retirement_log")
+            .as_str()
+            .to_owned(),
+        fingerprint: publication::request_digest(&(
+            op_id,
+            current.revision,
+            current.conversation.last_seq,
+            logs,
+        ))?,
+        appended_at: terminal.appended_at.clone(),
+    };
+    let fence_value = i64::try_from(fence).map_err(|_| SandboxStoreError::Conflict)?;
+    writer_commit::publish_captured(
+        store,
+        scope,
+        &captured,
+        PublicationInput {
+            operation: &operation,
+            current,
+            next,
+            logs,
+            capacity: AppendCapacity::Delete,
+            result_digest: publication::result_digest(&(next, logs))?,
+        },
+        AggregateUpdate {
+            filter: doc! {"op_lease.op_fence":fence_value},
+            fields: agent_replacement_fields(next)?,
+        },
+    )
+    .await?;
+    Ok((fence, terminal.seq))
 }
 
 pub(in crate::store) async fn apply(
@@ -53,8 +198,7 @@ pub(in crate::store) async fn apply(
         .map_err(ApplyError::Driver)?
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
     let current = read_agent(&row).map_err(ApplyError::Domain)?;
-    if !matches!(source, PublicationSource::Checkpoint)
-        && current.work.step.fences_conversation_output()
+    if !matches!(source, PublicationSource::Checkpoint) && current.status == AgentStatus::Restarting
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
