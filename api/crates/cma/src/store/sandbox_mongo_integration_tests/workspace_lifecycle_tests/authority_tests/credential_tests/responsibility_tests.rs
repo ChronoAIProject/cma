@@ -247,3 +247,113 @@ async fn retained_loser_debt_survives_revoke_and_delete_failures_across_restart(
     assert_eq!(f.peer.count(), 3);
     f.cleanup().await;
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn retirement_census_cannot_authorize_cleanup_after_claim_takeover() {
+    use crate::sandbox::native_retire::{
+        RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
+    };
+    use crate::store::outbox_debts::{AttemptResult, ClaimOutcome, WriteDisposition};
+    use cma_service_migrations::lifecycle_v2::OUTBOX_DEBTS;
+    use layer2_core::CompensationDebtKind;
+
+    let mut f = Fixture::new("retirement_stale_gate").await;
+    let issuing = f.issue(1);
+    f.prepare().await.respond(503, "");
+    assert!(matches!(
+        issuing.await.unwrap(),
+        Ok(Err(CredentialError::Uncertain))
+    ));
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let request = RetireRequest {
+        sandbox_id: &f.claim.id,
+        owner: &f.claim.owner,
+        op_id: "fixture-retirement-claim-takeover",
+        member: "fixture-sealer",
+        now_ms,
+    };
+    let RetirementOutcome::Sealed(receipt) = f
+        .store
+        .seal_retirement_with_wake(&request, |_, _| {})
+        .await
+        .unwrap()
+    else {
+        panic!("the unresolved mint must be sealed as a debt");
+    };
+    let sealed = f.store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
+    let shard = layer2_core::sandbox_shard_id(f.claim.id.as_str());
+    let outbox = f.store.outbox_debts();
+    let due = outbox.due_in(&[shard], now_ms, 10).await.unwrap();
+    let [candidate] = due.as_slice() else {
+        panic!("retirement must account for the original mint");
+    };
+    assert_eq!(candidate.kind, CompensationDebtKind::CredentialRevoke);
+    let ClaimOutcome::Claimed(predecessor) = outbox
+        .claim_in(candidate, "fixture-predecessor", now_ms, now_ms + 60_000)
+        .await
+        .unwrap()
+    else {
+        panic!("first replica must claim the debt");
+    };
+    let rows = f
+        .client
+        .database(&f.name)
+        .collection::<Document>(OUTBOX_DEBTS);
+    assert_eq!(
+        rows.update_one(
+            doc! {"_id": &candidate.debt_key, "claim.member": &predecessor.member},
+            doc! {"$set": {"claim.expires_at_ms": now_ms - 1}},
+        )
+        .await
+        .unwrap()
+        .modified_count,
+        1
+    );
+    let independent = peer(&f.name).await;
+    let replacement = independent.outbox_debts();
+    let candidates = replacement.due_in(&[shard], now_ms, 10).await.unwrap();
+    let [candidate] = candidates.as_slice() else {
+        panic!("the expired claim must expose the same debt");
+    };
+    let ClaimOutcome::Claimed(successor) = replacement
+        .claim_in(candidate, "fixture-successor", now_ms, now_ms + 60_000)
+        .await
+        .unwrap()
+    else {
+        panic!("replacement replica must take over the expired claim");
+    };
+    assert_eq!(successor.debt_key, predecessor.debt_key);
+    assert_eq!(successor.revision, predecessor.revision + 1);
+    assert_eq!(
+        outbox
+            .finish_claim(
+                &predecessor,
+                AttemptResult::Settled {
+                    evidence_id: "fixture-stale-mint-receipt".into(),
+                },
+                now_ms
+            )
+            .await
+            .unwrap(),
+        WriteDisposition::Superseded
+    );
+    let target = RetireTarget {
+        sandbox_id: &f.claim.id,
+        owner: &f.claim.owner,
+        op_id: &receipt.op_id,
+        write_fence: receipt.op_fence,
+    };
+    assert_eq!(
+        independent
+            .publish_retirement(&target, now_ms, Duration::ZERO)
+            .await
+            .unwrap(),
+        RetirementPublication::Pending
+    );
+    assert_eq!(
+        independent.get_sandbox(&f.claim.id).await.unwrap(),
+        Some(sealed)
+    );
+    f.cleanup().await;
+}

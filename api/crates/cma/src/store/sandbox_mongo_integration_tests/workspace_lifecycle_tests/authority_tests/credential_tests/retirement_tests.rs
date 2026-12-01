@@ -317,38 +317,6 @@ async fn retirement_settles_independent_queued_debt_before_teardown() {
 }
 
 #[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn retirement_census_cannot_authorize_cleanup_after_claim_takeover() {
-    let f = Fixture::new("retirement_stale_gate").await;
-    let (worker, scans) = retirement_fixture::begin(&f).await;
-    start_teardown(&f).await;
-    scans.hold_at.store(2, Ordering::SeqCst);
-    let id = f.claim.id.clone();
-    let running = tokio::spawn(async move { worker.run_one(&id, SystemTime::now()).await });
-    scans.entered.notified().await;
-    let independent = peer(&f.name).await;
-    Kind::Sandbox
-        .set(
-            &independent,
-            doc! {"work_lease_expires_at":at(-1),"record.work.lease.expires_at":at(-1)},
-        )
-        .await;
-    let successor = independent
-        .claim_sandbox_work(&f.claim.id, "successor", at(0), at(15))
-        .await
-        .unwrap()
-        .unwrap();
-    scans.resume.notify_one();
-    assert!(running.await.unwrap().is_err());
-    assert_eq!(
-        independent.get_sandbox(&f.claim.id).await.unwrap().unwrap(),
-        successor
-    );
-    assert_eq!(successor.work.step, SandboxWorkStep::TeardownRuntime);
-    f.cleanup().await;
-}
-
-#[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a replica set"]
 async fn retirement_unknown_settlement_commit_holds_cleanup_until_successor_rechecks() {
     let f = Fixture::new("retirement_unknown_gate").await;
@@ -418,19 +386,37 @@ async fn retirement_unknown_settlement_commit_holds_cleanup_until_successor_rech
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn retirement_missing_intent_behind_issuance_marker_cannot_clear_obligation() {
     let f = Fixture::new("retirement_missing_intent").await;
-    let (worker, _) = retirement_fixture::begin(&f).await;
-    Kind::Sandbox
-        .set(&f.store, doc! {"credential_issuance_fence":1_i64})
-        .await;
-    for _ in 0..2 {
-        assert!(worker
-            .run_one(&f.claim.id, SystemTime::now())
-            .await
-            .unwrap());
-    }
-    let row = f.store.get_sandbox(&f.claim.id).await.unwrap().unwrap();
-    assert_eq!(row.status, SandboxStatus::Retiring);
-    assert_eq!(row.work.step, SandboxWorkStep::RevokeRetirementCredentials);
-    assert!(row.purge_after.is_none());
+    set_issuance_marker(&f, Some(1)).await;
+    let peer = peer(&f.name).await;
+    let filter = doc! {"_id": f.claim.id.as_str()};
+    let original = peer.sandboxes.find_one(filter.clone()).await.unwrap();
+    let events = peer.sandbox_events(&f.claim.id, 0, 10).await.unwrap();
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let request = RetireRequest {
+        sandbox_id: &f.claim.id,
+        owner: &f.claim.owner,
+        op_id: "fixture-retire-missing-mint-intent",
+        member: "fixture-sealer",
+        now_ms,
+    };
+    assert!(matches!(
+        peer.seal_retirement_with_wake(&request, |_, _| {
+            panic!("an unverified issuance marker cannot wake retirement");
+        })
+        .await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    assert_eq!(peer.sandboxes.find_one(filter).await.unwrap(), original);
+    assert_eq!(
+        peer.sandbox_events(&f.claim.id, 0, 10).await.unwrap(),
+        events
+    );
+    let shard = layer2_core::sandbox_shard_id(f.claim.id.as_str());
+    assert!(peer
+        .outbox_debts()
+        .due_in(&[shard], now_ms, 10)
+        .await
+        .unwrap()
+        .is_empty());
     f.cleanup().await;
 }
