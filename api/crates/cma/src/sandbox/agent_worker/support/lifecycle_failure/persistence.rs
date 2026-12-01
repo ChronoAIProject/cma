@@ -142,7 +142,7 @@ impl ScopedTimeout<'_> {
         }
     }
 
-    async fn reconcile_update(
+    pub(super) async fn reconcile_update(
         &self,
         context: &OperationContext,
         witness: Document,
@@ -165,12 +165,13 @@ impl ScopedTimeout<'_> {
             let observed = self
                 .writes
                 .agents
-                .find_one(doc! {"$and": [self.identity_filter()?, witness]})
-                .projection(doc! {"_id": 1})
+                .find_one(doc! {"$and": [self.identity_filter()?, &witness]})
+                .projection(doc! {"startup_open_payload": 1, "startup_open_provenance": 1})
                 .session(&mut session)
                 .await
                 .map_err(write_unavailable)?;
             observed
+                .filter(|row| open_fields_match(row, &witness))
                 .map(|_| Confirmed::Replayed(()))
                 .ok_or_else(unconfirmed_startup_write)
         }

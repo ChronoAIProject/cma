@@ -147,3 +147,187 @@ pub(super) async fn admit_rollback_agent(
     assert_eq!(reused.creation().agent.id, admitted.id);
     reused.creation().agent.clone()
 }
+
+pub(super) async fn exercise_startup_write_readback() {
+    use super::first_message_contention_tests::scoped_startup::Fixture;
+    use crate::sandbox::agent_worker::support::lifecycle_failure::AgentStartupWrites;
+    use crate::sandbox::worker::fenced_timeout::{
+        Confirmed, OperationContext, OperationResource, QuiescenceTarget,
+    };
+    use crate::store::agent_log_segments::startup_failure::MongoAgentStartupCustody;
+    use crate::store::agent_ownership::MongoAgentOwnership;
+    use crate::store::transaction_terminal::GuardedTerminal as _;
+    use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION};
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use mongodb::bson::{doc, Document};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI")
+        .expect("disposable failpoint-enabled replica set");
+    let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+    let fixture = Fixture::new(client.clone()).await;
+    let agent = fixture.admit("startup-write-readback", None).await;
+    let authority = fixture.authority(&agent).await;
+    let store = fixture.harness.store.clone();
+    let custody = Arc::new(MongoAgentStartupCustody::new(store.clone()));
+    let agents = fixture.database.collection::<Document>("agents");
+    let ownership = Arc::new(
+        MongoAgentOwnership::open(&client, fixture.database.name())
+            .await
+            .unwrap(),
+    );
+    let writer =
+        AgentStartupWrites::new(client.clone(), agents.clone(), custody.clone(), ownership);
+    let shard = layer2_core::sandbox_shard_id(agent.sandbox_id.as_str());
+    let placement = WorkScope {
+        member_instance_id: "fixture-member",
+        protocol: PROTOCOL_VERSION,
+        buckets: &[shard],
+        placement_revision: 1,
+    };
+    let candidate = ScopedCandidate {
+        id: agent.id.clone(),
+        sandbox_id: agent.sandbox_id.clone(),
+        shard_id: shard,
+        placement_revision: 1,
+    };
+    let app = format!("c3-startup-readback-{}", uuid::Uuid::new_v4().simple());
+    let mut options = mongodb::options::ClientOptions::parse(&uri).await.unwrap();
+    options.app_name = Some(app.clone());
+    let fault_client = mongodb::Client::with_options(options).unwrap();
+    let fault_rows = fault_client
+        .database(fixture.database.name())
+        .collection::<Document>("agents");
+    let admin = client.database("admin");
+    authority
+        .run(async {
+            let claim = store
+                .claim_in(&placement, &candidate, SystemTime::now(), None)
+                .await
+                .map_err(|error| error.store_error)
+                .unwrap()
+                .unwrap();
+            let state = fixture
+                .harness
+                .adapter
+                .runtime_status(&fixture.harness.runtime)
+                .await
+                .unwrap();
+            let context = OperationContext {
+                sandbox_id: agent.sandbox_id.clone(),
+                resource: OperationResource::Agent(agent.id.to_string()),
+                lease: claim.lease.clone(),
+                owner_epoch: claim.receiver_epoch.unwrap(),
+                runtime_generation: state.generation,
+                attempt: 0,
+                quiescence_target: QuiescenceTarget::AgentSlot {
+                    runtime_id: fixture.harness.runtime.0.clone(),
+                    boot_id: state.boot_id,
+                    slot: agent.id.to_string(),
+                    authority_fence: claim.lease.op_fence,
+                },
+            };
+            let current = || authority.is_current();
+            let row_filter = doc! {"_id": agent.id.as_str()};
+            let expected = doc! {
+                "startup_open_payload": {"rt_op_id": "fixture-open"},
+                "startup_open_provenance": {"originating_fence": 1_i64},
+            };
+            for wrapped_field in [
+                None,
+                Some("startup_open_payload"),
+                Some("startup_open_provenance"),
+            ] {
+                let mut contents = expected.clone();
+                if let Some(field) = wrapped_field {
+                    contents.insert(field, vec![expected[field].clone()]);
+                }
+                admin
+                    .run_command(doc! {
+                        "configureFailPoint": "failCommand", "mode": "alwaysOn",
+                        "data": {"failCommands": ["commitTransaction"], "appName": &app,
+                            "writeConcernError": {"code": 50_i32, "codeName": "MaxTimeMSExpired",
+                                "errmsg": "injected Open acknowledgement loss"}},
+                    })
+                    .await
+                    .unwrap();
+                let mut session = fault_client.start_session().await.unwrap();
+                crate::store::start_transaction(&mut session).await.unwrap();
+                let update = fault_rows
+                    .update_one(row_filter.clone(), doc! {"$set": contents})
+                    .session(&mut session)
+                    .await
+                    .unwrap();
+                assert_eq!(update.matched_count, 1);
+                let unknown = session.commit_guarded().await;
+                admin
+                    .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+                    .await
+                    .unwrap();
+                assert!(unknown.is_err(), "the acknowledgement must be lost");
+                let observed = writer
+                    .reconcile_open_for_test(&claim, &context, &current, expected.clone())
+                    .await;
+                if wrapped_field.is_some() {
+                    assert_eq!(
+                        observed,
+                        Err(SandboxStoreError::Unavailable(
+                            "Agent startup write outcome is unconfirmed".into()
+                        ))
+                    );
+                } else {
+                    assert_eq!(observed, Ok(Confirmed::Replayed(())));
+                }
+            }
+            agents
+                .update_one(
+                    row_filter.clone(),
+                    doc! {
+                        "$unset": {"startup_open_payload": "", "startup_open_provenance": ""},
+                    },
+                )
+                .await
+                .unwrap();
+            let due = mongodb::bson::DateTime::now().timestamp_millis() + 1_000;
+            assert_eq!(
+                custody
+                    .schedule_startup_hold(&claim, &context, due, &current)
+                    .await
+                    .unwrap(),
+                Confirmed::Applied(())
+            );
+            let row = agents.find_one(row_filter.clone()).await.unwrap().unwrap();
+            let hold = doc! {"_id": agent.id.as_str(), "revision": &row["revision"],
+            "status": "starting", "startup_runtime_hold": &row["startup_runtime_hold"]};
+            assert_eq!(
+                custody
+                    .reconcile_startup_hold(&claim, &hold, &current)
+                    .await
+                    .unwrap(),
+                Some(Confirmed::Replayed(()))
+            );
+            let checks = AtomicUsize::new(0);
+            let loses_scope = || checks.fetch_add(1, Ordering::SeqCst) == 0;
+            assert_eq!(
+                custody
+                    .reconcile_startup_hold(&claim, &hold, &loses_scope)
+                    .await
+                    .unwrap(),
+                Some(Confirmed::Superseded)
+            );
+            assert_eq!(checks.load(Ordering::SeqCst), 2);
+            agents
+                .update_one(row_filter, doc! {"$inc": {"op_lease.op_fence": 1_i64}})
+                .await
+                .unwrap();
+            assert_eq!(
+                custody
+                    .reconcile_startup_hold(&claim, &hold, &current)
+                    .await
+                    .unwrap(),
+                Some(Confirmed::StaleFence)
+            );
+        })
+        .await
+        .unwrap();
+    fixture.database.drop().await.unwrap();
+}

@@ -72,6 +72,13 @@ mod settings_replay_tests;
 
 mod lifecycle_mongo {
     use super::context_overlap_fixture::StartupPrompt;
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+    async fn startup_write_readback_requires_exact_evidence_and_current_custody() {
+        super::context_overlap_fixture::exercise_startup_write_readback().await;
+    }
+
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn c3_failed_startup_settles_exact_custody_atomically() {

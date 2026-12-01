@@ -202,21 +202,58 @@ impl MongoAgentStartupCustody {
         match commit_transaction(session).await {
             CommitOutcome::Committed => Ok(Confirmed::Applied(())),
             CommitOutcome::Retry(_) => Err(SandboxStoreError::Conflict),
-            CommitOutcome::Unknown(error) => {
-                let exact = store
-                    .agents
-                    .find_one(expected)
-                    .read_concern(mongodb::options::ReadConcern::majority())
-                    .await
-                    .map_err(unavailable)?;
-                if exact.is_some() {
-                    Ok(Confirmed::Replayed(()))
-                } else {
-                    Err(unavailable(error))
-                }
-            }
+            CommitOutcome::Unknown(error) => self
+                .reconcile_startup_hold(claim, &expected, scope_is_current)
+                .await?
+                .ok_or_else(|| unavailable(error)),
             CommitOutcome::Failed(error) => Err(unavailable(error)),
         }
+    }
+}
+
+impl MongoAgentStartupCustody {
+    pub(crate) async fn reconcile_startup_hold(
+        &self,
+        claim: &AgentStartupClaim,
+        expected: &Document,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<Confirmed<()>>, SandboxStoreError> {
+        let store = &self.store;
+        let mut session = store.client.start_session().await.map_err(unavailable)?;
+        let mut scope = TransactionScope::start(&mut session)
+            .await
+            .map_err(unavailable)?;
+        let outcome = async {
+            match scope
+                .check_lifecycle_fence(&store.agents, claim.agent.id.as_str(), claim.lease.op_fence)
+                .await?
+            {
+                FenceCheck::StaleFence => return Ok(Some(Confirmed::StaleFence)),
+                FenceCheck::Superseded => return Ok(Some(Confirmed::Superseded)),
+                FenceCheck::Current => {}
+            }
+            if !scope_is_current() {
+                return Ok(Some(Confirmed::Superseded));
+            }
+            let row = scope.find_one(&store.agents, expected.clone()).await?;
+            Ok::<_, ApplyError>(
+                row.filter(|row| row.get(STARTUP_HOLD) == expected.get(STARTUP_HOLD))
+                    .map(|_| Confirmed::Replayed(())),
+            )
+        }
+        .await;
+        let session = scope.release();
+        if matches!(outcome, Ok(Some(Confirmed::Replayed(())))) {
+            return match commit_transaction(session).await {
+                CommitOutcome::Committed if scope_is_current() => Ok(Some(Confirmed::Replayed(()))),
+                CommitOutcome::Committed => Ok(Some(Confirmed::Superseded)),
+                CommitOutcome::Retry(error)
+                | CommitOutcome::Unknown(error)
+                | CommitOutcome::Failed(error) => Err(unavailable(error)),
+            };
+        }
+        session.abort_guarded().await.map_err(unavailable)?;
+        outcome.map_err(ApplyError::into_store)
     }
 }
 
