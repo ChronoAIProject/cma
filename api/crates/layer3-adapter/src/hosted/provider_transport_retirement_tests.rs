@@ -293,3 +293,67 @@ async fn http_capacity_refusals_release_attachment_history_at_same_origin() {
     let bytes = runtime_task.await.unwrap();
     assert!(request_text(bytes).starts_with("POST /proxy/3001/runtime/agents/agent-1/purge "));
 }
+
+#[tokio::test]
+async fn overlapping_attachment_refusals_keep_only_potentially_sent_orders() {
+    use crate::wire::v4::PurgeAgentSlotPayload;
+
+    let provider = listener().await;
+    let transport = ProviderHostedControlTransport::for_retained_opensandbox(SandboxClient::new(
+        format!("http://{}", provider.local_addr().unwrap()),
+        "fixture",
+    ))
+    .unwrap();
+    let handle = RuntimeHandle::new("runtime-one");
+    let (open, _) = super::super::open::open_fixture();
+    let provenance = open.provenance.unwrap();
+    let slot = open.request.resources.agent_id;
+    let key = (handle.clone(), slot.clone());
+
+    for potentially_sent in [false, true] {
+        let operation_id = format!("{:064x}", u8::from(potentially_sent));
+        let mutation = HostedMutation::PurgeSlot(FencedRequest::new_v4(
+            provenance.originating_fence,
+            PurgeAgentSlotPayload {
+                rt_op_id: operation_id.clone(),
+                slot: slot.clone(),
+                worktree: None,
+            },
+            provenance.clone(),
+        ));
+        let reserve =
+            || transport.attachment_mutation(&handle, &mutation, &provenance, &operation_id);
+        let (refused, overlapping) = tokio::join!(reserve(), reserve());
+        let mut refused = refused.unwrap();
+        let mut overlapping = overlapping.unwrap();
+        transport
+            .forget_unadmitted_attachment(&handle, &mut refused)
+            .await;
+        assert_eq!(
+            transport.state.lock().await.attachment_order[&key]
+                .issued
+                .len(),
+            1
+        );
+
+        if potentially_sent {
+            overlapping.dispatch.record_request_started();
+            drop(overlapping);
+            let mut retry = reserve().await.unwrap();
+            transport
+                .forget_unadmitted_attachment(&handle, &mut retry)
+                .await;
+            assert_eq!(
+                transport.state.lock().await.attachment_order[&key]
+                    .issued
+                    .len(),
+                1
+            );
+        } else {
+            transport
+                .forget_unadmitted_attachment(&handle, &mut overlapping)
+                .await;
+            assert!(transport.state.lock().await.attachment_order.is_empty());
+        }
+    }
+}

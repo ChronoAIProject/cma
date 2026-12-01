@@ -32,10 +32,10 @@ impl ProviderHostedControlTransport {
             }
             _ => None,
         };
-        let attachment = self
+        let mut attachment = self
             .attachment_mutation(handle, mutation, provenance, operation_id)
             .await?;
-        let dispatch = Arc::new(NativeHttpObservation::default());
+        let dispatch = attachment.dispatch.clone();
         let receipt = match self
             .mutation_receipt(handle, mutation, provenance, &dispatch)
             .await
@@ -45,13 +45,9 @@ impl ProviderHostedControlTransport {
                 if !dispatch.request_started()
                     || matches!(error, AdapterError::StaleFence { current_fence } if current_fence > fence)
                 {
-                    self.forget_unadmitted_attachment(
-                        handle,
-                        provenance,
-                        operation_id,
-                        &attachment,
-                    )
-                    .await;
+                    dispatch.clear();
+                    self.forget_unadmitted_attachment(handle, &mut attachment)
+                        .await;
                 }
                 return Err(error);
             }

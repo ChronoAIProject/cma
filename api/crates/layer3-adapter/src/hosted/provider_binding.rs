@@ -247,21 +247,29 @@ impl AttachmentOrder {
             .map(|(key, _)| key)
     }
 
+    pub(super) fn prune_unsent(&mut self) {
+        self.issued.retain(|(origin, _, _), issued| {
+            self.accepted == Some((*origin, issued.sequence))
+                || issued.invalidates_link
+                || issued.active.strong_count() > 0
+                || issued.dispatched.load(std::sync::atomic::Ordering::Acquire)
+        });
+    }
+
     pub(super) fn issue(
         &mut self,
         key: (u64, String, String),
         sequence: u64,
-    ) -> Option<(u64, Arc<()>)> {
+    ) -> Option<(u64, super::discovery::AttachmentReservation)> {
         let origin = key.0;
         if self.accepted.is_some_and(|accepted| origin < accepted.0) {
             // The accepted origin already orders this historical operation.
             return None;
         }
         if let Some(issued) = self.issued.get_mut(&key) {
-            issued.retried = true;
             let active = issued.active.upgrade().unwrap_or_else(|| Arc::new(()));
             issued.active = Arc::downgrade(&active);
-            return Some((issued.sequence, active));
+            return Some((issued.sequence, (active, issued.dispatched.clone())));
         }
         if self.issued.len() == ATTACHMENT_OPERATION_HISTORY {
             let oldest = self
@@ -275,16 +283,17 @@ impl AttachmentOrder {
             self.issued.remove(&oldest);
         }
         let active = Arc::new(());
+        let dispatched = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.issued.insert(
             key,
             IssuedAttachmentOrder {
                 sequence,
-                retried: false,
+                dispatched: dispatched.clone(),
                 active: Arc::downgrade(&active),
                 invalidates_link: false,
             },
         );
-        Some((sequence, active))
+        Some((sequence, (active, dispatched)))
     }
 
     pub(super) fn clear_invalidated_link(&mut self) {

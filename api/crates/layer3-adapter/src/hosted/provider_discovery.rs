@@ -2,10 +2,25 @@ use super::binding::stop_invalidated_links;
 use super::*;
 use crate::hosted::{HostedMutation, HostedMutationReceipt};
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub(super) type AttachmentReservation = (Arc<()>, Arc<AtomicBool>);
+
 pub(super) struct AttachmentMutation {
     epoch: Option<u64>,
     issued: BTreeMap<AgentSlot, (u64, u64)>,
-    _active: Vec<Arc<()>>,
+    active: Vec<AttachmentReservation>,
+    pub(super) dispatch: Arc<NativeHttpObservation>,
+}
+
+impl Drop for AttachmentMutation {
+    fn drop(&mut self) {
+        if self.dispatch.request_started() {
+            for (_, dispatched) in &self.active {
+                dispatched.store(true, Ordering::Release);
+            }
+        }
+    }
 }
 
 impl ProviderHostedControlTransport {
@@ -88,8 +103,11 @@ impl ProviderHostedControlTransport {
         if slots.iter().any(|slot| {
             state
                 .attachment_order
-                .get(&(handle.clone(), (*slot).clone()))
-                .is_some_and(|order| !order.can_issue(&operation_key))
+                .get_mut(&(handle.clone(), (*slot).clone()))
+                .is_some_and(|order| {
+                    order.prune_unsent();
+                    !order.can_issue(&operation_key)
+                })
         }) {
             return Err(AdapterError::Rejected(
                 "attachment mutation history cannot order this operation at its originating fence"
@@ -111,40 +129,27 @@ impl ProviderHostedControlTransport {
         Ok(AttachmentMutation {
             epoch,
             issued,
-            _active: active,
+            active,
+            dispatch: Arc::new(NativeHttpObservation::default()),
         })
     }
 
     pub(super) async fn forget_unadmitted_attachment(
         &self,
         handle: &RuntimeHandle,
-        provenance: &crate::wire::v4::MutationProvenance,
-        operation: &str,
-        stamp: &AttachmentMutation,
+        stamp: &mut AttachmentMutation,
     ) {
         let mut state = self.state.lock().await;
+        stamp.active.clear();
         if state.runtime_epochs.get(handle).copied() != stamp.epoch {
             return;
         }
-        let operation_key = (
-            provenance.originating_fence,
-            provenance.runtime.boot_id.clone(),
-            operation.to_owned(),
-        );
-        for (slot, order) in &stamp.issued {
+        for slot in stamp.issued.keys() {
             if let std::collections::btree_map::Entry::Occupied(mut slot) =
                 state.attachment_order.entry((handle.clone(), slot.clone()))
             {
                 let entry = slot.get_mut();
-                // A concurrent retry may have received a reply or caused the effect.
-                if entry.accepted != Some(*order)
-                    && entry
-                        .issued
-                        .get(&operation_key)
-                        .is_some_and(|issued| !issued.retried && issued.sequence == order.1)
-                {
-                    entry.issued.remove(&operation_key);
-                }
+                entry.prune_unsent();
                 if entry.issued.is_empty()
                     && entry.accepted.is_none()
                     && entry.forgotten_through.is_none()
@@ -164,6 +169,7 @@ impl ProviderHostedControlTransport {
     ) -> crate::Result<()> {
         use crate::wire::v4::AgentReopenOutcome;
 
+        stamp.dispatch.record_request_started();
         let mut state = self.state.lock().await;
         if state.runtime_epochs.get(handle).copied() != stamp.epoch {
             return Ok(());

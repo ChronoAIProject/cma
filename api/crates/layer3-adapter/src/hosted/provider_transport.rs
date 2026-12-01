@@ -105,7 +105,7 @@ struct AttachmentOrder {
 
 struct IssuedAttachmentOrder {
     sequence: u64,
-    retried: bool,
+    dispatched: Arc<std::sync::atomic::AtomicBool>,
     active: std::sync::Weak<()>,
     invalidates_link: bool,
 }
