@@ -80,6 +80,7 @@ pub(super) async fn park_parent(
     // This fixture isolates one outstanding provider obligation: the original home.
     sandbox.credential.current = None;
     sandbox.credential.delivered = false;
+    sandbox.updated_at = stamp;
     sandbox.revision += 1;
     harness.store.save_sandbox(revision, sandbox).await.unwrap();
 }
@@ -159,14 +160,16 @@ pub(super) async fn release_original_home(
     else {
         panic!("the original home obligation must be claimable");
     };
-    let volume = harness
-        .adapter
-        .home_volumes()
-        .expect("fixture home provider");
-    volume
-        .remove(&home.home, home.receipt.as_ref())
+    let parent = harness
+        .store
+        .get_sandbox(&receipt.sandbox_id)
         .await
+        .unwrap()
         .unwrap();
+    let original = parent.lifecycle.home.as_ref().expect("retained home");
+    assert_eq!(home.home, original.request);
+    assert_eq!(home.receipt, original.receipt);
+    // Inject the exact storage acknowledgement at the outbox boundary.
     let evidence_id = debt
         .effect_key("release_home", &home.home.volume_id)
         .expect("numbered home release")
@@ -180,7 +183,7 @@ pub(super) async fn release_original_home(
             )
             .await
             .unwrap(),
-        WriteDisposition::Applied(layer2_core::operation_keys::OutboxStatus::Settled)
+        WriteDisposition::Applied(layer2_core::OutboxStatus::Settled)
     );
 }
 
