@@ -109,12 +109,8 @@ impl Supervisor {
     ) -> Result<BTreeSet<AgentSlot>> {
         let requested = requested_slots(&request.agent_slots)?;
         let workspace = self.config.home.join(&request.name);
-        let known = self.workspace_slot_bindings(request)?;
-        for (slot, owns) in &known {
-            if *owns != requested.contains(slot) {
-                return Err(lineage_error());
-            }
-        }
+        let known = workspace_slot_bindings(&self.config, request)?;
+        verify_inventory(&known, &requested)?;
         let live = self.agents.read().await;
         for (slot, process) in live.iter() {
             let in_workspace = Path::new(&process.launch.cwd).starts_with(&workspace);
@@ -141,38 +137,6 @@ impl Supervisor {
             return Err(unconfirmed());
         }
         Ok(requested)
-    }
-
-    fn workspace_slot_bindings(
-        &self,
-        request: &RemoveWorkspacePayload,
-    ) -> Result<BTreeMap<AgentSlot, bool>> {
-        let root = self.config.home.join(".cma/agents");
-        if !crate::agent_home::existing_parents_are_directories(&self.config.home, &root)? {
-            return Ok(BTreeMap::new());
-        }
-        let mut slots = BTreeMap::new();
-        let entries = fs::read_dir(&root).map_err(inventory_io)?;
-        for entry in entries {
-            let entry = entry.map_err(inventory_io)?;
-            let name = entry
-                .file_name()
-                .into_string()
-                .map_err(|_| lineage_error())?;
-            crate::paths::safe_component(&name, "workspace slot inventory")?;
-            if !entry.file_type().map_err(inventory_io)?.is_dir() {
-                return Err(lineage_error());
-            }
-            let slot = AgentSlot::new(name);
-            if let Some(binding) = SlotBinding::read(&self.config, &slot)? {
-                let owns = binding.workspace == request.workspace_id;
-                if owns && binding.worktree.workspace != request.name {
-                    return Err(lineage_error());
-                }
-                slots.insert(slot, owns);
-            }
-        }
-        Ok(slots)
     }
 
     /// Start one worker for this durable home. A weak reference lets runtime
@@ -233,6 +197,50 @@ impl Supervisor {
     }
 }
 
+fn workspace_slot_bindings(
+    config: &crate::config::RuntimeConfig,
+    request: &RemoveWorkspacePayload,
+) -> Result<BTreeMap<AgentSlot, bool>> {
+    let root = config.home.join(".cma/agents");
+    if !crate::agent_home::existing_parents_are_directories(&config.home, &root)? {
+        return Ok(BTreeMap::new());
+    }
+    let mut slots = BTreeMap::new();
+    let entries = fs::read_dir(&root).map_err(inventory_io)?;
+    for entry in entries {
+        let entry = entry.map_err(inventory_io)?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| lineage_error())?;
+        crate::paths::safe_component(&name, "workspace slot inventory")?;
+        if !entry.file_type().map_err(inventory_io)?.is_dir() {
+            return Err(lineage_error());
+        }
+        let slot = AgentSlot::new(name);
+        if let Some(binding) = SlotBinding::read(config, &slot)? {
+            let owns = binding.workspace == request.workspace_id;
+            if owns && binding.worktree.workspace != request.name {
+                return Err(lineage_error());
+            }
+            slots.insert(slot, owns);
+        }
+    }
+    Ok(slots)
+}
+
+fn verify_inventory(
+    known: &BTreeMap<AgentSlot, bool>,
+    requested: &BTreeSet<AgentSlot>,
+) -> Result<()> {
+    for (slot, owns) in known {
+        if *owns != requested.contains(slot) {
+            return Err(lineage_error());
+        }
+    }
+    Ok(())
+}
+
 fn requested_slots(slots: &[AgentSlot]) -> Result<BTreeSet<AgentSlot>> {
     let mut requested = BTreeSet::new();
     for slot in slots {
@@ -260,4 +268,55 @@ fn unconfirmed() -> RuntimeError {
 
 fn inventory_io(error: std::io::Error) -> RuntimeError {
     RuntimeError::unavailable("workspace_child_inventory_unavailable", error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer3_adapter::wire::v4::WorktreeTarget;
+
+    #[test]
+    fn v4_workspace_inventory_refuses_omitted_and_foreign_slot_lineage() {
+        let home =
+            std::env::temp_dir().join(format!("cma-workspace-inventory-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&home).unwrap();
+        let config = crate::config::RuntimeConfig::for_test(home.clone());
+        let active = AgentSlot::new("owned-live");
+        let stopped = AgentSlot::new("owned-stopped");
+        let successor = AgentSlot::new("successor");
+        for (slot, workspace) in [
+            (&active, "original"),
+            (&stopped, "original"),
+            (&successor, "replacement"),
+        ] {
+            SlotBinding {
+                slot: slot.clone(),
+                workspace: workspace.into(),
+                worktree: WorktreeTarget {
+                    workspace: "project".into(),
+                    name: slot.as_str().into(),
+                },
+                operation: "a".repeat(64),
+                resources: None,
+                home_identity: None,
+                worktree_identity: None,
+                registration: None,
+                conversation: None,
+                writer: None,
+            }
+            .write(&config)
+            .unwrap();
+        }
+        let request = RemoveWorkspacePayload {
+            rt_op_id: "b".repeat(64),
+            workspace_id: "original".into(),
+            name: "project".into(),
+            agent_slots: vec![active.clone(), stopped.clone()],
+        };
+        let known = workspace_slot_bindings(&config, &request).unwrap();
+        assert!(verify_inventory(&known, &requested_slots(&request.agent_slots).unwrap()).is_ok());
+        assert!(verify_inventory(&known, &BTreeSet::from([active.clone()])).is_err());
+        assert!(verify_inventory(&known, &BTreeSet::from([active, stopped, successor])).is_err());
+        fs::remove_dir_all(home).unwrap();
+    }
 }
