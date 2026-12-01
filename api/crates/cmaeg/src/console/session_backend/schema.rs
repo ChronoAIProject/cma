@@ -153,8 +153,7 @@ fn index_matches(expected: &IndexModel, actual: &IndexModel) -> bool {
 /// Check optional runtime privileges only when shared Console mode is enabled.
 /// The gateway's existing verifier remains responsible for unrelated grants.
 pub async fn verify_grants(db: &Database) -> Result<(), StoreError> {
-    let authority = MongoAuthorityMode::from_env(crate::CMAEG_MONGODB_AUTHORITY_MODE)
-        .map_err(|_| StoreError::Invalid)?;
+    let authority = crate::serve_storage::mongo_authority().map_err(|_| StoreError::Invalid)?;
     bounded("verify_grants", async {
         let status = db
             .run_command(doc! {"connectionStatus":1,"showPrivileges":true,"maxTimeMS":2000_i64})
