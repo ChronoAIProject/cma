@@ -3,6 +3,7 @@ use super::connection_recovery_cases::RetainedConnectionFixture;
 use super::ledger_hold_tests::{prepare_control, scoped_receiver, ReceiverEffect};
 use super::*;
 use crate::sandbox::agent_worker::{ScheduleOutcome, WorkerFailure};
+use crate::store::agent_log_segments::startup_failure::tests::configure_funding;
 use crate::store::MongoSandboxStore;
 use layer2_core::agent_ownership::AgentPlacementTarget;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -22,7 +23,35 @@ pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_
     ] {
         let (fixture, receiver) = scoped_receiver().await;
         let h = &fixture.harness;
-        let (initial, admitted) = prepare_control(&fixture, "runtime-startup-hold", kind).await;
+        let (initial, admitted) = if kind == MajorOpKind::StartAgent {
+            configure_funding(&fixture.database, &h.workspace.owner).await;
+            h.backend.record_receiver_observations();
+            let agent = h
+                .admit_with_first_message(
+                    "runtime-startup-hold",
+                    Vec::new(),
+                    Some("Run after Ready"),
+                )
+                .await;
+            let lease = fixture.lease(&agent.id).await;
+            assert_eq!(lease.op_kind, MajorOpKind::StartAgent);
+            (agent, lease)
+        } else {
+            prepare_control(&fixture, "runtime-startup-hold", kind).await
+        };
+        let commands = fixture.database.collection::<Document>("agent_commands");
+        let command_filter = doc! {"agent_id": initial.id.as_str()};
+        let held_command = if kind == MajorOpKind::StartAgent {
+            let command = commands
+                .find_one(command_filter.clone())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(command.get_str("status").unwrap(), "pending_startup");
+            Some(command)
+        } else {
+            None
+        };
         let original_tail = h
             .store
             .agent_log_entry(&initial.id, initial.conversation.last_seq)
@@ -77,6 +106,15 @@ pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_
                     (earliest..=latest).contains(&ready_at.timestamp_millis()),
                     "startup retry due at {ready_at} outside {earliest}..={latest} ms"
                 );
+                assert_eq!(
+                    commands
+                        .find_one(command_filter.clone())
+                        .await
+                        .unwrap()
+                        .as_ref(),
+                    held_command.as_ref()
+                );
+                assert!(h.backend.prompt_acceptances().is_empty());
                 assert_eq!(held.conversation.last_seq, original_tail.seq + 1);
                 let marker = h
                     .store
@@ -139,6 +177,7 @@ pub(super) async fn startup_hold_retries_keep_starting_and_cleanup_work_pending_
                 );
                 assert_eq!(receiver.count(ReceiverEffect::Purge), purges + 1);
                 assert_eq!(h.stored(&held.id).await.status, AgentStatus::Failed);
+                assert!(h.backend.prompt_acceptances().is_empty());
                 assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Idle);
                 assert_eq!(
                     receiver.count(ReceiverEffect::Open),
