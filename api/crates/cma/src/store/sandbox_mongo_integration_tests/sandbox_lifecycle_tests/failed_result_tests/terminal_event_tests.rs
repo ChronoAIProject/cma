@@ -6,6 +6,7 @@ use crate::sandbox::worker::fenced_timeout::{
 use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
 use crate::store::sandboxes::sandbox_replacement_fields;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::ProvisioningExecution;
 
 pub(super) async fn assert_public_terminal(app: &Router, failed: &Sandbox) {
     let detail = call(app, &failed.id, Method::GET, "owner", StatusCode::OK).await;
@@ -223,7 +224,7 @@ async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguou
         options.app_name = Some(app_name.clone());
         let client = Client::with_options(options).unwrap();
         let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-        let (parent, status, operation) = if initial {
+        let (mut parent, status, operation) = if initial {
             (
                 provisioning_sandbox("sbx_terminal_event"),
                 "provisioning",
@@ -256,6 +257,13 @@ async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguou
             });
             (parent, "pausing", MajorOpKind::PauseSandbox)
         };
+        let execution = ProvisioningExecution {
+            command_timeout_seconds: 20,
+            total_timeout_seconds: 30,
+            clone_depth: 2,
+        };
+        parent.work = SandboxWorkState::settled(parent.updated_at.clone());
+        parent.work.execution = Some(execution);
         store.create_sandbox(parent.clone()).await.unwrap();
         if !initial {
             store
@@ -276,7 +284,6 @@ async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguou
         let mut failed = observed.clone();
         failed.lifecycle.operation = None;
         failed.lifecycle.home_recovery = None;
-        failed.work = SandboxWorkState::new(SandboxWorkStep::None, timestamp.clone());
         let failure = TypedFailure {
             class: "terminal_validation".into(),
             detail: "fixture terminal failure".into(),
@@ -325,6 +332,7 @@ async fn terminal_failure_is_atomic_replayable_and_not_duplicated_after_ambiguou
         assert_eq!(persisted, failed);
         assert_eq!(persisted.runtime, parent.runtime);
         assert_eq!(persisted.lifecycle.home, parent.lifecycle.home);
+        assert_eq!(persisted.work.execution, Some(execution));
         assert_eq!(persisted.operation_lease(), Some(&ctx.lease));
         assert_eq!(
             commit_failure(&fresh, status, &ctx, &failed, false).await,
