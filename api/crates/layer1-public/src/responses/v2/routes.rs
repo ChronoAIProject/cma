@@ -15,7 +15,6 @@ use layer2_core::{
     sandbox::agent_io::CommandSubmissionSource,
     AgentId,
 };
-use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -23,7 +22,7 @@ type Auth = Result<AuthenticatedResourceCaller, crate::auth::NotAuthenticated>;
 
 #[path = "routes_authority.rs"]
 mod authority;
-use authority::authorize;
+use authority::{authorize, ReadPolicy};
 
 #[path = "routes_output.rs"]
 pub(super) mod output;
@@ -343,7 +342,9 @@ async fn submit(
     params(("response_id" = String, Path)),
     responses(
         (status = 200, body = super::V2ResponseObject),
-        (status = 404, description = "Response is unavailable (response_not_found)", body = error::ResponsesV2ErrorEnvelope)
+        (status = 404, description = "Response is missing or current access cannot be established (response_not_found)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 503, description = "Caller-wide access checks or an authorized read are temporarily unavailable (response_unavailable)", body = error::ResponsesV2ErrorEnvelope,
+            headers(("Retry-After" = u64, description = "Seconds to wait before retrying")))
     )
 )]
 pub(super) async fn retrieve(
@@ -355,8 +356,18 @@ pub(super) async fn retrieve(
     let Ok(auth) = auth else {
         return error::unauthenticated();
     };
-    match query { Ok(Query(query)) if query.is_empty() => {}, _ => return error::field("query", "responses_field_unsupported", "Retrieve the durable response without query parameters. Use the documented events extension for replay.") }
-    let (authorization, status) = match authorize(&state, &auth, &AgentResponseId(id), None).await {
+    if let Err(error) = super::read_query::retrieve(query) {
+        return *error;
+    }
+    let (authorization, status) = match authorize(
+        &state,
+        &auth,
+        &AgentResponseId(id),
+        None,
+        ReadPolicy::Concealed,
+    )
+    .await
+    {
         Ok(value) => value,
         Err(value) => return *value,
     };
@@ -374,21 +385,18 @@ pub(super) async fn retrieve(
         Err(value) => value,
     }
 }
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub(super) struct ReplayQuery {
-    starting_after: Option<u64>,
-}
 #[utoipa::path(
     get, path = "/api/v2/responses/{response_id}/events", tag = "responses v2",
     params(("response_id" = String, Path), ("starting_after" = Option<u64>, Query), ("Last-Event-ID" = Option<String>, Header)),
     responses(
         (status = 200, description = "Response event stream. If starting_after or Last-Event-ID is ahead of durable events and the cursor is checked after headers, the stream sends one event: error frame with JSON data carrying code invalid_replay_cursor and no SSE id, then closes.", body = String, content_type = "text/event-stream"),
-        (status = 404, description = "Response is unavailable (response_not_found)", body = error::ResponsesV2ErrorEnvelope),
+        (status = 404, description = "Response is missing or current access cannot be established (response_not_found)", body = error::ResponsesV2ErrorEnvelope),
         (status = 422, description = "Invalid replay cursor before the stream opens (invalid_replay_cursor). Includes malformed, conflicting, and overflowing cursors, or a future cursor detected before headers.", body = error::ResponsesV2ErrorEnvelope),
         (status = 429, description = "Replay admission capacity exhausted", body = crate::rest::ProblemDocument,
             content_type = "application/problem+json",
-            headers(("Retry-After" = u64, description = "Seconds to wait before retrying replay")))
+            headers(("Retry-After" = u64, description = "Seconds to wait before retrying replay"))),
+        (status = 503, description = "Caller-wide access checks or an authorized read are temporarily unavailable before the stream opens (response_unavailable)", body = error::ResponsesV2ErrorEnvelope,
+            headers(("Retry-After" = u64, description = "Seconds to wait before retrying")))
     )
 )]
 pub(super) async fn replay(
@@ -396,60 +404,29 @@ pub(super) async fn replay(
     auth: Auth,
     Path(id): Path<String>,
     headers: HeaderMap,
-    query: Result<Query<ReplayQuery>, axum::extract::rejection::QueryRejection>,
+    query: Result<Query<super::read_query::ReplayQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
     let Ok(auth) = auth else {
         return error::unauthenticated();
     };
-    let Ok(Query(query)) = query else {
-        return error::field(
-            "query",
-            "invalid_replay_cursor",
-            "Only starting_after is supported by this replay extension.",
-        );
+    let after = match super::read_query::replay_cursor(query, &headers) {
+        Ok(after) => after,
+        Err(error) => return *error,
     };
-    if headers.get_all("last-event-id").iter().count() > 1 {
-        return error::field(
-            "Last-Event-ID",
-            "invalid_replay_cursor",
-            "Supply one Last-Event-ID cursor.",
-        );
-    }
-    let header = match headers.get("last-event-id") {
-        None => None,
-        Some(value) => match value
-            .to_str()
-            .ok()
-            .and_then(|value| value.parse::<u64>().ok())
-        {
-            Some(value) => Some(value),
-            None => {
-                return error::field(
-                    "Last-Event-ID",
-                    "invalid_replay_cursor",
-                    "Last-Event-ID must be an unsigned event sequence number.",
-                )
-            }
-        },
-    };
-    if header
-        .zip(query.starting_after)
-        .is_some_and(|(a, b)| a != b)
-    {
-        return error::field(
-            "starting_after",
-            "invalid_replay_cursor",
-            "The query cursor and Last-Event-ID must agree.",
-        );
-    }
-    let after = query.starting_after.or(header);
     let mut failures =
         ObservationFailures::new(crate::rest::request_id_from_headers(&headers), false, after);
-    let (authorization, status) =
-        match authorize(&state, &auth, &AgentResponseId(id), Some(&mut failures)).await {
-            Ok(value) => value,
-            Err(value) => return *value,
-        };
+    let (authorization, status) = match authorize(
+        &state,
+        &auth,
+        &AgentResponseId(id),
+        Some(&mut failures),
+        ReadPolicy::Concealed,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(value) => return *value,
+    };
     if after == Some(u64::MAX) {
         return error::field(
             "starting_after",
