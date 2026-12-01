@@ -4,11 +4,12 @@ use std::sync::Arc;
 use axum::{
     extract::{Path, State},
     http::header,
+    response::{IntoResponse, Response},
     routing::get,
     Json, Router,
 };
 use layer2_core::{
-    sandbox::{AgentReadService, AgentStatus, Sandbox, SandboxStatus},
+    sandbox::{AgentLineage, AgentReadService, AgentStatus, Sandbox, SandboxStatus},
     AgentId,
 };
 use serde::Serialize;
@@ -16,6 +17,10 @@ use utoipa::ToSchema;
 
 use super::instance_problem::InstanceProblem;
 use crate::{AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredential};
+
+mod contract;
+pub use contract::{AgentModelCatalogError, CatalogueSnapshot, ModelRuntimeStatus};
+use contract::{CatalogueView, ModelDiscoveryProblem, ModelRuntimeView};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct AgentModelView {
@@ -27,11 +32,8 @@ pub struct AgentModelView {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AgentModelsView {
     pub models: Vec<AgentModelView>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgentModelCatalogError {
-    Unavailable,
+    pub catalogue: CatalogueView,
+    pub runtime: ModelRuntimeView,
 }
 
 #[async_trait::async_trait]
@@ -40,6 +42,17 @@ pub trait AgentModelCatalog: Send + Sync {
         &self,
         sandbox: &Sandbox,
     ) -> Result<Vec<AgentModelView>, AgentModelCatalogError>;
+
+    async fn discover(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<CatalogueSnapshot, AgentModelCatalogError> {
+        self.models(sandbox).await.map(CatalogueSnapshot::fresh)
+    }
+
+    async fn revalidate(&self, _sandbox: &Sandbox) -> Result<(), AgentModelCatalogError> {
+        Ok(())
+    }
 }
 
 #[async_trait::async_trait]
@@ -51,6 +64,17 @@ pub trait AgentModelRuntimeSupport: Send + Sync {
         sandbox: &Sandbox,
     ) -> Result<bool, layer2_core::sandbox::RuntimeCapacityError> {
         Ok(self.supported(sandbox).await)
+    }
+
+    async fn observe(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<ModelRuntimeStatus, layer2_core::sandbox::RuntimeCapacityError> {
+        Ok(if self.checked_supported(sandbox).await? {
+            ModelRuntimeStatus::Supported
+        } else {
+            ModelRuntimeStatus::Unknown
+        })
     }
 }
 
@@ -82,7 +106,10 @@ pub fn agent_models_router(
 
 #[utoipa::path(get, operation_id = "list_agent_models", path = "/api/v1/agents/{id}/models", tag = "agents",
     params(("id" = String, Path)), responses((status = 200, body = AgentModelsView),
-    (status = 404, body = crate::rest::ProblemDocument), (status = 503, body = crate::rest::ProblemDocument)))]
+    (status = 404, body = crate::rest::ProblemDocument),
+    (status = 429, body = ModelDiscoveryProblem, content_type = "application/problem+json",
+     headers(("Retry-After" = String))),
+    (status = 503, body = ModelDiscoveryProblem, content_type = "application/problem+json")))]
 pub(crate) async fn list(
     State(state): State<AgentModelsState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -93,7 +120,7 @@ pub(crate) async fn list(
         [(header::HeaderName, &'static str); 1],
         Json<AgentModelsView>,
     ),
-    InstanceProblem,
+    Response,
 > {
     let id = AgentId(id);
     let read = if let Some(resource) = &resource {
@@ -105,50 +132,115 @@ pub(crate) async fn list(
                     resource.credential.as_ref().map(DelegatedCredential::value),
                     &id,
                 )
-                .await?,
+                .await
+                .map_err(read_problem)?,
         )
     } else {
         None
     };
     let lineage = match &read {
         Some(read) => read.lineage.clone(),
-        None => state.reads.lineage(&caller, &id).await?,
+        None => state
+            .reads
+            .lineage(&caller, &id)
+            .await
+            .map_err(read_problem)?,
     };
-    let eligible = matches!(
+    check_readable(&lineage).map_err(IntoResponse::into_response)?;
+    let (catalogue, observed_runtime) =
+        tokio::join!(state.catalog.discover(&lineage.sandbox), async {
+            if eligible(&lineage) {
+                state.support.observe(&lineage.sandbox).await
+            } else {
+                Ok(ModelRuntimeStatus::Ineligible)
+            }
+        });
+    let custody = if catalogue.is_ok() {
+        state.catalog.revalidate(&lineage.sandbox).await
+    } else {
+        Ok(())
+    };
+    let current = match &read {
+        Some(read) => state.reads.current_configuration_read(read).await,
+        None => state.reads.lineage(&caller, &id).await,
+    }
+    .map_err(read_problem)?;
+    check_readable(&current).map_err(IntoResponse::into_response)?;
+    if !same_scope(&lineage, &current) {
+        return Err(contract::authority_changed());
+    }
+    custody.map_err(contract::catalogue_problem)?;
+    let catalogue = catalogue.and_then(|snapshot| {
+        let view = snapshot.project()?;
+        Ok((view, snapshot.models))
+    });
+    if let Err(
+        error
+        @ (AgentModelCatalogError::AuthorityDenied | AgentModelCatalogError::AuthorityUnknown),
+    ) = catalogue
+    {
+        return Err(contract::catalogue_problem(error));
+    }
+    let observed_runtime = observed_runtime.map_err(contract::runtime_capacity)?;
+    let runtime = if !eligible(&current) {
+        ModelRuntimeStatus::Ineligible
+    } else if !eligible(&lineage)
+        || current.sandbox.runtime != lineage.sandbox.runtime
+        || current.sandbox.lifecycle.home != lineage.sandbox.lifecycle.home
+    {
+        ModelRuntimeStatus::Unknown
+    } else {
+        observed_runtime
+    };
+    let (catalogue, mut models) = catalogue.map_err(contract::catalogue_problem)?;
+    for model in &mut models {
+        model.available = runtime == ModelRuntimeStatus::Supported;
+    }
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(AgentModelsView {
+            models,
+            catalogue,
+            runtime: ModelRuntimeView { status: runtime },
+        }),
+    ))
+}
+
+fn read_problem(error: layer2_core::sandbox::AgentReadError) -> Response {
+    InstanceProblem::from(error).into_response()
+}
+
+fn check_readable(lineage: &AgentLineage) -> Result<(), InstanceProblem> {
+    if lineage.agent.status == AgentStatus::Deleted
+        || matches!(
+            lineage.sandbox.status,
+            SandboxStatus::Retiring | SandboxStatus::Retired
+        )
+    {
+        return Err(InstanceProblem::AgentNotFound);
+    }
+    Ok(())
+}
+
+fn eligible(lineage: &AgentLineage) -> bool {
+    matches!(
         lineage.agent.status,
         AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
     ) && matches!(
         lineage.sandbox.status,
         SandboxStatus::Active | SandboxStatus::CredentialRotating
-    ) && lineage.sandbox.lifecycle.checkpoint_capture.is_none();
-    // These independent discovery reads share the captured lineage; one need
-    // not spend the other's network latency before it can start.
-    let discovery = tokio::try_join!(
-        async {
-            state
-                .catalog
-                .models(&lineage.sandbox)
-                .await
-                .map_err(|_| InstanceProblem::Unavailable)
-        },
-        async {
-            Ok(eligible
-                && state
-                    .support
-                    .checked_supported(&lineage.sandbox)
-                    .await
-                    .map_err(InstanceProblem::RuntimeCapacity)?)
-        }
-    );
-    if let Some(read) = &read {
-        state.reads.validate_configuration_read(read).await?;
-    }
-    let (mut models, available) = discovery?;
-    for model in &mut models {
-        model.available = available;
-    }
-    Ok((
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(AgentModelsView { models }),
-    ))
+    ) && lineage.sandbox.lifecycle.checkpoint_capture.is_none()
+}
+
+fn same_scope(before: &AgentLineage, after: &AgentLineage) -> bool {
+    before.agent.id == after.agent.id
+        && before.agent.created_at == after.agent.created_at
+        && before.agent.worktree_id == after.agent.worktree_id
+        && before.agent.creation_worktree_id() == after.agent.creation_worktree_id()
+        && before.agent.workspace_id == after.agent.workspace_id
+        && before.workspace.created_at == after.workspace.created_at
+        && before.sandbox.id == after.sandbox.id
+        && before.sandbox.created_at == after.sandbox.created_at
+        && before.sandbox.owner == after.sandbox.owner
+        && before.sandbox.credential == after.sandbox.credential
 }

@@ -30,9 +30,11 @@ pub(super) struct SendContext<'a> {
     pub gate: &'a dyn SendGate,
 }
 /// State changes a finished send asks its scheduler to apply.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub(super) struct SendEffects {
     pub first_send_done: bool,
+    /// Exact IDs retained for authenticated platform callbacks.
+    pub confirmed_part_ids: Vec<String>,
 }
 pub(super) struct Sender {
     pub custom: super::custom::CustomDelivery,
@@ -237,13 +239,25 @@ impl Sender {
         } = &event.reply
         else {
             result.delivery = DeliveryOutcome::Unsupported;
-            return (result, SendEffects { first_send_done });
+            return (
+                result,
+                SendEffects {
+                    first_send_done,
+                    ..Default::default()
+                },
+            );
         };
         let _ticket = match ctx.gate.enter_route(route_id).await {
             Ok(ticket) => ticket,
             Err(refusal) => {
                 result.delivery = refusal.outcome();
-                return (result, SendEffects { first_send_done });
+                return (
+                    result,
+                    SendEffects {
+                        first_send_done,
+                        ..Default::default()
+                    },
+                );
             }
         };
         let mut address = event.reply.clone();
@@ -422,7 +436,13 @@ impl Sender {
                 result.delivery = unknown("partial_delivery");
             }
         }
-        (result, SendEffects { first_send_done })
+        (
+            result,
+            SendEffects {
+                first_send_done,
+                ..Default::default()
+            },
+        )
     }
     pub(super) fn claim_token(&self, token: &str, expires: i64) -> bool {
         let digest = Sha256::digest(token.as_bytes()).into();
