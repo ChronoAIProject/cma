@@ -336,6 +336,68 @@ pub(super) async fn lock_sandbox(
     }
 }
 
+pub(super) async fn lock_offline_removal_records(
+    store: &MongoSandboxStore,
+    workspace: &Workspace,
+    parent: &layer2_core::sandbox::Sandbox,
+    children: &commit::RemovalChildren,
+    session: &mut mongodb::ClientSession,
+) -> Result<(), ApplyError> {
+    let mut parent_filter = doc! {
+        "_id": parent.id.as_str(), "owner": parent.owner.as_str(), "status": parent.status.name(),
+        "revision": signed(parent.revision, "offline removal parent revision")
+            .map_err(|detail| ApplyError::Domain(SandboxStoreError::Corrupt(detail)))?,
+        "ledger_maintenance": {"$exists": false},
+    };
+    if parent.status == layer2_core::sandbox::SandboxStatus::Paused {
+        parent_filter.insert("channel_reuse_cleanup_execution", doc! {"$exists": false});
+        parent_filter.insert(
+            super::native_retirement_action::FIELD,
+            doc! {"$exists": false},
+        );
+    }
+    lock_removal_record(&store.sandboxes, parent_filter, session).await?;
+    let agent_revisions = children
+        .agents
+        .iter()
+        .map(|agent| (&store.agents, agent.id.as_str(), agent.revision, "deleted"));
+    let worktree_revisions = children.worktrees.values().map(|worktree| {
+        (
+            &store.worktrees,
+            worktree.id.as_str(),
+            worktree.revision,
+            "removed",
+        )
+    });
+    for (collection, id, revision, status) in agent_revisions.chain(worktree_revisions) {
+        let filter = doc! {
+            "_id": id, "owner": parent.owner.as_str(), "sandbox_id": parent.id.as_str(),
+            "workspace_id": workspace.id.as_str(),
+            "status": status,
+            "revision": signed(revision, "offline removal child revision")
+                .map_err(|detail| ApplyError::Domain(SandboxStoreError::Corrupt(detail)))?,
+        };
+        lock_removal_record(collection, filter, session).await?;
+    }
+    Ok(())
+}
+
+async fn lock_removal_record(
+    collection: &mongodb::Collection<mongodb::bson::Document>,
+    filter: mongodb::bson::Document,
+    session: &mut mongodb::ClientSession,
+) -> Result<(), ApplyError> {
+    let locked = collection
+        .update_one(filter, doc! {"$inc": {"removal_lock_fence": 1_i64}})
+        .session(session)
+        .await
+        .map_err(ApplyError::Driver)?;
+    if locked.matched_count != 1 {
+        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    }
+    Ok(())
+}
+
 fn validate_fresh(
     workspace: &Workspace,
     kind: WorkspaceAdmissionKind,

@@ -72,6 +72,16 @@ pub trait WorkspaceWorkerStore: Send + Sync {
         Ok(false)
     }
 
+    /// Read the agents named by the admitted Workspace removal.
+    async fn workspace_removal_agents(
+        &self,
+        _claimed: &Workspace,
+    ) -> Result<Vec<Agent>, SandboxStoreError> {
+        Err(SandboxStoreError::InvalidTransaction(
+            "Workspace removal victim inventory is unavailable",
+        ))
+    }
+
     /// Fence normal completion after the original operation budget expires.
     async fn fence_expired_workspace_effect(
         &self,
@@ -304,6 +314,8 @@ mod tests {
         assert!(!workspace.profile_bootstrap_is_ready(&parent));
         parent.lifecycle.runtime_generation_high_water = 1;
         workspace.origin = WorkspaceOrigin::SandboxProfile { index: 1 };
+        assert!(!workspace.profile_bootstrap_is_ready(&parent));
+        workspace.origin = WorkspaceOrigin::Manual;
         assert!(!workspace.profile_bootstrap_is_ready(&parent));
     }
 }
