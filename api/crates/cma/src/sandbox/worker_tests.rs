@@ -60,9 +60,7 @@ mod native_pool_tests;
 mod native_suspension_tests;
 pub(crate) use native_suspension_tests::exercise_native_retirement_finality;
 pub(crate) use native_suspension_tests::exercise_runtime_update_reopen_http;
-pub(crate) use native_suspension_tests::{
-    restart_retirement_capture_fixture, restart_retirement_fixture, sealed_retirement_worker,
-};
+pub(crate) use native_suspension_tests::sealed_retirement_worker;
 mod owned_reopen_tests;
 mod pause_cancellation_tests;
 mod provided_credential_tests;
