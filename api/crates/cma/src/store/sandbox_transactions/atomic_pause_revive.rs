@@ -150,6 +150,7 @@ impl MongoSandboxStore {
         prepare: impl FnOnce(&Sandbox) -> Result<Sandbox, SandboxStoreError>,
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::OperationResource;
+        use crate::store::agent_commands::binding::PauseAdmission;
         use crate::store::agent_log_segments::{read_format, transaction_scope::TransactionScope};
         use crate::store::agents::read_agent;
         use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
@@ -251,6 +252,10 @@ impl MongoSandboxStore {
             for (row, agent, change) in legacy {
                 self.publish_legacy_retained_agent(session, row, &agent, &change, at).await?;
             }
+            self.release_cancelled_pause(
+                session,
+                PauseAdmission { sandbox_id: &next.id, lease: &ctx.lease },
+            ).await.map_err(command_apply_error)?;
             crate::store::sandbox_usage::save::record_saved(
                 self, session, &next, current.revision,
             ).await?;
