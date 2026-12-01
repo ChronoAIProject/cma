@@ -2,6 +2,8 @@
 use super::*;
 use layer2_core::resource_access::{ResourceAccessStore, ResourceTarget};
 use layer2_core::sandbox::store::SandboxReconciliationStore;
+use layer3_adapter::codex::{CodexAdapter, CodexSandboxSpec};
+use layer3_adapter::hosted::InMemoryHostedBackend;
 use mongodb::event::cmap::CmapEvent;
 use std::time::{Duration, Instant};
 
